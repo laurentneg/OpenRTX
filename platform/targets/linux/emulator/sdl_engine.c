@@ -320,15 +320,31 @@ void sdlEngine_run()
                     break;
 
                 case SDL_KEYDOWN:
+                    /* Autorepeat must not look like a new press. */
+                    if (ev.key.repeat)
+                        break;
                     if (sdk_key_code_to_key(ev.key.keysym.sym, &key)) {
                         sdl_keys |= key;
                     }
                     break;
 
                 case SDL_KEYUP:
-                    if (sdk_key_code_to_key(ev.key.keysym.sym, &key)) {
-                        sdl_keys ^= key;
+                    /*
+                     * X11 autorepeat is a key-up immediately followed by a
+                     * key-down of the same key. Treating that as a release
+                     * turns a held 5 into frequency entry before the
+                     * long-press timer can fire.
+                     */
+                    {
+                        SDL_Event next;
+
+                        if (SDL_PeepEvents(&next, 1, SDL_PEEKEVENT,
+                                           SDL_KEYDOWN, SDL_KEYDOWN) > 0 &&
+                            next.key.keysym.sym == ev.key.keysym.sym)
+                            break;
                     }
+                    if (sdk_key_code_to_key(ev.key.keysym.sym, &key))
+                        sdl_keys &= ~key;
                     break;
             }
 

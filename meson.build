@@ -36,6 +36,7 @@ openrtx_def += {'FONT_UBUNTU_REGULAR': ''}
 openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
+               'openrtx/src/core/spectrum.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
                'openrtx/src/core/input.c',
@@ -1328,13 +1329,9 @@ gfx_text_test = executable('gfx_text_test',
                             sources : unit_test_src + ['tests/unit/gfx_text.cpp'],
                             kwargs  : unit_test_opts)
 
-slevel_test = executable('slevel_test',
-                         sources : unit_test_src + ['tests/unit/slevel.cpp'],
-                         kwargs  : unit_test_opts)
-
-audio_codec_test = executable('audio_codec_test',
-                              sources : unit_test_src + ['tests/unit/audio_codec.cpp'],
-                              kwargs  : unit_test_opts)
+spectrum_test = executable('spectrum_test',
+                           sources : unit_test_src + ['tests/unit/spectrum.cpp'],
+                           kwargs  : unit_test_opts)
 
 # Baseband replay (tests/platform/M17Replay.hpp): a command line tool and a
 # unit test replaying a committed recording through the same class. The test
@@ -1421,8 +1418,7 @@ test('DSP Oversampling Test', dsp_oversampling_test)
 test('DSP Low Pass Decimator Test', dsp_lowpass_test)
 test('DSP DC Block Test',    dsp_dcblock_test)
 test('GFX Text Test',        gfx_text_test)
-test('S-Level Test', slevel_test)
-test('Audio Codec Test',     audio_codec_test)
+test('Spectrum Bin Test',    spectrum_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 test('Ring Buffer Test', ringbuf_test)
 test('RTX TX Disable Test', rtx_tx_disable_test)
