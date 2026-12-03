@@ -355,6 +355,11 @@ static int shell_help(void *_self, int _argc, char **_argv)
     (void)_argc;
     (void)_argv;
     printf("OpenRTX emulator shell\n\n");
+#ifdef EMULATOR_C62
+    printf("C62 keys: 0-9, Enter, Esc, Up, Down\n");
+    printf("  * = keypad *, # = F3, F1 = F1 or n\n");
+    printf("  F2 = F2 or b, side key = m\n\n");
+#endif
 
     for (int i = 0; i < num_options; i++) {
         _climenu_option *o = &_options[i];

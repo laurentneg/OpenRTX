@@ -35,6 +35,7 @@ openrtx_def += {'FONT_UBUNTU_REGULAR': ''}
 
 openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/core/threads.c',
+               'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
                'openrtx/src/core/input.c',
@@ -389,6 +390,15 @@ linux_small_def   = linux_def + {'CONFIG_SCREEN_WIDTH': '128', 'CONFIG_SCREEN_HE
 linux_mod17_src = linux_src + ui_src_module17
 linux_mod17_def = linux_def + {'CONFIG_SCREEN_WIDTH': '128', 'CONFIG_SCREEN_HEIGHT': '64', 'CONFIG_PIX_FMT_BW': ''}
 
+#
+# Retevis C62 display: same 160x128 RGB565 UI as the radio, including TETRA
+# menus, without the GPS and clock entries the hardware does not have.
+# TETRA audio stays out of this target; see tetra_status_stub.c.
+#
+linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_status_stub.c']
+linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
+                             'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': ''}
+
 linux_c_args   = ['-ffunction-sections', '-fdata-sections', '-std=gnu17']
 linux_cpp_args = ['-ffunction-sections', '-fdata-sections', '-std=c++14']
 linux_l_args   = ['-lm', '-lreadline']
@@ -645,6 +655,8 @@ linux_small_c_args   = linux_c_args
 linux_small_cpp_args = linux_cpp_args
 linux_mod17_c_args   = linux_c_args
 linux_mod17_cpp_args = linux_cpp_args
+linux_c62_c_args     = linux_c_args
+linux_c62_cpp_args   = linux_cpp_args
 
 foreach k, v : linux_default_def
   if v == ''
@@ -673,6 +685,16 @@ foreach k, v : linux_mod17_def
   else
     linux_mod17_c_args   += '-D@0@=@1@'.format(k, v)
     linux_mod17_cpp_args += '-D@0@=@1@'.format(k, v)
+  endif
+endforeach
+
+foreach k, v : linux_c62_def
+  if v == ''
+    linux_c62_c_args   += '-D@0@'.format(k)
+    linux_c62_cpp_args += '-D@0@'.format(k)
+  else
+    linux_c62_c_args   += '-D@0@=@1@'.format(k, v)
+    linux_c62_cpp_args += '-D@0@=@1@'.format(k, v)
   endif
 endforeach
 
@@ -790,6 +812,15 @@ linux_mod17_opts = {
     'dependencies'       : [sdl_dep, threads_dep, codec2_dep],
     'c_args'             : linux_mod17_c_args,
     'cpp_args'           : linux_mod17_cpp_args,
+    'link_args'          : linux_l_args
+}
+
+linux_c62_opts = {
+    'sources'            : linux_c62_src,
+    'include_directories': linux_inc,
+    'dependencies'       : [sdl_dep, threads_dep, codec2_dep],
+    'c_args'             : linux_c62_c_args,
+    'cpp_args'           : linux_c62_cpp_args,
     'link_args'          : linux_l_args
 }
 
@@ -923,6 +954,12 @@ targets = [
   {
     'name'     : 'linux_mod17',
     'opts'     : linux_mod17_opts,
+    'flashable': false,
+    'cpu'      : 'linux'
+  },
+  {
+    'name'     : 'linux_c62',
+    'opts'     : linux_c62_opts,
     'flashable': false,
     'cpu'      : 'linux'
   },

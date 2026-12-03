@@ -1,0 +1,215 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "core/dual_watch.h"
+#include "core/state.h"
+#include "interfaces/delays.h"
+#include "interfaces/platform.h"
+#include "rtx/rtx.h"
+#ifdef CONFIG_TETRA
+#include "protocols/TETRA/TetraStatus.h"
+#endif
+
+static bool dw_was_ptt;
+
+static uint32_t dw_hold_ms(void)
+{
+    switch (state.settings.dw_hold)
+    {
+        case DW_HOLD_500MS:
+            return 500;
+        case DW_HOLD_2S:
+            return 2000;
+        case DW_HOLD_1S:
+        default:
+            return 1000;
+    }
+}
+
+bool dual_watch_rx_active(void)
+{
+    if (state.channel.mode == OPMODE_FM)
+        return rtx_rxSquelchOpen();
+
+#ifdef CONFIG_M17
+    if (state.channel.mode == OPMODE_M17)
+    {
+        /*
+         * Valid LSF while in RX indicates useful decode / audio path.
+         * Brief LSF without a stream still occupies the side.
+         */
+        rtxStatus_t st = rtx_getCurrentStatus();
+        return st.lsfOk && (st.opStatus == RX);
+    }
+#endif
+
+#ifdef CONFIG_TETRA
+    if (state.channel.mode == OPMODE_TETRA)
+    {
+        struct tetraStatus ts;
+        tetra_getStatus(&ts);
+        /* Voice traffic only — cell sync must not pin the dwell. */
+        return ts.voice;
+    }
+#endif
+
+    return false;
+}
+
+/**
+ * Hold dual watch only on real voice / open squelch — not mere sync.
+ */
+static bool dw_has_activity(void)
+{
+    if (platform_getPttStatus())
+        return true;
+
+    return dual_watch_rx_active();
+}
+
+/**
+ * RTX fields that force a radio reconfigure when the RX side swaps.
+ */
+static bool dw_rtx_params_differ(const channel_t *a, const channel_t *b)
+{
+    if (a->mode != b->mode ||
+        a->bandwidth != b->bandwidth ||
+        a->rx_frequency != b->rx_frequency ||
+        a->tx_frequency != b->tx_frequency ||
+        a->power != b->power)
+        return true;
+
+    if (a->mode == OPMODE_FM &&
+        (a->fm.rxToneEn != b->fm.rxToneEn ||
+         a->fm.rxTone != b->fm.rxTone ||
+         a->fm.txToneEn != b->fm.txToneEn ||
+         a->fm.txTone != b->fm.txTone))
+        return true;
+
+#ifdef CONFIG_TETRA
+    if (a->mode == OPMODE_TETRA &&
+        (a->tetra.issi != b->tetra.issi ||
+         a->tetra.list_index != b->tetra.list_index ||
+         a->tetra.listen_all != b->tetra.listen_all))
+        return true;
+#endif
+
+    return false;
+}
+
+channel_t *dual_watch_focus_channel(void)
+{
+    if (!state.settings.dual_watch)
+        return &state.channel;
+
+    /* Focus A/B maps through the RX swap of channel <-> dw_channel. */
+    if (state.dw_focus_b == state.dw_side_b)
+        return &state.channel;
+    return &state.dw_channel;
+}
+
+void dual_watch_get_ab(channel_t **ch_a, channel_t **ch_b)
+{
+    if (ch_a == NULL || ch_b == NULL)
+        return;
+
+    if (state.dw_side_b)
+    {
+        *ch_b = &state.channel;
+        *ch_a = &state.dw_channel;
+    }
+    else
+    {
+        *ch_a = &state.channel;
+        *ch_b = &state.dw_channel;
+    }
+}
+
+void dual_watch_toggle_focus(void)
+{
+    state.dw_focus_b = !state.dw_focus_b;
+}
+
+void dual_watch_note_activity(void)
+{
+    state.dw_last_activity = getTick();
+}
+
+void dual_watch_swap(bool *sync_rtx)
+{
+    if (sync_rtx == NULL)
+        return;
+
+    channel_t tmp = state.channel;
+    bool need_sync = dw_rtx_params_differ(&state.channel, &state.dw_channel);
+
+    state.channel = state.dw_channel;
+    state.dw_channel = tmp;
+
+    /* Memory index and VFO snapshot follow the channel they belong to. */
+    channel_t vfo_tmp = state.vfo_channel;
+    uint16_t index_tmp = state.channel_index;
+    bool mem_tmp = state.channel_is_mem;
+
+    state.vfo_channel = state.dw_vfo_channel;
+    state.dw_vfo_channel = vfo_tmp;
+    state.channel_index = state.dw_channel_index;
+    state.dw_channel_index = index_tmp;
+    state.channel_is_mem = state.dw_is_mem;
+    state.dw_is_mem = mem_tmp;
+    state.dw_side_b = !state.dw_side_b;
+    state.dw_last_activity = getTick();
+
+    /*
+     * Identical A/B VFOs must not thrash rtx_configure every dwell —
+     * that flooded the Linux emulator and stalled the UI loop.
+     */
+    if (need_sync)
+        *sync_rtx = true;
+}
+
+void dual_watch_task(bool *sync_rtx)
+{
+    if (sync_rtx == NULL)
+        return;
+
+    if (!state.settings.dual_watch)
+    {
+        dw_was_ptt = false;
+        return;
+    }
+
+    bool ptt = platform_getPttStatus();
+
+    /*
+     * TX always uses the focus VFO. If focus != RX side, force an RTX
+     * reconfigure on PTT press/release so freqs/mode match.
+     */
+    if (ptt != dw_was_ptt && (state.dw_focus_b != state.dw_side_b))
+        *sync_rtx = true;
+    dw_was_ptt = ptt;
+
+    if (ptt)
+    {
+        dual_watch_note_activity();
+        return;
+    }
+
+    if (dw_has_activity())
+    {
+        dual_watch_note_activity();
+        return;
+    }
+
+    long long now = getTick();
+    if (state.dw_last_activity == 0)
+        state.dw_last_activity = now;
+
+    if ((now - state.dw_last_activity) < (long long)dw_hold_ms())
+        return;
+
+    dual_watch_swap(sync_rtx);
+}

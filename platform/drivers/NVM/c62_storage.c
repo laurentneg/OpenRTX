@@ -1,0 +1,355 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "c62_storage.h"
+#include <pthread.h>
+#include <stddef.h>
+#include <string.h>
+#include <zephyr/storage/flash_map.h>
+#include "core/crc.h"
+#include "interfaces/delays.h"
+
+/*
+ * Two copies live in storage_partition. A write erases only the inactive
+ * copy, then checks the read-back. A reset in the middle leaves the other
+ * copy readable.
+ */
+#define C62_FLASH_PAGE 4096u
+
+typedef struct
+{
+    uint32_t magic;
+    uint32_t sequence;
+    uint16_t version;
+    uint16_t length;
+    uint16_t crc;
+    uint16_t reserved;
+}
+__attribute__((packed)) c62_slot_hdr_t;
+
+static c62_storage_t store;
+static c62_storage_t snap;
+static bool          store_loaded;
+static bool          store_dirty;
+static bool          slot_valid;
+static int           active_slot;
+static uint32_t      active_seq;
+static long long     dirty_tick;
+static pthread_mutex_t store_lock = PTHREAD_MUTEX_INITIALIZER;
+
+_Static_assert(sizeof(c62_storage_t) < 65535u, "storage image too large");
+
+static void c62_storage_defaults(void)
+{
+    memset(&store, 0, sizeof(store));
+    store.magic          = C62_STORAGE_MAGIC;
+    store.version        = C62_STORAGE_VERSION;
+    store.settings       = default_settings;
+    store.vfo_a          = cps_getDefaultChannel();
+    store.vfo_b          = cps_getDefaultChannel();
+    store.channel_index  = 0;
+    store.ui_screen      = 0; /* MAIN_VFO */
+    store.bank_enabled   = 0;
+    store.bank           = 0;
+    slot_valid           = false;
+    active_slot          = 0;
+    active_seq           = 0;
+}
+
+static uint16_t c62_storage_crc(const c62_storage_t *s)
+{
+    const uint8_t *p = (const uint8_t *)s;
+    size_t off = offsetof(c62_storage_t, settings);
+
+    return crc_ccitt(p + off, sizeof(c62_storage_t) - off);
+}
+
+static size_t c62_slot_span(void)
+{
+    size_t n = sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t);
+
+    n = (n + 3u) & ~3u;
+    n = (n + (C62_FLASH_PAGE - 1u)) & ~(C62_FLASH_PAGE - 1u);
+    return n;
+}
+
+static bool c62_hdr_ok(const c62_slot_hdr_t *hdr)
+{
+    return hdr->magic == C62_STORAGE_MAGIC &&
+           hdr->version == C62_STORAGE_VERSION &&
+           hdr->length == sizeof(c62_storage_t) &&
+           hdr->sequence != 0;
+}
+
+static int c62_write_aligned(const struct flash_area *fa, off_t off,
+                             const void *data, size_t len)
+{
+    size_t head = len & ~3u;
+    int ret = 0;
+
+    if (head != 0)
+        ret = flash_area_write(fa, off, data, head);
+    if (ret != 0 || head == len)
+        return ret;
+
+    uint8_t tail[4];
+    memset(tail, 0xff, sizeof(tail));
+    memcpy(tail, (const uint8_t *)data + head, len - head);
+    return flash_area_write(fa, off + (off_t)head, tail, sizeof(tail));
+}
+
+static bool c62_readback_ok(const struct flash_area *fa, off_t off,
+                            const c62_slot_hdr_t *hdr,
+                            const c62_storage_t *img)
+{
+    c62_slot_hdr_t got;
+    uint8_t buf[64];
+    const uint8_t *src = (const uint8_t *)img;
+    size_t left = sizeof(*img);
+    off_t pos = off + (off_t)sizeof(*hdr);
+
+    if (flash_area_read(fa, off, &got, sizeof(got)) != 0)
+        return false;
+    if (got.magic != hdr->magic || got.sequence != hdr->sequence ||
+        got.version != hdr->version || got.length != hdr->length ||
+        got.crc != hdr->crc)
+        return false;
+
+    while (left != 0)
+    {
+        size_t n = left > sizeof(buf) ? sizeof(buf) : left;
+
+        if (flash_area_read(fa, pos, buf, n) != 0)
+            return false;
+        if (memcmp(buf, src, n) != 0)
+            return false;
+        src += n;
+        pos += (off_t)n;
+        left -= n;
+    }
+    return true;
+}
+
+static bool c62_load_slot(const struct flash_area *fa, int slot,
+                          uint32_t *seq)
+{
+    c62_slot_hdr_t hdr;
+    off_t off = (off_t)slot * (off_t)c62_slot_span();
+
+    if (flash_area_read(fa, off, &hdr, sizeof(hdr)) != 0)
+        return false;
+    if (!c62_hdr_ok(&hdr))
+        return false;
+    if (flash_area_read(fa, off + (off_t)sizeof(hdr),
+                        &snap, sizeof(snap)) != 0)
+        return false;
+    if (hdr.crc != crc_ccitt(&snap, sizeof(snap)))
+        return false;
+    if (snap.magic != C62_STORAGE_MAGIC ||
+        snap.version != C62_STORAGE_VERSION ||
+        snap.crc != c62_storage_crc(&snap))
+        return false;
+
+    *seq = hdr.sequence;
+    return true;
+}
+
+int c62_storage_load(void)
+{
+    const struct flash_area *fa = NULL;
+    int ret;
+    bool any = false;
+    uint32_t best_seq = 0;
+    int best_slot = 0;
+
+    pthread_mutex_lock(&store_lock);
+    if (store_loaded)
+    {
+        pthread_mutex_unlock(&store_lock);
+        return 0;
+    }
+
+    ret = flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa);
+    if (ret != 0)
+    {
+        c62_storage_defaults();
+        store_loaded = true;
+        store_dirty  = false;
+        pthread_mutex_unlock(&store_lock);
+        return -1;
+    }
+
+    if (c62_slot_span() * 2u > fa->fa_size)
+    {
+        flash_area_close(fa);
+        c62_storage_defaults();
+        store_loaded = true;
+        store_dirty  = false;
+        pthread_mutex_unlock(&store_lock);
+        return -1;
+    }
+
+    for (int slot = 0; slot < 2; slot++)
+    {
+        uint32_t seq = 0;
+
+        if (!c62_load_slot(fa, slot, &seq))
+            continue;
+        if (!any || seq > best_seq)
+        {
+            memcpy(&store, &snap, sizeof(store));
+            best_seq  = seq;
+            best_slot = slot;
+            any       = true;
+        }
+    }
+    flash_area_close(fa);
+
+    if (!any)
+    {
+        c62_storage_defaults();
+        store_loaded = true;
+        store_dirty  = false;
+        pthread_mutex_unlock(&store_lock);
+        return -1;
+    }
+
+    slot_valid   = true;
+    active_slot  = best_slot;
+    active_seq   = best_seq;
+    store_loaded = true;
+    store_dirty  = false;
+    pthread_mutex_unlock(&store_lock);
+    return 0;
+}
+
+int c62_storage_save(void)
+{
+    const struct flash_area *fa = NULL;
+    c62_slot_hdr_t hdr;
+    int target;
+    int ret;
+    off_t off;
+    size_t span;
+
+    pthread_mutex_lock(&store_lock);
+    if (!store_loaded)
+    {
+        pthread_mutex_unlock(&store_lock);
+        c62_storage_load();
+        pthread_mutex_lock(&store_lock);
+    }
+
+    if (!store_dirty)
+    {
+        pthread_mutex_unlock(&store_lock);
+        return 0;
+    }
+
+    store.magic   = C62_STORAGE_MAGIC;
+    store.version = C62_STORAGE_VERSION;
+    store.crc     = c62_storage_crc(&store);
+    memcpy(&snap, &store, sizeof(snap));
+
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic    = C62_STORAGE_MAGIC;
+    hdr.sequence = active_seq + 1u;
+    if (hdr.sequence == 0)
+        hdr.sequence = 1;
+    hdr.version  = C62_STORAGE_VERSION;
+    hdr.length   = sizeof(c62_storage_t);
+    hdr.crc      = crc_ccitt(&snap, sizeof(snap));
+    target       = slot_valid ? (1 - active_slot) : 0;
+    span         = c62_slot_span();
+    off          = (off_t)target * (off_t)span;
+
+    ret = flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa);
+    if (ret != 0)
+    {
+        dirty_tick = getTick();
+        pthread_mutex_unlock(&store_lock);
+        return -1;
+    }
+
+    if (span * 2u > fa->fa_size)
+    {
+        flash_area_close(fa);
+        dirty_tick = getTick();
+        pthread_mutex_unlock(&store_lock);
+        return -1;
+    }
+
+    ret = flash_area_erase(fa, off, span);
+    if (ret == 0)
+        ret = c62_write_aligned(fa, off, &hdr, sizeof(hdr));
+    if (ret == 0)
+        ret = c62_write_aligned(fa, off + (off_t)sizeof(hdr),
+                                &snap, sizeof(snap));
+    if (ret == 0 && !c62_readback_ok(fa, off, &hdr, &snap))
+        ret = -1;
+
+    flash_area_close(fa);
+
+    if (ret == 0)
+    {
+        slot_valid  = true;
+        active_slot = target;
+        active_seq  = hdr.sequence;
+        if (memcmp(&store, &snap, sizeof(store)) == 0)
+            store_dirty = false;
+    }
+    else
+    {
+        dirty_tick = getTick();
+    }
+
+    pthread_mutex_unlock(&store_lock);
+    return ret == 0 ? 0 : -1;
+}
+
+void c62_storage_poll(void)
+{
+    bool due;
+
+    pthread_mutex_lock(&store_lock);
+    due = store_loaded && store_dirty &&
+          (getTick() - dirty_tick) >= 1000;
+    pthread_mutex_unlock(&store_lock);
+
+    if (due)
+        c62_storage_save();
+}
+
+void c62_storage_lock(void)
+{
+    pthread_mutex_lock(&store_lock);
+}
+
+void c62_storage_unlock(void)
+{
+    pthread_mutex_unlock(&store_lock);
+}
+
+void c62_storage_mark_dirty_held(void)
+{
+    if (!store_dirty)
+        dirty_tick = getTick();
+    store_dirty = true;
+}
+
+void c62_storage_mark_dirty(void)
+{
+    c62_storage_lock();
+    c62_storage_mark_dirty_held();
+    c62_storage_unlock();
+}
+
+c62_storage_t *c62_storage_get(void)
+{
+    if (!store_loaded)
+        c62_storage_load();
+    return &store;
+}

@@ -266,6 +266,11 @@ void platform_ledOff(led_t led)
     }
 }
 
+void platform_setKeyboardBacklight(bool on)
+{
+    gpio_pin_set_dt(&led_keyboard, on ? 1 : 0);
+}
+
 void platform_beepStart(uint16_t freq)
 {
     /*

@@ -10,7 +10,7 @@
 #include "rtx/rtx.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
-#ifdef CONFIG_TETRA
+#if defined(CONFIG_TETRA) && !defined(PLATFORM_LINUX)
 #include "rtx/OpMode_TETRA.hpp"
 #endif
 
@@ -26,7 +26,7 @@ static OpMode_FM  fmMode;               // FM mode handler
 #ifdef CONFIG_M17
 static OpMode_M17 m17Mode;              // M17 mode handler
 #endif
-#ifdef CONFIG_TETRA
+#if defined(CONFIG_TETRA) && !defined(PLATFORM_LINUX)
 static OpMode_TETRA tetraMode;          // TETRA mode handler
 #endif
 
@@ -56,6 +56,8 @@ void rtx_init(pthread_mutex_t *m)
     rtxStatus.lsfOk         = false;
     rtxStatus.M17_src[0]    = '\0';
     rtxStatus.M17_dst[0]    = '\0';
+    rtxStatus.M17_can_rx    = 0;
+    rtxStatus.M17_clear     = false;
     rtxStatus.M17_link[0]   = '\0';
     rtxStatus.M17_refl[0]   = '\0';
     rtxStatus.M17_meta_text[0] = '\0';
@@ -152,7 +154,18 @@ void rtx_task()
                 case OPMODE_M17:  currMode = &m17Mode; break;
                 #endif
                 #ifdef CONFIG_TETRA
-                case OPMODE_TETRA: currMode = &tetraMode; break;
+                case OPMODE_TETRA:
+                    /*
+                     * The Linux C62 emulator draws the TETRA screens without
+                     * linking libtetra. An empty handler keeps the UI in that
+                     * mode; the radio still runs OpMode_TETRA.
+                     */
+                    #ifdef PLATFORM_LINUX
+                    currMode = &noMode;
+                    #else
+                    currMode = &tetraMode;
+                    #endif
+                    break;
                 #endif
                 default:   currMode = &noMode;
             }

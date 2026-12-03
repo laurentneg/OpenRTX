@@ -50,9 +50,16 @@ typedef struct
     bool     lsfOk;                    /**  M17 LSF is valid           */
     char     M17_dst[10];              /**  M17 LSF destination        */
     char     M17_src[10];              /**  M17 LSF source             */
+    uint8_t  M17_can_rx;               /**  CAN from the received LSF  */
+    bool     M17_clear;                /**  Clear voice, audio open    */
     char     M17_link[10];             /**  M17 LSF traffic originator */
     char     M17_refl[10];             /**  M17 LSF reflector module   */
     char     M17_meta_text[53];        /**< M17 Meta Text              */
+
+    uint32_t tetra_issi;               /**< Own TETRA ISSI (0=unset)   */
+    uint32_t tetra_groups[16];         /**< Selected GSSI list         */
+    uint8_t  tetra_ngroups;            /**< Number of selected GSSIs   */
+    bool     tetra_promiscuous;        /**< Listen to all TETRA calls  */
 }
 rtxStatus_t;
 

@@ -11,6 +11,9 @@
 
 #define CPS_CHUNK_SIZE 1024
 
+/* Same span as the C62 channel list, so a new slot can be saved. */
+#define CPS_MAX_CHANNELS 64
+
 static FILE *cps_file = NULL;
 const char *default_author = "Codeplug author.";
 const char *default_descr = "Codeplug description.";
@@ -251,6 +254,7 @@ int cps_readContact(contact_t *contact, uint16_t pos)
 int cps_readChannel(channel_t *channel, uint16_t pos)
 {
     cps_header_t header = { 0 };
+    channel_t blank = { 0 };
     if (_readHeader(&header))
         return -1;
     if (pos >= header.ch_count)
@@ -260,6 +264,9 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
           pos * sizeof(channel_t),
           SEEK_CUR);
     fread(channel, sizeof(channel_t), 1, cps_file);
+    /* A hole kept so a higher slot can be saved is still an empty slot. */
+    if (memcmp(channel, &blank, sizeof(blank)) == 0)
+        return -1;
     return 0;
 }
 
@@ -324,13 +331,29 @@ int cps_writeChannel(channel_t channel, uint16_t pos)
     cps_header_t header = { 0 };
     if (_readHeader(&header))
         return -1;
-    if (pos >= header.ch_count)
+    if (pos >= CPS_MAX_CHANNELS)
         return -1;
+    /*
+     * A new slot is past the channels already stored. Extend the file,
+     * leaving unused indexes empty, then write this one.
+     */
+    if (pos >= header.ch_count)
+    {
+        channel_t blank = { 0 };
+        while (header.ch_count < pos)
+        {
+            if (cps_insertChannel(blank, header.ch_count) != 0)
+                return -1;
+            header.ch_count++;
+        }
+        return cps_insertChannel(channel, pos);
+    }
     fseek(cps_file,
           header.ct_count * sizeof(contact_t) +
           pos * sizeof(channel_t),
           SEEK_CUR);
     fwrite(&channel, sizeof(channel_t), 1, cps_file);
+    fflush(cps_file);
     return 0;
 }
 
@@ -485,4 +508,30 @@ int cps_insertBankData(uint32_t ch, uint16_t bank_pos, uint16_t pos)
     _pushDown(p, sizeof(uint32_t));
     fwrite(&ch, sizeof(uint32_t), 1, cps_file);
     return 0;
+}
+
+int cps_deleteContact(uint16_t pos)
+{
+    (void) pos;
+    return -1;
+}
+
+int cps_deleteChannel(channel_t channel, uint16_t pos)
+{
+    (void) channel;
+    (void) pos;
+    return -1;
+}
+
+int cps_deleteBankHeader(uint16_t pos)
+{
+    (void) pos;
+    return -1;
+}
+
+int cps_deleteBankData(uint16_t bank_pos, uint16_t pos)
+{
+    (void) bank_pos;
+    (void) pos;
+    return -1;
 }

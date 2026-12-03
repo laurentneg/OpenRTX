@@ -35,6 +35,10 @@
 #ifndef EQ_MU
 #define EQ_MU 0.002f
 #endif
+/* Keep the carrier within this many hertz of the sync-time offset. */
+#define ANCHOR_HZ 400.0f
+/* Once the cell is in sync, move the fit and equalizer this much slower. */
+#define LOCK_SCALE 0.125f
 #define ERR_ALPHA (1.0f / 1024)
 #define ERR_FAST_ALPHA (1.0f / 64)
 /*
@@ -193,6 +197,7 @@ static void reacquire(struct tetraDemod *dm)
     dm->errFast = 0;
     dm->badSymbols = 0;
     dm->holdLeft = 0;
+    dm->anchored = false;
     dm->reacquired++;
 }
 
@@ -306,6 +311,26 @@ static void trackPolarity(struct tetraDemod *dm, int q)
 }
 
 /**
+ * Keep a locked carrier within ANCHOR_HZ of the offset where sync happened.
+ */
+static void clampOffset(struct tetraDemod *dm)
+{
+    float g = fabsf(dm->gain);
+    float lim;
+    float d;
+
+    if (g < 1.0e-6f)
+        return;
+
+    lim = ANCHOR_HZ * 2.0f * PI_F / (g * SYMBOL_RATE);
+    d = dm->offset - dm->anchor;
+    if (d > lim)
+        dm->offset = dm->anchor + lim;
+    else if (d < -lim)
+        dm->offset = dm->anchor - lim;
+}
+
+/**
  * Handle one integrate-and-dump value: fit, equalize, decide.
  *
  * @return number of soft bits written (0 or 2).
@@ -346,10 +371,13 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
     float t = decide(x) * (PI_F / 4);
     t += 2 * PI_F * roundf((x - t) / (2 * PI_F)); /* Keep 2 pi clicks */
     if (adaptFit) {
-        dm->sx += P.fitAlpha * (d - dm->sx);
-        dm->sxx += P.fitAlpha * (d * d - dm->sxx);
-        dm->st += P.fitAlpha * (t - dm->st);
-        dm->sxt += P.fitAlpha * (d * t - dm->sxt);
+        float a = P.fitAlpha;
+        if (dm->anchored)
+            a *= LOCK_SCALE;
+        dm->sx += a * (d - dm->sx);
+        dm->sxx += a * (d * d - dm->sxx);
+        dm->st += a * (t - dm->st);
+        dm->sxt += a * (d * t - dm->sxt);
     }
     float var = dm->sxx - dm->sx * dm->sx;
     if (adaptFit && var > 0) {
@@ -357,6 +385,8 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
         if (g > 0) {
             dm->gain = g;
             dm->offset = dm->sx - dm->st / g;
+            if (dm->anchored)
+                clampOffset(dm);
         }
     }
 
@@ -373,10 +403,11 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
     }
     float e = decisionError(y);
     if (dm->acquired && adapt && fabsf(e) < EQ_SKIP_ERROR) {
-        float mu = P.eqMu * e / pow;
+        float scale = dm->anchored ? LOCK_SCALE : 1.0f;
+        float mu = P.eqMu * scale * e / pow;
         for (int i = 0; i < TETRA_DEMOD_EQ_TAPS; i++)
             dm->eq[i] -= mu * dm->eqIn[i];
-        dm->eqBias -= P.eqBiasMu * e;
+        dm->eqBias -= P.eqBiasMu * scale * e;
     }
 
     if (dm->acquired) {
@@ -605,4 +636,61 @@ void tetraDemod_signalOk(struct tetraDemod *dm)
 uint32_t tetraDemod_reacquisitions(const struct tetraDemod *dm)
 {
     return dm->reacquired + dm->slips;
+}
+
+void tetraDemod_setTrack(struct tetraDemod *dm, bool locked)
+{
+    if (locked && !dm->anchored) {
+        dm->anchored = true;
+        dm->anchor = dm->offset;
+    }
+}
+
+void tetraDemod_saveTune(const struct tetraDemod *dm,
+                         struct tetraDemodTune *tune)
+{
+    tune->gain = dm->gain;
+    tune->offset = dm->offset;
+    tune->anchor = dm->anchor;
+    tune->anchored = dm->anchored;
+    tune->sx = dm->sx;
+    tune->sxx = dm->sxx;
+    tune->st = dm->st;
+    tune->sxt = dm->sxt;
+    tune->nextFrac = dm->nextFrac;
+    tune->drift = dm->drift;
+    tune->rate = dm->rate;
+    tune->acquired = dm->acquired;
+    tune->inverted = dm->inverted;
+    memcpy(tune->cost, dm->cost, sizeof(tune->cost));
+    memcpy(tune->eq, dm->eq, sizeof(tune->eq));
+    memcpy(tune->eqInit, dm->eqInit, sizeof(tune->eqInit));
+    tune->eqBias = dm->eqBias;
+    tune->symbols = dm->symbols;
+}
+
+void tetraDemod_loadTune(struct tetraDemod *dm,
+                         const struct tetraDemodTune *tune)
+{
+    dm->gain = tune->gain;
+    dm->offset = tune->offset;
+    dm->anchor = tune->anchor;
+    dm->anchored = tune->anchored;
+    dm->sx = tune->sx;
+    dm->sxx = tune->sxx;
+    dm->st = tune->st;
+    dm->sxt = tune->sxt;
+    dm->nextFrac = tune->nextFrac;
+    dm->drift = tune->drift;
+    dm->rate = tune->rate;
+    dm->acquired = tune->acquired;
+    dm->inverted = tune->inverted;
+    memcpy(dm->cost, tune->cost, sizeof(dm->cost));
+    memcpy(dm->eq, tune->eq, sizeof(dm->eq));
+    memcpy(dm->eqInit, tune->eqInit, sizeof(dm->eqInit));
+    memcpy(dm->eqGood, tune->eq, sizeof(dm->eqGood));
+    dm->eqBias = tune->eqBias;
+    dm->eqBiasGood = tune->eqBias;
+    dm->eqHeld = false;
+    dm->symbols = tune->symbols;
 }

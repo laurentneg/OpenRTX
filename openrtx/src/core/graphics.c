@@ -431,6 +431,53 @@ uint8_t gfx_getFontHeight(fontSize_t size)
     return glyph.height;
 }
 
+static GFXglyph _gfx_refGlyph(fontSize_t size)
+{
+    GFXfont f = fonts[size];
+    char c = 'H';
+
+    if (c < f.first || c > f.last)
+        c = '|';
+    if (c < f.first || c > f.last)
+        c = (char)f.first;
+    return f.glyph[(unsigned)c - f.first];
+}
+
+uint8_t gfx_getFontAscent(fontSize_t size)
+{
+    GFXglyph glyph = _gfx_refGlyph(size);
+
+    if (glyph.yOffset < 0)
+        return (uint8_t)(-glyph.yOffset);
+    return glyph.height;
+}
+
+uint8_t gfx_getFontDescent(fontSize_t size)
+{
+    GFXfont f = fonts[size];
+    /* Letters that hang below the baseline. 'H' alone hides them. */
+    static const char descenders[] = "gjpqyQ,;";
+    int16_t max_d = 0;
+
+    for (uint8_t i = 0; descenders[i] != '\0'; i++)
+    {
+        char c = descenders[i];
+        GFXglyph glyph;
+        int16_t d;
+
+        if (c < f.first || c > f.last)
+            continue;
+        glyph = f.glyph[(unsigned)c - f.first];
+        d = (int16_t)glyph.yOffset + (int16_t)glyph.height;
+        if (d > max_d)
+            max_d = d;
+    }
+
+    if (max_d < 0)
+        return 0;
+    return (uint8_t)max_d;
+}
+
 uint16_t gfx_getTextWidth(fontSize_t size, const char *buf)
 {
     GFXfont f = fonts[size];
@@ -827,12 +874,20 @@ void gfx_drawSmeter(point_t start, uint16_t width, uint16_t height, rssi_t rssi,
     point_t squelch_pos = { start.x, (uint8_t)(start.y + 2 + volume_height) };
     gfx_drawRect(squelch_pos, squelch_width, squelch_height, color, true);
 
-    // RSSI bar
+    // RSSI bar: white up to S9, red above it
     uint16_t rssi_height = bar_height * 4 / bar_height_divider;
     uint16_t rssi_width = (rssiToSlevel(rssi) * (width - 1) / 11);
+    uint16_t s9_width = (uint16_t)(9 * (width - 1) / 11);
     point_t rssi_pos = { start.x, (uint8_t)(start.y + 2 + squelch_height
                                             + volume_height) };
-    gfx_drawRect(rssi_pos, rssi_width, rssi_height, white, true);
+    uint16_t white_w = rssi_width < s9_width ? rssi_width : s9_width;
+    gfx_drawRect(rssi_pos, white_w, rssi_height, white, true);
+    if (rssi_width > s9_width) {
+        point_t red_pos = rssi_pos;
+        red_pos.x += s9_width;
+        gfx_drawRect(red_pos, (uint16_t)(rssi_width - s9_width),
+                     rssi_height, red, true);
+    }
 }
 
 /*
@@ -896,12 +951,20 @@ void gfx_drawSmeterLevel(point_t start, uint16_t width, uint16_t height,
     point_t level_pos = { start.x, (uint8_t)(start.y + 2 + volume_height) };
     gfx_drawRect(level_pos, level_width, level_height, green, true);
 
-    // RSSI bar
+    // RSSI bar: white up to S9, red above it
     uint16_t rssi_height = bar_height * 3 / bar_height_divider;
     uint16_t rssi_width = (rssiToSlevel(rssi) * (width - 1) / 11);
+    uint16_t s9_width = (uint16_t)(9 * (width - 1) / 11);
     point_t rssi_pos = { start.x, (uint8_t)(start.y + 5 + level_height
                                             + volume_height) };
-    gfx_drawRect(rssi_pos, rssi_width, rssi_height, white, true);
+    uint16_t white_w = rssi_width < s9_width ? rssi_width : s9_width;
+    gfx_drawRect(rssi_pos, white_w, rssi_height, white, true);
+    if (rssi_width > s9_width) {
+        point_t red_pos = rssi_pos;
+        red_pos.x += s9_width;
+        gfx_drawRect(red_pos, (uint16_t)(rssi_width - s9_width),
+                     rssi_height, red, true);
+    }
     // S-level marks and numbers
     for (int i = 0; i < 12; i++) {
         color_t color = (i % 3 == 0) ? yellow : white;

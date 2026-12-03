@@ -10,16 +10,23 @@
 #include <stddef.h>
 
 /**
- * Threads' stack sizes
+ * Threads' stack sizes.
+ * The C62 UI stack is 8 KB. Less than that overflows while the first
+ * screen is drawn, and the radio stays on the splash. The C62 simulator
+ * checks this same budget and aborts when a thread exceeds it.
  */
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+#define UI_THREAD_STKSIZE     8192
+#else
 #define UI_THREAD_STKSIZE     2048
-#if defined(PLATFORM_C62) && defined(CONFIG_TETRA)
+#endif
+#if (defined(PLATFORM_C62) || defined(EMULATOR_C62)) && defined(CONFIG_TETRA)
 /*
  * The TETRA mode decodes in the rtx thread: libtetra needs up to about 1.5
  * KB (Viterbi, MAC, SDS), plus the event callback and newlib's snprintf.
  */
 #define RTX_THREAD_STKSIZE    4096
-#elif defined(PLATFORM_C62)
+#elif defined(PLATFORM_C62) || defined(EMULATOR_C62)
 #define RTX_THREAD_STKSIZE    1024
 #else
 #define RTX_THREAD_STKSIZE    512

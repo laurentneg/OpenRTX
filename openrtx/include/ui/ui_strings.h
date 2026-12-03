@@ -100,6 +100,31 @@ typedef struct
     const char* CAN;
     const char* canRxCheck;
     const char* metaText;
+    const char* chDisplay;
+    const char* freqOnly;
+    const char* labelOnly;
+    const char* labelAndFreq;
+    const char* dualWatch;
+    const char* dwHold;
+    const char* saveChannel;
+    const char* setDwB;
+    const char* tetra;
+    const char* groups;
+    const char* listenAll;
+    const char* emptySlot;
+    const char* deleteChannel;
+    const char* confirmDelete;
+    const char* editChannel;
+    const char* groupLists;
+    const char* activeList;
+    const char* noList;
+    const char* rxFrequency;
+    const char* txFrequency;
+    const char* mode;
+    const char* save;
+    const char* deleteList;
+    const char* module;
+    const char* keypad;
 }
 stringsTable_t;
 

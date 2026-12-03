@@ -65,6 +65,10 @@
 #include "hwconfig.h"
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
+#include "core/dual_watch.h"
+#ifdef CONFIG_TETRA
+#include "protocols/TETRA/TetraStatus.h"
+#endif
 
 /* UI main screen functions, their implementation is in "ui_main.c" */
 extern void _ui_drawMainBackground();
@@ -105,6 +109,20 @@ extern void _ui_drawSettingsTetra(ui_state_t* ui_state);
 extern void _ui_drawSettingsVoicePrompts(ui_state_t* ui_state);
 extern void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state);
 extern void _ui_drawSettingsRadio(ui_state_t* ui_state);
+#ifdef CONFIG_TETRA
+extern void _ui_drawSettingsTetra(ui_state_t* ui_state);
+extern void _ui_drawSettingsTetraGroups(ui_state_t* ui_state);
+extern void _ui_drawSettingsTetraLists(ui_state_t* ui_state);
+extern void _ui_drawSettingsTetraListEdit(ui_state_t* ui_state);
+#endif
+extern void _ui_drawChannelSave(ui_state_t* ui_state);
+extern void _ui_drawChannelDelete(ui_state_t* ui_state);
+extern void _ui_drawChannelEdit(ui_state_t* ui_state);
+extern uint8_t _ui_channelEditFieldCount(const channel_t *ch);
+extern uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index);
+#ifdef CONFIG_TETRA
+extern void _ui_drawSettingsTetraListDelete(ui_state_t* ui_state);
+#endif
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
 // TODO: get these from ui strings / currentLanguage
@@ -138,6 +156,9 @@ const char *settings_items[] =
     "TETRA",
 #endif
     "FM",
+#ifdef CONFIG_TETRA
+    "TETRA",
+#endif
     "Accessibility",
     "Default Settings"
 };
@@ -151,7 +172,9 @@ const char *display_items[] =
     "Contrast",
 #endif
     "Timer",
-    "Battery Icon"
+    "Keypad",
+    "Battery Icon",
+    "Ch Display"
 };
 
 #ifdef CONFIG_GPS
@@ -170,6 +193,8 @@ const char *settings_radio_items[] =
     "Offset",
     "Direction",
     "Step",
+    "Dual Watch",
+    "DW Hold",
 };
 
 const char * settings_m17_items[] =
@@ -290,17 +315,26 @@ const color_t color_black = {0, 0, 0, 255};
 const color_t color_grey = {60, 60, 60, 255};
 const color_t color_white = {255, 255, 255, 255};
 const color_t yellow_fab413 = {250, 180, 19, 255};
+const color_t color_blue = {20, 110, 220, 255};
+const color_t color_orange = {235, 140, 30, 255};
+const color_t color_green = {30, 175, 75, 255};
+const color_t color_red = {220, 40, 45, 255};
+const color_t color_dim = {85, 85, 90, 255};
 
 layout_t layout;
 state_t last_state;
 bool macro_latched;
 static ui_state_t ui_state;
 static bool macro_menu = false;
+/* # that opened M17 dest entry must be released before # clears it. */
+static bool m17_hash_released = false;
 static bool layout_ready = false;
 static bool redraw_needed = true;
 
 static bool standby = false;
 static long long last_event_tick = 0;
+static bool kbd_lit = true;
+static long long last_key_tick = 0;
 
 // UI event queue
 static uint8_t evQueue_rdPos;
@@ -614,6 +648,46 @@ static bool _ui_drawDarkOverlay()
     return true;
 }
 
+/**
+ * True when the edit-focus side is a loaded memory channel.
+ */
+static bool _ui_focusIsMem(void)
+{
+    if (dual_watch_focus_channel() == &state.dw_channel)
+        return state.dw_is_mem;
+    return state.channel_is_mem;
+}
+
+/**
+ * Memory index of the edit-focus side (0-based).
+ */
+static uint16_t _ui_focusMemIndex(void)
+{
+    if (dual_watch_focus_channel() == &state.dw_channel)
+        return state.dw_channel_index;
+    return state.channel_index;
+}
+
+/**
+ * Put the VFO snapshot back on the edit-focus side.
+ */
+static void _ui_restoreFocusVfo(bool *sync_rtx)
+{
+    if (dual_watch_focus_channel() == &state.dw_channel)
+    {
+        state.dw_channel = state.dw_vfo_channel;
+        state.dw_is_mem = false;
+        nvm_writeDwChannelData(&state.dw_channel);
+    }
+    else
+    {
+        state.channel = state.vfo_channel;
+        state.channel_is_mem = false;
+        if (sync_rtx != NULL)
+            *sync_rtx = true;
+    }
+}
+
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
@@ -632,13 +706,260 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
     // Read successful and channel is valid
     if((result != -1) && _ui_channel_valid(&channel))
     {
-        // Set new channel index
-        state.channel_index = selected_channel;
-        // Copy channel read to state
-        state.channel = channel;
-        *sync_rtx = true;
+        channel_t *dst = &state.channel;
+
+        /*
+         * Dual watch: the memory goes on the side being edited, not
+         * always on the silent RX side.
+         */
+        if (state.settings.dual_watch)
+            dst = dual_watch_focus_channel();
+
+        if (dst == &state.dw_channel)
+        {
+            if (!state.dw_is_mem)
+                state.dw_vfo_channel = state.dw_channel;
+            state.dw_channel_index = (uint16_t)selected_channel;
+            state.dw_channel = channel;
+            state.dw_is_mem = true;
+            nvm_writeDwChannelData(&state.dw_channel);
+        }
+        else
+        {
+            if (!state.channel_is_mem)
+                state.vfo_channel = state.channel;
+            state.channel_index = (uint16_t)selected_channel;
+            state.channel = channel;
+            state.channel_is_mem = true;
+            *sync_rtx = true;
+        }
     }
 
+    return result;
+}
+
+static void _ui_textInputReset(char *buf, size_t bufSize);
+static void _ui_textInputConfirm(char *buf);
+
+/**
+ * Snapshot the edit-focus VFO (A or B) for later restore from MEM.
+ */
+static void _ui_snapshotFocusToVfo(void)
+{
+    channel_t *fch = dual_watch_focus_channel();
+
+    if (fch == &state.dw_channel)
+    {
+        if (!state.dw_is_mem)
+            state.dw_vfo_channel = state.dw_channel;
+    }
+    else if (!state.channel_is_mem)
+    {
+        state.vfo_channel = state.channel;
+    }
+}
+
+/**
+ * Write frequencies into the edit-focus VFO and sync/persist as needed.
+ */
+static void _ui_setFocusFrequencies(freq_t rx, freq_t tx, bool *sync_rtx)
+{
+    channel_t *fch = dual_watch_focus_channel();
+
+    fch->rx_frequency = rx;
+    fch->tx_frequency = tx;
+    if (fch == &state.channel)
+    {
+        if (sync_rtx != NULL)
+            *sync_rtx = true;
+    }
+    else
+    {
+        nvm_writeDwChannelData(&state.dw_channel);
+    }
+}
+
+/**
+ * Keep NVM / RTX in sync after mutating the edit-focus channel in place.
+ */
+static void _ui_focusChannelChanged(channel_t *fch, bool *sync_rtx)
+{
+    if (fch == &state.channel)
+    {
+        if (sync_rtx != NULL)
+            *sync_rtx = true;
+    }
+    else if (fch == &state.dw_channel)
+    {
+        nvm_writeDwChannelData(&state.dw_channel);
+    }
+}
+
+/**
+ * Keep a module or CAN change on this channel only.
+ * A memory is written back to its slot. The other VFO is not touched.
+ */
+static void _ui_storeFocusM17(channel_t *fch)
+{
+    /* Saved channels are changed from the channel editor, then Save. */
+    if (_ui_focusIsMem())
+        return;
+
+    if (fch == &state.dw_channel)
+        nvm_writeDwChannelData(fch);
+}
+
+/**
+ * Start label editor after capturing VFO into a free slot (create flow).
+ */
+static void _ui_startCreateChannelFromVfo(uint16_t index)
+{
+    ui_state.save_channel_index = index;
+    ui_state.creating_channel = true;
+    /*
+     * Always capture the edit-focus VFO (A/B), not the silent RX side.
+     * In MEM mode fall back to the last VFO snapshot.
+     */
+    if (state.tuner_mode == VFO)
+        ui_state.edit_channel = *dual_watch_focus_channel();
+    else
+        ui_state.edit_channel = state.vfo_channel;
+
+    _ui_textInputReset(ui_state.new_channel_name,
+                       sizeof(ui_state.new_channel_name));
+    state.ui_screen = MENU_CHANNEL_SAVE;
+}
+
+/**
+ * Open the full channel editor for an occupied slot.
+ */
+static void _ui_startEditChannel(uint16_t index)
+{
+    channel_t ch;
+    if (cps_readChannel(&ch, index) != 0)
+        return;
+
+    ui_state.save_channel_index = index;
+    ui_state.edit_channel = ch;
+    ui_state.creating_channel = false;
+    ui_state.menu_selected = 0;
+    ui_state.edit_mode = false;
+    state.ui_screen = MENU_CHANNEL_EDIT;
+}
+
+/* Labels typed on the radio. The codeplug slot stays CPS_STR_SIZE. */
+#define CH_LABEL_MAX 16
+
+/**
+ * Commit the edited name into the selected channel slot.
+ */
+static int _ui_commitSaveChannel(void)
+{
+    channel_t ch = ui_state.creating_channel ? ui_state.edit_channel
+                                             : state.channel;
+    _ui_textInputConfirm(ui_state.new_channel_name);
+    memset(ch.name, 0, sizeof(ch.name));
+    strncpy(ch.name, ui_state.new_channel_name, CH_LABEL_MAX);
+
+#ifdef CONFIG_TETRA
+    if (ch.mode == OPMODE_TETRA && ch.tetra.listen_all == 0 &&
+        ch.tetra.list_index == 0)
+    {
+        /* Default new TETRA channels to listen-all until a list is set. */
+        ch.tetra.listen_all = 1;
+    }
+#endif
+
+    int result = cps_writeChannel(ch, ui_state.save_channel_index);
+    if (result == 0)
+    {
+        channel_t *fch = dual_watch_focus_channel();
+
+        if (fch == &state.dw_channel)
+        {
+            if (!state.dw_is_mem)
+                state.dw_vfo_channel = state.dw_channel;
+            state.dw_channel = ch;
+            state.dw_is_mem = true;
+            state.dw_channel_index = ui_state.save_channel_index;
+        }
+        else
+        {
+            if (!state.channel_is_mem)
+                state.vfo_channel = state.channel;
+            state.channel = ch;
+            state.channel_is_mem = true;
+            state.channel_index = ui_state.save_channel_index;
+        }
+        _ui_focusChannelChanged(fch, NULL);
+        ui_state.creating_channel = false;
+        state.ui_screen  = MAIN_MEM;
+        state.tuner_mode = CH;
+    }
+    return result;
+}
+
+
+static void _ui_startDeleteChannel(uint16_t index)
+{
+    ui_state.save_channel_index = index;
+    ui_state.last_main_state = state.ui_screen;
+    state.ui_screen = MENU_CHANNEL_DELETE;
+}
+
+/**
+ * Copy a saved channel onto a VFO that is already showing that slot.
+ * The other VFO is left as it is.
+ */
+static void _ui_refreshShownChannel(const channel_t *ch, uint16_t index,
+                                    bool *sync_rtx)
+{
+    bool on_rx = state.channel_is_mem && state.channel_index == index;
+    bool on_dw = state.settings.dual_watch && state.dw_is_mem &&
+                 state.dw_channel_index == index;
+
+    /*
+     * Memory screen without dual watch: the slot on screen is
+     * channel_index, even if the mem flag was not set.
+     */
+    if (!state.settings.dual_watch &&
+        ui_state.last_main_state == MAIN_MEM &&
+        state.channel_index == index)
+        on_rx = true;
+
+    if (on_rx)
+    {
+        state.channel = *ch;
+        state.channel_is_mem = true;
+        state.channel_index = index;
+        if (sync_rtx != NULL)
+            *sync_rtx = true;
+    }
+    if (on_dw)
+    {
+        state.dw_channel = *ch;
+        state.dw_is_mem = true;
+        state.dw_channel_index = index;
+        nvm_writeDwChannelData(&state.dw_channel);
+    }
+}
+
+static int _ui_commitEditChannel(bool *sync_rtx)
+{
+    channel_t ch = ui_state.edit_channel;
+#ifdef CONFIG_TETRA
+    if (ch.mode == OPMODE_TETRA && ch.tetra.listen_all == 0 &&
+        ch.tetra.list_index == 0)
+        ch.tetra.listen_all = 1;
+#endif
+    int result = cps_writeChannel(ch, ui_state.save_channel_index);
+    if (result == 0)
+    {
+        _ui_refreshShownChannel(&ch, ui_state.save_channel_index, sync_rtx);
+        state.ui_screen     = MENU_CHANNEL;
+        ui_state.menu_selected = ui_state.save_channel_index;
+        ui_state.edit_mode = false;
+    }
     return result;
 }
 
@@ -665,18 +986,17 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
         {
             ui_state.new_tx_frequency = ui_state.new_rx_frequency;
         }
-        // Apply new frequencies if they are valid
+        // Apply new frequencies if they are valid (edit-focus VFO)
         if(_ui_freq_check_limits(ui_state.new_rx_frequency) &&
            _ui_freq_check_limits(ui_state.new_tx_frequency))
         {
-            state.channel.rx_frequency = ui_state.new_rx_frequency;
-            state.channel.tx_frequency = ui_state.new_tx_frequency;
-            *sync_rtx = true;
+            _ui_setFocusFrequencies(ui_state.new_rx_frequency,
+                                    ui_state.new_tx_frequency, sync_rtx);
             // force init to clear any prompts in progress.
             // defer play because play is called at the end of the function
             //due to above freq queuing.
-            vp_announceFrequencies(state.channel.rx_frequency,
-                                   state.channel.tx_frequency, vpqInit);
+            vp_announceFrequencies(ui_state.new_rx_frequency,
+                                   ui_state.new_tx_frequency, vpqInit);
         }
         else
         {
@@ -738,12 +1058,11 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
             if(_ui_freq_check_limits(ui_state.new_rx_frequency) &&
                _ui_freq_check_limits(ui_state.new_tx_frequency))
             {
-                state.channel.rx_frequency = ui_state.new_rx_frequency;
-                state.channel.tx_frequency = ui_state.new_tx_frequency;
-                *sync_rtx = true;
+                _ui_setFocusFrequencies(ui_state.new_rx_frequency,
+                                        ui_state.new_tx_frequency, sync_rtx);
                 // play is called at end.
-                vp_announceFrequencies(state.channel.rx_frequency,
-                                       state.channel.tx_frequency, vpqInit);
+                vp_announceFrequencies(ui_state.new_rx_frequency,
+                                       ui_state.new_tx_frequency, vpqInit);
             }
 
             state.ui_screen = MAIN_VFO;
@@ -792,6 +1111,22 @@ static void _ui_changeTimer(int variation)
     state.settings.display_timer += variation;
 }
 
+static void _ui_changeKbdTimer(int variation)
+{
+    if ((state.settings.kbd_timer == TIMER_OFF && variation < 0) ||
+        (state.settings.kbd_timer == TIMER_1H && variation > 0))
+    {
+        return;
+    }
+
+    state.settings.kbd_timer += variation;
+    if (state.settings.kbd_timer == TIMER_OFF) {
+        kbd_lit = true;
+        last_key_tick = getTick();
+        platform_setKeyboardBacklight(true);
+    }
+}
+
 static void _ui_changeMacroLatch(bool newVal)
 {
     state.settings.macroMenuLatch = newVal ? 1 : 0;
@@ -801,10 +1136,25 @@ static void _ui_changeMacroLatch(bool newVal)
 }
 
 #ifdef CONFIG_M17
-static inline void _ui_changeM17Can(int variation)
+static void _ui_changeM17Can(int variation, bool *sync_rtx)
 {
-    uint8_t can = state.settings.m17_can;
-    state.settings.m17_can = (can + variation) % 16;
+    channel_t *fch = dual_watch_focus_channel();
+    uint8_t can;
+
+    /* CAN is stored on the M17 channel, not in the global settings. */
+    if (fch->mode != OPMODE_M17)
+        return;
+
+    can = fch->m17.txCan;
+    if (variation < 0)
+        can = (uint8_t)((can + 15) & 15);
+    else
+        can = (uint8_t)((can + 1) & 15);
+    fch->m17.txCan = can;
+    fch->m17.rxCan = can;
+    _ui_storeFocusM17(fch);
+    if (fch == &state.channel && sync_rtx != NULL)
+        *sync_rtx = true;
 }
 #endif
 
@@ -840,14 +1190,9 @@ static void _ui_changePhoneticSpell(bool newVal)
                                    state.settings.vpPhoneticSpell);
 }
 
-bool _ui_checkStandby(long long time_since_last_event)
+static bool _ui_timerElapsed(uint8_t timer, long long elapsed)
 {
-    if (standby)
-    {
-        return false;
-    }
-
-    switch (state.settings.display_timer)
+    switch (timer)
     {
         case TIMER_OFF:
             return false;
@@ -857,25 +1202,60 @@ bool _ui_checkStandby(long long time_since_last_event)
         case TIMER_20S:
         case TIMER_25S:
         case TIMER_30S:
-            return time_since_last_event >= (5000 * state.settings.display_timer);
+            return elapsed >= (5000 * timer);
         case TIMER_1M:
         case TIMER_2M:
         case TIMER_3M:
         case TIMER_4M:
         case TIMER_5M:
-            return time_since_last_event >=
-                (60000 * (state.settings.display_timer - (TIMER_1M - 1)));
+            return elapsed >= (60000 * (timer - (TIMER_1M - 1)));
         case TIMER_15M:
         case TIMER_30M:
         case TIMER_45M:
-            return time_since_last_event >=
-                (60000 * 15 * (state.settings.display_timer - (TIMER_15M - 1)));
+            return elapsed >=
+                (60000 * 15 * (timer - (TIMER_15M - 1)));
         case TIMER_1H:
-            return time_since_last_event >= 60 * 60 * 1000;
+            return elapsed >= 60 * 60 * 1000;
     }
 
-    // unreachable code
     return false;
+}
+
+bool _ui_checkStandby(long long time_since_last_event)
+{
+    if (standby)
+        return false;
+
+    return _ui_timerElapsed(state.settings.display_timer,
+                            time_since_last_event);
+}
+
+static bool _ui_rxWake(void)
+{
+    rtxStatus_t st = rtx_getCurrentStatus();
+
+#ifdef CONFIG_M17
+    if (st.opMode == OPMODE_M17)
+        return st.lsfOk && (st.opStatus == RX) && st.M17_clear;
+#endif
+#ifdef CONFIG_TETRA
+    if (st.opMode == OPMODE_TETRA)
+    {
+        struct tetraStatus ts;
+        tetra_getStatus(&ts);
+        return ts.voice && !ts.callEncrypted;
+    }
+#endif
+    return rtx_rxSquelchOpen();
+}
+
+static void _ui_setKbdLight(bool on)
+{
+    if (kbd_lit == on)
+        return;
+
+    kbd_lit = on;
+    platform_setKeyboardBacklight(on);
 }
 
 static void _ui_enterStandby()
@@ -905,8 +1285,9 @@ static bool _ui_exitStandby(long long now)
 // TODO: find a better home for this function
 int _ui_handleToneSelectScroll(bool direction_up)
 {
-    bool tone_tx_enable = state.channel.fm.txToneEn;
-    bool tone_rx_enable = state.channel.fm.rxToneEn;
+    channel_t *ch = dual_watch_focus_channel();
+    bool tone_tx_enable = ch->fm.txToneEn;
+    bool tone_rx_enable = ch->fm.rxToneEn;
     uint8_t tone_flags = tone_tx_enable << 1 | tone_rx_enable;
 
     if(direction_up)
@@ -917,14 +1298,16 @@ int _ui_handleToneSelectScroll(bool direction_up)
     tone_flags %= 4;
     tone_tx_enable = tone_flags >> 1;
     tone_rx_enable = tone_flags & 1;
-    state.channel.fm.txToneEn = tone_tx_enable;
-    state.channel.fm.rxToneEn = tone_rx_enable;
+    ch->fm.txToneEn = tone_tx_enable;
+    ch->fm.rxToneEn = tone_rx_enable;
 
     return 1;
 }
 
 static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 {
+    channel_t *mch = dual_watch_focus_channel();
+
     // If there is no keyboard left and right select the menu entry to edit
 #if defined(CONFIG_UI_NO_KEYBOARD)
     if (msg.keys & KNOB_LEFT)
@@ -951,95 +1334,104 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
     switch(ui_state.input_number)
     {
         case 1:
-            if(state.channel.mode == OPMODE_FM)
+            if(mch->mode == OPMODE_FM)
             {
-                _ui_handleToneSelectScroll(true);
-                *sync_rtx                 = true;
+                uint8_t tone_flags =
+                    (mch->fm.txToneEn << 1) | mch->fm.rxToneEn;
+                tone_flags = (tone_flags + 1) % 4;
+                mch->fm.txToneEn = tone_flags >> 1;
+                mch->fm.rxToneEn = tone_flags & 1;
+                _ui_focusChannelChanged(mch, sync_rtx);
                 vp_announceCTCSS(
-                    state.channel.fm.rxToneEn, state.channel.fm.rxTone,
-                    state.channel.fm.txToneEn, state.channel.fm.txTone,
+                    mch->fm.rxToneEn, mch->fm.rxTone,
+                    mch->fm.txToneEn, mch->fm.txTone,
                     queueFlags | vpqIncludeDescriptions);
             }
             break;
         case 2:
-            if (state.channel.mode == OPMODE_FM)
+            if (mch->mode == OPMODE_FM)
             {
-                if (state.channel.fm.txTone == 0)
+                if (mch->fm.txTone == 0)
                 {
-                    state.channel.fm.txTone = CTCSS_FREQ_NUM-1;
+                    mch->fm.txTone = CTCSS_FREQ_NUM-1;
                 }
                 else
                 {
-                    state.channel.fm.txTone--;
+                    mch->fm.txTone--;
                 }
 
-                state.channel.fm.txTone %= CTCSS_FREQ_NUM;
-                state.channel.fm.rxTone = state.channel.fm.txTone;
-                *sync_rtx = true;
-                vp_announceCTCSS(state.channel.fm.rxToneEn,
-                                 state.channel.fm.rxTone,
-                                 state.channel.fm.txToneEn,
-                                 state.channel.fm.txTone,
+                mch->fm.txTone %= CTCSS_FREQ_NUM;
+                mch->fm.rxTone = mch->fm.txTone;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                vp_announceCTCSS(mch->fm.rxToneEn,
+                                 mch->fm.rxTone,
+                                 mch->fm.txToneEn,
+                                 mch->fm.txTone,
                                  queueFlags);
             }
             break;
 
         case 3:
-            if(state.channel.mode == OPMODE_FM)
+            if(mch->mode == OPMODE_FM)
             {
-                state.channel.fm.txTone++;
-                state.channel.fm.txTone %= CTCSS_FREQ_NUM;
-                state.channel.fm.rxTone = state.channel.fm.txTone;
-                *sync_rtx = true;
-                vp_announceCTCSS(state.channel.fm.rxToneEn,
-                                 state.channel.fm.rxTone,
-                                 state.channel.fm.txToneEn,
-                                 state.channel.fm.txTone,
+                mch->fm.txTone++;
+                mch->fm.txTone %= CTCSS_FREQ_NUM;
+                mch->fm.rxTone = mch->fm.txTone;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                vp_announceCTCSS(mch->fm.rxToneEn,
+                                 mch->fm.rxTone,
+                                 mch->fm.txToneEn,
+                                 mch->fm.txTone,
                                  queueFlags |vpqIncludeDescriptions);
             }
             break;
         case 4:
-            if(state.channel.mode == OPMODE_FM)
+            if(mch->mode == OPMODE_FM)
             {
-                state.channel.bandwidth++;
-                state.channel.bandwidth %= 2;
-                *sync_rtx = true;
-                vp_announceBandwidth(state.channel.bandwidth, queueFlags);
+                mch->bandwidth++;
+                mch->bandwidth %= 2;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                vp_announceBandwidth(mch->bandwidth, queueFlags);
             }
             break;
         case 5:
             // Cycle through radio modes: FM, M17, TETRA
             #ifdef CONFIG_M17
-            if(state.channel.mode == OPMODE_FM)
-                state.channel.mode = OPMODE_M17;
+            if(mch->mode == OPMODE_FM)
+                mch->mode = OPMODE_M17;
             #ifdef CONFIG_TETRA
-            else if(state.channel.mode == OPMODE_M17)
-                state.channel.mode = OPMODE_TETRA;
+            else if(mch->mode == OPMODE_M17)
+            {
+                mch->mode = OPMODE_TETRA;
+                mch->tetra.issi = 0;
+                mch->tetra.listen_all = 1;
+                mch->tetra.list_index = 0;
+            }
             #endif
             else //catch any invalid states so they don't get locked out
             #endif
-                state.channel.mode = OPMODE_FM;
-            *sync_rtx = true;
-            vp_announceRadioMode(state.channel.mode, queueFlags);
+                mch->mode = OPMODE_FM;
+            _ui_focusChannelChanged(mch, sync_rtx);
+            vp_announceRadioMode(mch->mode, queueFlags);
             break;
         case 6:
 
-            switch(state.channel.power)
+            switch(mch->power)
             {
                 case 1000:
-                    state.channel.power = 2500;
+                    mch->power = 2500;
                     break;
 
                 case 2500:
-                    state.channel.power = 5000;
+                    mch->power = 5000;
                     break;
 
                 default:
-                    state.channel.power = 1000;
+                    mch->power = 1000;
             }
 
-            *sync_rtx = true;
-            vp_announcePower(state.channel.power, queueFlags);
+            _ui_focusChannelChanged(mch, sync_rtx);
+            vp_announcePower(mch->power, queueFlags);
             break;
 #ifdef CONFIG_SCREEN_BRIGHTNESS
         case 7:
@@ -1146,6 +1538,7 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
     long long now = getTick();
     // Get currently pressed number key
     uint8_t num_key = input_getPressedChar(msg);
+    bool started = ui_state.last_keypress != 0;
 
     bool key_timeout = ((now - ui_state.last_keypress) >= input_longPressTimeout);
     bool same_key = ui_state.input_number == num_key;
@@ -1160,17 +1553,34 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
     else
         num_symbols = strlen(symbols_ITU_T_E161[num_key]);
 
-    // Return if max length is reached or finished editing last character
-    if((ui_state.input_position >= max_len) || ((ui_state.input_position == (max_len-1)) && (key_timeout || !same_key)))
+    /*
+     * One letter (M17 module): another key replaces it. The first
+     * press is not treated as a timeout, or a 1-char field never opens.
+     */
+    if (max_len == 1 && started && !same_key)
+    {
+        ui_state.input_position = 0;
+        ui_state.input_set = 0;
+    }
+    else if ((ui_state.input_position >= max_len) ||
+             (started &&
+              (ui_state.input_position == (uint8_t)(max_len - 1)) &&
+              (key_timeout || !same_key)))
+    {
         return;
+    }
 
     // Skip keypad logic for first keypress
-    if(ui_state.last_keypress != 0)
+    if(started)
     {
         // Same key pressed and timeout not expired: cycle over chars of current key
         if(same_key && !key_timeout)
         {
             ui_state.input_set = (ui_state.input_set + 1) % num_symbols;
+        }
+        else if (max_len == 1)
+        {
+            ui_state.input_set = 0;
         }
         // Different key pressed: save current char and change key
         else
@@ -1447,10 +1857,15 @@ void ui_updateFSM(bool *sync_rtx)
         msg.value = event.payload;
         bool f1Handled = false;
         enum vpQueueFlags queueFlags = vp_getVoiceLevelQueueFlags();
-        // If we get out of standby, we ignore the kdb event
-        // unless is the MONI key for the MACRO functions
-        if (_ui_exitStandby(now) && !(msg.keys & KEY_MONI))
+        // If the screen was off, this press only wakes it and the keys.
+        if (_ui_exitStandby(now))
+        {
+            last_key_tick = now;
+            _ui_setKbdLight(true);
             return;
+        }
+        last_key_tick = now;
+        _ui_setKbdLight(true);
         // If MONI is pressed, activate MACRO functions
         bool moniPressed = msg.keys & KEY_MONI;
         if(moniPressed || macro_latched)
@@ -1518,74 +1933,116 @@ void ui_updateFSM(bool *sync_rtx)
                 if(ui_state.edit_mode)
                 {
                     #ifdef CONFIG_M17
-                    if(state.channel.mode == OPMODE_M17)
+                    if(dual_watch_focus_channel()->mode == OPMODE_M17)
                     {
                         if(msg.keys & KEY_ENTER)
                         {
+                            channel_t *fch = dual_watch_focus_channel();
+
                             _ui_textInputConfirm(ui_state.new_callsign);
-                            // Save selected dst ID and disable input mode
-                            strncpy(state.settings.m17_dest, ui_state.new_callsign, 10);
+                            /* '_' is the empty cursor, not a module. */
+                            if(ui_state.new_callsign[0] == '_')
+                                ui_state.new_callsign[0] = '\0';
+                            channel_m17_set_module(fch,
+                                                   ui_state.new_callsign[0]);
+                            _ui_storeFocusM17(fch);
                             ui_state.edit_mode = false;
-                            *sync_rtx = true;
                             vp_announceM17Info(NULL,  ui_state.edit_mode,
                                                queueFlags);
                         }
-                        else if(msg.keys & KEY_HASH)
+                        else if((msg.keys & KEY_HASH) && m17_hash_released)
                         {
-                            // Save selected dst ID and disable input mode
-                            strncpy(state.settings.m17_dest, "", 1);
+                            channel_t *fch = dual_watch_focus_channel();
+
+                            channel_m17_set_module(fch, '\0');
+                            _ui_storeFocusM17(fch);
                             ui_state.edit_mode = false;
-                            *sync_rtx = true;
                             vp_announceM17Info(NULL,  ui_state.edit_mode,
                                                queueFlags);
                         }
                         else if(msg.keys & KEY_ESC)
                             // Discard selected dst ID and disable input mode
                             ui_state.edit_mode = false;
+                        else if (msg.keys & KEY_F2)
+                            _ui_textInputDel(ui_state.new_callsign);
                         else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                 msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
                             _ui_textInputDel(ui_state.new_callsign);
                         else if(input_isCharPressed(msg))
-                            _ui_textInputKeypad(ui_state.new_callsign, 9, msg, true);
+                            _ui_textInputKeypad(ui_state.new_callsign, 1, msg, true);
+                        if(!(msg.keys & KEY_HASH))
+                            m17_hash_released = true;
                         break;
                     }
                     #endif
                 }
                 else
                 {
-                    if(msg.keys & KEY_ENTER)
+                    if (msg.long_press && (msg.keys & KEY_HASH))
+                    {
+                        /* Long #: copy focus channel to the other DW VFO */
+                        channel_t *fch = dual_watch_focus_channel();
+                        if (fch == &state.channel)
+                            state.dw_channel = state.channel;
+                        else
+                            state.channel = state.dw_channel;
+                        nvm_writeDwChannelData(&state.dw_channel);
+                        *sync_rtx = true;
+                    }
+                    else if (state.settings.dual_watch &&
+                             (msg.keys & KEY_STAR))
+                    {
+                        /* Toggle edit/TX focus A <-> B (RX hop stays silent) */
+                        dual_watch_toggle_focus();
+                    }
+                    else if(msg.keys & KEY_ENTER)
                     {
                         // Save current main state
                         ui_state.last_main_state = state.ui_screen;
                         // Open Menu
                         state.ui_screen = MENU_TOP;
-                        // The selected item will be announced when the item is first selected.
+                        // The selected item will be announced when the
+                        // item is first selected.
                     }
                     else if(msg.keys & KEY_ESC)
                     {
-                        // Save VFO channel
-                        state.vfo_channel = state.channel;
-                        int result = _ui_fsm_loadChannel(state.channel_index, sync_rtx);
-                        // Read successful and channel is valid
-                        if(result != -1)
+                        /*
+                         * Dual watch: Esc toggles the focused side between
+                         * its VFO and a memory channel. The other side stays.
+                         */
+                        if (state.settings.dual_watch && _ui_focusIsMem())
                         {
-                            // Switch to MEM screen
-                            state.ui_screen = MAIN_MEM;
-                            // anounce the active channel name.
-                            vp_announceChannelName(&state.channel,
-                                                   state.channel_index,
-                                                   queueFlags);
+                            _ui_restoreFocusVfo(sync_rtx);
+                        }
+                        else
+                        {
+                            uint16_t idx = state.settings.dual_watch
+                                               ? _ui_focusMemIndex()
+                                               : state.channel_index;
+                            int result = _ui_fsm_loadChannel(idx, sync_rtx);
+                            if(result != -1)
+                            {
+                                if (!state.settings.dual_watch)
+                                {
+                                    state.ui_screen = MAIN_MEM;
+                                    state.tuner_mode = CH;
+                                }
+                                vp_announceChannelName(
+                                    dual_watch_focus_channel(),
+                                    _ui_focusMemIndex(), queueFlags);
+                            }
                         }
                     }
                     else if(msg.keys & KEY_HASH)
                     {
                         #ifdef CONFIG_M17
                         // Only enter edit mode when using M17
-                        if(state.channel.mode == OPMODE_M17)
+                        if(dual_watch_focus_channel()->mode == OPMODE_M17 &&
+                           !_ui_focusIsMem())
                         {
-                            // Enable dst ID input
+                            /* A saved channel keeps its module. */
                             ui_state.edit_mode = true;
-                            // Reset text input variables
+                            m17_hash_released = false;
                             _ui_textInputReset(ui_state.new_callsign,
                                     sizeof(ui_state.new_callsign));
                             vp_announceM17Info(NULL,  ui_state.edit_mode,
@@ -1603,30 +2060,56 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                     {
-                        // Increment TX and RX frequency of 12.5KHz
-                        if(_ui_freq_check_limits(state.channel.rx_frequency + freq_steps[state.step_index]) &&
-                           _ui_freq_check_limits(state.channel.tx_frequency + freq_steps[state.step_index]))
+                        if (state.settings.dual_watch && _ui_focusIsMem())
                         {
-                            state.channel.rx_frequency += freq_steps[state.step_index];
-                            state.channel.tx_frequency += freq_steps[state.step_index];
-                            *sync_rtx = true;
-                            vp_announceFrequencies(state.channel.rx_frequency,
-                                                   state.channel.tx_frequency,
+                            _ui_fsm_loadChannel(_ui_focusMemIndex() + 1,
+                                                sync_rtx);
+                            vp_announceChannelName(dual_watch_focus_channel(),
+                                                   _ui_focusMemIndex() + 1,
                                                    queueFlags);
+                        }
+                        else
+                        {
+                            channel_t *fch = dual_watch_focus_channel();
+                            freq_t step = freq_steps[state.step_index];
+                            // Increment TX and RX frequency
+                            if(_ui_freq_check_limits(fch->rx_frequency + step) &&
+                               _ui_freq_check_limits(fch->tx_frequency + step))
+                            {
+                                fch->rx_frequency += step;
+                                fch->tx_frequency += step;
+                                _ui_focusChannelChanged(fch, sync_rtx);
+                                vp_announceFrequencies(fch->rx_frequency,
+                                                       fch->tx_frequency,
+                                                       queueFlags);
+                            }
                         }
                     }
                     else if(msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
                     {
-                        // Decrement TX and RX frequency of 12.5KHz
-                        if(_ui_freq_check_limits(state.channel.rx_frequency - freq_steps[state.step_index]) &&
-                           _ui_freq_check_limits(state.channel.tx_frequency - freq_steps[state.step_index]))
+                        if (state.settings.dual_watch && _ui_focusIsMem())
                         {
-                            state.channel.rx_frequency -= freq_steps[state.step_index];
-                            state.channel.tx_frequency -= freq_steps[state.step_index];
-                            *sync_rtx = true;
-                            vp_announceFrequencies(state.channel.rx_frequency,
-                                                   state.channel.tx_frequency,
+                            _ui_fsm_loadChannel(_ui_focusMemIndex() - 1,
+                                                sync_rtx);
+                            vp_announceChannelName(dual_watch_focus_channel(),
+                                                   _ui_focusMemIndex() + 1,
                                                    queueFlags);
+                        }
+                        else
+                        {
+                            channel_t *fch = dual_watch_focus_channel();
+                            freq_t step = freq_steps[state.step_index];
+                            // Decrement TX and RX frequency
+                            if(_ui_freq_check_limits(fch->rx_frequency - step) &&
+                               _ui_freq_check_limits(fch->tx_frequency - step))
+                            {
+                                fch->rx_frequency -= step;
+                                fch->tx_frequency -= step;
+                                _ui_focusChannelChanged(fch, sync_rtx);
+                                vp_announceFrequencies(fch->rx_frequency,
+                                                       fch->tx_frequency,
+                                                       queueFlags);
+                            }
                         }
                     }
                     else if(msg.keys & KEY_F1)
@@ -1712,18 +2195,24 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         if(msg.keys & KEY_ENTER)
                         {
+                            channel_t *fch = dual_watch_focus_channel();
+
                             _ui_textInputConfirm(ui_state.new_callsign);
-                            // Save selected dst ID and disable input mode
-                            strncpy(state.settings.m17_dest, ui_state.new_callsign, 10);
+                            /* '_' is the empty cursor, not a module. */
+                            if(ui_state.new_callsign[0] == '_')
+                                ui_state.new_callsign[0] = '\0';
+                            channel_m17_set_module(fch,
+                                                   ui_state.new_callsign[0]);
+                            _ui_storeFocusM17(fch);
                             ui_state.edit_mode = false;
-                            *sync_rtx = true;
                         }
-                        else if(msg.keys & KEY_HASH)
+                        else if((msg.keys & KEY_HASH) && m17_hash_released)
                         {
-                            // Save selected dst ID and disable input mode
-                            strncpy(state.settings.m17_dest, "", 1);
+                            channel_t *fch = dual_watch_focus_channel();
+
+                            channel_m17_set_module(fch, '\0');
+                            _ui_storeFocusM17(fch);
                             ui_state.edit_mode = false;
-                            *sync_rtx = true;
                         }
                         else if(msg.keys & KEY_ESC)
                             // Discard selected dst ID and disable input mode
@@ -1749,17 +2238,36 @@ void ui_updateFSM(bool *sync_rtx)
                                 f1Handled = true;
                             }
                         }
+                        else if (msg.keys & KEY_F2)
+                            _ui_textInputDel(ui_state.new_callsign);
                         else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                 msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
                             _ui_textInputDel(ui_state.new_callsign);
                         else if(input_isCharPressed(msg))
-                            _ui_textInputKeypad(ui_state.new_callsign, 9, msg, true);
+                            _ui_textInputKeypad(ui_state.new_callsign, 1, msg, true);
+                        if(!(msg.keys & KEY_HASH))
+                            m17_hash_released = true;
                         break;
                     }
                 }
                 else
                 {
-                    if(msg.keys & KEY_ENTER)
+                    if (msg.long_press && (msg.keys & KEY_HASH))
+                    {
+                        channel_t *fch = dual_watch_focus_channel();
+                        if (fch == &state.channel)
+                            state.dw_channel = state.channel;
+                        else
+                            state.channel = state.dw_channel;
+                        nvm_writeDwChannelData(&state.dw_channel);
+                        *sync_rtx = true;
+                    }
+                    else if (state.settings.dual_watch &&
+                             (msg.keys & KEY_STAR))
+                    {
+                        dual_watch_toggle_focus();
+                    }
+                    else if(msg.keys & KEY_ENTER)
                     {
                         // Save current main state
                         ui_state.last_main_state = state.ui_screen;
@@ -1768,21 +2276,33 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_ESC)
                     {
-                        // Restore VFO channel
-                        state.channel = state.vfo_channel;
-                        // Update RTX configuration
-                        *sync_rtx = true;
-                        // Switch to VFO screen
-                        state.ui_screen = MAIN_VFO;
+                        if (state.settings.dual_watch)
+                        {
+                            _ui_restoreFocusVfo(sync_rtx);
+                            state.ui_screen = MAIN_VFO;
+                            state.tuner_mode = state.channel_is_mem ? CH : VFO;
+                        }
+                        else
+                        {
+                            // Restore VFO channel
+                            state.channel = state.vfo_channel;
+                            state.channel_is_mem = false;
+                            // Update RTX configuration
+                            *sync_rtx = true;
+                            // Switch to VFO screen
+                            state.ui_screen = MAIN_VFO;
+                            state.tuner_mode = VFO;
+                        }
                     }
                     else if(msg.keys & KEY_HASH)
                     {
                         // Only enter edit mode when using M17
-                        if(state.channel.mode == OPMODE_M17)
+                        if(dual_watch_focus_channel()->mode == OPMODE_M17 &&
+                           !_ui_focusIsMem())
                         {
-                            // Enable dst ID input
+                            /* A saved channel keeps its module. */
                             ui_state.edit_mode = true;
-                            // Reset text input variables
+                            m17_hash_released = false;
                             _ui_textInputReset(ui_state.new_callsign,
                                     sizeof(ui_state.new_callsign));
                         }
@@ -1815,16 +2335,22 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                     {
-                        _ui_fsm_loadChannel(state.channel_index + 1, sync_rtx);
-                        vp_announceChannelName(&state.channel,
-                                               state.channel_index+1,
+                        uint16_t idx = state.settings.dual_watch
+                                           ? _ui_focusMemIndex()
+                                           : state.channel_index;
+                        _ui_fsm_loadChannel(idx + 1, sync_rtx);
+                        vp_announceChannelName(dual_watch_focus_channel(),
+                                               _ui_focusMemIndex() + 1,
                                                queueFlags);
                     }
                     else if(msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
                     {
-                        _ui_fsm_loadChannel(state.channel_index - 1, sync_rtx);
-                        vp_announceChannelName(&state.channel,
-                                               state.channel_index+1,
+                        uint16_t idx = state.settings.dual_watch
+                                           ? _ui_focusMemIndex()
+                                           : state.channel_index;
+                        _ui_fsm_loadChannel(idx - 1, sync_rtx);
+                        vp_announceChannelName(dual_watch_focus_channel(),
+                                               _ui_focusMemIndex() + 1,
                                                queueFlags);
                     }
                 }
@@ -1892,8 +2418,14 @@ void ui_updateFSM(bool *sync_rtx)
                     else if(state.ui_screen == MENU_CHANNEL)
                     {
                         channel_t channel;
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+                        if (ui_state.menu_selected + 1 < 64)
+                            ui_state.menu_selected += 1;
+#else
                         if(cps_readChannel(&channel, ui_state.menu_selected + 1) != -1)
                             ui_state.menu_selected += 1;
+#endif
+                        (void)channel;
                     }
                     else if(state.ui_screen == MENU_CONTACTS)
                     {
@@ -1919,9 +2451,9 @@ void ui_updateFSM(bool *sync_rtx)
                         if(result != -1)
                         {
                             state.bank = ui_state.menu_selected - 1;
-                            // If we were in VFO mode, save VFO channel
+                            // If we were in VFO mode, save focus VFO
                             if(ui_state.last_main_state == MAIN_VFO)
-                                state.vfo_channel = state.channel;
+                                _ui_snapshotFocusToVfo();
                             // Load bank first channel
                             _ui_fsm_loadChannel(0, sync_rtx);
                             // Switch to MEM screen
@@ -1930,13 +2462,57 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     if(state.ui_screen == MENU_CHANNEL)
                     {
-                        // If we were in VFO mode, save VFO channel
-                        if(ui_state.last_main_state == MAIN_VFO)
-                            state.vfo_channel = state.channel;
-                        _ui_fsm_loadChannel(ui_state.menu_selected, sync_rtx);
-                        // Switch to MEM screen
-                        state.ui_screen = MAIN_MEM;
+                        /*
+                         * Green/Enter: free slot → capture VFO + label;
+                         * occupied → full channel editor. Long Enter loads.
+                         */
+                        if (msg.long_press)
+                        {
+                            if (ui_state.last_main_state == MAIN_VFO)
+                                _ui_snapshotFocusToVfo();
+                            if (_ui_fsm_loadChannel(ui_state.menu_selected,
+                                                    sync_rtx) != -1)
+                            {
+                                state.ui_screen  = MAIN_MEM;
+                                state.tuner_mode = CH;
+                            }
+                            break;
+                        }
+
+                        channel_t existing;
+                        if (cps_readChannel(&existing,
+                                            ui_state.menu_selected) == 0)
+                        {
+                            _ui_startEditChannel(ui_state.menu_selected);
+                        }
+                        else
+                        {
+                            _ui_startCreateChannelFromVfo(
+                                ui_state.menu_selected);
+                        }
                     }
+                }
+                else if ((msg.keys & KEY_F1) &&
+                         state.ui_screen == MENU_CHANNEL)
+                {
+                    /* P1: load / activate channel */
+                    f1Handled = true;
+                    if (ui_state.last_main_state == MAIN_VFO)
+                        _ui_snapshotFocusToVfo();
+                    if (_ui_fsm_loadChannel(ui_state.menu_selected,
+                                            sync_rtx) != -1)
+                    {
+                        state.ui_screen  = MAIN_MEM;
+                        state.tuner_mode = CH;
+                    }
+                }
+                else if ((msg.keys & KEY_F2) &&
+                         state.ui_screen == MENU_CHANNEL)
+                {
+                    channel_t existing;
+                    if (cps_readChannel(&existing,
+                                        ui_state.menu_selected) == 0)
+                        _ui_startDeleteChannel(ui_state.menu_selected);
                 }
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(MENU_TOP);
@@ -1996,6 +2572,11 @@ void ui_updateFSM(bool *sync_rtx)
                         case S_FM:
                             state.ui_screen = SETTINGS_FM;
                             break;
+#ifdef CONFIG_TETRA
+                        case S_TETRA:
+                            state.ui_screen = SETTINGS_TETRA;
+                            break;
+#endif
                         case S_ACCESSIBILITY:
                             state.ui_screen = SETTINGS_ACCESSIBILITY;
                             break;
@@ -2133,8 +2714,17 @@ void ui_updateFSM(bool *sync_rtx)
                             _ui_changeTimer(-1);
                             vp_announceDisplayTimer();
                             break;
+                        case D_KBD:
+                            _ui_changeKbdTimer(-1);
+                            break;
                         case D_BATTERY:
                             state.settings.showBatteryIcon = !state.settings.showBatteryIcon;
+                            break;
+                        case D_CH_DISPLAY:
+                            if (state.settings.ch_display == 0)
+                                state.settings.ch_display = CH_DISPLAY_LABEL_FREQ;
+                            else
+                                state.settings.ch_display -= 1;
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
@@ -2162,6 +2752,17 @@ void ui_updateFSM(bool *sync_rtx)
                         case D_TIMER:
                             _ui_changeTimer(+1);
                             vp_announceDisplayTimer();
+                            break;
+                        case D_KBD:
+                            _ui_changeKbdTimer(+1);
+                            break;
+                        case D_BATTERY:
+                            state.settings.showBatteryIcon =
+                                !state.settings.showBatteryIcon;
+                            break;
+                        case D_CH_DISPLAY:
+                            state.settings.ch_display =
+                                (state.settings.ch_display + 1) % 3;
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
@@ -2243,12 +2844,14 @@ void ui_updateFSM(bool *sync_rtx)
                             if(msg.keys & KEY_ENTER)
                             {
 #endif
-                                // Apply new offset if it is within the hardware
-                                // limits of the radio
-                                freq_t new_freq = state.channel.rx_frequency + ui_state.new_offset;
+                                // Apply new offset on the edit-focus VFO
+                                channel_t *fch = dual_watch_focus_channel();
+                                freq_t new_freq =
+                                    fch->rx_frequency + ui_state.new_offset;
                                 if (_ui_freq_check_limits(new_freq))
                                 {
-                                    state.channel.tx_frequency = new_freq;
+                                    fch->tx_frequency = new_freq;
+                                    _ui_focusChannelChanged(fch, sync_rtx);
                                     vp_queueStringTableEntry(&currentLanguage->offset);
                                     vp_queueFrequency(ui_state.new_offset);
                                     ui_state.edit_mode = false;
@@ -2257,9 +2860,11 @@ void ui_updateFSM(bool *sync_rtx)
                             else
                             if(msg.keys & KEY_ESC)
                             {
+                                channel_t *fch = dual_watch_focus_channel();
                                 // Announce old frequency offset
                                 vp_queueStringTableEntry(&currentLanguage->offset);
-                                vp_queueFrequency((int32_t)state.channel.tx_frequency - (int32_t)state.channel.rx_frequency);
+                                vp_queueFrequency((int32_t)fch->tx_frequency -
+                                                  (int32_t)fch->rx_frequency);
                             }
                             else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                     msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
@@ -2286,11 +2891,13 @@ void ui_updateFSM(bool *sync_rtx)
                                msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT ||
                                msg.keys & KNOB_LEFT || msg.keys & KNOB_RIGHT)
                             {
-                                // Invert frequency offset direction
-                                if (state.channel.tx_frequency >= state.channel.rx_frequency)
-                                    state.channel.tx_frequency -= 2 * ((int32_t)state.channel.tx_frequency - (int32_t)state.channel.rx_frequency);
-                                else // Switch to positive offset
-                                    state.channel.tx_frequency -= 2 * ((int32_t)state.channel.tx_frequency - (int32_t)state.channel.rx_frequency);
+                                channel_t *fch = dual_watch_focus_channel();
+                                int32_t off = (int32_t)fch->tx_frequency -
+                                              (int32_t)fch->rx_frequency;
+                                /* Invert frequency offset direction */
+                                fch->tx_frequency =
+                                    (freq_t)((int32_t)fch->rx_frequency - off);
+                                _ui_focusChannelChanged(fch, sync_rtx);
                             }
                             break;
                         case R_STEP:
@@ -2305,6 +2912,46 @@ void ui_updateFSM(bool *sync_rtx)
                                 state.step_index += n_freq_steps;
                                 state.step_index--;
                                 state.step_index %= n_freq_steps;
+                            }
+                            break;
+                        case R_DUAL_WATCH:
+                            if (msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT ||
+                                msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
+                                msg.keys & KNOB_LEFT || msg.keys & KNOB_RIGHT)
+                            {
+                                bool enable = !state.settings.dual_watch;
+
+                                /*
+                                 * Leaving dual watch keeps the focused side.
+                                 * The receiver may be on the other VFO.
+                                 */
+                                if (!enable &&
+                                    state.dw_focus_b != state.dw_side_b)
+                                    dual_watch_swap(sync_rtx);
+                                state.settings.dual_watch = enable;
+                                state.dw_last_activity = getTick();
+                                if (!enable)
+                                {
+                                    *sync_rtx = true;
+                                    ui_state.last_main_state =
+                                        state.channel_is_mem ? MAIN_MEM
+                                                             : MAIN_VFO;
+                                }
+                            }
+                            break;
+                        case R_DW_HOLD:
+                            if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                msg.keys & KNOB_RIGHT)
+                            {
+                                state.settings.dw_hold =
+                                    (state.settings.dw_hold + 1) % 3;
+                            }
+                            else if (msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT ||
+                                     msg.keys & KNOB_LEFT)
+                            {
+                                state.settings.dw_hold =
+                                    (state.settings.dw_hold + 2) % 3;
                             }
                             break;
                         default:
@@ -2354,6 +3001,10 @@ void ui_updateFSM(bool *sync_rtx)
                                 vp_announceBuffer(&currentLanguage->callsign,
                                                   false, true, state.settings.callsign);
                             }
+                            else if (msg.keys & KEY_F2)
+                            {
+                                _ui_textInputDel(ui_state.new_callsign);
+                            }
                             else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                      msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
                             {
@@ -2390,6 +3041,10 @@ void ui_updateFSM(bool *sync_rtx)
                                 vp_announceBuffer(&currentLanguage->metaText,
                                                   false, true, state.settings.M17_meta_text);
                             }
+                            else if (msg.keys & KEY_F2)
+                            {
+                                _ui_textInputDel(ui_state.new_meta_text);
+                            }
                             else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                      msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
                             {
@@ -2408,9 +3063,9 @@ void ui_updateFSM(bool *sync_rtx)
                             break;
                         case M17_CAN:
                             if(msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
-                                _ui_changeM17Can(-1);
+                                _ui_changeM17Can(-1, sync_rtx);
                             else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
-                                _ui_changeM17Can(+1);
+                                _ui_changeM17Can(+1, sync_rtx);
                             else if(msg.keys & KEY_ENTER)
                                 ui_state.edit_mode = !ui_state.edit_mode;
                             else if(msg.keys & KEY_ESC)
@@ -2462,9 +3117,9 @@ void ui_updateFSM(bool *sync_rtx)
                     else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                         _ui_menuDown(settings_m17_num);
                     else if((msg.keys & KEY_RIGHT) && (ui_state.menu_selected == M17_CAN))
-                            _ui_changeM17Can(+1);
+                            _ui_changeM17Can(+1, sync_rtx);
                     else if((msg.keys & KEY_LEFT)  && (ui_state.menu_selected == M17_CAN))
-                            _ui_changeM17Can(-1);
+                            _ui_changeM17Can(-1, sync_rtx);
                     else if(msg.keys & KEY_ESC)
                     {
                         *sync_rtx = true;
@@ -2513,6 +3168,8 @@ void ui_updateFSM(bool *sync_rtx)
             case SETTINGS_FM:
                 if (ui_state.edit_mode)
                 {
+                    channel_t *fch = dual_watch_focus_channel();
+
                     if (msg.keys & KEY_ESC)
                         ui_state.edit_mode = false;
 
@@ -2521,25 +3178,25 @@ void ui_updateFSM(bool *sync_rtx)
                         case CTCSS_Tone:
                             if (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
                             {
-                                if (state.channel.fm.txTone == 0)
+                                if (fch->fm.txTone == 0)
                                 {
-                                    state.channel.fm.txTone =
+                                    fch->fm.txTone =
                                         CTCSS_FREQ_NUM - 1;
                                 }
                                 else
                                 {
-                                    state.channel.fm.txTone--;
+                                    fch->fm.txTone--;
                                 }
                             }
                             else if (msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                             {
-                                state.channel.fm.txTone++;
+                                fch->fm.txTone++;
                             } else if (msg.keys & KEY_ENTER) {
                                 ui_state.edit_mode = false;
                             }
-                            state.channel.fm.txTone %= CTCSS_FREQ_NUM;
-                            state.channel.fm.rxTone = state.channel.fm.txTone;
-                            *sync_rtx = true;
+                            fch->fm.txTone %= CTCSS_FREQ_NUM;
+                            fch->fm.rxTone = fch->fm.txTone;
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             break;
                         case CTCSS_Enabled:
                             if (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
@@ -2552,7 +3209,7 @@ void ui_updateFSM(bool *sync_rtx)
                                 ui_state.edit_mode = false;
                             }
 
-                            *sync_rtx = true;
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             break;
                     }
                 }
@@ -2570,6 +3227,574 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 
+#ifdef CONFIG_TETRA
+            case SETTINGS_TETRA:
+                if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(5);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(5);
+                else if(msg.keys & KEY_ENTER)
+                {
+                    channel_t *tch = dual_watch_focus_channel();
+                    switch(ui_state.menu_selected)
+                    {
+                        case T_LISTEN_ALL:
+                            tch->tetra.listen_all = !tch->tetra.listen_all;
+                            if (tch->tetra.listen_all)
+                                tch->tetra.list_index = 0;
+                            _ui_focusChannelChanged(tch, sync_rtx);
+                            break;
+                        case T_LIST:
+                            /* Cycle 0 (none) .. TETRA_LIST_MAX */
+                            tch->tetra.list_index =
+                                (tch->tetra.list_index + 1) %
+                                (TETRA_LIST_MAX + 1);
+                            if (tch->tetra.list_index != 0)
+                                tch->tetra.listen_all = 0;
+                            _ui_focusChannelChanged(tch, sync_rtx);
+                            break;
+                        case T_GROUPS:
+                            ui_state.menu_selected = 0;
+                            state.ui_screen = SETTINGS_TETRA_GROUPS;
+                            break;
+                        case T_LISTS:
+                            ui_state.menu_selected = 0;
+                            state.ui_screen = SETTINGS_TETRA_LISTS;
+                            break;
+                        case T_ISSI:
+                            ui_state.edit_mode = !ui_state.edit_mode;
+                            if (ui_state.edit_mode)
+                            {
+                                ui_state.new_offset = tch->tetra.issi;
+                                ui_state.input_position = 0;
+                            }
+                            else
+                            {
+                                tch->tetra.issi = ui_state.new_offset;
+                                *sync_rtx = true;
+                            }
+                            break;
+                    }
+                }
+                else if (ui_state.edit_mode &&
+                         ui_state.menu_selected == T_ISSI)
+                {
+                    channel_t *tch = dual_watch_focus_channel();
+                    if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                    {
+                        /* P2 backspace on numeric ISSI: divide by 10 */
+                        ui_state.new_offset /= 10;
+                        if (ui_state.input_position > 0)
+                            ui_state.input_position -= 1;
+                    }
+                    else if (input_isNumberPressed(msg))
+                    {
+                        _ui_numberInputKeypad(&ui_state.new_offset, msg);
+                        ui_state.input_position += 1;
+                    }
+                    else if (msg.keys & KEY_ENTER)
+                    {
+                        tch->tetra.issi = ui_state.new_offset;
+                        ui_state.edit_mode = false;
+                        *sync_rtx = true;
+                    }
+                }
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_SETTINGS);
+                break;
+            case SETTINGS_TETRA_GROUPS:
+                if (ui_state.edit_mode && ui_state.input_set == 0xFE)
+                {
+                    /* Label text edit (started with P1) */
+                    if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_textInputConfirm(ui_state.new_channel_name);
+                        memset(state.tetra_groups[ui_state.menu_selected].name,
+                               0, TETRA_GROUP_NAME_SIZE);
+                        strncpy(state.tetra_groups[ui_state.menu_selected].name,
+                                ui_state.new_channel_name,
+                                TETRA_GROUP_NAME_SIZE - 1);
+                        nvm_writeTetraGroups(state.tetra_groups);
+                        ui_state.edit_mode = false;
+                        ui_state.input_set = 0;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                    {
+                        ui_state.edit_mode = false;
+                        ui_state.input_set = 0;
+                    }
+                    else if (msg.keys & KEY_F2)
+                        _ui_textInputDel(ui_state.new_channel_name);
+                    else if (input_isCharPressed(msg))
+                        _ui_textInputKeypad(ui_state.new_channel_name,
+                                            TETRA_GROUP_NAME_SIZE - 1,
+                                            msg, false);
+                }
+                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(TETRA_GROUP_MAX);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(TETRA_GROUP_MAX);
+                else if (ui_state.edit_mode)
+                {
+                    /* GSSI numeric edit */
+                    if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                    {
+                        ui_state.new_offset /= 10;
+                        if (ui_state.input_position > 0)
+                            ui_state.input_position -= 1;
+                    }
+                    else if (msg.keys & KEY_ENTER)
+                    {
+                        uint8_t gi = ui_state.menu_selected;
+                        state.tetra_groups[gi].gssi = ui_state.new_offset;
+                        if (state.tetra_groups[gi].name[0] == '\0')
+                        {
+                            sniprintf(state.tetra_groups[gi].name,
+                                      TETRA_GROUP_NAME_SIZE, "G%lu",
+                                      (unsigned long)ui_state.new_offset);
+                        }
+                        nvm_writeTetraGroups(state.tetra_groups);
+                        ui_state.edit_mode = false;
+                        *sync_rtx = true;
+                    }
+                    else if (input_isNumberPressed(msg))
+                    {
+                        _ui_numberInputKeypad(&ui_state.new_offset, msg);
+                        ui_state.input_position += 1;
+                    }
+                }
+                else if (msg.long_press && (msg.keys & KEY_ENTER))
+                {
+                    /* Long Enter: edit GSSI for directory slot */
+                    ui_state.edit_mode = true;
+                    ui_state.input_set = 0;
+                    ui_state.new_offset =
+                        state.tetra_groups[ui_state.menu_selected].gssi;
+                    ui_state.input_position = 0;
+                }
+                else if ((msg.keys & KEY_F1) &&
+                         state.tetra_groups[ui_state.menu_selected].gssi != 0)
+                {
+                    /* P1: edit group label */
+                    f1Handled = true;
+                    ui_state.edit_mode = true;
+                    ui_state.input_set = 0xFE;
+                    _ui_textInputReset(ui_state.new_channel_name,
+                                       TETRA_GROUP_NAME_SIZE);
+                    strncpy(ui_state.new_channel_name,
+                            state.tetra_groups[ui_state.menu_selected].name,
+                            TETRA_GROUP_NAME_SIZE - 1);
+                    ui_state.input_position =
+                        (uint8_t)strnlen(ui_state.new_channel_name,
+                                         TETRA_GROUP_NAME_SIZE);
+                    if (ui_state.input_position > 0)
+                        ui_state.input_position -= 1;
+                }
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(SETTINGS_TETRA);
+                break;
+            case SETTINGS_TETRA_LISTS:
+                if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(TETRA_LIST_MAX);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(TETRA_LIST_MAX);
+                else if(msg.keys & KEY_ENTER)
+                {
+                    /* Enter: edit existing or initialise empty list */
+                    ui_state.edit_list_index = ui_state.menu_selected;
+                    if (state.tetra_lists[ui_state.edit_list_index].name[0] ==
+                        '\0')
+                    {
+                        sniprintf(state.tetra_lists[ui_state.edit_list_index].name,
+                                  TETRA_LIST_NAME_SIZE, "List %u",
+                                  ui_state.edit_list_index + 1);
+                        nvm_writeTetraLists(state.tetra_lists);
+                    }
+                    ui_state.menu_selected = 0;
+                    ui_state.edit_mode = false;
+                    state.ui_screen = SETTINGS_TETRA_LIST_EDIT;
+                }
+                else if (msg.keys & KEY_F2)
+                {
+                    /* P2: delete list with confirmation */
+                    ui_state.edit_list_index = ui_state.menu_selected;
+                    state.ui_screen = SETTINGS_TETRA_LIST_DELETE;
+                }
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(SETTINGS_TETRA);
+                break;
+            case SETTINGS_TETRA_LIST_DELETE:
+                if (msg.keys & KEY_ENTER)
+                {
+                    uint8_t li = ui_state.edit_list_index;
+                    memset(&state.tetra_lists[li], 0,
+                           sizeof(state.tetra_lists[li]));
+                    nvm_writeTetraLists(state.tetra_lists);
+                    /* Clear VFO A/B refs to this list */
+                    if (state.channel.tetra.list_index == li + 1)
+                    {
+                        state.channel.tetra.list_index = 0;
+                        state.channel.tetra.listen_all = 1;
+                        *sync_rtx = true;
+                    }
+                    if (state.dw_channel.tetra.list_index == li + 1)
+                    {
+                        state.dw_channel.tetra.list_index = 0;
+                        state.dw_channel.tetra.listen_all = 1;
+                        nvm_writeDwChannelData(&state.dw_channel);
+                    }
+                    ui_state.menu_selected = li;
+                    state.ui_screen = SETTINGS_TETRA_LISTS;
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected = ui_state.edit_list_index;
+                    state.ui_screen = SETTINGS_TETRA_LISTS;
+                }
+                break;
+            case SETTINGS_TETRA_LIST_EDIT:
+            {
+                const uint8_t n_items = TETRA_GROUP_MAX + 1;
+                uint8_t li = ui_state.edit_list_index;
+
+                if (ui_state.edit_mode && ui_state.menu_selected == 0)
+                {
+                    if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_textInputConfirm(ui_state.new_list_name);
+                        memset(state.tetra_lists[li].name, 0,
+                               TETRA_LIST_NAME_SIZE);
+                        strncpy(state.tetra_lists[li].name,
+                                ui_state.new_list_name,
+                                TETRA_LIST_NAME_SIZE - 1);
+                        nvm_writeTetraLists(state.tetra_lists);
+                        ui_state.edit_mode = false;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        _ui_textInputDel(ui_state.new_list_name);
+                    else if (input_isCharPressed(msg))
+                        _ui_textInputKeypad(ui_state.new_list_name,
+                                            TETRA_LIST_NAME_SIZE - 1,
+                                            msg, false);
+                }
+                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(n_items);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(n_items);
+                else if(msg.keys & KEY_ENTER)
+                {
+                    if (ui_state.menu_selected == 0)
+                    {
+                        ui_state.edit_mode = true;
+                        _ui_textInputReset(ui_state.new_list_name,
+                                           sizeof(ui_state.new_list_name));
+                        strncpy(ui_state.new_list_name,
+                                state.tetra_lists[li].name,
+                                TETRA_LIST_NAME_SIZE - 1);
+                        ui_state.input_position =
+                            (uint8_t)strnlen(ui_state.new_list_name,
+                                             TETRA_LIST_NAME_SIZE);
+                        if (ui_state.input_position > 0)
+                            ui_state.input_position -= 1;
+                    }
+                    else
+                    {
+                        uint8_t gi = ui_state.menu_selected - 1;
+                        if (state.tetra_groups[gi].gssi != 0)
+                        {
+                            state.tetra_lists[li].mask ^= (uint16_t)(1u << gi);
+                            nvm_writeTetraLists(state.tetra_lists);
+                            *sync_rtx = true;
+                        }
+                    }
+                }
+                else if(msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected = ui_state.edit_list_index;
+                    _ui_menuBack(SETTINGS_TETRA_LISTS);
+                }
+                break;
+            }
+#endif
+            case MENU_CHANNEL_EDIT:
+            {
+                channel_t *ech = &ui_state.edit_channel;
+                uint8_t nfields = _ui_channelEditFieldCount(ech);
+                uint8_t field = _ui_channelEditFieldId(ech,
+                                                      ui_state.menu_selected);
+
+                if (ui_state.edit_mode && field == CE_LABEL)
+                {
+                    if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_textInputConfirm(ui_state.new_channel_name);
+                        memset(ech->name, 0, sizeof(ech->name));
+                        strncpy(ech->name, ui_state.new_channel_name,
+                                CH_LABEL_MAX);
+                        ui_state.edit_mode = false;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        _ui_textInputDel(ui_state.new_channel_name);
+                    else if (input_isCharPressed(msg))
+                        _ui_textInputKeypad(ui_state.new_channel_name,
+                                            CH_LABEL_MAX, msg, false);
+                }
+#ifdef CONFIG_M17
+                else if (ui_state.edit_mode && field == CE_M17_DEST)
+                {
+                    if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_textInputConfirm(ui_state.new_callsign);
+                        if (ui_state.new_callsign[0] == '_')
+                            ui_state.new_callsign[0] = '\0';
+                        /* Stays on this channel copy until Save. */
+                        channel_m17_set_module(ech,
+                                               ui_state.new_callsign[0]);
+                        ui_state.edit_mode = false;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        _ui_textInputDel(ui_state.new_callsign);
+                    else if (input_isCharPressed(msg))
+                        _ui_textInputKeypad(ui_state.new_callsign, 1, msg,
+                                            true);
+                }
+#endif
+                else if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                {
+                    if (ui_state.edit_mode)
+                    {
+                        switch (field)
+                        {
+                            case CE_RX_FREQ:
+                                if (_ui_freq_check_limits(
+                                        ech->rx_frequency -
+                                        freq_steps[state.step_index]))
+                                    ech->rx_frequency -=
+                                        freq_steps[state.step_index];
+                                break;
+                            case CE_TX_FREQ:
+                                if (_ui_freq_check_limits(
+                                        ech->tx_frequency -
+                                        freq_steps[state.step_index]))
+                                    ech->tx_frequency -=
+                                        freq_steps[state.step_index];
+                                break;
+                            case CE_FM_CTCSS:
+                                if (ech->fm.txTone == 0)
+                                    ech->fm.txTone = CTCSS_FREQ_NUM - 1;
+                                else
+                                    ech->fm.txTone--;
+                                ech->fm.rxTone = ech->fm.txTone;
+                                break;
+                            case CE_M17_CAN:
+                                ech->m17.txCan = (ech->m17.txCan + 15) % 16;
+                                ech->m17.rxCan = ech->m17.txCan;
+                                break;
+                            case CE_TETRA_LIST:
+#ifdef CONFIG_TETRA
+                                if (ech->tetra.list_index == 0)
+                                {
+                                    ech->tetra.list_index = TETRA_LIST_MAX;
+                                    ech->tetra.listen_all = 0;
+                                }
+                                else
+                                {
+                                    ech->tetra.list_index--;
+                                    if (ech->tetra.list_index == 0)
+                                        ech->tetra.listen_all = 1;
+                                }
+#endif
+                                break;
+                            default:
+                                break;
+                        }
+                    }
+                    else
+                        _ui_menuUp(nfields);
+                }
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                {
+                    if (ui_state.edit_mode)
+                    {
+                        switch (field)
+                        {
+                            case CE_RX_FREQ:
+                                if (_ui_freq_check_limits(
+                                        ech->rx_frequency +
+                                        freq_steps[state.step_index]))
+                                    ech->rx_frequency +=
+                                        freq_steps[state.step_index];
+                                break;
+                            case CE_TX_FREQ:
+                                if (_ui_freq_check_limits(
+                                        ech->tx_frequency +
+                                        freq_steps[state.step_index]))
+                                    ech->tx_frequency +=
+                                        freq_steps[state.step_index];
+                                break;
+                            case CE_FM_CTCSS:
+                                ech->fm.txTone =
+                                    (ech->fm.txTone + 1) % CTCSS_FREQ_NUM;
+                                ech->fm.rxTone = ech->fm.txTone;
+                                break;
+                            case CE_M17_CAN:
+                                ech->m17.txCan = (ech->m17.txCan + 1) % 16;
+                                ech->m17.rxCan = ech->m17.txCan;
+                                break;
+                            case CE_TETRA_LIST:
+#ifdef CONFIG_TETRA
+                                ech->tetra.list_index =
+                                    (ech->tetra.list_index + 1) %
+                                    (TETRA_LIST_MAX + 1);
+                                ech->tetra.listen_all =
+                                    (ech->tetra.list_index == 0);
+#endif
+                                break;
+                            default:
+                                break;
+                        }
+                    }
+                    else
+                        _ui_menuDown(nfields);
+                }
+                else if (msg.keys & KEY_ENTER)
+                {
+                    switch (field)
+                    {
+                        case CE_LABEL:
+                            ui_state.edit_mode = true;
+                            _ui_textInputReset(ui_state.new_channel_name,
+                                               sizeof(ui_state.new_channel_name));
+                            strncpy(ui_state.new_channel_name, ech->name,
+                                    CH_LABEL_MAX);
+                            ui_state.input_position =
+                                (uint8_t)strnlen(ui_state.new_channel_name,
+                                                 CH_LABEL_MAX);
+                            if (ui_state.input_position > 0)
+                                ui_state.input_position -= 1;
+                            break;
+                        case CE_RX_FREQ:
+                        case CE_TX_FREQ:
+                        case CE_FM_CTCSS:
+                        case CE_M17_CAN:
+                        case CE_TETRA_LIST:
+                            ui_state.edit_mode = !ui_state.edit_mode;
+                            break;
+                        case CE_MODE:
+                        {
+                            /* Cycle FM → M17 → TETRA → FM */
+#ifdef CONFIG_M17
+                            if (ech->mode == OPMODE_FM)
+                                ech->mode = OPMODE_M17;
+#ifdef CONFIG_TETRA
+                            else if (ech->mode == OPMODE_M17)
+                            {
+                                ech->mode = OPMODE_TETRA;
+                                ech->tetra.listen_all = 1;
+                                ech->tetra.list_index = 0;
+                            }
+#endif
+                            else
+#endif
+                                ech->mode = OPMODE_FM;
+                            /* Clamp selection if field count shrank */
+                            if (ui_state.menu_selected >=
+                                _ui_channelEditFieldCount(ech))
+                                ui_state.menu_selected = 0;
+                            break;
+                        }
+                        case CE_FM_CTCSS_EN:
+                            ech->fm.txToneEn = !ech->fm.txToneEn;
+                            ech->fm.rxToneEn = ech->fm.txToneEn;
+                            break;
+#ifdef CONFIG_M17
+                        case CE_M17_DEST:
+                        {
+                            char mod = channel_m17_module(ech);
+
+                            ui_state.edit_mode = true;
+                            _ui_textInputReset(ui_state.new_callsign,
+                                               sizeof(ui_state.new_callsign));
+                            if (mod != '\0')
+                            {
+                                ui_state.new_callsign[0] = mod;
+                                ui_state.input_position = 0;
+                            }
+                            break;
+                        }
+#endif
+                        case CE_SAVE:
+                            _ui_commitEditChannel(sync_rtx);
+                            break;
+                        default:
+                            break;
+                    }
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    if (ui_state.edit_mode)
+                        ui_state.edit_mode = false;
+                    else
+                    {
+                        ui_state.menu_selected = ui_state.save_channel_index;
+                        state.ui_screen = MENU_CHANNEL;
+                    }
+                }
+                break;
+            }
+            case MENU_CHANNEL_SAVE:
+                if(msg.keys & KEY_ENTER)
+                {
+                    _ui_commitSaveChannel();
+                    *sync_rtx = true;
+                }
+                else if(msg.keys & KEY_ESC)
+                {
+                    ui_state.creating_channel = false;
+                    state.ui_screen = MENU_CHANNEL;
+                }
+                else if (msg.keys & KEY_F2)
+                    _ui_textInputDel(ui_state.new_channel_name);
+                else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
+                        msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
+                    _ui_textInputDel(ui_state.new_channel_name);
+                else if(input_isCharPressed(msg))
+                    _ui_textInputKeypad(ui_state.new_channel_name,
+                                        CH_LABEL_MAX, msg, false);
+                break;
+            case MENU_CHANNEL_DELETE:
+                if(msg.keys & KEY_ENTER)
+                {
+                    channel_t dummy = { 0 };
+                    cps_deleteChannel(dummy, ui_state.save_channel_index);
+                    if (state.channel_index == ui_state.save_channel_index)
+                    {
+                        state.channel = state.vfo_channel;
+                        state.channel_is_mem = false;
+                        state.ui_screen = MAIN_VFO;
+                        state.tuner_mode = VFO;
+                        *sync_rtx = true;
+                    }
+                    else
+                    {
+                        state.ui_screen = ui_state.last_main_state;
+                    }
+                }
+                else if(msg.keys & KEY_ESC)
+                {
+                    state.ui_screen = ui_state.last_main_state;
+                }
+                break;
             case SETTINGS_ACCESSIBILITY:
                 if(msg.keys & KEY_LEFT || (ui_state.edit_mode &&
                    (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)))
@@ -2685,16 +3910,18 @@ void ui_updateFSM(bool *sync_rtx)
         }
 #endif //            CONFIG_GPS
 
-        if (txOngoing || rtx_rxSquelchOpen() || (state.volume != last_state.volume))
+        if (txOngoing || _ui_rxWake() || (state.volume != last_state.volume))
         {
             _ui_exitStandby(now);
-            return;
         }
-
-        if (_ui_checkStandby(now - last_event_tick))
+        else if (_ui_checkStandby(now - last_event_tick))
         {
             _ui_enterStandby();
         }
+
+        if (kbd_lit && _ui_timerElapsed(state.settings.kbd_timer,
+                                        now - last_key_tick))
+            _ui_setKbdLight(false);
     }
 }
 
@@ -2816,6 +4043,32 @@ bool ui_updateGUI()
             _ui_drawSettingsRadio(&ui_state);
             break;
         // Low battery screen
+#ifdef CONFIG_TETRA
+        case SETTINGS_TETRA:
+            _ui_drawSettingsTetra(&ui_state);
+            break;
+        case SETTINGS_TETRA_GROUPS:
+            _ui_drawSettingsTetraGroups(&ui_state);
+            break;
+        case SETTINGS_TETRA_LISTS:
+            _ui_drawSettingsTetraLists(&ui_state);
+            break;
+        case SETTINGS_TETRA_LIST_EDIT:
+            _ui_drawSettingsTetraListEdit(&ui_state);
+            break;
+        case SETTINGS_TETRA_LIST_DELETE:
+            _ui_drawSettingsTetraListDelete(&ui_state);
+            break;
+#endif
+        case MENU_CHANNEL_SAVE:
+            _ui_drawChannelSave(&ui_state);
+            break;
+        case MENU_CHANNEL_DELETE:
+            _ui_drawChannelDelete(&ui_state);
+            break;
+        case MENU_CHANNEL_EDIT:
+            _ui_drawChannelEdit(&ui_state);
+            break;
         case LOW_BAT:
             _ui_drawLowBatteryScreen();
             break;

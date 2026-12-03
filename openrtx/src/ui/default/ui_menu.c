@@ -248,7 +248,10 @@ int _ui_getSettingsEntryName(char *buf, uint8_t max_len, uint8_t index)
 int _ui_getDisplayEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= display_num) return -1;
-    sniprintf(buf, max_len, "%s", display_items[index]);
+    if(index == D_KBD)
+        sniprintf(buf, max_len, "%s", currentLanguage->keypad);
+    else
+        sniprintf(buf, max_len, "%s", display_items[index]);
     return 0;
 }
 
@@ -272,12 +275,31 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                      display_timer_values[last_state.settings.display_timer]);
             return 0;
+        case D_KBD:
+            sniprintf(buf, max_len, "%s",
+                     display_timer_values[last_state.settings.kbd_timer]);
+            return 0;
         case D_BATTERY:
             sniprintf(buf, max_len, "%s",
                      (last_state.settings.showBatteryIcon) ?
                      currentLanguage->on :
                      currentLanguage->off);
 	    return 0;
+        case D_CH_DISPLAY:
+            switch (last_state.settings.ch_display)
+            {
+                case CH_DISPLAY_FREQ:
+                    sniprintf(buf, max_len, "%s", currentLanguage->freqOnly);
+                    break;
+                case CH_DISPLAY_LABEL:
+                    sniprintf(buf, max_len, "%s", currentLanguage->labelOnly);
+                    break;
+                default:
+                    sniprintf(buf, max_len, "%s",
+                              currentLanguage->labelAndFreq);
+                    break;
+            }
+            return 0;
     }
     sniprintf(buf, max_len, "%d", value);
     return 0;
@@ -345,10 +367,20 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
     if(index >= settings_radio_num)
         return -1;
 
+    /*
+     * Offset / direction follow the edit-focus VFO (A or B), not the
+     * silent DW RX side.
+     */
+    const channel_t *fch =
+        (last_state.settings.dual_watch &&
+         (last_state.dw_focus_b != last_state.dw_side_b))
+            ? &last_state.dw_channel
+            : &last_state.channel;
+
     // Only returning the sign
     if(index == R_DIRECTION)
     {
-        buf[0] = (last_state.channel.tx_frequency >= last_state.channel.rx_frequency) ? '+' : '-';
+        buf[0] = (fch->tx_frequency >= fch->rx_frequency) ? '+' : '-';
         buf[1] = '\0';
 
         return 0;
@@ -360,8 +392,8 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
     {
         case R_OFFSET:
         {
-            uint32_t txFreq = last_state.channel.tx_frequency;
-            uint32_t rxFreq = last_state.channel.rx_frequency;
+            uint32_t txFreq = fch->tx_frequency;
+            uint32_t rxFreq = fch->rx_frequency;
 
             // Yes, we're basically reinventing the abs() here. The problem is
             // that abs() works on signed integers and using it would mean
@@ -376,6 +408,22 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
         case R_STEP:
             value = freq_steps[last_state.step_index];
             break;
+
+        case R_DUAL_WATCH:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.dual_watch ?
+                      currentLanguage->on : currentLanguage->off);
+            return 0;
+
+        case R_DW_HOLD:
+        {
+            static const char *holds[] = { "0.5 s", "1 s", "2 s" };
+            uint8_t h = last_state.settings.dw_hold;
+            if (h > DW_HOLD_2S)
+                h = DW_HOLD_1S;
+            sniprintf(buf, max_len, "%s", holds[h]);
+            return 0;
+        }
     }
 
     uint32_t div    = 1;
@@ -404,6 +452,8 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 }
 
 #ifdef CONFIG_M17
+static const channel_t *_ui_focusChannel(void);
+
 int _ui_getM17EntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= settings_m17_num) return -1;
@@ -437,8 +487,15 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
         break;
 
         case M17_CAN:
-            sniprintf(buf, max_len, "%d", last_state.settings.m17_can);
+        {
+            const channel_t *ch = _ui_focusChannel();
+
+            if (ch->mode == OPMODE_M17)
+                sniprintf(buf, max_len, "%u", (unsigned)ch->m17.txCan);
+            else
+                sniprintf(buf, max_len, "-");
             break;
+        }
         case M17_CAN_RX:
             sniprintf(buf, max_len, "%s", (last_state.settings.m17_can_rx) ?
                                                            currentLanguage->on :
@@ -644,7 +701,20 @@ int _ui_getChannelName(char *buf, uint8_t max_len, uint8_t index)
     channel_t channel;
     int result = cps_readChannel(&channel, index);
     if(result != -1)
-        sniprintf(buf, max_len, "%s", channel.name);
+    {
+        if (channel.name[0] != '\0')
+            sniprintf(buf, max_len, "%03d %s", index + 1, channel.name);
+        else
+            sniprintf(buf, max_len, "%03d", index + 1);
+    }
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    else if (index < 64)
+    {
+        sniprintf(buf, max_len, "%03d %s", index + 1,
+                  currentLanguage->emptySlot);
+        result = 0;
+    }
+#endif
     return result;
 }
 
@@ -1185,6 +1255,18 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
     }
 }
 
+/**
+ * VFO currently edited. In dual watch this is the focus side, not the
+ * side the receiver happens to be listening to.
+ */
+static const channel_t *_ui_focusChannel(void)
+{
+    if (last_state.settings.dual_watch &&
+        (last_state.dw_focus_b != last_state.dw_side_b))
+        return &last_state.dw_channel;
+    return &last_state.channel;
+}
+
 void _ui_drawMacroTop()
 {
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
@@ -1211,10 +1293,18 @@ void _ui_drawMacroTop()
 
 bool _ui_drawMacroMenu(ui_state_t* ui_state)
 {
+    const channel_t *ch = _ui_focusChannel();
+
     // Header
     _ui_drawMacroTop();
+    if (last_state.settings.dual_watch)
+    {
+        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  last_state.dw_focus_b ? color_orange : color_blue,
+                  "%s", last_state.dw_focus_b ? "B" : "A");
+    }
     // First row
-    if (last_state.channel.mode == OPMODE_FM)
+    if (ch->mode == OPMODE_FM)
     {
 /*
  * If we have a keyboard installed draw all numbers, otherwise draw only the
@@ -1225,17 +1315,17 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
 #endif  // CONFIG_UI_NO_KEYBOARD
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
                       yellow_fab413, "1");
-        if (last_state.channel.mode == OPMODE_FM)
+        if (ch->mode == OPMODE_FM)
         {
             char encdec_str[9]  = {0};
             sniprintf(encdec_str, 9, "  %s",
-                    _ui_getToneEnabledString(last_state.channel.fm.txToneEn,
-                                             last_state.channel.fm.rxToneEn,
+                    _ui_getToneEnabledString(ch->fm.txToneEn,
+                                             ch->fm.rxToneEn,
                                              true));
 
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
                       color_white, encdec_str);
-            uint16_t tone = ctcss_tone[last_state.channel.fm.txTone];
+            uint16_t tone = ctcss_tone[ch->fm.txTone];
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
                       color_white, "       %d.%d", (tone / 10), (tone % 10));
 #if defined(CONFIG_UI_NO_KEYBOARD)
@@ -1247,7 +1337,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   color_white,   "       T-");
     }
 #ifdef CONFIG_M17
-    else if (last_state.channel.mode == OPMODE_M17)
+    else if (ch->mode == OPMODE_M17)
     {
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
                   yellow_fab413, "1");
@@ -1266,7 +1356,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   color_white, " T+");
     }
 #ifdef CONFIG_M17
-    else if (last_state.channel.mode == OPMODE_M17)
+    else if (ch->mode == OPMODE_M17)
     {
         char encdec_str[9] = "        ";
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
@@ -1285,10 +1375,10 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
               yellow_fab413, "4");
 
-    if (last_state.channel.mode == OPMODE_FM)
+    if (ch->mode == OPMODE_FM)
     {
         char bw_str[12] = { 0 };
-        switch (last_state.channel.bandwidth)
+        switch (ch->bandwidth)
         {
             case BW_12_5:
                 sniprintf(bw_str, 12, "  BW12.5");
@@ -1302,7 +1392,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   color_white, bw_str);
     }
 #ifdef CONFIG_M17
-    else if (last_state.channel.mode == OPMODE_M17)
+    else if (ch->mode == OPMODE_M17)
     {
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
                   color_white, "       ");
@@ -1317,7 +1407,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
               yellow_fab413, "5");
 
     char mode_str[12] = "";
-    switch(last_state.channel.mode)
+    switch(ch->mode)
     {
         case OPMODE_FM:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "         FM");
@@ -1348,8 +1438,8 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
 
     // Compute x.y format for TX power avoiding to pull in floating point math.
     // Remember that power is expressed in mW!
-    unsigned int power_int = (last_state.channel.power / 1000);
-    unsigned int power_dec = (last_state.channel.power % 1000) / 100;
+    unsigned int power_int = (ch->power / 1000);
+    unsigned int power_dec = (ch->power % 1000) / 100;
 
     if (power_dec == 0)
     {
@@ -1404,3 +1494,513 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     _ui_drawMainBottom();
     return true;
 }
+
+void _ui_drawChannelSave(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->saveChannel);
+    gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+              color_white, "CH %03d", ui_state->save_channel_index + 1);
+    gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", ui_state->new_channel_name);
+}
+
+#ifdef CONFIG_TETRA
+static const channel_t *_ui_tetraFocusCh(void)
+{
+    return _ui_focusChannel();
+}
+
+static int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const char *names[] = {
+        currentLanguage->listenAll,
+        currentLanguage->activeList,
+        currentLanguage->groups,
+        currentLanguage->groupLists,
+        "ISSI",
+    };
+    if (index >= 5)
+        return -1;
+    sniprintf(buf, max_len, "%s", names[index]);
+    return 0;
+}
+
+static int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const channel_t *ch = _ui_tetraFocusCh();
+
+    switch (index)
+    {
+        case T_LISTEN_ALL:
+            sniprintf(buf, max_len, "%s",
+                      ch->tetra.listen_all ?
+                      currentLanguage->on : currentLanguage->off);
+            break;
+        case T_LIST:
+        {
+            uint8_t li = ch->tetra.list_index;
+            if (li == 0 || li > TETRA_LIST_MAX)
+            {
+                sniprintf(buf, max_len, "%s", currentLanguage->noList);
+            }
+            else if (last_state.tetra_lists[li - 1].name[0] != '\0')
+            {
+                sniprintf(buf, max_len, "%.12s",
+                          last_state.tetra_lists[li - 1].name);
+            }
+            else
+            {
+                sniprintf(buf, max_len, "%u", li);
+            }
+            break;
+        }
+        case T_GROUPS:
+        case T_LISTS:
+            buf[0] = '\0';
+            break;
+        case T_ISSI:
+            sniprintf(buf, max_len, "%lu",
+                      (unsigned long)ch->tetra.issi);
+            break;
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+static int _ui_getTetraGroupEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= TETRA_GROUP_MAX)
+        return -1;
+
+    const tetraGroup_t *g = &last_state.tetra_groups[index];
+
+    if (g->gssi == 0)
+        sniprintf(buf, max_len, "%u %s", index + 1,
+                  currentLanguage->emptySlot);
+    else if (g->name[0] != '\0')
+        sniprintf(buf, max_len, "%u %s", index + 1, g->name);
+    else
+        sniprintf(buf, max_len, "%u %lu", index + 1,
+                  (unsigned long)g->gssi);
+    return 0;
+}
+
+static int _ui_getTetraGroupValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= TETRA_GROUP_MAX)
+        return -1;
+
+    const tetraGroup_t *g = &last_state.tetra_groups[index];
+    if (g->gssi == 0)
+    {
+        buf[0] = '\0';
+        return 0;
+    }
+    sniprintf(buf, max_len, "%lu", (unsigned long)g->gssi);
+    return 0;
+}
+
+static int _ui_getTetraListEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= TETRA_LIST_MAX)
+        return -1;
+
+    const tetraGroupList_t *l = &last_state.tetra_lists[index];
+    if (l->name[0] != '\0')
+        sniprintf(buf, max_len, "%u %s", index + 1, l->name);
+    else
+        sniprintf(buf, max_len, "%u %s", index + 1,
+                  currentLanguage->emptySlot);
+    return 0;
+}
+
+static int _ui_getTetraListValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= TETRA_LIST_MAX)
+        return -1;
+
+    uint8_t n = 0;
+    uint16_t mask = last_state.tetra_lists[index].mask;
+    for (uint8_t i = 0; i < TETRA_GROUP_MAX; i++)
+    {
+        if (mask & (1u << i))
+            n++;
+    }
+    sniprintf(buf, max_len, "%u", n);
+    return 0;
+}
+
+/* Filled by draw before list render */
+static uint16_t _ui_list_edit_mask;
+static uint8_t  _ui_list_edit_slot;
+
+static int _ui_getTetraListEditEntryName2(char *buf, uint8_t max_len,
+                                          uint8_t index)
+{
+    if (index == 0)
+    {
+        sniprintf(buf, max_len, "Name");
+        return 0;
+    }
+
+    uint8_t gi = index - 1;
+    if (gi >= TETRA_GROUP_MAX)
+        return -1;
+
+    const tetraGroup_t *g = &last_state.tetra_groups[gi];
+    bool sel = (_ui_list_edit_mask & (1u << gi)) != 0;
+
+    if (g->gssi == 0)
+        sniprintf(buf, max_len, "%s%u %s", sel ? "*" : " ",
+                  gi + 1, currentLanguage->emptySlot);
+    else if (g->name[0] != '\0')
+        sniprintf(buf, max_len, "%s%u %s", sel ? "*" : " ",
+                  gi + 1, g->name);
+    else
+        sniprintf(buf, max_len, "%s%u %lu", sel ? "*" : " ",
+                  gi + 1, (unsigned long)g->gssi);
+    return 0;
+}
+
+static int _ui_getTetraListEditValueName2(char *buf, uint8_t max_len,
+                                          uint8_t index)
+{
+    if (index == 0)
+    {
+        sniprintf(buf, max_len, "%.12s",
+                  last_state.tetra_lists[_ui_list_edit_slot].name);
+        return 0;
+    }
+    buf[0] = '\0';
+    return 0;
+}
+
+void _ui_drawSettingsTetra(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->tetra);
+    if (ui_state->edit_mode && ui_state->menu_selected == T_ISSI)
+    {
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%lu",
+                  (unsigned long)ui_state->new_offset);
+    }
+    else
+    {
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getTetraEntryName, _ui_getTetraValueName);
+    }
+}
+
+void _ui_drawSettingsTetraGroups(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->groups);
+    if (ui_state->edit_mode && ui_state->input_set == 0xFE)
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "Name %u", ui_state->menu_selected + 1);
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%s",
+                  ui_state->new_channel_name);
+    }
+    else if (ui_state->edit_mode)
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "GSSI %u", ui_state->menu_selected + 1);
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%lu",
+                  (unsigned long)ui_state->new_offset);
+    }
+    else
+    {
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getTetraGroupEntryName,
+                              _ui_getTetraGroupValueName);
+    }
+}
+
+void _ui_drawSettingsTetraLists(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->groupLists);
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getTetraListEntryName,
+                          _ui_getTetraListValueName);
+}
+
+void _ui_drawSettingsTetraListEdit(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->groupLists);
+
+    _ui_list_edit_slot = ui_state->edit_list_index;
+    _ui_list_edit_mask =
+        last_state.tetra_lists[ui_state->edit_list_index].mask;
+
+    if (ui_state->edit_mode && ui_state->menu_selected == 0)
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "Name");
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%s",
+                  ui_state->new_list_name);
+    }
+    else
+    {
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getTetraListEditEntryName2,
+                              _ui_getTetraListEditValueName2);
+    }
+}
+#endif
+
+void _ui_drawChannelDelete(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->deleteChannel);
+    gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+              color_white, "CH %03d", ui_state->save_channel_index + 1);
+    gfx_print(layout.line3_pos, layout.line1_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", currentLanguage->confirmDelete);
+}
+
+/**
+ * Map a visible row index to a channel-edit field id for the working channel.
+ */
+static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
+{
+    uint8_t fields[CE_NUM];
+    uint8_t n = 0;
+
+    fields[n++] = CE_LABEL;
+    fields[n++] = CE_RX_FREQ;
+    fields[n++] = CE_TX_FREQ;
+    fields[n++] = CE_MODE;
+    if (ch->mode == OPMODE_FM)
+    {
+        fields[n++] = CE_FM_CTCSS;
+        fields[n++] = CE_FM_CTCSS_EN;
+    }
+#ifdef CONFIG_M17
+    else if (ch->mode == OPMODE_M17)
+    {
+        fields[n++] = CE_M17_CAN;
+        fields[n++] = CE_M17_DEST;
+    }
+#endif
+#ifdef CONFIG_TETRA
+    else if (ch->mode == OPMODE_TETRA)
+    {
+        fields[n++] = CE_TETRA_LIST;
+    }
+#endif
+    fields[n++] = CE_SAVE;
+    if (index >= n)
+        return CE_SAVE;
+    return fields[index];
+}
+
+uint8_t _ui_channelEditFieldCount(const channel_t *ch)
+{
+    uint8_t n = 5; /* label, rx, tx, mode, save */
+    if (ch->mode == OPMODE_FM)
+        n += 2;
+#ifdef CONFIG_M17
+    else if (ch->mode == OPMODE_M17)
+        n += 2;
+#endif
+#ifdef CONFIG_TETRA
+    else if (ch->mode == OPMODE_TETRA)
+        n += 1;
+#endif
+    return n;
+}
+
+uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index)
+{
+    return _ui_ceFieldAt(ch, index);
+}
+
+/* Set by draw before listing */
+static channel_t _ui_ce_ch;
+
+static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= _ui_channelEditFieldCount(&_ui_ce_ch))
+        return -1;
+
+    switch (_ui_ceFieldAt(&_ui_ce_ch, index))
+    {
+        case CE_LABEL:
+            sniprintf(buf, max_len, "%s", currentLanguage->editChannel);
+            break;
+        case CE_RX_FREQ:
+            sniprintf(buf, max_len, "%s", currentLanguage->rxFrequency);
+            break;
+        case CE_TX_FREQ:
+            sniprintf(buf, max_len, "%s", currentLanguage->txFrequency);
+            break;
+        case CE_MODE:
+            sniprintf(buf, max_len, "%s", currentLanguage->mode);
+            break;
+        case CE_FM_CTCSS:
+            sniprintf(buf, max_len, "%s", currentLanguage->CTCSSTone);
+            break;
+        case CE_FM_CTCSS_EN:
+            sniprintf(buf, max_len, "%s", currentLanguage->CTCSSEn);
+            break;
+        case CE_M17_CAN:
+            sniprintf(buf, max_len, "%s", currentLanguage->CAN);
+            break;
+        case CE_M17_DEST:
+            sniprintf(buf, max_len, "%s", currentLanguage->module);
+            break;
+        case CE_TETRA_LIST:
+            sniprintf(buf, max_len, "%s", currentLanguage->activeList);
+            break;
+        case CE_SAVE:
+            sniprintf(buf, max_len, "%s", currentLanguage->save);
+            break;
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= _ui_channelEditFieldCount(&_ui_ce_ch))
+        return -1;
+
+    const channel_t *ch = &_ui_ce_ch;
+    switch (_ui_ceFieldAt(ch, index))
+    {
+        case CE_LABEL:
+            sniprintf(buf, max_len, "%.12s",
+                      ch->name[0] ? ch->name : "-");
+            break;
+        case CE_RX_FREQ:
+            sniprintf(buf, max_len, "%lu.%03lu",
+                      (unsigned long)(ch->rx_frequency / 1000000lu),
+                      (unsigned long)((ch->rx_frequency % 1000000lu) / 1000));
+            break;
+        case CE_TX_FREQ:
+            sniprintf(buf, max_len, "%lu.%03lu",
+                      (unsigned long)(ch->tx_frequency / 1000000lu),
+                      (unsigned long)((ch->tx_frequency % 1000000lu) / 1000));
+            break;
+        case CE_MODE:
+            if (ch->mode == OPMODE_FM)
+                sniprintf(buf, max_len, "FM");
+#ifdef CONFIG_M17
+            else if (ch->mode == OPMODE_M17)
+                sniprintf(buf, max_len, "M17");
+#endif
+#ifdef CONFIG_TETRA
+            else if (ch->mode == OPMODE_TETRA)
+                sniprintf(buf, max_len, "TETRA");
+#endif
+            else
+                sniprintf(buf, max_len, "?");
+            break;
+        case CE_FM_CTCSS:
+        {
+            uint16_t tone = ctcss_tone[ch->fm.txTone];
+            sniprintf(buf, max_len, "%u.%u", tone / 10, tone % 10);
+            break;
+        }
+        case CE_FM_CTCSS_EN:
+            sniprintf(buf, max_len, "%s",
+                      (ch->fm.txToneEn || ch->fm.rxToneEn) ?
+                      currentLanguage->on : currentLanguage->off);
+            break;
+        case CE_M17_CAN:
+            sniprintf(buf, max_len, "%u", ch->m17.txCan);
+            break;
+        case CE_M17_DEST:
+        {
+            char mod = channel_m17_module(ch);
+
+            if (mod != '\0')
+                sniprintf(buf, max_len, "%c", mod);
+            else
+                sniprintf(buf, max_len, "#All");
+            break;
+        }
+        case CE_TETRA_LIST:
+#ifdef CONFIG_TETRA
+            if (ch->tetra.listen_all || ch->tetra.list_index == 0)
+                sniprintf(buf, max_len, "%s", currentLanguage->listenAll);
+            else if (ch->tetra.list_index <= TETRA_LIST_MAX &&
+                     last_state.tetra_lists[ch->tetra.list_index - 1].name[0])
+                sniprintf(buf, max_len, "%.10s",
+                          last_state.tetra_lists[ch->tetra.list_index - 1].name);
+            else
+                sniprintf(buf, max_len, "%u", ch->tetra.list_index);
+#else
+            buf[0] = '\0';
+#endif
+            break;
+        case CE_SAVE:
+            buf[0] = '\0';
+            break;
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+void _ui_drawChannelEdit(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "CH %03d", ui_state->save_channel_index + 1);
+    _ui_ce_ch = ui_state->edit_channel;
+
+    if (ui_state->edit_mode &&
+        _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected) == CE_LABEL)
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s", currentLanguage->editChannel);
+        gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s", ui_state->new_channel_name);
+    }
+    else if (ui_state->edit_mode &&
+             _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected) == CE_M17_DEST)
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s", currentLanguage->module);
+        gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s", ui_state->new_callsign);
+    }
+    else
+    {
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getCeEntryName, _ui_getCeValueName);
+    }
+}
+
+#ifdef CONFIG_TETRA
+void _ui_drawSettingsTetraListDelete(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->deleteList);
+    gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+              color_white, "%u %s", ui_state->edit_list_index + 1,
+              last_state.tetra_lists[ui_state->edit_list_index].name[0]
+                  ? last_state.tetra_lists[ui_state->edit_list_index].name
+                  : currentLanguage->emptySlot);
+    gfx_print(layout.line3_pos, layout.line1_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", currentLanguage->confirmDelete);
+}
+#endif

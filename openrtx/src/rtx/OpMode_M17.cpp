@@ -205,6 +205,7 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
                 // Retrieve extended callsign data
                 streamType_t streamType = lsf.getType();
+                status->M17_can_rx = streamType.fields.CAN;
 
                 if(streamType.fields.encType == ENCRYPTION_NONE)
                 {
@@ -253,6 +254,9 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
                 // Open audio path only if CAN and callsign match
                 uint8_t pthSts = audioPath_getStatus(rxAudioPath);
+                bool clear = (streamType.fields.encType == ENCRYPTION_NONE)
+                          && canMatch && callMatch;
+                status->M17_clear = clear;
                 if((pthSts == PATH_CLOSED) && (canMatch == true) && (callMatch == true))
                 {
                     rxAudioPath = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_RX);
@@ -292,6 +296,8 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
         status->M17_meta_text[0] = '\0';
         status->M17_link[0] = '\0';
         status->M17_refl[0] = '\0';
+        status->M17_can_rx = 0;
+        status->M17_clear = false;
 
         metaText.reset();
         codec_stop(rxAudioPath);

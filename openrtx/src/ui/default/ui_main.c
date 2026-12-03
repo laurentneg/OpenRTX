@@ -13,6 +13,8 @@
 #include <string.h>
 #include "ui/ui_strings.h"
 #include "core/utils.h"
+#include "core/dual_watch.h"
+#include "rtx/rtx.h"
 #include "ui/utils.h"
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
@@ -153,6 +155,7 @@ static void _ui_drawTetraInfo(void)
         return;
     }
 
+    /* Idle cell identity, same lines as before the dual-watch layout. */
     if (!ts.sync) {
         const char *searching[] = { "T searching" };
         _ui_printFit(layout.line2_pos, layout.line2_font, pad, searching, 1);
@@ -297,6 +300,8 @@ void _ui_drawMainTop(ui_state_t * ui_state)
                      color_white, SYMBOL_LOCK);
 }
 
+void _ui_drawFrequency(void);
+
 void _ui_drawBankChannel()
 {
     // Print Bank number, channel number and Channel name
@@ -304,6 +309,20 @@ void _ui_drawBankChannel()
     gfx_print(layout.line1_pos, layout.line1_font, TEXT_ALIGN_CENTER,
               color_white, "%01d-%03d: %.12s",
               b, last_state.channel_index + 1, last_state.channel.name);
+}
+
+void _ui_drawChannelLabel()
+{
+    if (last_state.channel.name[0] != '\0')
+    {
+        gfx_print(layout.line3_large_pos, layout.line3_large_font,
+                  TEXT_ALIGN_CENTER, color_white, "%.12s",
+                  last_state.channel.name);
+    }
+    else
+    {
+        _ui_drawFrequency();
+    }
 }
 
 const char* _ui_getToneEnabledString(bool tone_tx_enable, bool tone_rx_enable,
@@ -327,6 +346,40 @@ const char* _ui_getToneEnabledString(bool tone_tx_enable, bool tone_rx_enable,
     uint8_t index = (tone_rx_enable << 1) | (tone_tx_enable);
     return strings[use_abbreviation][index];
 }
+
+#ifdef CONFIG_M17
+/**
+ * Module letter carried by a received destination or reflector.
+ * ALL and a plain callsign are #All (returns 0).
+ */
+static char _ui_rxModuleLetter(const char *text)
+{
+    size_t n;
+    char c;
+
+    if (text == NULL)
+        return 0;
+    while (*text == ' ')
+        text++;
+    if (text[0] == '\0' || strcmp(text, "ALL") == 0)
+        return 0;
+
+    n = strlen(text);
+    while (n > 0 && text[n - 1] == ' ')
+        n--;
+    if (n == 0)
+        return 0;
+
+    c = text[n - 1];
+    if (c >= 'a' && c <= 'z')
+        c = (char)(c - 'a' + 'A');
+    if (c < 'A' || c > 'Z')
+        return 0;
+    if (n == 1 || text[n - 2] == ' ' || text[n - 2] == '-')
+        return c;
+    return 0;
+}
+#endif
 
 void _ui_drawModeInfo(ui_state_t* ui_state)
 {
@@ -374,64 +427,29 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
 
             if(rtxStatus.lsfOk)
             {
-                // Destination address
-                gfx_drawSymbol(layout.line2_pos, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
-                               color_white, SYMBOL_CALL_RECEIVED);
+                char mod = _ui_rxModuleLetter(rtxStatus.M17_dst);
+                const char *call = rtxStatus.M17_src;
 
-                gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s", rtxStatus.M17_dst);
+                if (mod == 0)
+                    mod = _ui_rxModuleLetter(rtxStatus.M17_refl);
+                if (call[0] == '\0')
+                    call = "-";
 
-                // Source address
-                gfx_drawSymbol(layout.line1_pos, layout.line1_symbol_size, TEXT_ALIGN_LEFT,
-                               color_white, SYMBOL_CALL_MADE);
-
-                gfx_print(layout.line1_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s", rtxStatus.M17_src);
-
-                // RF link (if present)
-                if(rtxStatus.M17_link[0] != '\0')
-                {
-                    gfx_drawSymbol(layout.line4_pos, layout.line3_symbol_size, TEXT_ALIGN_LEFT,
-                                   color_white, SYMBOL_ACCESS_POINT);
-
-                    gfx_print(layout.line4_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                              color_white, "%s", rtxStatus.M17_link);
-                }
-
-                // Meta text (if present)
-                if(rtxStatus.M17_meta_text[0] != '\0')
-                {
-                    char msg[14];
-                    
-                    // Always display current position
-                    scrollTextPeek(rtxStatus.M17_meta_text, msg, sizeof(msg),
-                                   ui_state->m17_meta_text_scroll_position);
-                    // Only advance scroll every 100ms
-                    long long now = getTick();
-                    if(now - ui_state->m17_meta_text_last_scroll_tick >= 100)
-                    {
-                        scrollTextAdvance(rtxStatus.M17_meta_text, sizeof(msg),
-                                          &ui_state->m17_meta_text_scroll_position);
-                        ui_state->m17_meta_text_last_scroll_tick = now;
-                    }
-                    gfx_print(layout.line3_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                              color_white, "%s", msg);
-                }
-                // Reflector (if present)
-                else if(rtxStatus.M17_refl[0] != '\0')
-                {                    
-                    gfx_drawSymbol(layout.line3_pos, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                                   color_white, SYMBOL_NETWORK);
-
-                    gfx_print(layout.line3_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                              color_white, "%s", rtxStatus.M17_refl);
-                }
-                
-                // Reset scroll position when meta text becomes empty
-                if(rtxStatus.M17_meta_text[0] == '\0')
-                {
-                    ui_state->m17_meta_text_scroll_position = 0;
-                }
+                /* Received callsign, CAN and module take the screen. */
+                gfx_drawSymbol(layout.line1_pos, layout.line1_symbol_size,
+                               TEXT_ALIGN_LEFT, color_white,
+                               SYMBOL_CALL_MADE);
+                gfx_print(layout.line1_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", call);
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "CAN %u",
+                          (unsigned)rtxStatus.M17_can_rx);
+                if (mod != 0)
+                    gfx_print(layout.line3_pos, layout.line3_font,
+                              TEXT_ALIGN_CENTER, color_white, "%c", mod);
+                else
+                    gfx_print(layout.line3_pos, layout.line3_font,
+                              TEXT_ALIGN_CENTER, color_white, "#All");
             }
             else
             {
@@ -464,39 +482,16 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
     }
 }
 
+static void _ui_drawMhzCentered(uint16_t y_baseline, fontSize_t freq_font,
+                                freq_t freq);
+
 void _ui_drawFrequency()
 {
     freq_t freq = platform_getPttStatus() ? last_state.channel.tx_frequency
                                           : last_state.channel.rx_frequency;
 
-    char freq_str[16] = {0};
-    sniprintf(freq_str, sizeof(freq_str), "%03lu.%05lu",
-              (freq / 1000000lu), (freq % 1000000lu) / 10);
-
-    size_t len = strlen(freq_str);
-    char main_str[16] = {0};
-    char small_str[3] = {0};
-    strncpy(main_str, freq_str, len - 2);
-    strncpy(small_str, freq_str + len - 2, 2);
-
-    fontSize_t small_font = FONT_SIZE_5PT;
-    if (layout.line3_large_font > FONT_SIZE_6PT)
-    {
-        small_font = (fontSize_t)(layout.line3_large_font - 2);
-    }
-
-    uint16_t main_width = gfx_getTextWidth(layout.line3_large_font, main_str);
-    uint16_t small_width = gfx_getTextWidth(small_font, small_str);
-    uint16_t total_width = main_width + small_width;
-    int16_t start_x = (CONFIG_SCREEN_WIDTH - total_width) / 2;
-
-    point_t main_pos = { (uint16_t)start_x, layout.line3_large_pos.y };
-    gfx_print(main_pos, layout.line3_large_font, TEXT_ALIGN_LEFT,
-              color_white, "%s", main_str);
-
-    point_t small_pos = { (uint16_t)(start_x + main_width), layout.line3_large_pos.y };
-    gfx_print(small_pos, small_font, TEXT_ALIGN_LEFT,
-              color_white, "%s", small_str);
+    _ui_drawMhzCentered(layout.line3_large_pos.y, layout.line3_large_font,
+                        freq);
 }
 
 void _ui_drawVFOMiddleInput(ui_state_t* ui_state)
@@ -611,20 +606,694 @@ void _ui_drawMainBottom()
     }
 }
 
+static void _ui_truncateToWidth(char *dst, size_t dst_len, fontSize_t fs,
+                                const char *src, uint16_t max_w);
+
+/**
+ * Mockup-style chip: size to text, baseline vertically inside the box.
+ * Text is cut so it cannot wrap onto the next screen line.
+ * @return width of the drawn chip (for layout chaining).
+ */
+static uint16_t _ui_drawChip(uint16_t x, uint16_t y, color_t bg,
+                             const char *text)
+{
+    const fontSize_t fs = FONT_SIZE_6PT;
+    const uint16_t pad_x = 5;
+    const uint16_t pad_y = 2;
+    char shown[24];
+    uint16_t room = 0;
+    uint16_t tw;
+    uint8_t fh;
+    uint16_t w;
+    uint16_t h;
+
+    if (CONFIG_SCREEN_WIDTH > (uint16_t)(x + 2 * pad_x))
+        room = (uint16_t)(CONFIG_SCREEN_WIDTH - x - 2 * pad_x);
+    _ui_truncateToWidth(shown, sizeof(shown), fs, text, room);
+    tw = gfx_getTextWidth(fs, shown);
+    fh = gfx_getFontHeight(fs);
+    w = tw + (uint16_t)(2 * pad_x);
+    h = (uint16_t)fh + (uint16_t)(2 * pad_y);
+
+    if (h < 12)
+        h = 12;
+
+    gfx_drawRect((point_t){ x, y }, w, h, bg, true);
+    /*
+     * TEXT_ALIGN_CENTER ignores start.x and centers on the whole
+     * screen — use LEFT with an explicit inset so the label sits
+     * inside the chip.
+     */
+    point_t tp = { (uint16_t)(x + pad_x),
+                   (uint16_t)(y + pad_y + fh) };
+    gfx_print(tp, fs, TEXT_ALIGN_LEFT, color_white, "%s", shown);
+    return w;
+}
+
+/**
+ * Short mode line. FM adds CTCSS ("FM CT T 79.1"), M17 adds this
+ * channel's CAN and its own module ("M17 CAN 0 B").
+ */
+static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
+{
+    switch (ch->mode)
+    {
+        case OPMODE_FM:
+        {
+            bool tx = ch->fm.txToneEn;
+            bool rx = ch->fm.rxToneEn;
+            const char *name = (ch->bandwidth == BW_12_5) ? "NFM" : "FM";
+            uint8_t idx = tx ? ch->fm.txTone : ch->fm.rxTone;
+
+            if ((tx || rx) && idx < CTCSS_FREQ_NUM)
+            {
+                uint16_t tone = ctcss_tone[idx];
+                sniprintf(buf, len, "%s CT %s %u.%u", name,
+                          _ui_getToneEnabledString(tx, rx, true),
+                          (unsigned)(tone / 10), (unsigned)(tone % 10));
+            }
+            else
+            {
+                sniprintf(buf, len, "%s", name);
+            }
+            break;
+        }
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+        {
+            char mod = channel_m17_module(ch);
+            unsigned can = (unsigned)ch->m17.txCan;
+
+            if (mod != 0)
+                sniprintf(buf, len, "M17 CAN %u %c", can, mod);
+            else
+                sniprintf(buf, len, "M17 CAN %u #All", can);
+            break;
+        }
+#endif
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+            sniprintf(buf, len, "T");
+            break;
+#endif
+        default:
+            sniprintf(buf, len, "---");
+            break;
+    }
+}
+
+/**
+ * Mode line. While the M17 module is being typed, show that buffer
+ * (it starts with '_') instead of the saved destination.
+ */
+static void _ui_modeTag(char *buf, size_t len, const channel_t *ch,
+                        bool editing, const ui_state_t *ui)
+{
+#ifdef CONFIG_M17
+    if (editing && ui != NULL && ui->edit_mode &&
+        ch->mode == OPMODE_M17)
+    {
+        sniprintf(buf, len, "M17 %s", ui->new_callsign);
+        return;
+    }
+#endif
+    _ui_formatMode(buf, len, ch);
+}
+
+#ifdef CONFIG_TETRA
+/**
+ * Cell identity while this VFO is the live receiver, or scan wait.
+ * @param active_rx: true when the demodulator is on this VFO.
+ */
+static void _ui_tetraNetText(char *buf, size_t len, bool active_rx)
+{
+    struct tetraStatus ts;
+
+    buf[0] = '\0';
+    if (!active_rx)
+    {
+        sniprintf(buf, len, "Scan");
+        return;
+    }
+
+    tetra_getStatus(&ts);
+    if (!ts.sync)
+    {
+        sniprintf(buf, len, "Scan");
+        return;
+    }
+    if (ts.sysinfo)
+        sniprintf(buf, len, "%u-%u LA %u", ts.mcc, ts.mnc, ts.la);
+    else
+        sniprintf(buf, len, "%u-%u CC %u", ts.mcc, ts.mnc, ts.colourCode);
+}
+#endif
+
+static fontSize_t _ui_fracFont(fontSize_t main)
+{
+    if (main >= FONT_SIZE_10PT)
+        return FONT_SIZE_6PT;
+    if (main > FONT_SIZE_5PT)
+        return FONT_SIZE_5PT;
+    return main;
+}
+
+/**
+ * Three digits after the decimal. Steps finer than 5 kHz can land
+ * on a further digit (12.5 kHz → "5", 6.25 kHz → "25"), drawn small.
+ */
+static void _ui_mhzParts(freq_t freq, char *body, size_t blen,
+                         char *extra, size_t elen)
+{
+    unsigned long mhz = (unsigned long)(freq / 1000000lu);
+    unsigned long frac = (unsigned long)((freq % 1000000lu) / 1000);
+    uint32_t rem = (uint32_t)(freq % 1000lu);
+    uint32_t step = 0;
+
+    sniprintf(body, blen, "%lu.%03lu", mhz, frac);
+    if (elen > 0)
+        extra[0] = '\0';
+    if (last_state.step_index < n_freq_steps)
+        step = freq_steps[last_state.step_index];
+    if (step == 0 || (step % 5000u) == 0 || rem == 0)
+        return;
+    if ((rem % 100u) == 0)
+        sniprintf(extra, elen, "%lu", (unsigned long)(rem / 100u));
+    else
+        sniprintf(extra, elen, "%02lu", (unsigned long)(rem / 10u));
+}
+
+/**
+ * Large frequency, optional small step digit, then "MHz".
+ */
+static void _ui_drawMhzCentered(uint16_t y_baseline, fontSize_t freq_font,
+                                freq_t freq)
+{
+    char body[16] = { 0 };
+    char extra[4] = { 0 };
+    const char *unit = " MHz";
+    fontSize_t unit_font = (freq_font > FONT_SIZE_6PT) ? FONT_SIZE_6PT
+                                                       : freq_font;
+    fontSize_t frac_font = _ui_fracFont(freq_font);
+    uint16_t x;
+
+    _ui_mhzParts(freq, body, sizeof(body), extra, sizeof(extra));
+
+    uint16_t bw = gfx_getTextWidth(freq_font, body);
+    uint16_t ew = extra[0] ? gfx_getTextWidth(frac_font, extra) : 0;
+    uint16_t uw = gfx_getTextWidth(unit_font, unit);
+    uint16_t total = (uint16_t)(bw + ew + uw);
+    uint16_t x0 = (CONFIG_SCREEN_WIDTH > total)
+                      ? (uint16_t)((CONFIG_SCREEN_WIDTH - total) / 2)
+                      : 0;
+
+    gfx_print((point_t){ x0, y_baseline }, freq_font, TEXT_ALIGN_LEFT,
+              color_white, "%s", body);
+    x = (uint16_t)(x0 + bw);
+    if (extra[0] != '\0')
+    {
+        gfx_print((point_t){ x, y_baseline }, frac_font, TEXT_ALIGN_LEFT,
+                  color_white, "%s", extra);
+        x = (uint16_t)(x + ew);
+    }
+    gfx_print((point_t){ x, y_baseline }, unit_font, TEXT_ALIGN_LEFT,
+              color_white, "%s", unit);
+}
+
+static const fontSize_t _ui_font_ladder[] = {
+    FONT_SIZE_16PT,
+    FONT_SIZE_12PT,
+    FONT_SIZE_10PT,
+    FONT_SIZE_8PT,
+    FONT_SIZE_6PT,
+    FONT_SIZE_5PT
+};
+
+enum
+{
+    INFO_TITLE = 0,
+    INFO_FREQ
+};
+
+/**
+ * Largest font for each line that still fits the band.
+ * Line 0 (label) grows first, then frequency, then channel number.
+ */
+static void _ui_fitInfoFonts(fontSize_t *fs, int n, uint16_t avail,
+                             const char *text[], const bool is_freq[],
+                             freq_t freq, fontSize_t max_fs)
+{
+    const uint16_t gap = 1;
+    const int nfonts = (int)(sizeof(_ui_font_ladder) /
+                             sizeof(_ui_font_ladder[0]));
+    const uint16_t max_w = (CONFIG_SCREEN_WIDTH > 8)
+                               ? (uint16_t)(CONFIG_SCREEN_WIDTH - 8)
+                               : CONFIG_SCREEN_WIDTH;
+    char body[16];
+
+    for (int i = 0; i < n; i++)
+        fs[i] = FONT_SIZE_5PT;
+
+    for (int pri = 0; pri < n; pri++)
+    {
+        for (int fi = 0; fi < nfonts; fi++)
+        {
+            fontSize_t try_fs = _ui_font_ladder[fi];
+            fontSize_t saved = fs[pri];
+            uint16_t sum = 0;
+            uint16_t tw;
+            fontSize_t unit_fs;
+
+            if (try_fs > max_fs)
+                continue;
+
+            fs[pri] = try_fs;
+            for (int i = 0; i < n; i++)
+                sum = (uint16_t)(sum + gfx_getFontAscent(fs[i]) +
+                                 gfx_getFontDescent(fs[i]));
+            if (n > 1)
+                sum = (uint16_t)(sum + gap * (uint16_t)(n - 1));
+
+            if (is_freq[pri])
+            {
+                char extra[4];
+
+                _ui_mhzParts(freq, body, sizeof(body), extra, sizeof(extra));
+                unit_fs = (try_fs > FONT_SIZE_6PT) ? FONT_SIZE_6PT : try_fs;
+                tw = (uint16_t)(gfx_getTextWidth(try_fs, body) +
+                                gfx_getTextWidth(unit_fs, " MHz"));
+                if (extra[0] != '\0')
+                    tw = (uint16_t)(tw + gfx_getTextWidth(_ui_fracFont(try_fs),
+                                                         extra));
+            }
+            else
+            {
+                tw = gfx_getTextWidth(try_fs, text[pri]);
+            }
+
+            if (sum > avail || tw > max_w)
+                fs[pri] = saved;
+            else
+                break;
+        }
+    }
+}
+
+/**
+ * Keep the longest prefix of src that fits in max_w pixels.
+ */
+static void _ui_truncateToWidth(char *dst, size_t dst_len, fontSize_t fs,
+                                const char *src, uint16_t max_w)
+{
+    size_t n = 0;
+    uint16_t prev = 0;
+
+    if (dst_len == 0)
+        return;
+    dst[0] = '\0';
+    if (src == NULL || max_w == 0)
+        return;
+
+    /*
+     * gfx_getTextWidth stops at the screen edge and then reports the
+     * width without the glyph that crossed it. A large single-VFO
+     * label would be kept and gfx_print would wrap that glyph.
+     */
+    while (src[n] != '\0' && n + 1 < dst_len)
+    {
+        uint16_t w;
+
+        dst[n] = src[n];
+        dst[n + 1] = '\0';
+        w = gfx_getTextWidth(fs, dst);
+        if (w > max_w || w <= prev)
+        {
+            dst[n] = '\0';
+            break;
+        }
+        prev = w;
+        n++;
+    }
+}
+
+/**
+ * Label alone, centered, cut to the screen width.
+ * The channel number is drawn in the side slot, not here.
+ */
+static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
+                              const char *label)
+{
+    char shown[CPS_STR_SIZE];
+    const uint16_t margin = 4;
+    uint16_t max_w = (CONFIG_SCREEN_WIDTH > margin * 2)
+                         ? (uint16_t)(CONFIG_SCREEN_WIDTH - margin * 2)
+                         : CONFIG_SCREEN_WIDTH;
+    uint16_t lw;
+    uint16_t x;
+
+    if (label == NULL || label[0] == '\0')
+        return;
+
+    _ui_truncateToWidth(shown, sizeof(shown), label_fs, label, max_w);
+    lw = gfx_getTextWidth(label_fs, shown);
+    x = (CONFIG_SCREEN_WIDTH > lw)
+            ? (uint16_t)((CONFIG_SCREEN_WIDTH - lw) / 2) : margin;
+    gfx_print((point_t){ x, baseline }, label_fs, TEXT_ALIGN_LEFT,
+              color_white, "%s", shown);
+}
+
+/**
+ * Side slot: channel number on a memory, "VFO" on a VFO.
+ */
+static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index)
+{
+    if (mem)
+        sniprintf(buf, len, "%u", (unsigned)(index + 1));
+    else
+        sniprintf(buf, len, "VFO");
+}
+
+/**
+ * Stack the name line and the frequency in a band, largest first.
+ *
+ * A VFO is frequency only. On a memory channel the label is its own
+ * line and is cut if it is wider than the screen. The channel number
+ * is not drawn here.
+ * ch_display:
+ *   FREQ       — frequency only
+ *   LABEL      — label
+ *   LABEL_FREQ — label, then frequency
+ */
+static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
+                                bool mem, bool ptt)
+{
+    ch_display_t disp = last_state.settings.ch_display;
+    bool want_title = mem && (disp != CH_DISPLAY_FREQ);
+    bool want_freq = !mem || (disp != CH_DISPLAY_LABEL);
+    int kind[2];
+    const char *text[2];
+    bool is_freq[2];
+    fontSize_t fs[2];
+    char label[CPS_STR_SIZE];
+    int n = 0;
+    freq_t freq = ptt ? ch->tx_frequency : ch->rx_frequency;
+    const uint16_t gap = 1;
+
+    label[0] = '\0';
+    if (want_title && ch->name[0] != '\0')
+    {
+        sniprintf(label, sizeof(label), "%s", ch->name);
+        kind[n] = INFO_TITLE;
+        /* Width must not shrink the font: the label is clipped later. */
+        text[n] = "M";
+        is_freq[n] = false;
+        n++;
+    }
+    if (want_freq || n == 0)
+    {
+        kind[n] = INFO_FREQ;
+        text[n] = "";
+        is_freq[n] = true;
+        n++;
+    }
+
+    if (n == 0 || h < 8)
+        return;
+
+    /*
+     * Two lines in a dual-watch panel stay at 8 pt so the frequency
+     * remains readable. A single line, or the tall main screen, may grow.
+     */
+    {
+        fontSize_t max_fs = FONT_SIZE_16PT;
+
+        if (n >= 2 && h <= 36)
+            max_fs = FONT_SIZE_8PT;
+        _ui_fitInfoFonts(fs, n, h, text, is_freq, freq, max_fs);
+    }
+
+    uint16_t sum = 0;
+    for (int i = 0; i < n; i++)
+        sum = (uint16_t)(sum + gfx_getFontAscent(fs[i]) +
+                         gfx_getFontDescent(fs[i]));
+    if (n > 1)
+        sum = (uint16_t)(sum + gap * (uint16_t)(n - 1));
+
+    uint16_t top = y;
+    if (h > sum)
+        top = (uint16_t)(y + (h - sum) / 2);
+
+    /*
+     * Baseline is the bottom of a capital. Keep that bottom inside
+     * this panel so VFO A cannot paint across the divider into VFO B.
+     */
+    uint16_t cursor = top;
+    uint16_t limit = (uint16_t)(y + h);
+    for (int i = 0; i < n; i++)
+    {
+        uint8_t asc = gfx_getFontAscent(fs[i]);
+        uint8_t desc = gfx_getFontDescent(fs[i]);
+
+        if ((uint16_t)(cursor + asc + desc) > limit)
+            break;
+
+        uint16_t base = (uint16_t)(cursor + asc);
+        if (kind[i] == INFO_FREQ)
+            _ui_drawMhzCentered(base, fs[i], freq);
+        else
+            _ui_drawTitleLine(base, fs[i], label);
+        cursor = (uint16_t)(base + desc + gap);
+    }
+}
+
+/**
+ * One dual-watch panel. The corner shows the channel number, or VFO.
+ * The text block is the label, then the frequency.
+ */
+static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
+                             bool is_a, bool focused, bool rx_here, bool ptt,
+                             bool mem, uint16_t index,
+                             const ui_state_t *ui)
+{
+    const uint16_t pad = 4;
+    color_t side_col = is_a ? color_blue : color_orange;
+
+    if (focused)
+    {
+        color_t wash = { 18, 22, 32, 255 };
+        gfx_drawRect((point_t){ 0, y }, CONFIG_SCREEN_WIDTH, h, wash, true);
+    }
+
+    /*
+     * Keep a strip for the side letter and the mode so the frequency
+     * block does not cover FM / M17 / T.
+     */
+    {
+        /* Capitals only: do not reserve the '|' bitmap height. */
+        uint8_t tag_h = (uint8_t)(gfx_getFontAscent(FONT_SIZE_6PT) + 1);
+        uint16_t info_y = (uint16_t)(y + tag_h);
+        uint16_t info_h = (h > tag_h) ? (uint16_t)(h - tag_h) : 0;
+        _ui_drawChannelInfo(info_y, info_h, ch, mem, ptt && focused);
+    }
+
+    /* Side, mode, and RX/TX. Mode is always drawn. */
+    {
+        char mode_tag[20];
+        char mark[8];
+        uint16_t by = (uint16_t)(y + gfx_getFontAscent(FONT_SIZE_6PT));
+        uint16_t side_w;
+
+        _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
+        _ui_sideMark(mark, sizeof(mark), mem, index);
+        gfx_print((point_t){ pad, by }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  side_col, "%s", mark);
+        side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
+        gfx_print((point_t){ (uint16_t)(pad + side_w + 4), by },
+                  FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white, "%s",
+                  mode_tag);
+#ifdef CONFIG_TETRA
+        if (ch->mode == OPMODE_TETRA)
+        {
+            char net[16];
+            bool live = is_a ? !last_state.dw_side_b
+                             : last_state.dw_side_b;
+            uint16_t nx;
+
+            _ui_tetraNetText(net, sizeof(net), live);
+            nx = gfx_getTextWidth(FONT_SIZE_6PT, mode_tag);
+            nx = (uint16_t)(pad + side_w + 4 + nx + 4);
+            {
+                char fit[16];
+                uint16_t room = (CONFIG_SCREEN_WIDTH > nx + 2)
+                                    ? (uint16_t)(CONFIG_SCREEN_WIDTH - nx - 2)
+                                    : 0;
+                _ui_truncateToWidth(fit, sizeof(fit), FONT_SIZE_6PT,
+                                    net, room);
+                gfx_print((point_t){ nx, by }, FONT_SIZE_6PT,
+                          TEXT_ALIGN_LEFT, color_white, "%s", fit);
+            }
+        }
+#endif
+    }
+
+    if (ptt && focused)
+    {
+        uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
+                     (uint16_t)(y + 1), color_red, "TX");
+    }
+    else if (!ptt && rx_here)
+    {
+        uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "RX") + 10;
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
+                     (uint16_t)(y + 1), color_green, "RX");
+    }
+}
+
+/**
+ * Dual-watch: two stacked panels with a blue divider (mockup).
+ */
+static void _ui_drawDualWatch(const ui_state_t *ui)
+{
+    const channel_t *ch_a;
+    const channel_t *ch_b;
+    bool mem_a;
+    bool mem_b;
+    uint16_t idx_a;
+    uint16_t idx_b;
+    bool ptt = platform_getPttStatus();
+    bool receiving = !ptt && dual_watch_rx_active();
+    uint16_t top = layout.top_h + 1;
+    uint16_t bottom = CONFIG_SCREEN_HEIGHT - layout.bottom_h -
+                      layout.bottom_pad;
+    uint16_t usable = (bottom > top + 1) ? (uint16_t)(bottom - top - 1) : 0;
+    uint16_t panel_h = usable / 2;
+    uint16_t mid_y = (uint16_t)(top + panel_h);
+
+    if (last_state.dw_side_b)
+    {
+        ch_b = &last_state.channel;
+        ch_a = &last_state.dw_channel;
+        mem_b = last_state.channel_is_mem;
+        mem_a = last_state.dw_is_mem;
+        idx_b = last_state.channel_index;
+        idx_a = last_state.dw_channel_index;
+    }
+    else
+    {
+        ch_a = &last_state.channel;
+        ch_b = &last_state.dw_channel;
+        mem_a = last_state.channel_is_mem;
+        mem_b = last_state.dw_is_mem;
+        idx_a = last_state.channel_index;
+        idx_b = last_state.dw_channel_index;
+    }
+
+    /*
+     * The wash stays on the edited VFO. RX follows the side the radio
+     * is actually listening to.
+     */
+    bool focus_a = !last_state.dw_focus_b;
+    bool focus_b = last_state.dw_focus_b;
+    bool rx_a = receiving && !last_state.dw_side_b;
+    bool rx_b = receiving && last_state.dw_side_b;
+
+    _ui_drawVfoPanel(top, panel_h, ch_a, true, focus_a,
+                     rx_a, ptt, mem_a, idx_a, ui);
+    gfx_drawHLine(mid_y, 1, color_blue);
+    _ui_drawVfoPanel((uint16_t)(mid_y + 1), panel_h, ch_b, false, focus_b,
+                     rx_b, ptt, mem_b, idx_b, ui);
+}
+
+/**
+ * Single VFO / MEM body: chips + name + large MHz (mockup).
+ */
+static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
+{
+    const channel_t *ch = &last_state.channel;
+    const uint16_t pad = 4;
+    uint16_t y = (uint16_t)(layout.top_h + 3);
+    char mode_tag[20] = { 0 };
+    char mark[8];
+    bool ptt = platform_getPttStatus();
+    bool receiving = !ptt && dual_watch_rx_active();
+    uint16_t x = pad;
+
+    _ui_modeTag(mode_tag, sizeof(mode_tag), ch, true, ui);
+    _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index);
+
+    if (mem_mode)
+        x = (uint16_t)(pad + _ui_drawChip(pad, y, color_orange, mark) + 4);
+    else
+        x = (uint16_t)(pad + _ui_drawChip(pad, y, color_blue, mark) + 4);
+    x = (uint16_t)(x + _ui_drawChip(x, y, color_blue, mode_tag) + 4);
+#ifdef CONFIG_TETRA
+    if (ch->mode == OPMODE_TETRA)
+    {
+        char net[16];
+        uint8_t fh = gfx_getFontHeight(FONT_SIZE_6PT);
+
+        _ui_tetraNetText(net, sizeof(net), true);
+        gfx_print((point_t){ x, (uint16_t)(y + 2 + fh) }, FONT_SIZE_6PT,
+                  TEXT_ALIGN_LEFT, color_white, "%s", net);
+    }
+#endif
+
+    /* RX / TX only — never STBY when idle. */
+    if (ptt)
+    {
+        uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y, color_red,
+                     "TX");
+    }
+    else if (receiving)
+    {
+        uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, "RX") + 10;
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y,
+                     color_green, "RX");
+    }
+
+    /*
+     * Everything under the status chips is for the channel text.
+     * Label takes the largest font, then frequency, then the number.
+     */
+    {
+        uint16_t info_y = (uint16_t)(y + 16);
+        uint16_t info_bot = (uint16_t)(CONFIG_SCREEN_HEIGHT - layout.bottom_h -
+                                       layout.bottom_pad);
+        uint16_t info_h = (info_bot > info_y) ? (uint16_t)(info_bot - info_y)
+                                              : 0;
+        _ui_drawChannelInfo(info_y, info_h, ch, mem_mode, ptt);
+    }
+}
+
 void _ui_drawMainVFO(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     _ui_drawMainTop(ui_state);
-    _ui_drawModeInfo(ui_state);
 
-    // Show VFO frequency unless the mode shows a call (M17 LSF, TETRA call)
-    if(_ui_callShown() == false)
+    if (_ui_callShown())
+    {
+        /* Digital RX takes the whole screen, including in dual watch. */
+        _ui_drawModeInfo(ui_state);
+    }
+    else if (last_state.settings.dual_watch)
+    {
+        _ui_drawDualWatch(ui_state);
+    }
+#ifdef CONFIG_TETRA
+    else if (last_state.channel.mode == OPMODE_TETRA)
+    {
+        /* Cell MCC/MNC on the original lines, then the frequency. */
+        _ui_drawModeInfo(ui_state);
         _ui_drawFrequency();
-
-    #ifdef CONFIG_TETRA
-    if(last_state.channel.mode == OPMODE_TETRA)
         _ui_drawTetraLine1(ui_state);
-    #endif
+    }
+#endif
+    else
+    {
+        _ui_drawSingleVfoBody(false, ui_state);
+    }
 
     _ui_drawMainBottom();
 }
@@ -641,13 +1310,26 @@ void _ui_drawMainMEM(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     _ui_drawMainTop(ui_state);
-    _ui_drawModeInfo(ui_state);
 
-    // Show channel data unless the mode shows a call (M17 LSF, TETRA call)
-    if(_ui_callShown() == false)
+    if (_ui_callShown())
     {
-        _ui_drawBankChannel();
+        _ui_drawModeInfo(ui_state);
+    }
+    else if (last_state.settings.dual_watch)
+    {
+        _ui_drawDualWatch(ui_state);
+    }
+#ifdef CONFIG_TETRA
+    else if (last_state.channel.mode == OPMODE_TETRA)
+    {
+        _ui_drawModeInfo(ui_state);
         _ui_drawFrequency();
+        _ui_drawTetraLine1(ui_state);
+    }
+#endif
+    else
+    {
+        _ui_drawSingleVfoBody(true, ui_state);
     }
 
     _ui_drawMainBottom();

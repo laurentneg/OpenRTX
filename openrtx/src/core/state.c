@@ -14,6 +14,7 @@
 #include "hwconfig.h"
 #include "interfaces/platform.h"
 #include "interfaces/nvmem.h"
+#include "interfaces/cps_io.h"
 #include "interfaces/delays.h"
 #ifdef CONFIG_NVM_SAVE_ON_CHANGE
 #include "core/crc.h"
@@ -48,7 +49,19 @@ void state_init()
         state.channel = cps_getDefaultChannel();
     }
 
-/*
+    if (nvm_readDwChannelData(&state.dw_channel) < 0) {
+        state.dw_channel = cps_getDefaultChannel();
+    }
+
+    if (nvm_readTetraGroups(state.tetra_groups) < 0) {
+        memset(state.tetra_groups, 0, sizeof(state.tetra_groups));
+    }
+
+    if (nvm_readTetraLists(state.tetra_lists) < 0) {
+        memset(state.tetra_lists, 0, sizeof(state.tetra_lists));
+    }
+
+    /*
      * Initialise remaining fields
      */
 #ifdef CONFIG_RTC
@@ -60,11 +73,41 @@ void state_init()
     state.volume = platform_getVolumeLevel();
 
     state.channel_index = 0; // Set default channel index (it is 0-based)
+    state.dw_channel_index = 0;
+    state.channel_is_mem = false;
+    state.dw_is_mem = false;
     state.bank_enabled = false;
     state.rtxStatus = RTX_OFF;
     state.emergency = false;
     state.txDisable = false;
     state.step_index = 4; // Default frequency step 12.5kHz
+    state.dw_side_b = false;
+    state.dw_focus_b = false;
+    state.dw_last_activity = 0;
+    state.vfo_channel = state.channel;
+    state.dw_vfo_channel = state.dw_channel;
+    state.tuner_mode = VFO;
+
+    uint16_t saved_index = 0;
+    uint8_t  saved_screen = 0;
+    bool     saved_bank_en = false;
+    uint16_t saved_bank = 0;
+    if (nvm_readUiChannelState(&saved_index, &saved_screen,
+                               &saved_bank_en, &saved_bank) == 0) {
+        state.channel_index = saved_index;
+        state.bank_enabled  = saved_bank_en;
+        state.bank          = saved_bank;
+        /* MAIN_MEM == 2 in the default UI */
+        if (saved_screen == 2) {
+            channel_t ch;
+            if (cps_readChannel(&ch, state.channel_index) == 0) {
+                state.channel        = ch;
+                state.channel_is_mem = true;
+                state.ui_screen      = saved_screen;
+                state.tuner_mode     = CH;
+            }
+        }
+    }
 
     // Force brightness field to be in range 0 - 100
     if (state.settings.brightness > 100) {
@@ -79,7 +122,17 @@ void state_terminate()
         state.settings.brightness = 5;
     }
 
-    nvm_writeSettingsAndVfo(&state.settings, &state.channel);
+    /* Persist the VFO snapshot; a memory side must not overwrite it. */
+    nvm_writeSettingsAndVfo(&state.settings,
+                            state.channel_is_mem ? &state.vfo_channel
+                                                 : &state.channel);
+    nvm_writeDwChannelData(state.dw_is_mem ? &state.dw_vfo_channel
+                                           : &state.dw_channel);
+    nvm_writeTetraGroups(state.tetra_groups);
+    nvm_writeTetraLists(state.tetra_lists);
+    nvm_writeUiChannelState(state.channel_index, state.ui_screen,
+                            state.bank_enabled, state.bank);
+    nvm_flush();
     pthread_mutex_destroy(&state_mutex);
 }
 
@@ -186,7 +239,26 @@ void state_task()
     state.time = platform_getCurrentTime();
 #endif
 
+#if defined(PLATFORM_C62)
+    {
+        const channel_t *vfo_a = state.channel_is_mem ? &state.vfo_channel
+                                                      : &state.channel;
+        const channel_t *vfo_b = state.dw_is_mem ? &state.dw_vfo_channel
+                                                 : &state.dw_channel;
+
+        nvm_writeSettingsAndVfo(&state.settings, vfo_a);
+        nvm_writeDwChannelData(vfo_b);
+        nvm_writeTetraGroups(state.tetra_groups);
+        nvm_writeTetraLists(state.tetra_lists);
+        nvm_writeUiChannelState(state.channel_index, state.ui_screen,
+                                state.bank_enabled, state.bank);
+    }
+#endif
+
     pthread_mutex_unlock(&state_mutex);
+
+    /* Flash write stays outside the state lock. */
+    nvm_poll();
 
     ui_pushEvent(EVENT_STATUS, 0);
 
@@ -199,4 +271,15 @@ void state_resetSettingsAndVfo()
 {
     state.settings = default_settings;
     state.channel = cps_getDefaultChannel();
+    state.dw_channel = cps_getDefaultChannel();
+    state.vfo_channel = state.channel;
+    state.dw_vfo_channel = state.dw_channel;
+    state.channel_is_mem = false;
+    state.dw_is_mem = false;
+    state.dw_channel_index = 0;
+    memset(state.tetra_groups, 0, sizeof(state.tetra_groups));
+    memset(state.tetra_lists, 0, sizeof(state.tetra_lists));
+    state.dw_side_b = false;
+    state.dw_focus_b = false;
+    state.settings.dual_watch = 0;
 }

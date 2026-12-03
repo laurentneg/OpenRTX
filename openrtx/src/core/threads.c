@@ -21,13 +21,131 @@
 #include "core/backup.h"
 #include "core/gps.h"
 #include "core/voicePrompts.h"
+#include "core/dual_watch.h"
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "pmu.h"
 #endif
 
+#ifdef PLATFORM_LINUX
+#include <stdio.h>
+#include <stdlib.h>
+
+/**
+ * Linux gives threads megabytes of stack, so a radio overflow stays
+ * invisible. Paint the C62 budget below this frame and measure it.
+ */
+typedef struct
+{
+    const char *name;
+    size_t limit;
+    uint8_t *base;
+    uint8_t *mark;
+    uint8_t *paint_end;
+    bool warned;
+} stack_guard_t;
+
+static uint8_t *stack_ptr(void)
+{
+    return __builtin_frame_address(0);
+}
+
+static void stack_guard_fail(const stack_guard_t *g, size_t used)
+{
+    fprintf(stderr,
+            "openrtx: %s thread used %zu of %zu stack bytes.\n"
+            "The radio gives this thread the same budget and "
+            "would stay on the OpenRTX splash.\n",
+            g->name, used, g->limit);
+    fflush(stderr);
+    abort();
+}
+
+static void stack_guard_arm(stack_guard_t *g, const char *name,
+                            size_t limit, void *frame)
+{
+    uint8_t *base = frame;
+    uint8_t *sp = stack_ptr();
+    size_t live;
+
+    memset(g, 0, sizeof(*g));
+    g->name = name;
+    g->limit = limit;
+    g->base = base;
+
+    if (frame == NULL || sp >= base || limit < 512)
+        return;
+
+    live = (size_t)(base - sp);
+    if (live >= limit)
+        stack_guard_fail(g, live);
+
+    g->mark = base - limit;
+    /* Leave the live frame and the x86 red zone unpainted. */
+    g->paint_end = sp - 128;
+    if (g->paint_end <= g->mark)
+        return;
+
+    memset(g->mark, 0xA5, (size_t)(g->paint_end - g->mark));
+}
+
+static size_t stack_guard_used(const stack_guard_t *g)
+{
+    uint8_t *p = g->mark;
+
+    if (p == NULL)
+        return 0;
+
+    while (p < g->paint_end && *p == 0xA5)
+        p++;
+
+    return (size_t)(g->base - p);
+}
+
+static void stack_guard_check(stack_guard_t *g)
+{
+    size_t used;
+
+    if (g->mark == NULL)
+        return;
+
+    used = stack_guard_used(g);
+    if (used >= g->limit)
+        stack_guard_fail(g, used);
+
+    /* Four fifths of the radio budget: warn once, before it faults. */
+    if (!g->warned && used * 5 >= g->limit * 4)
+    {
+        fprintf(stderr,
+                "openrtx: %s thread used %zu of %zu stack bytes.\n",
+                g->name, used, g->limit);
+        fflush(stderr);
+        g->warned = true;
+    }
+}
+
+static void thread_create(pthread_t *id, pthread_attr_t *attr,
+                          void *(*fn)(void *), const char *name)
+{
+    int err = pthread_create(id, attr, fn, NULL);
+
+    if (err != 0)
+    {
+        fprintf(stderr, "openrtx: cannot start %s thread: %s\n",
+                name, strerror(err));
+        abort();
+    }
+}
+#endif
+
 /* Mutex for concurrent access to RTX state variable */
 pthread_mutex_t rtx_mutex;
+
+#ifdef CONFIG_TETRA
+/* Off the UI stack: these copies are only used by ui_threadFunc. */
+static tetraGroup_t ui_grp_snap[TETRA_GROUP_MAX];
+static tetraGroupList_t ui_list_snap[TETRA_LIST_MAX];
+#endif
 
 /**
  * \internal Thread managing user input and UI
@@ -35,6 +153,13 @@ pthread_mutex_t rtx_mutex;
 void *ui_threadFunc(void *arg)
 {
     (void) arg;
+
+#ifdef PLATFORM_LINUX
+    stack_guard_t stack_guard;
+
+    stack_guard_arm(&stack_guard, "UI", UI_THREAD_STKSIZE,
+                    __builtin_frame_address(0));
+#endif
 
     kbd_msg_t   kbd_msg;
     rtxStatus_t rtx_cfg = { 0 };
@@ -44,6 +169,10 @@ void *ui_threadFunc(void *arg)
     // Load initial state and update the UI
     ui_saveState();
     ui_updateGUI();
+#ifdef PLATFORM_LINUX
+    /* This draw is the one that used to fault the radio before the splash. */
+    stack_guard_check(&stack_guard);
+#endif
 
     // Keep the splash screen for one second  before rendering the new UI screen
     sleepFor(1u, 0u);
@@ -78,27 +207,106 @@ void *ui_threadFunc(void *arg)
         // If synchronization needed take mutex and update RTX configuration
         if(sync_rtx)
         {
+            channel_t ch_snap;
+            settings_t set_snap;
+            bool tone_en;
+            bool tx_disable;
+            pthread_mutex_lock(&state_mutex);
+            /*
+             * RX uses the current DW RX side (state.channel). TX uses the
+             * edit-focus VFO when dual watch is on and focus differs.
+             */
+            if (state.settings.dual_watch && platform_getPttStatus() &&
+                (state.dw_focus_b != state.dw_side_b))
+                ch_snap = state.dw_channel;
+            else
+                ch_snap = state.channel;
+            set_snap = state.settings;
+            tone_en  = state.tone_enabled;
+            tx_disable = ch_snap.rx_only || state.txDisable;
+#ifdef CONFIG_TETRA
+            memcpy(ui_grp_snap, state.tetra_groups, sizeof(ui_grp_snap));
+            memcpy(ui_list_snap, state.tetra_lists, sizeof(ui_list_snap));
+#endif
+            pthread_mutex_unlock(&state_mutex);
+
             pthread_mutex_lock(&rtx_mutex);
-            rtx_cfg.opMode      = state.channel.mode;
-            rtx_cfg.bandwidth   = state.channel.bandwidth;
-            rtx_cfg.rxFrequency = state.channel.rx_frequency;
-            rtx_cfg.txFrequency = state.channel.tx_frequency;
-            rtx_cfg.txPower     = state.channel.power;
-            rtx_cfg.sqlLevel    = state.settings.sqlLevel;
-            rtx_cfg.rxToneEn    = state.channel.fm.rxToneEn;
-            rtx_cfg.rxTone      = ctcss_tone[state.channel.fm.rxTone];
-            rtx_cfg.txToneEn    = state.channel.fm.txToneEn;
-            rtx_cfg.txTone      = ctcss_tone[state.channel.fm.txTone];
-            rtx_cfg.toneEn      = state.tone_enabled;
+            rtx_cfg.opMode      = ch_snap.mode;
+            rtx_cfg.bandwidth   = ch_snap.bandwidth;
+            rtx_cfg.rxFrequency = ch_snap.rx_frequency;
+            rtx_cfg.txFrequency = ch_snap.tx_frequency;
+            rtx_cfg.txPower     = ch_snap.power;
+            rtx_cfg.sqlLevel    = set_snap.sqlLevel;
 
-            // Enable Tx if channel allows it and we are in UI main screen
-            rtx_cfg.txDisable = state.channel.rx_only || state.txDisable;
+            if (ch_snap.mode == OPMODE_FM)
+            {
+                rtx_cfg.rxToneEn = ch_snap.fm.rxToneEn;
+                rtx_cfg.rxTone   = ctcss_tone[ch_snap.fm.rxTone];
+                rtx_cfg.txToneEn = ch_snap.fm.txToneEn;
+                rtx_cfg.txTone   = ctcss_tone[ch_snap.fm.txTone];
+                rtx_cfg.toneEn   = tone_en;
+            }
+            else
+            {
+                rtx_cfg.rxToneEn = 0;
+                rtx_cfg.rxTone   = 0;
+                rtx_cfg.txToneEn = 0;
+                rtx_cfg.txTone   = 0;
+                rtx_cfg.toneEn   = false;
+            }
 
-            // Copy new M17 CAN, source and destination addresses
-            rtx_cfg.can = state.settings.m17_can;
-            rtx_cfg.canRxEn = state.settings.m17_can_rx;
-            strncpy(rtx_cfg.source_address,      state.settings.callsign, 10);
-            strncpy(rtx_cfg.destination_address, state.settings.m17_dest, 10);
+            rtx_cfg.txDisable = tx_disable;
+
+            /*
+             * CAN belongs to the channel on the air. A one-letter module
+             * is local to that channel and must stay off the LSF
+             * destination, otherwise other radios drop the transmission.
+             */
+            rtx_cfg.can = (ch_snap.mode == OPMODE_M17) ? ch_snap.m17.txCan : 0;
+            rtx_cfg.canRxEn = set_snap.m17_can_rx;
+            strncpy(rtx_cfg.source_address, set_snap.callsign, 10);
+            memset(rtx_cfg.destination_address, 0,
+                   sizeof(rtx_cfg.destination_address));
+
+#ifdef CONFIG_TETRA
+            rtx_cfg.tetra_issi = ch_snap.tetra.issi;
+            rtx_cfg.tetra_ngroups = 0;
+            rtx_cfg.tetra_promiscuous = true;
+
+            if (ch_snap.mode == OPMODE_TETRA)
+            {
+                uint8_t li = ch_snap.tetra.list_index;
+                uint16_t mask = 0;
+
+                /*
+                 * listen_all or unset list keeps promiscuous decode.
+                 * Otherwise resolve list_index → directory mask → GSSIs.
+                 */
+                if (!ch_snap.tetra.listen_all && li >= 1 &&
+                    li <= TETRA_LIST_MAX)
+                    mask = ui_list_snap[li - 1].mask;
+
+                if (ch_snap.tetra.listen_all || mask == 0)
+                {
+                    rtx_cfg.tetra_promiscuous = true;
+                }
+                else
+                {
+                    rtx_cfg.tetra_promiscuous = false;
+                    for (uint8_t i = 0; i < TETRA_GROUP_MAX; i++)
+                    {
+                        if ((mask & (1u << i)) == 0)
+                            continue;
+                        if (ui_grp_snap[i].gssi == 0)
+                            continue;
+                        rtx_cfg.tetra_groups[rtx_cfg.tetra_ngroups++] =
+                            ui_grp_snap[i].gssi;
+                    }
+                    if (rtx_cfg.tetra_ngroups == 0)
+                        rtx_cfg.tetra_promiscuous = true;
+                }
+            }
+#endif
 
             pthread_mutex_unlock(&rtx_mutex);
 
@@ -106,11 +314,20 @@ void *ui_threadFunc(void *arg)
             sync_rtx = false;
         }
 
+        /* Software dual watch: may request another rtx sync next loop */
+        pthread_mutex_lock(&state_mutex);
+        dual_watch_task(&sync_rtx);
+        pthread_mutex_unlock(&state_mutex);
+
         // Update UI and render on screen, if necessary
         if(ui_updateGUI() == true)
         {
             gfx_render();
         }
+
+#ifdef PLATFORM_LINUX
+        stack_guard_check(&stack_guard);
+#endif
 
         // 40Hz update rate for keyboard and UI
         time += 25;
@@ -175,11 +392,24 @@ void *rtx_threadFunc(void *arg)
 {
     (void) arg;
 
+#ifdef PLATFORM_LINUX
+    stack_guard_t stack_guard;
+
+    stack_guard_arm(&stack_guard, "RTX", RTX_THREAD_STKSIZE,
+                    __builtin_frame_address(0));
+#endif
+
     rtx_init(&rtx_mutex);
+#ifdef PLATFORM_LINUX
+    stack_guard_check(&stack_guard);
+#endif
 
     while(state.devStatus == RUNNING)
     {
         rtx_task();
+#ifdef PLATFORM_LINUX
+        stack_guard_check(&stack_guard);
+#endif
     }
 
     rtx_terminate();
@@ -214,7 +444,11 @@ void create_threads()
     #endif
 
     pthread_t rtx_thread;
+#ifdef PLATFORM_LINUX
+    thread_create(&rtx_thread, &rtx_attr, rtx_threadFunc, "RTX");
+#else
     pthread_create(&rtx_thread, &rtx_attr, rtx_threadFunc, NULL);
+#endif
 
     // Create UI thread
     pthread_attr_t ui_attr;
@@ -228,5 +462,9 @@ void create_threads()
     #endif
 
     pthread_t ui_thread;
+#ifdef PLATFORM_LINUX
+    thread_create(&ui_thread, &ui_attr, ui_threadFunc, "UI");
+#else
     pthread_create(&ui_thread, &ui_attr, ui_threadFunc, NULL);
+#endif
 }

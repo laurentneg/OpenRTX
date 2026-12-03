@@ -14,11 +14,15 @@
 
 // Magic number to identify the binary file
 #define CPS_MAGIC 0x43585452
-// Codeplug version v0.1
+// Codeplug version v0.2 (adds tetraInfo_t to channel_t)
 #define CPS_VERSION_MAJOR  0
-#define CPS_VERSION_MINOR  1
+#define CPS_VERSION_MINOR  2
 #define CPS_VERSION_NUMBER (CPS_VERSION_MAJOR << 8) | CPS_VERSION_MINOR
 #define CPS_STR_SIZE 32
+#define TETRA_GROUP_MAX 16
+#define TETRA_GROUP_NAME_SIZE 16
+#define TETRA_LIST_MAX 8
+#define TETRA_LIST_NAME_SIZE 16
 
 
 /******************************************************************************
@@ -204,6 +208,43 @@ __attribute__((packed)) m17Contact_t; // 6B
 
 
 /******************************************************************************
+ *                         TETRA MODE                                         *
+ ******************************************************************************/
+
+/**
+ * Data structure containing all and only the information for TETRA channels.
+ */
+typedef struct
+{
+    uint32_t issi;              //< Own individual SSI (0 = unset)
+    uint8_t  listen_all;        //< 1 = promiscuous listen (ignore list)
+    uint8_t  list_index;        //< 0 = none, 1..TETRA_LIST_MAX = list slot
+}
+__attribute__((packed)) tetraInfo_t; // 6B
+
+/**
+ * Global TETRA talkgroup directory entry (GSSI + label).
+ */
+typedef struct
+{
+    uint32_t gssi;                        //< Group SSI (0 = empty slot)
+    char     name[TETRA_GROUP_NAME_SIZE]; //< Display label
+}
+__attribute__((packed)) tetraGroup_t; // 20B
+
+/**
+ * Named list of directory groups (mask bits select tetra_groups[]).
+ */
+typedef struct
+{
+    char     name[TETRA_LIST_NAME_SIZE]; //< Display name
+    uint16_t mask;                       //< Bits into tetra_groups[]
+}
+__attribute__((packed)) tetraGroupList_t; // 18B
+
+
+
+/******************************************************************************
  *                         COMMON DATA STRUCTURES                             *
  ******************************************************************************/
 
@@ -229,7 +270,11 @@ typedef struct
 
     uint8_t bandwidth      : 2,    //< Bandwidth
             rx_only        : 1,    //< 1 means RX-only channel
-            _unused        : 5;    //< Padding to 8 bits
+            /*
+             * M17 module for this channel only (also a VFO).
+             * 0 is #All, 1..26 are 'A'..'Z'. Not a shared setting.
+             */
+            m17_mod        : 5;
 
     uint32_t power;                //< Tx power, in mW
 
@@ -249,8 +294,37 @@ typedef struct
         dmrInfo_t dmr;             //< Information block for DMR channels
         m17Info_t m17;             //< Information block for M17 channels
     };
+
+    /*
+     * TETRA listen config is outside the FM/DMR/M17 union so CTCSS / M17
+     * fields cannot clobber ISSI / listen_all / list_index.
+     */
+    tetraInfo_t tetra;
 }
-__attribute__((packed)) channel_t; // 59B
+__attribute__((packed)) channel_t;
+
+/**
+ * \brief Module letter stored on this channel, or 0 when it is #All.
+ */
+static inline char channel_m17_module(const channel_t *ch)
+{
+    if (ch->m17_mod >= 1 && ch->m17_mod <= 26)
+        return (char)('A' + ch->m17_mod - 1);
+    return '\0';
+}
+
+/**
+ * \brief Store one module letter on this channel. Anything else is #All.
+ */
+static inline void channel_m17_set_module(channel_t *ch, char c)
+{
+    if (c >= 'a' && c <= 'z')
+        c = (char)(c - 'a' + 'A');
+    if (c >= 'A' && c <= 'Z')
+        ch->m17_mod = (uint8_t)(c - 'A' + 1);
+    else
+        ch->m17_mod = 0;
+}
 
 /**
  * Data structure describing a codeplug contact.

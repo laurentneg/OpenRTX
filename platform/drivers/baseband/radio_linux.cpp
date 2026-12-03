@@ -27,6 +27,7 @@ void radio_setOpmode(const enum opmode mode)
     if(mode == OPMODE_FM)   mStr = "FM";
     if(mode == OPMODE_DMR)  mStr = "DMR";
     if(mode == OPMODE_M17)  mStr = "M17";
+    if(mode == OPMODE_TETRA) mStr = "TETRA";
 
     printf("radio_linux: setting opmode to %s\n", mStr.c_str());
 }
@@ -54,7 +55,7 @@ void radio_disableRtx()
 
 void radio_updateConfiguration()
 {
-    puts("radio_linux: updateConfiguration() called");
+    /* Quiet by default — DW dwell used to spam this and stall the UI. */
 }
 
 rssi_t radio_getRssi()

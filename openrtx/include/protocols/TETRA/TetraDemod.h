@@ -117,6 +117,9 @@ struct tetraDemod {
     uint32_t failedAcq;  /* Re-acquisitions since the last good block */
     uint32_t reacquired; /* Number of re-acquisitions */
     uint32_t slips;      /* Number of timing jumps followed */
+    /* Carrier track: slow and bounded once the cell is in sync */
+    bool anchored;
+    float anchor;
 };
 
 /**
@@ -164,15 +167,55 @@ unsigned tetraDemod_phaseError(const struct tetraDemod *dm);
 int tetraDemod_carrierOffset(const struct tetraDemod *dm);
 
 /**
+ * @return sample clock offset relative to the transmitter, in ppm.
+ */
+int tetraDemod_clockOffset(const struct tetraDemod *dm);
+
+/**
  * @return number of times the demodulator lost the signal and acquired it
  * again (the phase error stayed high), plus the timing jumps it followed.
  */
 uint32_t tetraDemod_reacquisitions(const struct tetraDemod *dm);
 
 /**
- * @return sample clock offset relative to the transmitter, in ppm.
+ * Remember the carrier offset when the cell synchronises. Later updates
+ * use a slower gain and stay near this offset. A re-acquisition drops it.
  */
-int tetraDemod_clockOffset(const struct tetraDemod *dm);
+void tetraDemod_setTrack(struct tetraDemod *dm, bool locked);
+
+/**
+ * Carrier, clock and equalizer state kept per VFO frequency.
+ * The sample history is not part of it: that belongs to the live stream.
+ */
+struct tetraDemodTune {
+    float gain;
+    float offset;
+    float anchor;
+    bool anchored;
+    float sx, sxx, st, sxt;
+    float nextFrac;
+    float drift;
+    float rate;
+    bool acquired;
+    bool inverted;
+    float cost[TETRA_DEMOD_SPS];
+    float eq[TETRA_DEMOD_EQ_TAPS];
+    float eqBias;
+    float eqInit[TETRA_DEMOD_EQ_TAPS];
+    uint32_t symbols;
+};
+
+/**
+ * Copy the centering state out of a demodulator.
+ */
+void tetraDemod_saveTune(const struct tetraDemod *dm,
+                         struct tetraDemodTune *tune);
+
+/**
+ * Apply a saved centering state. Call just after tetraDemod_init().
+ */
+void tetraDemod_loadTune(struct tetraDemod *dm,
+                         const struct tetraDemodTune *tune);
 
 #ifdef __cplusplus
 }

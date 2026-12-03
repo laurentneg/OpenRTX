@@ -103,6 +103,9 @@ openrtx/src/core/gps.c
 openrtx/src/core/openrtx.c
 openrtx/src/core/queue.c
 openrtx/src/core/threads.c
+openrtx/src/core/dual_watch.c
+openrtx/src/core/state.c
+openrtx/include/core/state.h
 openrtx/src/core/utils.c
 openrtx/src/core/xmodem.c
 openrtx/src/main.c
@@ -115,6 +118,7 @@ openrtx/src/protocols/M17/MetaText.cpp
 openrtx/src/protocols/M17/Modulator.cpp
 openrtx/src/rtx/OpMode_FM.cpp
 openrtx/src/rtx/OpMode_M17.cpp
+openrtx/src/rtx/OpMode_TETRA.cpp
 openrtx/src/rtx/rtx.cpp
 openrtx/src/ui/default/ui.c
 openrtx/src/ui/default/ui_main.c
@@ -133,6 +137,7 @@ platform/drivers/CPS/cps_data_GDx.h
 platform/drivers/CPS/cps_data_MD3x0.h
 platform/drivers/CPS/cps_data_MDUV3x0.h
 platform/drivers/CPS/cps_io_libc.c
+platform/drivers/CPS/cps_io_c62.c
 platform/drivers/CPS/cps_io_native_GDx.c
 platform/drivers/CPS/cps_io_native_MD3x0.c
 platform/drivers/CPS/cps_io_native_MD9600.c
@@ -164,6 +169,8 @@ platform/drivers/NVM/nvmem_GDx.c
 platform/drivers/NVM/nvmem_MDx.c
 platform/drivers/NVM/nvmem_Mod17.c
 platform/drivers/NVM/nvmem_linux.c
+platform/drivers/NVM/c62_storage.c
+platform/drivers/NVM/nvmem_c62.c
 platform/drivers/NVM/nvmem_settings_MDx.c
 platform/drivers/NVM/nvmem_ttwrplus.c
 platform/drivers/SPI/spi_bitbang.c
@@ -321,6 +328,10 @@ platform/targets/MD-UV3x0/pinmap.h
 platform/targets/MD-UV3x0/platform.c
 platform/targets/Module17/pinmap.h
 platform/targets/Module17/platform.c
+platform/targets/linux/emulator/emulator.c
+platform/targets/linux/emulator/sdl_engine.c
+platform/targets/linux/emulator/tetra_status_stub.c
+platform/targets/linux/hwconfig.h
 platform/targets/ttwrplus/platform.c
 platform/targets/ttwrplus/pmu.cpp
 tests/platform/boot_test.c

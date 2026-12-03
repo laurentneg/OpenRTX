@@ -9,6 +9,7 @@
 
 #include "hwconfig.h"
 #include <stdbool.h>
+#include <stdint.h>
 
 typedef enum
 {
@@ -30,6 +31,28 @@ typedef enum
     TIMER_1H  = 15
 }
 display_timer_t;
+
+/**
+ * Channel / VFO main-screen display mode.
+ */
+typedef enum
+{
+    CH_DISPLAY_FREQ = 0,       // Frequency only
+    CH_DISPLAY_LABEL,          // Label only (bank-index + name in MEM)
+    CH_DISPLAY_LABEL_FREQ      // Label + frequency
+}
+ch_display_t;
+
+/**
+ * Dual-watch dwell time while the inactive side is quiet.
+ */
+typedef enum
+{
+    DW_HOLD_500MS = 0,
+    DW_HOLD_1S    = 1,
+    DW_HOLD_2S    = 2
+}
+dw_hold_t;
 
 typedef struct
 {
@@ -53,6 +76,10 @@ typedef struct
     bool    gpsSetTime;           // Use GPS to ajust RTC time
     char    M17_meta_text[53];    // M17 Meta Text to send
     int16_t tetraAfcOffset;       // TETRA frequency correction learned, Hz
+    uint8_t ch_display;           // ch_display_t
+    uint8_t dual_watch;           // 0 = off, 1 = on
+    uint8_t dw_hold;              // dw_hold_t
+    uint8_t kbd_timer;            // Keypad light, same scale as display_timer
 }
 __attribute__((packed)) settings_t;
 
@@ -83,6 +110,10 @@ static const settings_t default_settings =
     false,                        // Update RTC with GPS
     "OpenRTX",                    // Default M17 meta text
     0,                            // No TETRA frequency correction learned
+    CH_DISPLAY_LABEL_FREQ,        // Show label + frequency
+    0,                            // Dual watch off
+    DW_HOLD_1S,                   // 1 s dwell
+    TIMER_30S,                    // Keypad light, 30 seconds
 };
 
 #endif /* SETTINGS_H */

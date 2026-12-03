@@ -53,9 +53,39 @@ enum uiScreen
     SETTINGS_TETRA,
 #endif
     SETTINGS_FM,
+#ifdef CONFIG_TETRA
+    SETTINGS_TETRA,
+    SETTINGS_TETRA_GROUPS,
+    SETTINGS_TETRA_LISTS,
+    SETTINGS_TETRA_LIST_EDIT,
+#endif
     SETTINGS_ACCESSIBILITY,
     SETTINGS_RESET2DEFAULTS,
+    MENU_CHANNEL_SAVE,
+    MENU_CHANNEL_DELETE,
+    MENU_CHANNEL_EDIT,
+#ifdef CONFIG_TETRA
+    SETTINGS_TETRA_LIST_DELETE,
+#endif
     LOW_BAT
+};
+
+/**
+ * Fields of the memory-channel editor (order depends on mode).
+ */
+enum channelEditItems
+{
+    CE_LABEL = 0,
+    CE_RX_FREQ,
+    CE_TX_FREQ,
+    CE_MODE,
+    CE_FM_CTCSS,
+    CE_FM_CTCSS_EN,
+    CE_M17_CAN,
+    CE_M17_DEST,
+    CE_TETRA_LIST,
+    CE_SAVE,
+    CE_NUM
 };
 
 enum SetRxTx
@@ -96,9 +126,29 @@ enum settingsItems
     S_TETRA,
 #endif
     S_FM,
+#ifdef CONFIG_TETRA
+    S_TETRA,
+#endif
     S_ACCESSIBILITY,
     S_RESET2DEFAULTS,
 };
+
+#ifdef CONFIG_TETRA
+enum settingsTetraItems
+{
+    T_LISTEN_ALL = 0,
+    T_LIST,
+    T_GROUPS,
+    T_LISTS,
+    T_ISSI,
+};
+
+enum settingsTetraListsItems
+{
+    /* menu_selected indexes the list slot 0..TETRA_LIST_MAX-1 */
+    TL_COUNT = TETRA_LIST_MAX
+};
+#endif
 
 enum backupRestoreItems
 {
@@ -115,7 +165,9 @@ enum displayItems
     D_CONTRAST,
 #endif
     D_TIMER,
-    D_BATTERY
+    D_KBD,
+    D_BATTERY,
+    D_CH_DISPLAY
 };
 
 #ifdef CONFIG_GPS
@@ -141,6 +193,8 @@ enum settingsRadioItems
     R_OFFSET,
     R_DIRECTION,
     R_STEP,
+    R_DUAL_WATCH,
+    R_DW_HOLD,
 };
 
 enum settingsM17Items
@@ -241,6 +295,12 @@ typedef struct ui_state_t
     char new_time_buf[9];
 #endif
     char new_callsign[10];
+    char new_channel_name[CPS_STR_SIZE];
+    char new_list_name[TETRA_LIST_NAME_SIZE];
+    uint16_t save_channel_index;
+    uint8_t  edit_list_index;   /* 0-based list being edited */
+    channel_t edit_channel;     /* Working copy in MENU_CHANNEL_EDIT */
+    bool     creating_channel;  /* true: free slot ← VFO, then label */
     freq_t new_offset;
     // Which state to return to when we exit menu
     uint8_t last_main_state;
@@ -283,5 +343,10 @@ extern const color_t color_black;
 extern const color_t color_grey;
 extern const color_t color_white;
 extern const color_t yellow_fab413;
+extern const color_t color_blue;
+extern const color_t color_orange;
+extern const color_t color_green;
+extern const color_t color_red;
+extern const color_t color_dim;
 
 #endif /* UI_DEFAULT_H */

@@ -123,6 +123,14 @@ void platform_ledOn(led_t led);
 void platform_ledOff(led_t led);
 
 /**
+ * Turn the keyboard backlight on or off.
+ * Targets without a keyboard light ignore the call.
+ *
+ * @param on: true to light the keys.
+ */
+void platform_setKeyboardBacklight(bool on);
+
+/**
  * This function emits a tone of the specified frequency from the speaker.
  * @param freq: desired frequency
  */

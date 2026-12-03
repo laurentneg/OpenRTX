@@ -35,8 +35,13 @@ typedef struct {
     uint8_t tuner_mode;
 
     uint16_t channel_index;
+    uint16_t dw_channel_index;  // Memory index of dw_channel
     channel_t channel;
     channel_t vfo_channel;
+    channel_t dw_vfo_channel;   // VFO snapshot of the secondary side
+    channel_t dw_channel;       // Dual-watch secondary channel (B)
+    bool channel_is_mem;        // state.channel is a loaded memory
+    bool dw_is_mem;             // dw_channel is a loaded memory
     bool bank_enabled;
     uint16_t bank;
     uint8_t rtxStatus;
@@ -51,6 +56,12 @@ typedef struct {
     bool restore_eflash;
     bool txDisable;
     uint8_t step_index;
+
+    bool dw_side_b;             // Dual watch RX side: false = A, true = B
+    bool dw_focus_b;            // Dual watch edit/TX focus: false = A, true = B
+    long long dw_last_activity; // Tick of last RX activity (dual watch)
+    tetraGroup_t tetra_groups[TETRA_GROUP_MAX];
+    tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
 } state_t;
 
 extern const uint32_t freq_steps[];

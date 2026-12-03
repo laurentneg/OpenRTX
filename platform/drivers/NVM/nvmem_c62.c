@@ -4,100 +4,27 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/*
- * Retevis C62 nonvolatile memory: settings and VFO in an emulated EEPROM
- * (eeep) on the CSK6 SPI flash, as on the CS7000.
- *
- * The flash also holds the firmware (executed in place), the DSP image and
- * the OEM factory resources, calibration included. Only the first 16 KiB of
- * the devicetree's storage_partition (0x2B0000, erased in every factory
- * dump examined) is used: eeep erases its whole partition when it finds no
- * valid page, so the partition below must stay inside storage_partition.
- */
-
-#include <string.h>
-#include <zephyr/storage/flash_map.h>
+#include "c62_storage.h"
 #include "interfaces/nvmem.h"
-#include "core/nvmem_access.h"
-#include "core/crc.h"
-#include "drivers/NVM/eeep.h"
-#include "drivers/NVM/flash_zephyr.h"
-
-#define C62_EEEP_OFFSET FIXED_PARTITION_OFFSET(storage_partition)
-#define C62_EEEP_SIZE (16 * 1024)
-
-BUILD_ASSERT(C62_EEEP_SIZE <= FIXED_PARTITION_SIZE(storage_partition),
-             "eeep area larger than the storage partition");
-
-/* eeep record ids, as on the CS7000 */
-#define EEEP_VFO 0x0001
-#define EEEP_SETTINGS 0x0002
+#include <string.h>
 
 /*
- * The flash controller that holds storage_partition (the "flash" alias
- * names the memory node, which is not a device)
+ * Settings, VFOs, channels and TETRA data live in c62_storage. The generic
+ * area table stays empty so nvmem_access.c can link.
  */
-static struct nvmInfo eflashInfo;
-static const struct nvmDevice eflash = {
-    .priv = FIXED_PARTITION_DEVICE(storage_partition),
-    .ops = &zephyr_flash_ops,
-    .info = &eflashInfo,
-};
-EEEP_DEVICE_DEFINE(eeep)
-
-static const struct nvmPartition memPartitions[] = {
-    {
-        .offset = C62_EEEP_OFFSET, // eeep storage
-        .size = C62_EEEP_SIZE,
-    },
-};
-
-static const struct nvmDescriptor memAreas[] = {
-    {
-        .name = "SPI flash",
-        .dev = &eflash,
-        .baseAddr = 0x00000000,
-        .size = 0x400000, // 4 MiB
-        .nbPart = ARRAY_SIZE(memPartitions),
-        .partitions = memPartitions,
-    },
-    {
-        .name = "Virtual EEPROM",
-        .dev = &eeep,
-        .baseAddr = 0x00000000,
-        .size = 0xFFFFFFFF, // No physical size
-        .nbPart = 0,
-        .partitions = NULL,
-    },
-};
-
 const struct nvmTable nvmTab = {
-    .areas = memAreas,
-    .nbAreas = ARRAY_SIZE(memAreas),
+    .areas = NULL,
+    .nbAreas = 0,
 };
-
-/* CRCs of what is stored, to skip writes of unchanged data */
-static uint16_t settingsCrc;
-static uint16_t vfoCrc;
-static bool ready;
 
 void nvm_init()
 {
-    if (zephirFlash_init(&eflash) < 0)
-        return;
-    /*
-     * eeep writes records of any length at any address, and rewrites a
-     * record header to mark it valid. The devicetree gives a 4-byte write
-     * block, but the CSK6 driver programs any byte range and the NOR flash
-     * clears bits of programmed bytes: allow single bytes, as on the CS7000.
-     */
-    eflashInfo.write_size = 1;
-    ready = eeep_init(&eeep, 0, 0) == 0;
+    c62_storage_load();
 }
 
 void nvm_terminate()
 {
-    eeep_terminate(&eeep);
+    c62_storage_save();
 }
 
 void nvm_readCalibData(void *buf)
@@ -112,56 +39,209 @@ void nvm_readHwInfo(hwInfo_t *info)
 
 int nvm_readVfoChannelData(channel_t *channel)
 {
-    if (!ready)
+    c62_storage_t *s;
+
+    if (channel == NULL)
         return -1;
 
-    memset(channel, 0x00, sizeof(channel_t));
-    if (nvm_read(1, 0, EEEP_VFO, channel, sizeof(channel_t)) < 0)
-        return -1;
-
-    vfoCrc = crc_ccitt(channel, sizeof(channel_t));
+    s = c62_storage_get();
+    c62_storage_lock();
+    *channel = s->vfo_a;
+    c62_storage_unlock();
     return 0;
 }
 
 int nvm_readSettings(settings_t *settings)
 {
-    if (!ready)
+    c62_storage_t *s;
+
+    if (settings == NULL)
         return -1;
 
-    memset(settings, 0x00, sizeof(settings_t));
-    if (nvm_read(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
-        return -1;
-
-    settingsCrc = crc_ccitt(settings, sizeof(settings_t));
+    s = c62_storage_get();
+    c62_storage_lock();
+    *settings = s->settings;
+    c62_storage_unlock();
     return 0;
 }
 
 int nvm_writeSettings(const settings_t *settings)
 {
-    if (!ready)
+    c62_storage_t *s;
+
+    if (settings == NULL)
         return -1;
 
-    uint16_t crc = crc_ccitt(settings, sizeof(settings_t));
-    if (crc == settingsCrc)
-        return 0;
-    if (nvm_write(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
-        return -1;
-
-    settingsCrc = crc;
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(&s->settings, settings, sizeof(*settings)) != 0)
+    {
+        s->settings = *settings;
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
     return 0;
 }
 
 int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
 {
-    if (!ready)
+    c62_storage_t *s;
+
+    if (settings == NULL || vfo == NULL)
         return -1;
 
-    uint16_t crc = crc_ccitt(vfo, sizeof(channel_t));
-    if (crc != vfoCrc) {
-        if (nvm_write(1, 0, EEEP_VFO, vfo, sizeof(channel_t)) < 0)
-            return -1;
-        vfoCrc = crc;
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(&s->settings, settings, sizeof(*settings)) != 0 ||
+        memcmp(&s->vfo_a, vfo, sizeof(*vfo)) != 0)
+    {
+        s->settings = *settings;
+        s->vfo_a    = *vfo;
+        c62_storage_mark_dirty_held();
     }
+    c62_storage_unlock();
+    return 0;
+}
 
-    return nvm_writeSettings(settings);
+int nvm_readDwChannelData(channel_t *channel)
+{
+    c62_storage_t *s;
+
+    if (channel == NULL)
+        return -1;
+
+    s = c62_storage_get();
+    c62_storage_lock();
+    *channel = s->vfo_b;
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_writeDwChannelData(const channel_t *channel)
+{
+    c62_storage_t *s;
+
+    if (channel == NULL)
+        return -1;
+
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(&s->vfo_b, channel, sizeof(*channel)) != 0)
+    {
+        s->vfo_b = *channel;
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_readTetraGroups(tetraGroup_t *groups)
+{
+    c62_storage_t *s;
+
+    if (groups == NULL)
+        return -1;
+
+    s = c62_storage_get();
+    c62_storage_lock();
+    memcpy(groups, s->tetra_groups, sizeof(s->tetra_groups));
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_writeTetraGroups(const tetraGroup_t *groups)
+{
+    c62_storage_t *s;
+
+    if (groups == NULL)
+        return -1;
+
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(s->tetra_groups, groups, sizeof(s->tetra_groups)) != 0)
+    {
+        memcpy(s->tetra_groups, groups, sizeof(s->tetra_groups));
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_readTetraLists(tetraGroupList_t *lists)
+{
+    c62_storage_t *s;
+
+    if (lists == NULL)
+        return -1;
+
+    s = c62_storage_get();
+    c62_storage_lock();
+    memcpy(lists, s->tetra_lists, sizeof(s->tetra_lists));
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_writeTetraLists(const tetraGroupList_t *lists)
+{
+    c62_storage_t *s;
+
+    if (lists == NULL)
+        return -1;
+
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(s->tetra_lists, lists, sizeof(s->tetra_lists)) != 0)
+    {
+        memcpy(s->tetra_lists, lists, sizeof(s->tetra_lists));
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_readUiChannelState(uint16_t *channel_index, uint8_t *ui_screen,
+                           bool *bank_enabled, uint16_t *bank)
+{
+    c62_storage_t *s = c62_storage_get();
+
+    c62_storage_lock();
+    if (channel_index != NULL)
+        *channel_index = s->channel_index;
+    if (ui_screen != NULL)
+        *ui_screen = s->ui_screen;
+    if (bank_enabled != NULL)
+        *bank_enabled = s->bank_enabled != 0;
+    if (bank != NULL)
+        *bank = s->bank;
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_writeUiChannelState(uint16_t channel_index, uint8_t ui_screen,
+                            bool bank_enabled, uint16_t bank)
+{
+    c62_storage_t *s = c62_storage_get();
+
+    c62_storage_lock();
+    if (s->channel_index != channel_index || s->ui_screen != ui_screen ||
+        s->bank_enabled != (bank_enabled ? 1 : 0) || s->bank != bank)
+    {
+        s->channel_index = channel_index;
+        s->ui_screen     = ui_screen;
+        s->bank_enabled  = bank_enabled ? 1 : 0;
+        s->bank          = bank;
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
+    return 0;
+}
+
+void nvm_poll(void)
+{
+    c62_storage_poll();
+}
+
+void nvm_flush(void)
+{
+    c62_storage_save();
 }
