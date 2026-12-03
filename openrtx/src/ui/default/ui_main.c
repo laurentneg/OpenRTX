@@ -15,6 +15,7 @@
 #include "core/utils.h"
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
+#include "core/freq_limits.h"
 #include "rtx/rtx.h"
 #include "ui/utils.h"
 #ifdef CONFIG_TETRA
@@ -388,6 +389,11 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
 
     switch(last_state.channel.mode)
     {
+        case OPMODE_AM:
+            gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
+                      color_white, "%s", currentLanguage->am);
+            break;
+
         case OPMODE_FM:
 
             // Get Bandwidth string
@@ -495,57 +501,74 @@ void _ui_drawFrequency()
                         freq);
 }
 
+static uint8_t _ui_input_int_digits(void)
+{
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    return (uint8_t)(freq_entry_digits(last_state.settings.extendedRx) - 4);
+#else
+    return 3;
+#endif
+}
+
 void _ui_drawVFOMiddleInput(ui_state_t* ui_state)
 {
-    // Add inserted number to string, skipping "Rx: "/"Tx: " and "."
-    uint8_t insert_pos = ui_state->input_position + 3;
-    if(ui_state->input_position > 3) insert_pos += 1;
-    char input_char = ui_state->input_number + '0';
+    uint8_t whole = _ui_input_int_digits();
+    uint8_t insert_pos = (uint8_t)(ui_state->input_position + 3);
+    char input_char = (char)(ui_state->input_number + '0');
+    const char *rx_blank = (whole >= 4) ? ">Rx:____.____" : ">Rx:___.____";
+    const char *tx_blank = (whole >= 4) ? ">Tx:____.____" : ">Tx:___.____";
+    const char *rx_fmt = (whole >= 4) ? ">Rx:%04lu.%04lu" : ">Rx:%03lu.%04lu";
+    const char *tx_fmt = (whole >= 4) ? ">Tx:%04lu.%04lu" : ">Tx:%03lu.%04lu";
+    const char *rx_show = (whole >= 4) ? " Rx:%04lu.%04lu" : " Rx:%03lu.%04lu";
+    const char *tx_show = (whole >= 4) ? " Tx:%04lu.%04lu" : " Tx:%03lu.%04lu";
+
+    if (ui_state->input_position > whole)
+        insert_pos = (uint8_t)(insert_pos + 1);
 
     if(ui_state->input_set == SET_RX)
     {
         if(ui_state->input_position == 0)
         {
             gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ">Rx:%03lu.%04lu",
-                      (unsigned long)ui_state->new_rx_frequency/1000000,
-                      (unsigned long)(ui_state->new_rx_frequency%1000000)/100);
-        }
-        else
-        {
-            // Replace Rx frequency with underscorses
+                      color_white, rx_fmt,
+                      (unsigned long)ui_state->new_rx_frequency / 1000000,
+                      (unsigned long)(ui_state->new_rx_frequency % 1000000)
+                          / 100);
+        } else {
             if(ui_state->input_position == 1)
-                strcpy(ui_state->new_rx_freq_buf, ">Rx:___.____");
+                strcpy(ui_state->new_rx_freq_buf, rx_blank);
             ui_state->new_rx_freq_buf[insert_pos] = input_char;
             gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
                       color_white, ui_state->new_rx_freq_buf);
         }
         gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, " Tx:%03lu.%04lu",
-                  (unsigned long)last_state.channel.tx_frequency/1000000,
-                  (unsigned long)(last_state.channel.tx_frequency%1000000)/100);
+                  color_white, tx_show,
+                  (unsigned long)last_state.channel.tx_frequency / 1000000,
+                  (unsigned long)(last_state.channel.tx_frequency % 1000000)
+                      / 100);
     }
     else if(ui_state->input_set == SET_TX)
     {
         gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, " Rx:%03lu.%04lu",
-                  (unsigned long)ui_state->new_rx_frequency/1000000,
-                  (unsigned long)(ui_state->new_rx_frequency%1000000)/100);
-        // Replace Rx frequency with underscorses
+                  color_white, rx_show,
+                  (unsigned long)ui_state->new_rx_frequency / 1000000,
+                  (unsigned long)(ui_state->new_rx_frequency % 1000000) / 100);
         if(ui_state->input_position == 0)
         {
-            gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ">Tx:%03lu.%04lu",
-                      (unsigned long)ui_state->new_rx_frequency/1000000,
-                      (unsigned long)(ui_state->new_rx_frequency%1000000)/100);
+            gfx_print(layout.line3_large_pos, layout.input_font,
+                      TEXT_ALIGN_CENTER, color_white, tx_fmt,
+                      (unsigned long)ui_state->new_rx_frequency / 1000000,
+                      (unsigned long)(ui_state->new_rx_frequency % 1000000)
+                          / 100);
         }
         else
         {
             if(ui_state->input_position == 1)
-                strcpy(ui_state->new_tx_freq_buf, ">Tx:___.____");
+                strcpy(ui_state->new_tx_freq_buf, tx_blank);
             ui_state->new_tx_freq_buf[insert_pos] = input_char;
-            gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                      color_white, ui_state->new_tx_freq_buf);
+            gfx_print(layout.line3_large_pos, layout.input_font,
+                      TEXT_ALIGN_CENTER, color_white,
+                      ui_state->new_tx_freq_buf);
         }
     }
 }
@@ -563,6 +586,7 @@ void _ui_drawMainBottom()
     uint8_t mic_level = platform_getMicLevel();
     switch(last_state.channel.mode)
     {
+        case OPMODE_AM:
         case OPMODE_FM:
             gfx_drawSmeter(meter_pos,
                            meter_width,
@@ -659,6 +683,9 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 {
     switch (ch->mode)
     {
+        case OPMODE_AM:
+            sniprintf(buf, len, "%s", currentLanguage->am);
+            break;
         case OPMODE_FM:
         {
             bool tx = ch->fm.txToneEn;
@@ -799,6 +826,23 @@ static void _ui_drawMhzCentered(uint16_t y_baseline, fontSize_t freq_font,
     uint16_t x;
 
     _ui_mhzParts(freq, body, sizeof(body), extra, sizeof(extra));
+
+    /*
+     * 1000 MHz needs one more digit. Drop one font size when the
+     * line would run past the screen edge.
+     */
+    if (freq >= 1000000000u && freq_font > FONT_SIZE_6PT) {
+        uint16_t wide = (uint16_t)(gfx_getTextWidth(freq_font, body)
+                                   + gfx_getTextWidth(unit_font, unit));
+
+        if (extra[0] != '\0')
+            wide = (uint16_t)(wide + gfx_getTextWidth(frac_font, extra));
+        if (wide > CONFIG_SCREEN_WIDTH) {
+            freq_font = (fontSize_t)(freq_font - 1);
+            unit_font = (freq_font > FONT_SIZE_6PT) ? FONT_SIZE_6PT : freq_font;
+            frac_font = _ui_fracFont(freq_font);
+        }
+    }
 
     uint16_t bw = gfx_getTextWidth(freq_font, body);
     uint16_t ew = extra[0] ? gfx_getTextWidth(frac_font, extra) : 0;

@@ -67,6 +67,7 @@
 #include "core/beeps.h"
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
+#include "core/freq_limits.h"
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
@@ -105,7 +106,7 @@ extern void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state);
 extern void _ui_drawSettingsDisplay(ui_state_t* ui_state);
 extern void _ui_drawSettingsM17(ui_state_t* ui_state);
 extern void _ui_drawSettingsFM(ui_state_t* ui_state);
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
 extern void _ui_drawSettingsTetra(ui_state_t* ui_state);
 #endif
 extern void _ui_drawSettingsVoicePrompts(ui_state_t* ui_state);
@@ -155,11 +156,8 @@ const char *settings_items[] =
 #ifdef CONFIG_M17
     "M17",
 #endif
-#ifdef CONFIG_TETRA_AFC
-    "TETRA",
-#endif
     "FM",
-#ifdef CONFIG_TETRA
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
     "TETRA",
 #endif
     "Accessibility",
@@ -198,6 +196,9 @@ const char *settings_radio_items[] =
     "Step",
     "Dual Watch",
     "DW Hold",
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    "Extended RX",
+#endif
 };
 
 const char * settings_m17_items[] =
@@ -208,7 +209,7 @@ const char * settings_m17_items[] =
     "CAN RX Check"
 };
 
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
 const char *settings_tetra_items[] =
 {
     "AFC",
@@ -306,7 +307,7 @@ const uint8_t settings_radio_num = sizeof(settings_radio_items)/sizeof(settings_
 const uint8_t settings_m17_num = sizeof(settings_m17_items)/sizeof(settings_m17_items[0]);
 #endif
 const uint8_t settings_fm_num = sizeof(settings_fm_items) / sizeof(settings_fm_items[0]);
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
 const uint8_t settings_tetra_num = sizeof(settings_tetra_items) / sizeof(settings_tetra_items[0]);
 #endif
 const uint8_t settings_accessibility_num = sizeof(settings_accessibility_items)/sizeof(settings_accessibility_items[0]);
@@ -552,14 +553,28 @@ static void _ui_drawLowBatteryScreen()
               currentLanguage->pressAnyButton);
 }
 
+static uint8_t _ui_freq_digits(void)
+{
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    return freq_entry_digits(state.settings.extendedRx);
+#else
+    return FREQ_DIGITS;
+#endif
+}
+
 static freq_t _ui_freq_add_digit(freq_t freq, uint8_t pos, uint8_t number)
 {
-    freq_t coefficient = 100;
-    for(uint8_t i=0; i < FREQ_DIGITS - pos; i++)
-    {
+    uint64_t coefficient = 100;
+    uint8_t digits = _ui_freq_digits();
+    uint64_t next;
+    uint8_t i;
+
+    for (i = 0; i < (uint8_t)(digits - pos); i++)
         coefficient *= 10;
-    }
-    return freq += number * coefficient;
+    next = (uint64_t)freq + (uint64_t)number * coefficient;
+    if (next > 0xffffffffull)
+        next = 0xffffffffull;
+    return (freq_t)next;
 }
 
 #ifdef CONFIG_RTC
@@ -620,6 +635,9 @@ static void _ui_timedate_add_digit(datetime_t *timedate, uint8_t pos,
 
 static bool _ui_freq_check_limits(freq_t freq)
 {
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    return freq_rx_allowed(freq, state.settings.extendedRx);
+#else
     bool valid = false;
     const hwInfo_t* hwinfo = platform_getHwInfo();
     if(hwinfo->vhf_band)
@@ -637,6 +655,106 @@ static bool _ui_freq_check_limits(freq_t freq)
         valid = true;
     }
     return valid;
+#endif
+}
+
+/**
+ * Move one frequency by one VFO step. On the C62 the 620-840 MHz gap
+ * is jumped when extended RX is on.
+ */
+static bool _ui_step_one(freq_t *freq, int dir)
+{
+    freq_t step = freq_steps[state.step_index];
+    freq_t next;
+
+    if (freq == NULL || step == 0)
+        return false;
+    if (dir < 0 && *freq < step)
+        return false;
+    if (dir > 0 && *freq > UINT32_MAX - step)
+        return false;
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    {
+        int32_t delta = (dir > 0) ? (int32_t)step : -(int32_t)step;
+
+        next = freq_rx_step(*freq, delta, state.settings.extendedRx);
+    }
+#else
+    next = (dir > 0) ? (*freq + step) : (*freq - step);
+#endif
+    if (!_ui_freq_check_limits(next))
+        return false;
+    *freq = next;
+    return true;
+}
+
+/**
+ * Entering 118.000-136.999 MHz by keypad, or by a step that crosses
+ * into that range, selects AM and leaves the frequency where it is.
+ */
+static void _ui_airband_entered(channel_t *ch, freq_t previous, bool direct)
+{
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    bool now = freq_is_airband(ch->rx_frequency);
+    bool was = freq_is_airband(previous);
+
+    if (direct ? now : (now && !was))
+        ch->mode = OPMODE_AM;
+#else
+    (void)ch;
+    (void)previous;
+    (void)direct;
+#endif
+}
+
+static bool _ui_step_pair(channel_t *ch, int dir)
+{
+    freq_t rx = ch->rx_frequency;
+    freq_t tx = ch->tx_frequency;
+    freq_t prev = rx;
+
+    if (!_ui_step_one(&rx, dir) || !_ui_step_one(&tx, dir))
+        return false;
+    ch->rx_frequency = rx;
+    ch->tx_frequency = tx;
+    _ui_airband_entered(ch, prev, false);
+    return true;
+}
+
+static void _ui_cycle_mode(channel_t *ch, bool macro)
+{
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    if (ch->mode == OPMODE_FM) {
+        ch->mode = OPMODE_AM;
+        return;
+    }
+    if (ch->mode == OPMODE_AM) {
+#ifdef CONFIG_M17
+        ch->mode = OPMODE_M17;
+#else
+        ch->mode = OPMODE_FM;
+#endif
+        return;
+    }
+#endif
+#ifdef CONFIG_M17
+    if (ch->mode == OPMODE_FM) {
+        ch->mode = OPMODE_M17;
+        return;
+    }
+#ifdef CONFIG_TETRA
+    if (ch->mode == OPMODE_M17) {
+        ch->mode = OPMODE_TETRA;
+        if (macro)
+            ch->tetra.issi = 0;
+        ch->tetra.listen_all = 1;
+        ch->tetra.list_index = 0;
+        return;
+    }
+#endif
+#endif
+    ch->mode = OPMODE_FM;
+    (void)macro;
 }
 
 static bool _ui_channel_valid(channel_t* channel)
@@ -995,8 +1113,13 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
         if(_ui_freq_check_limits(ui_state.new_rx_frequency) &&
            _ui_freq_check_limits(ui_state.new_tx_frequency))
         {
+            channel_t *fch;
+
             _ui_setFocusFrequencies(ui_state.new_rx_frequency,
                                     ui_state.new_tx_frequency, sync_rtx);
+            fch = dual_watch_focus_channel();
+            _ui_airband_entered(fch, fch->rx_frequency, true);
+            _ui_focusChannelChanged(fch, sync_rtx);
             // force init to clear any prompts in progress.
             // defer play because play is called at the end of the function
             //due to above freq queuing.
@@ -1024,8 +1147,8 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
     ui_state.input_number = input_getPressedNumber(msg);
     // queue the digit just pressed.
     vp_queueInteger(ui_state.input_number);
-    // queue  point if user has entered three digits.
-    if (ui_state.input_position == 3)
+    /* Point after the MHz digits: 3 of 7, or 4 when extended RX. */
+    if (ui_state.input_position == (uint8_t)(_ui_freq_digits() - 4))
         vp_queuePrompt(PROMPT_POINT);
 
     if(ui_state.input_set == SET_RX)
@@ -1036,8 +1159,8 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
         ui_state.new_rx_frequency = _ui_freq_add_digit(ui_state.new_rx_frequency,
                                                        ui_state.input_position,
                                                        ui_state.input_number);
-        if(ui_state.input_position >= FREQ_DIGITS)
-        {// queue the rx freq just completed.
+        if (ui_state.input_position
+            >= _ui_freq_digits()) { // queue the rx freq just completed.
             vp_queueFrequency(ui_state.new_rx_frequency);
             /// now queue tx as user has changed fields.
             vp_queuePrompt(PROMPT_TRANSMIT);
@@ -1057,14 +1180,18 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
         ui_state.new_tx_frequency = _ui_freq_add_digit(ui_state.new_tx_frequency,
                                                        ui_state.input_position,
                                                        ui_state.input_number);
-        if(ui_state.input_position >= FREQ_DIGITS)
-        {
+        if (ui_state.input_position >= _ui_freq_digits()) {
             // Save both inserted frequencies
             if(_ui_freq_check_limits(ui_state.new_rx_frequency) &&
                _ui_freq_check_limits(ui_state.new_tx_frequency))
             {
+                channel_t *fch;
+
                 _ui_setFocusFrequencies(ui_state.new_rx_frequency,
                                         ui_state.new_tx_frequency, sync_rtx);
+                fch = dual_watch_focus_channel();
+                _ui_airband_entered(fch, fch->rx_frequency, true);
+                _ui_focusChannelChanged(fch, sync_rtx);
                 // play is called at end.
                 vp_announceFrequencies(ui_state.new_rx_frequency,
                                        ui_state.new_tx_frequency, vpqInit);
@@ -1400,22 +1527,8 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
             break;
         case 5:
-            // Cycle through radio modes: FM, M17, TETRA
-            #ifdef CONFIG_M17
-            if(mch->mode == OPMODE_FM)
-                mch->mode = OPMODE_M17;
-            #ifdef CONFIG_TETRA
-            else if(mch->mode == OPMODE_M17)
-            {
-                mch->mode = OPMODE_TETRA;
-                mch->tetra.issi = 0;
-                mch->tetra.listen_all = 1;
-                mch->tetra.list_index = 0;
-            }
-            #endif
-            else //catch any invalid states so they don't get locked out
-            #endif
-                mch->mode = OPMODE_FM;
+            /* FM, then AM on the C62, then M17, then TETRA. */
+            _ui_cycle_mode(mch, true);
             _ui_focusChannelChanged(mch, sync_rtx);
             vp_announceRadioMode(mch->mode, queueFlags);
             break;
@@ -1866,29 +1979,25 @@ static void _ui_spectrum_nudge(int dir)
 
     if (step == 0 || center == 0)
         return;
-    if (dir > 0)
-    {
-        if (center > UINT32_MAX - step)
-            return;
-        next = center + step;
-    }
-    else
-    {
-        if (center < step)
-            return;
-        next = center - step;
-    }
+    next = center;
+    if (!_ui_step_one(&next, dir))
+        return;
 
     tx64 = (int64_t)next + (int64_t)dst->tx_frequency -
            (int64_t)dst->rx_frequency;
     if (tx64 < 0 || tx64 > 0xffffffffLL)
         return;
     tx = (freq_t)tx64;
-    if (!_ui_freq_check_limits(next) || !_ui_freq_check_limits(tx))
+    if (!_ui_freq_check_limits(tx))
         return;
 
-    dst->rx_frequency = next;
-    dst->tx_frequency = tx;
+    {
+        freq_t prev = dst->rx_frequency;
+
+        dst->rx_frequency = next;
+        dst->tx_frequency = tx;
+        _ui_airband_entered(dst, prev, false);
+    }
     if (dst == &state.channel)
         state.vfo_channel = state.channel;
     else if (dst == &state.dw_channel)
@@ -2170,13 +2279,7 @@ void ui_updateFSM(bool *sync_rtx)
                         else
                         {
                             channel_t *fch = dual_watch_focus_channel();
-                            freq_t step = freq_steps[state.step_index];
-                            // Increment TX and RX frequency
-                            if(_ui_freq_check_limits(fch->rx_frequency + step) &&
-                               _ui_freq_check_limits(fch->tx_frequency + step))
-                            {
-                                fch->rx_frequency += step;
-                                fch->tx_frequency += step;
+                            if (_ui_step_pair(fch, +1)) {
                                 _ui_focusChannelChanged(fch, sync_rtx);
                                 vp_announceFrequencies(fch->rx_frequency,
                                                        fch->tx_frequency,
@@ -2197,13 +2300,7 @@ void ui_updateFSM(bool *sync_rtx)
                         else
                         {
                             channel_t *fch = dual_watch_focus_channel();
-                            freq_t step = freq_steps[state.step_index];
-                            // Decrement TX and RX frequency
-                            if(_ui_freq_check_limits(fch->rx_frequency - step) &&
-                               _ui_freq_check_limits(fch->tx_frequency - step))
-                            {
-                                fch->rx_frequency -= step;
-                                fch->tx_frequency -= step;
+                            if (_ui_step_pair(fch, -1)) {
                                 _ui_focusChannelChanged(fch, sync_rtx);
                                 vp_announceFrequencies(fch->rx_frequency,
                                                        fch->tx_frequency,
@@ -2669,15 +2766,10 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = SETTINGS_M17;
                             break;
 #endif
-#ifdef CONFIG_TETRA_AFC
-                        case S_TETRA:
-                            state.ui_screen = SETTINGS_TETRA;
-                            break;
-#endif
                         case S_FM:
                             state.ui_screen = SETTINGS_FM;
                             break;
-#ifdef CONFIG_TETRA
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
                         case S_TETRA:
                             state.ui_screen = SETTINGS_TETRA;
                             break;
@@ -3059,6 +3151,16 @@ void ui_updateFSM(bool *sync_rtx)
                                     (state.settings.dw_hold + 2) % 3;
                             }
                             break;
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+                        case R_EXTENDED_RX:
+                            if (msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT
+                                || msg.keys & KEY_UP || msg.keys & KEY_DOWN
+                                || msg.keys & KNOB_LEFT
+                                || msg.keys & KNOB_RIGHT)
+                                state.settings.extendedRx =
+                                    !state.settings.extendedRx;
+                            break;
+#endif
                         default:
                             state.ui_screen = SETTINGS_RADIO;
                     }
@@ -3233,7 +3335,7 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 break;
 #endif
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
             case SETTINGS_TETRA:
                 if (ui_state.edit_mode)
                 {
@@ -3335,14 +3437,20 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_TETRA
             case SETTINGS_TETRA:
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-                    _ui_menuUp(5);
+                    _ui_menuUp(T_NUM);
                 else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-                    _ui_menuDown(5);
+                    _ui_menuDown(T_NUM);
                 else if(msg.keys & KEY_ENTER)
                 {
                     channel_t *tch = dual_watch_focus_channel();
                     switch(ui_state.menu_selected)
                     {
+#ifdef CONFIG_TETRA_AFC
+                        case T_AFC:
+                            state.settings.tetraAfcOff =
+                                !state.settings.tetraAfcOff;
+                            break;
+#endif
                         case T_LISTEN_ALL:
                             tch->tetra.listen_all = !tch->tetra.listen_all;
                             if (tch->tetra.listen_all)
@@ -3680,20 +3788,23 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         switch (field)
                         {
-                            case CE_RX_FREQ:
-                                if (_ui_freq_check_limits(
-                                        ech->rx_frequency -
-                                        freq_steps[state.step_index]))
-                                    ech->rx_frequency -=
-                                        freq_steps[state.step_index];
+                            case CE_RX_FREQ: {
+                                freq_t rx = ech->rx_frequency;
+                                freq_t prev = rx;
+
+                                if (_ui_step_one(&rx, -1)) {
+                                    ech->rx_frequency = rx;
+                                    _ui_airband_entered(ech, prev, false);
+                                }
                                 break;
-                            case CE_TX_FREQ:
-                                if (_ui_freq_check_limits(
-                                        ech->tx_frequency -
-                                        freq_steps[state.step_index]))
-                                    ech->tx_frequency -=
-                                        freq_steps[state.step_index];
+                            }
+                            case CE_TX_FREQ: {
+                                freq_t tx = ech->tx_frequency;
+
+                                if (_ui_step_one(&tx, -1))
+                                    ech->tx_frequency = tx;
                                 break;
+                            }
                             case CE_FM_CTCSS:
                                 if (ech->fm.txTone == 0)
                                     ech->fm.txTone = CTCSS_FREQ_NUM - 1;
@@ -3733,20 +3844,23 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         switch (field)
                         {
-                            case CE_RX_FREQ:
-                                if (_ui_freq_check_limits(
-                                        ech->rx_frequency +
-                                        freq_steps[state.step_index]))
-                                    ech->rx_frequency +=
-                                        freq_steps[state.step_index];
+                            case CE_RX_FREQ: {
+                                freq_t rx = ech->rx_frequency;
+                                freq_t prev = rx;
+
+                                if (_ui_step_one(&rx, +1)) {
+                                    ech->rx_frequency = rx;
+                                    _ui_airband_entered(ech, prev, false);
+                                }
                                 break;
-                            case CE_TX_FREQ:
-                                if (_ui_freq_check_limits(
-                                        ech->tx_frequency +
-                                        freq_steps[state.step_index]))
-                                    ech->tx_frequency +=
-                                        freq_steps[state.step_index];
+                            }
+                            case CE_TX_FREQ: {
+                                freq_t tx = ech->tx_frequency;
+
+                                if (_ui_step_one(&tx, +1))
+                                    ech->tx_frequency = tx;
                                 break;
+                            }
                             case CE_FM_CTCSS:
                                 ech->fm.txTone =
                                     (ech->fm.txTone + 1) % CTCSS_FREQ_NUM;
@@ -3797,21 +3911,7 @@ void ui_updateFSM(bool *sync_rtx)
                             break;
                         case CE_MODE:
                         {
-                            /* Cycle FM → M17 → TETRA → FM */
-#ifdef CONFIG_M17
-                            if (ech->mode == OPMODE_FM)
-                                ech->mode = OPMODE_M17;
-#ifdef CONFIG_TETRA
-                            else if (ech->mode == OPMODE_M17)
-                            {
-                                ech->mode = OPMODE_TETRA;
-                                ech->tetra.listen_all = 1;
-                                ech->tetra.list_index = 0;
-                            }
-#endif
-                            else
-#endif
-                                ech->mode = OPMODE_FM;
+                            _ui_cycle_mode(ech, false);
                             /* Clamp selection if field count shrank */
                             if (ui_state.menu_selected >=
                                 _ui_channelEditFieldCount(ech))
@@ -4154,7 +4254,7 @@ bool ui_updateGUI()
             _ui_drawSettingsM17(&ui_state);
             break;
 #endif
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
         case SETTINGS_TETRA:
             _ui_drawSettingsTetra(&ui_state);
             break;

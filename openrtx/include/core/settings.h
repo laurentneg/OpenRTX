@@ -69,7 +69,8 @@ typedef struct
             vpPhoneticSpell : 1,  // Phonetic spell enabled
             macroMenuLatch  : 1,  // Automatic latch of macro menu
             tetraAfcOff     : 1,  // TETRA frequency correction off
-            _reserved       : 2;
+            extendedRx      : 1,  // C62 wide RX (18-620, 840-1300)
+            _reserved       : 1;
     bool    m17_can_rx;           // Check M17 CAN on RX
     char    m17_dest[10];         // M17 destination
     bool    showBatteryIcon;      // Battery display true: icon, false: percentage
@@ -103,6 +104,7 @@ static const settings_t default_settings =
     0,                            // Phonetic spell off
     1,                            // Automatic latch of macro menu enabled
     0,                            // TETRA frequency correction on
+    0,                            // Extended RX off
     0,                            // not used
     false,                        // Check M17 CAN on RX
     "",                           // Empty M17 destination

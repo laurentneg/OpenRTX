@@ -25,6 +25,11 @@ static OpMode  *currMode;               // Pointer to currently active opMode ha
 static bool     spectrumScanning;       // FM squelch reset while sweeping
 static OpMode     noMode;               // Empty opMode handler for opmode::NONE
 static OpMode_FM  fmMode;               // FM mode handler
+static OpMode_FM amMode(OPMODE_AM);     // AM mode handler, RX only
+
+extern "C" __attribute__((weak)) void radio_amAgcTick(void)
+{
+}
 #ifdef CONFIG_M17
 static OpMode_M17 m17Mode;              // M17 mode handler
 #endif
@@ -170,7 +175,10 @@ void rtx_task()
             {
                 case OPMODE_NONE: currMode = &noMode;  break;
                 case OPMODE_FM:   currMode = &fmMode;  break;
-                #ifdef CONFIG_M17
+                case OPMODE_AM:
+                    currMode = &amMode;
+                    break;
+#ifdef CONFIG_M17
                 case OPMODE_M17:  currMode = &m17Mode; break;
                 #endif
                 #ifdef CONFIG_TETRA
@@ -206,8 +214,9 @@ void rtx_task()
     {
         if(!spectrum_is_hold())
         {
-            if(!spectrumScanning && currMode->getID() == OPMODE_FM)
-            {
+            if (!spectrumScanning
+                && (currMode->getID() == OPMODE_FM
+                    || currMode->getID() == OPMODE_AM)) {
                 currMode->disable();
                 rtxStatus.opStatus = OFF;
                 currMode->enable();
@@ -219,8 +228,8 @@ void rtx_task()
 
         if(spectrumScanning)
         {
-            if(currMode->getID() == OPMODE_FM)
-            {
+            if (currMode->getID() == OPMODE_FM
+                || currMode->getID() == OPMODE_AM) {
                 currMode->disable();
                 rtxStatus.opStatus = OFF;
                 currMode->enable();

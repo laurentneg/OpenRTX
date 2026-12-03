@@ -125,6 +125,8 @@ typedef struct
     const char* deleteList;
     const char* module;
     const char* keypad;
+    const char *extendedRx;
+    const char *am;
 }
 stringsTable_t;
 

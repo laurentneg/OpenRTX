@@ -422,6 +422,36 @@ void bk4819_setFlatAudio(const struct BK4819 *dev, bool enable);
 int16_t bk4819_get_rssi(const struct BK4819 *dev);
 
 /**
+ * RSSI register, 0.5 dB per step, bits 8:0 of REG_67.
+ *
+ * @param dev: pointer to device data.
+ * @return raw RSSI, 0 to 511.
+ */
+uint16_t bk4819_get_rssi_raw(const struct BK4819 *dev);
+
+/** Number of manual AM gain steps, index 0 being the most sensitive. */
+#define BK4819_AM_GAIN_STEPS 8u
+
+/**
+ * Enable or leave the AM receive setup: wide IF and manual gain.
+ * The AF route is left to the caller so the squelch can keep it muted.
+ * Disabling restores the registers saved on the first enable.
+ *
+ * @param dev: pointer to device data.
+ * @param enable: true for AM, false to restore FM AGC and the IF filter.
+ */
+void bk4819_set_am(const struct BK4819 *dev, bool enable);
+
+/**
+ * Set the manual LNA/mixer gain used while AM AGC is off.
+ * Does not mute or retune the receiver.
+ *
+ * @param dev: pointer to device data.
+ * @param index: 0 .. BK4819_AM_GAIN_STEPS-1, 0 = most gain.
+ */
+void bk4819_set_manual_gain(const struct BK4819 *dev, uint8_t index);
+
+/**
  * @brief Get microphone input level.
  *
  * @param dev: pointer to device data.

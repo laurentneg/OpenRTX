@@ -9,6 +9,9 @@
 #include "interfaces/radio.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/rtx.h"
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+#include "core/freq_limits.h"
+#endif
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "drivers/baseband/AT1846S.h"
@@ -37,7 +40,13 @@ void _setVolume()
 }
 #endif
 
-OpMode_FM::OpMode_FM() : rfSqlOpen(false), sqlOpen(false), enterRx(true)
+OpMode_FM::OpMode_FM(enum opmode id)
+    : rfSqlOpen(false)
+    , sqlOpen(false)
+    , enterRx(true)
+    , modeId(id)
+    , txDenied(false)
+    , denyTicks(0)
 {
 }
 
@@ -51,6 +60,8 @@ void OpMode_FM::enable()
     rfSqlOpen = false;
     sqlOpen   = false;
     enterRx   = true;
+    txDenied = false;
+    denyTicks = 0;
 }
 
 void OpMode_FM::disable()
@@ -61,9 +72,13 @@ void OpMode_FM::disable()
     audioPath_release(rxAudioPath);
     audioPath_release(txAudioPath);
     radio_disableRtx();
+    if (txDenied)
+        platform_beepStop();
     rfSqlOpen = false;
     sqlOpen   = false;
     enterRx   = false;
+    txDenied = false;
+    denyTicks = 0;
 }
 
 void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
@@ -118,13 +133,38 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     if(platform_getPttStatus() && (status->opStatus != TX) &&
                                   (status->txDisable == 0))
     {
-        audioPath_release(rxAudioPath);
-        radio_disableRtx();
+        bool allowed = (modeId != OPMODE_AM);
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+        allowed = freq_tx_permitted(status->txFrequency, modeId == OPMODE_AM);
+#endif
+        if (!allowed) {
+            if (!txDenied) {
+                platform_beepStart(400);
+                txDenied = true;
+                denyTicks = 0;
+            }
+        } else {
+            txDenied = false;
+            audioPath_release(rxAudioPath);
+            radio_disableRtx();
 
-        txAudioPath = audioPath_request(SOURCE_MIC, SINK_RTX, PRIO_TX);
-        radio_enableTx();
+            txAudioPath = audioPath_request(SOURCE_MIC, SINK_RTX, PRIO_TX);
+            radio_enableTx();
 
-        status->opStatus = TX;
+            status->opStatus = TX;
+        }
+    }
+
+    if (txDenied) {
+        denyTicks++;
+        if (denyTicks == 5)
+            platform_beepStop();
+    }
+
+    if (!platform_getPttStatus() && txDenied) {
+        platform_beepStop();
+        txDenied = false;
+        denyTicks = 0;
     }
 
     if(!platform_getPttStatus() && (status->opStatus == TX))
@@ -169,6 +209,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
             break;
     }
+
+    if (modeId == OPMODE_AM && status->opStatus == RX)
+        radio_amAgcTick();
 
     // Sleep thread for 30ms for 33Hz update rate
     sleepFor(0u, 30u);

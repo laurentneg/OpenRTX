@@ -121,6 +121,10 @@ void vp_announceRadioMode(const uint8_t mode, const enum vpQueueFlags flags)
             vp_queueStringTableEntry(&currentLanguage->fm);
             break;
 
+        case OPMODE_AM:
+            vp_queueStringTableEntry(&currentLanguage->am);
+            break;
+
         case OPMODE_M17:
             vp_queueStringTableEntry(&currentLanguage->m17);
             break;
@@ -233,6 +237,12 @@ void vp_announceChannelSummary(const channel_t *channel,
                                      channel->dmr.txColorCode,
                                      (localFlags | vpqIncludeDescriptions));
             } break;
+
+            case OPMODE_AM:
+                break;
+
+            default:
+                break;
         }
 
         addSilenceIfNeeded(localFlags);

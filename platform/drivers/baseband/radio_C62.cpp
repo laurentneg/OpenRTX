@@ -17,6 +17,7 @@
 
 #include "drivers/baseband/BK4819.h"
 #include "radioUtils.h"
+#include "core/freq_limits.h"
 #ifdef C62_BASEBAND_DUMP
 #include "../audio/baseband_dump_c62.h"
 #endif
@@ -59,6 +60,16 @@ static enum opstatus radioStatus; // Current operating status
  */
 static volatile int32_t rxOffset;
 static enum opmode radioMode; // Current operating mode
+
+/* Manual AM gain. Index 0 is the most sensitive step. */
+static uint8_t amGain = BK4819_AM_GAIN_STEPS / 2;
+static int32_t amAvg;
+static bool amAvgInit;
+
+#define C62_LNA_SPLIT_HZ 280000000u
+/* Raw RSSI window, 0.5 dB/step: about -90 dBm to -60 dBm. */
+#define C62_AM_RSSI_LO 140
+#define C62_AM_RSSI_HI 200
 
 /*
  * BK4819 REG_43 for M17 RX, written whole (see the V3 register list):
@@ -239,6 +250,11 @@ void radio_setOpmode(const enum opmode mode)
         bk4819_setFlatAudio(&c62_bk4819, false);
     }
 
+    if (radioMode == OPMODE_AM && mode != OPMODE_AM) {
+        bk4819_set_am(&c62_bk4819, false);
+        amAvgInit = false;
+    }
+
     // Save the FM values; radio_enableRx/Tx() apply the M17 ones
     if (flatMode(mode)) {
         for (size_t i = 0; i < ARRAY_SIZE(m17Fields); i++) {
@@ -259,6 +275,8 @@ void radio_enableAfOutput()
 {
     if (flatMode(radioMode))
         BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_BYPASS);
+    else if (radioMode == OPMODE_AM)
+        BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_AM);
     else
         bk4819_set_modulation(&c62_bk4819, true);
 }
@@ -279,7 +297,7 @@ void radio_enableRx()
     //Before enable RX path delay to allow hardware to settle
     delayMs(5);
 
-    if (config->rxFrequency < 174000000) {
+    if (config->rxFrequency < C62_LNA_SPLIT_HZ) {
         gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     } else {
         gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
@@ -289,6 +307,10 @@ void radio_enableRx()
 
     if (flatMode(radioMode)) {
         applyM17Fields(false);
+    } else if (radioMode == OPMODE_AM) {
+        amGain = BK4819_AM_GAIN_STEPS / 2;
+        amAvgInit = false;
+        bk4819_set_am(&c62_bk4819, true);
     } else {
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
         if (config->rxToneEn)
@@ -303,6 +325,12 @@ void radio_enableTx()
 {
     if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
         return;
+    /*
+     * Amateur windows only, and never AM. Checked before the PA GPIOs
+     * are touched so a refused PTT leaves the receiver running.
+     */
+    if (!freq_tx_permitted(config->txFrequency, radioMode == OPMODE_AM))
+        return;
 
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
@@ -312,9 +340,6 @@ void radio_enableTx()
 
     //Before enable TX path delay to allow hardware to settle
     delayMs(5);
-
-    if (config->txFrequency < 136000000 || config->txFrequency > 600000000)
-        return;
 
     bk4819_set_freq(&c62_bk4819, config->txFrequency);
 
@@ -403,6 +428,32 @@ rssi_t radio_getRssi()
 enum opstatus radio_getStatus()
 {
     return radioStatus;
+}
+
+extern "C" void radio_amAgcTick(void)
+{
+    uint16_t raw;
+
+    if (radioMode != OPMODE_AM || radioStatus != RX)
+        return;
+
+    raw = bk4819_get_rssi_raw(&c62_bk4819);
+    if (!amAvgInit) {
+        amAvg = raw;
+        amAvgInit = true;
+        return;
+    }
+
+    /* About 150 ms at the 30 ms analog tick. */
+    amAvg = (amAvg * 4 + (int32_t)raw) / 5;
+    if (amAvg > C62_AM_RSSI_HI &&
+        amGain + 1u < BK4819_AM_GAIN_STEPS) {
+        amGain++;
+        bk4819_set_manual_gain(&c62_bk4819, amGain);
+    } else if (amAvg < C62_AM_RSSI_LO && amGain > 0) {
+        amGain--;
+        bk4819_set_manual_gain(&c62_bk4819, amGain);
+    }
 }
 extern "C" void c62_setRxOffset(int32_t hz)
 {

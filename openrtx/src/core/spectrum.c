@@ -6,6 +6,7 @@
 
 #include "core/spectrum.h"
 #include "core/state.h"
+#include "core/freq_limits.h"
 #include "hwconfig.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
@@ -166,11 +167,15 @@ bool spectrum_freq_in_limits(freq_t freq, bool vhf, uint16_t vhf_min,
 
 static bool freq_in_band(freq_t freq)
 {
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    return freq_rx_allowed(freq, state.settings.extendedRx);
+#else
     const hwInfo_t *hw = platform_getHwInfo();
 
     return spectrum_freq_in_limits(freq, hw->vhf_band, hw->vhf_minFreq,
                                    hw->vhf_maxFreq, hw->uhf_band,
                                    hw->uhf_minFreq, hw->uhf_maxFreq);
+#endif
 }
 
 void spectrum_start(freq_t center, freq_t step)

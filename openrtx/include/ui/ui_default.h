@@ -49,12 +49,11 @@ enum uiScreen
     SETTINGS_GPS,
     SETTINGS_RADIO,
     SETTINGS_M17,
-#ifdef CONFIG_TETRA_AFC
+    SETTINGS_FM,
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
     SETTINGS_TETRA,
 #endif
-    SETTINGS_FM,
 #ifdef CONFIG_TETRA
-    SETTINGS_TETRA,
     SETTINGS_TETRA_GROUPS,
     SETTINGS_TETRA_LISTS,
     SETTINGS_TETRA_LIST_EDIT,
@@ -124,25 +123,30 @@ enum settingsItems
 #ifdef CONFIG_M17
     S_M17,
 #endif
-#ifdef CONFIG_TETRA_AFC
-    S_TETRA,
-#endif
     S_FM,
-#ifdef CONFIG_TETRA
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
     S_TETRA,
 #endif
     S_ACCESSIBILITY,
     S_RESET2DEFAULTS,
 };
 
-#ifdef CONFIG_TETRA
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
 enum settingsTetraItems
 {
+#ifdef CONFIG_TETRA
     T_LISTEN_ALL = 0,
     T_LIST,
     T_GROUPS,
     T_LISTS,
     T_ISSI,
+#ifdef CONFIG_TETRA_AFC
+    T_AFC,
+#endif
+#else
+    T_AFC = 0,
+#endif
+    T_NUM
 };
 
 enum settingsTetraListsItems
@@ -197,6 +201,9 @@ enum settingsRadioItems
     R_STEP,
     R_DUAL_WATCH,
     R_DW_HOLD,
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    R_EXTENDED_RX,
+#endif
 };
 
 enum settingsM17Items
@@ -206,13 +213,6 @@ enum settingsM17Items
     M17_CAN,
     M17_CAN_RX
 };
-
-#ifdef CONFIG_TETRA_AFC
-enum settingsTetraItems
-{
-    T_AFC = 0
-};
-#endif
 
 enum settingsFMItems
 {
@@ -284,8 +284,8 @@ typedef struct ui_state_t
     long long last_keypress;
     freq_t new_rx_frequency;
     freq_t new_tx_frequency;
-    char new_rx_freq_buf[14];
-    char new_tx_freq_buf[14];
+    char new_rx_freq_buf[16];
+    char new_tx_freq_buf[16];
     size_t m17_meta_text_scroll_position;
     long long m17_meta_text_last_scroll_tick;
     char new_meta_text[53];
@@ -322,7 +322,7 @@ extern const char *settings_gps_items[];
 extern const char *settings_radio_items[];
 extern const char *settings_m17_items[];
 extern const char *settings_fm_items[];
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
 extern const char *settings_tetra_items[];
 extern const uint8_t settings_tetra_num;
 #endif

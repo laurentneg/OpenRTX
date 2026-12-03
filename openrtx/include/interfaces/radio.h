@@ -109,6 +109,12 @@ void radio_setRxOffset(int32_t hz);
 rssi_t radio_getRssi();
 
 /**
+ * Slow AM gain step. Called from the analog operating mode while
+ * receiving. Platforms without AM demodulation leave this empty.
+ */
+void radio_amAgcTick(void);
+
+/**
  * Get the current operating status of the radio module.
  *
  * @return current operating status.

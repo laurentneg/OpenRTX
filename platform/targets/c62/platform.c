@@ -16,6 +16,8 @@
 #include <zephyr/drivers/pinctrl.h>
 #include <zephyr/kernel.h>
 #include <interfaces/audio.h>
+#include "core/audio_path.h"
+#include "core/audio_stream.h"
 #include "drivers/SPI/spi_zephyr.h"
 #include "controller.h"
 #include "dsp.h"
@@ -28,7 +30,7 @@ static const hwInfo_t hwInfo = {
     .uhf_maxFreq = 480,
     .uhf_minFreq = 400,
     .vhf_maxFreq = 174,
-    .vhf_minFreq = 137,
+    .vhf_minFreq = 118,
 };
 
 // ADC
@@ -271,18 +273,60 @@ void platform_setKeyboardBacklight(bool on)
     gpio_pin_set_dt(&led_keyboard, on ? 1 : 0);
 }
 
+/*
+ * Tone through the codec, not the BK4819. The chip's beep mutes the
+ * receiver until the next retune, and its AF pin is not the speaker.
+ */
+#define C62_BEEP_RATE 8000
+#define C62_BEEP_SAMPLES 1600
+
+static int16_t c62_beep_buf[C62_BEEP_SAMPLES];
+static pathId c62_beep_path = -1;
+static streamId c62_beep_stream = -1;
+
+static void c62_beep_fill(uint16_t freq)
+{
+    uint16_t period;
+    uint16_t i;
+
+    if (freq < 200)
+        freq = 200;
+    if (freq > 3000)
+        freq = 3000;
+    period = (uint16_t)(C62_BEEP_RATE / freq);
+    if (period < 2)
+        period = 2;
+    for (i = 0; i < C62_BEEP_SAMPLES; i++) {
+        c62_beep_buf[i] = ((i % period) < (period / 2)) ? 7000 : -7000;
+    }
+}
+
 void platform_beepStart(uint16_t freq)
 {
-    /*
-     * No BK4819 beeps: they come out of its AF output, which the speaker
-     * mux doesn't select, and BK4819_BeepStart() stops RX until the next
-     * retune.
-     */
-    (void)freq;
+    platform_beepStop();
+    c62_beep_fill(freq);
+    c62_beep_path = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
+    if (c62_beep_path < 0)
+        return;
+    c62_beep_stream = audioStream_start(c62_beep_path, c62_beep_buf,
+                                        C62_BEEP_SAMPLES, C62_BEEP_RATE,
+                                        STREAM_OUTPUT | BUF_LINEAR);
+    if (c62_beep_stream < 0) {
+        audioPath_release(c62_beep_path);
+        c62_beep_path = -1;
+    }
 }
 
 void platform_beepStop()
 {
+    if (c62_beep_stream >= 0) {
+        audioStream_terminate(c62_beep_stream);
+        c62_beep_stream = -1;
+    }
+    if (c62_beep_path >= 0) {
+        audioPath_release(c62_beep_path);
+        c62_beep_path = -1;
+    }
 }
 
 const hwInfo_t *platform_getHwInfo()

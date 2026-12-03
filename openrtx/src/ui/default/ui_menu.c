@@ -17,6 +17,7 @@
 #include "core/memory_profiling.h"
 #include "ui/ui_strings.h"
 #include "core/voicePromptUtils.h"
+#include "hwconfig.h"
 
 #ifdef PLATFORM_TTWRPLUS
 #include "drivers/baseband/SA8x8.h"
@@ -358,6 +359,12 @@ int _ui_getSettingsGPSValueName(char *buf, uint8_t max_len, uint8_t index)
 int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= settings_radio_num) return -1;
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    if (index == R_EXTENDED_RX) {
+        sniprintf(buf, max_len, "%s", currentLanguage->extendedRx);
+        return 0;
+    }
+#endif
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -424,6 +431,13 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", holds[h]);
             return 0;
         }
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+        case R_EXTENDED_RX:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.extendedRx ? currentLanguage->on :
+                                                       currentLanguage->off);
+            return 0;
+#endif
     }
 
     uint32_t div    = 1;
@@ -507,7 +521,7 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
 }
 #endif
 
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
 int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= settings_tetra_num)
@@ -1142,7 +1156,7 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
 }
 #endif
 
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
 void _ui_drawSettingsTetra(ui_state_t *ui_state)
 {
     gfx_clearScreen();
@@ -1412,6 +1426,10 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         case OPMODE_FM:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "         FM");
             break;
+        case OPMODE_AM:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "         AM");
+            break;
         case OPMODE_DMR:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          DMR");
             break;
@@ -1521,8 +1539,15 @@ static int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
         currentLanguage->groupLists,
         "ISSI",
     };
-    if (index >= 5)
+    if (index >= T_NUM)
         return -1;
+#ifdef CONFIG_TETRA_AFC
+    if (index == T_AFC)
+    {
+        sniprintf(buf, max_len, "AFC");
+        return 0;
+    }
+#endif
     sniprintf(buf, max_len, "%s", names[index]);
     return 0;
 }
@@ -1564,6 +1589,13 @@ static int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%lu",
                       (unsigned long)ch->tetra.issi);
             break;
+#ifdef CONFIG_TETRA_AFC
+        case T_AFC:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.tetraAfcOff ?
+                      currentLanguage->off : currentLanguage->on);
+            break;
+#endif
         default:
             return -1;
     }
@@ -1901,6 +1933,8 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
         case CE_MODE:
             if (ch->mode == OPMODE_FM)
                 sniprintf(buf, max_len, "FM");
+            else if (ch->mode == OPMODE_AM)
+                sniprintf(buf, max_len, "%s", currentLanguage->am);
 #ifdef CONFIG_M17
             else if (ch->mode == OPMODE_M17)
                 sniprintf(buf, max_len, "M17");

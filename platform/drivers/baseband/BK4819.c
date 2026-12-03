@@ -147,8 +147,53 @@ void bk4819_int_disable(const struct BK4819 *dev, bk4819_int_t interrupt)
                     BK4819_readReg(dev, BK4819_REG_3F) & (~interrupt));
 }
 
+/*
+ * Last frequency passed to bk4819_set_freq, in Hz. bk4819_rx_on uses it
+ * to pick the VCO supply. One BK4819 is fitted on the C62.
+ */
+static uint32_t bk4819_tuned_hz;
+
+/*
+ * REG_3D before the high-VCO bit was set, restored when leaving
+ * 840 MHz and above. REG_3D is not written on the low bands until
+ * that transition has happened.
+ */
+static uint16_t bk4819_reg3d_saved;
+static bool bk4819_high_vco;
+
+/**
+ * Above 840 MHz the BK4819 PLL uses the high VCO range. REG_3D bit 15
+ * selects it. The frequency word itself stays in units of 10 Hz.
+ * Confirm lock on the radio above 840 MHz; REG_3E is left unchanged.
+ */
+static void bk4819_set_high_vco(const struct BK4819 *dev, bool high)
+{
+    if (high == bk4819_high_vco)
+        return;
+
+    if (high) {
+        bk4819_reg3d_saved = BK4819_readReg(dev, BK4819_REG_3D);
+        BK4819_writeReg(dev, BK4819_REG_3D, bk4819_reg3d_saved | 0x8000);
+    } else {
+        BK4819_writeReg(dev, BK4819_REG_3D, bk4819_reg3d_saved);
+    }
+    bk4819_high_vco = high;
+}
+
+static uint16_t bk4819_reg37_for_hz(uint32_t hz)
+{
+    /* Below 280 MHz the init value; at and above, the UHF value. */
+    if (hz < 280000000u)
+        return 0x1D0F;
+    return 0x1F0F;
+}
+
 void bk4819_set_freq(const struct BK4819 *dev, uint32_t freq)
 {
+    uint32_t hz = freq;
+
+    bk4819_tuned_hz = hz;
+    bk4819_set_high_vco(dev, hz >= 840000000u);
     freq = freq / 10; /* Convert to 10 Hz units */
     BK4819_writeReg(dev, BK4819_REG_39, (freq >> 16) & 0xFFFF);
     BK4819_writeReg(dev, BK4819_REG_38, freq & 0xFFFF);
@@ -157,7 +202,7 @@ void bk4819_set_freq(const struct BK4819 *dev, uint32_t freq)
 
 void bk4819_rx_on(const struct BK4819 *dev)
 {
-    BK4819_writeReg(dev, BK4819_REG_37, 0x1F0F);
+    BK4819_writeReg(dev, BK4819_REG_37, bk4819_reg37_for_hz(bk4819_tuned_hz));
     delayUs(1);
     BK4819_writeReg(dev, BK4819_REG_30, BK4819_REG30_AF_DAC_ENABLE);
     BK4819_writeReg(dev, BK4819_REG_30, 0xBFF1);
@@ -280,9 +325,86 @@ void bk4819_set_Squelch(const struct BK4819 *dev, uint8_t RTSO, uint8_t RTSC,
     BK4819_writeReg(dev, BK4819_REG_4E, (value & 0xff00) | GTSO);
 }
 
+uint16_t bk4819_get_rssi_raw(const struct BK4819 *dev)
+{
+    return BK4819_readReg(dev, BK4819_REG_67) & 0x01FF;
+}
+
 int16_t bk4819_get_rssi(const struct BK4819 *dev)
 {
-    return ((BK4819_readReg(dev, BK4819_REG_67) & 0x01FF) / 2) - 160;
+    return (int16_t)((bk4819_get_rssi_raw(dev) / 2) - 160);
+}
+
+/*
+ * Manual gain ladder for AM. Index 0 is the stock highest step (REG_13).
+ * The last entry is the stock lowest step (REG_10).
+ */
+static const uint16_t bk4819_am_gain[BK4819_AM_GAIN_STEPS] = {
+    0x03BE, 0x037B, 0x033B, 0x02BB, 0x027B, 0x01BB, 0x013B, 0x007A,
+};
+
+/* 25 kHz mode, widest documented RF filters, bit 3 set. */
+#define BK4819_REG43_AM 0x7E28
+#define BK4819_REG7E_AGC_HOLD 0x8000
+
+static bool bk4819_am_saved;
+static uint16_t bk4819_saved_43;
+static uint16_t bk4819_saved_7e;
+static uint16_t bk4819_saved_13;
+static uint16_t bk4819_saved_12;
+static uint16_t bk4819_saved_11;
+static uint16_t bk4819_saved_10;
+static uint16_t bk4819_saved_14;
+
+void bk4819_set_manual_gain(const struct BK4819 *dev, uint8_t index)
+{
+    uint16_t gain;
+
+    if (index >= BK4819_AM_GAIN_STEPS)
+        index = BK4819_AM_GAIN_STEPS - 1;
+    /*
+     * REG_13..REG_10 are the AGC steps. With the hold bit set, write
+     * the same word to every step so the chip cannot hop.
+     */
+    gain = bk4819_am_gain[index];
+    BK4819_writeReg(dev, BK4819_REG_13, gain);
+    BK4819_writeReg(dev, BK4819_REG_12, gain);
+    BK4819_writeReg(dev, BK4819_REG_11, gain);
+    BK4819_writeReg(dev, BK4819_REG_10, gain);
+}
+
+void bk4819_set_am(const struct BK4819 *dev, bool enable)
+{
+    uint16_t agc;
+
+    if (enable) {
+        if (!bk4819_am_saved) {
+            bk4819_saved_43 = BK4819_readReg(dev, BK4819_REG_43);
+            bk4819_saved_7e = BK4819_readReg(dev, BK4819_REG_7E);
+            bk4819_saved_13 = BK4819_readReg(dev, BK4819_REG_13);
+            bk4819_saved_12 = BK4819_readReg(dev, BK4819_REG_12);
+            bk4819_saved_11 = BK4819_readReg(dev, BK4819_REG_11);
+            bk4819_saved_10 = BK4819_readReg(dev, BK4819_REG_10);
+            bk4819_saved_14 = BK4819_readReg(dev, BK4819_REG_14);
+            bk4819_am_saved = true;
+        }
+        BK4819_writeReg(dev, BK4819_REG_43, BK4819_REG43_AM);
+        agc = bk4819_saved_7e | BK4819_REG7E_AGC_HOLD;
+        BK4819_writeReg(dev, BK4819_REG_7E, agc);
+        bk4819_set_manual_gain(dev, BK4819_AM_GAIN_STEPS / 2);
+        return;
+    }
+
+    if (!bk4819_am_saved)
+        return;
+    BK4819_writeReg(dev, BK4819_REG_43, bk4819_saved_43);
+    BK4819_writeReg(dev, BK4819_REG_7E, bk4819_saved_7e);
+    BK4819_writeReg(dev, BK4819_REG_13, bk4819_saved_13);
+    BK4819_writeReg(dev, BK4819_REG_12, bk4819_saved_12);
+    BK4819_writeReg(dev, BK4819_REG_11, bk4819_saved_11);
+    BK4819_writeReg(dev, BK4819_REG_10, bk4819_saved_10);
+    BK4819_writeReg(dev, BK4819_REG_14, bk4819_saved_14);
+    bk4819_am_saved = false;
 }
 
 uint16_t bk4819_get_mic_level(const struct BK4819 *dev)
