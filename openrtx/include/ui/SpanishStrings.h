@@ -120,5 +120,7 @@ const stringsTable_t spanishStrings =
     .deleteList        = "Borrar lista",
     .module            = "Modulo",
     .keypad            = "Teclado",
+    .extendedRx        = "RX extendida",
+    .am                = "AM",
 };
 #endif  // SPANISHSTRINGS_H

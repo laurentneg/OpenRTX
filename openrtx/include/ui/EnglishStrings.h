@@ -120,5 +120,7 @@ const stringsTable_t englishStrings =
     .deleteList        = "Delete List",
     .module            = "Module",
     .keypad            = "Keypad",
+    .extendedRx        = "Extended RX",
+    .am                = "AM",
 };
 #endif  // ENGLISHSTRINGS_H

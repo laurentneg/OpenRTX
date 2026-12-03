@@ -1,0 +1,86 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include <catch2/catch_test_macros.hpp>
+#include <stdint.h>
+
+extern "C" {
+#include "core/freq_limits.h"
+}
+
+TEST_CASE("Narrow RX is airband plus the amateur windows", "[freq]")
+{
+    REQUIRE(freq_rx_allowed(118000000, false));
+    REQUIRE(freq_rx_allowed(136999999, false));
+    REQUIRE(freq_rx_allowed(137000000, false));
+    REQUIRE(freq_rx_allowed(174000000, false));
+    REQUIRE(freq_rx_allowed(400000000, false));
+    REQUIRE(freq_rx_allowed(480000000, false));
+    REQUIRE_FALSE(freq_rx_allowed(117999999, false));
+    REQUIRE_FALSE(freq_rx_allowed(175000000, false));
+    REQUIRE_FALSE(freq_rx_allowed(399999999, false));
+    REQUIRE_FALSE(freq_rx_allowed(480000001, false));
+    REQUIRE_FALSE(freq_rx_allowed(18000000, false));
+    REQUIRE_FALSE(freq_rx_allowed(850000000, false));
+}
+
+TEST_CASE("Extended RX covers both BK4819 ranges and skips the gap", "[freq]")
+{
+    REQUIRE(freq_rx_allowed(18000000, true));
+    REQUIRE(freq_rx_allowed(620000000, true));
+    REQUIRE(freq_rx_allowed(840000000, true));
+    REQUIRE(freq_rx_allowed(1300000000, true));
+    REQUIRE_FALSE(freq_rx_allowed(17999999, true));
+    REQUIRE_FALSE(freq_rx_allowed(620000001, true));
+    REQUIRE_FALSE(freq_rx_allowed(839999999, true));
+    REQUIRE_FALSE(freq_rx_allowed(1300000001, true));
+}
+
+TEST_CASE("VFO step jumps the synthesizer gap", "[freq]")
+{
+    REQUIRE(freq_rx_step(620000000, 12500, true) == 840000000);
+    REQUIRE(freq_rx_step(840000000, -12500, true) == 620000000);
+    REQUIRE(freq_rx_step(619000000, 12500, true) == 619012500);
+    REQUIRE(freq_rx_step(600000000, 100000000, true) == 840000000);
+    REQUIRE(freq_rx_step(900000000, -100000000, true) == 620000000);
+    REQUIRE(freq_rx_step(500000000, 400000000, true) == 900000000);
+    REQUIRE(freq_rx_step(900000000, -400000000, true) == 500000000);
+    REQUIRE(freq_rx_step(620000000, 12500, false) == 620012500);
+}
+
+TEST_CASE("Airband is 118 MHz up to but not including 137 MHz", "[freq]")
+{
+    REQUIRE(freq_is_airband(118000000));
+    REQUIRE(freq_is_airband(136999999));
+    REQUIRE_FALSE(freq_is_airband(117999999));
+    REQUIRE_FALSE(freq_is_airband(137000000));
+}
+
+TEST_CASE("TX stays in the amateur windows and AM never transmits", "[freq]")
+{
+    REQUIRE(freq_tx_allowed(136000000));
+    REQUIRE(freq_tx_allowed(174000000));
+    REQUIRE(freq_tx_allowed(400000000));
+    REQUIRE(freq_tx_allowed(480000000));
+    REQUIRE_FALSE(freq_tx_allowed(135999999));
+    REQUIRE_FALSE(freq_tx_allowed(175000000));
+    REQUIRE_FALSE(freq_tx_allowed(118000000));
+    REQUIRE_FALSE(freq_tx_allowed(399999999));
+    REQUIRE_FALSE(freq_tx_allowed(600000000));
+
+    REQUIRE(freq_tx_permitted(145000000, false));
+    REQUIRE(freq_tx_permitted(430000000, false));
+    REQUIRE_FALSE(freq_tx_permitted(145000000, true));
+    REQUIRE_FALSE(freq_tx_permitted(430000000, true));
+    REQUIRE_FALSE(freq_tx_permitted(125000000, false));
+    REQUIRE_FALSE(freq_tx_permitted(125000000, true));
+}
+
+TEST_CASE("Extended entry uses eight keypad digits", "[freq]")
+{
+    REQUIRE(freq_entry_digits(false) == 7);
+    REQUIRE(freq_entry_digits(true) == 8);
+}

@@ -22,7 +22,7 @@ public:
     /**
      * Constructor.
      */
-    OpMode_FM();
+    explicit OpMode_FM(enum opmode id = OPMODE_FM);
 
     /**
      * Destructor.
@@ -65,7 +65,7 @@ public:
      */
     virtual opmode getID() override
     {
-        return OPMODE_FM;
+        return modeId;
     }
 
     /**
@@ -82,6 +82,9 @@ private:
     bool   enterRx;     ///< Flag for RX management.
     pathId rxAudioPath; ///< Audio path ID for RX
     pathId txAudioPath; ///< Audio path ID for TX
+    enum opmode modeId; ///< FM or AM. AM never transmits.
+    bool txDenied;      ///< PTT refused, beep already started.
+    uint8_t denyTicks;  ///< Ticks since the refused-PTT beep.
 };
 
 #endif /* OPMODE_FM_H */

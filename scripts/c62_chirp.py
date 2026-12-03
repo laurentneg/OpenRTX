@@ -20,17 +20,18 @@ PART_SIZE = 0xA0000
 PAGE = 4096
 CH_COUNT = 64
 CH_SIZE = 100
-STORE_SIZE = 7230
+STORE_SIZE = 7232
 HDR_SIZE = 16
 SETTINGS = 8
-VFO_A = 96
-CH_USED = 766
-CHANNELS = 830
+VFO_A = 98
+CH_USED = 768
+CHANNELS = 832
 CALLSIGN = SETTINGS + 6
 
 OP_FM = 1
 OP_M17 = 3
 OP_TETRA = 4
+OP_AM = 5
 BW_NARROW = 0
 BW_WIDE = 1
 
@@ -159,6 +160,9 @@ def channel_row(img, index):
     elif mode == OP_TETRA:
         open_mode = "T"
         chirp_mode = "FM"
+    elif mode == OP_AM:
+        open_mode = "AM"
+        chirp_mode = "AM"
     else:
         open_mode = "FM"
         chirp_mode = "NFM" if bw == BW_NARROW else "FM"
@@ -205,9 +209,9 @@ def blank_image():
     img[SETTINGS + 16] = 6
     img[SETTINGS + 17] = 0x10
     put_cstr(img, SETTINGS + 31, 53, "OpenRTX")
-    img[SETTINGS + 84] = 2
-    img[SETTINGS + 86] = 1
-    img[SETTINGS + 87] = 6
+    img[SETTINGS + 86] = 2
+    img[SETTINGS + 88] = 1
+    img[SETTINGS + 89] = 6
     return img
 
 
@@ -219,13 +223,15 @@ def apply_row(img, row):
     base = CHANNELS + index * CH_SIZE
     img[base:base + CH_SIZE] = b"\x00" * CH_SIZE
     open_mode = (row.get("OpenMode") or "FM").strip().upper()
+    chirp_mode = (row.get("Mode") or "FM").strip().upper()
     if open_mode in ("T", "TETRA"):
         mode = OP_TETRA
     elif open_mode == "M17":
         mode = OP_M17
+    elif open_mode == "AM" or chirp_mode == "AM":
+        mode = OP_AM
     else:
         mode = OP_FM
-    chirp_mode = (row.get("Mode") or "FM").strip().upper()
     bw = BW_NARROW if chirp_mode == "NFM" else BW_WIDE
     letter = (row.get("Module") or "").strip().upper()[:1]
     mod = (ord(letter) - ord("A") + 1) if ("A" <= letter <= "Z") else 0
