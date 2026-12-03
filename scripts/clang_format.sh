@@ -104,6 +104,9 @@ openrtx/src/core/openrtx.c
 openrtx/src/core/queue.c
 openrtx/src/core/threads.c
 openrtx/src/core/dual_watch.c
+openrtx/src/core/spectrum.c
+openrtx/include/core/spectrum.h
+tests/unit/spectrum.cpp
 openrtx/src/core/state.c
 openrtx/include/core/state.h
 openrtx/src/core/utils.c

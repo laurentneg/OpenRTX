@@ -22,6 +22,7 @@
 #include "core/gps.h"
 #include "core/voicePrompts.h"
 #include "core/dual_watch.h"
+#include "core/spectrum.h"
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "pmu.h"
@@ -314,9 +315,13 @@ void *ui_threadFunc(void *arg)
             sync_rtx = false;
         }
 
-        /* Software dual watch: may request another rtx sync next loop */
+        /*
+         * Software dual watch: may request another rtx sync next loop.
+         * Leave it idle during a spectrum sweep, or it retunes the VFO.
+         */
         pthread_mutex_lock(&state_mutex);
-        dual_watch_task(&sync_rtx);
+        if(!spectrum_is_active())
+            dual_watch_task(&sync_rtx);
         pthread_mutex_unlock(&state_mutex);
 
         // Update UI and render on screen, if necessary

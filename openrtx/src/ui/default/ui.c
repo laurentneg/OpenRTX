@@ -66,6 +66,7 @@
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
 #include "core/dual_watch.h"
+#include "core/spectrum.h"
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
@@ -80,6 +81,7 @@ extern void _ui_drawMEMBottom();
 extern void _ui_drawMainVFO(ui_state_t* ui_state);
 extern void _ui_drawMainVFOInput(ui_state_t* ui_state);
 extern void _ui_drawMainMEM(ui_state_t* ui_state);
+extern void _ui_drawSpectrum(ui_state_t* ui_state);
 /* UI menu functions, their implementation is in "ui_menu.c" */
 extern void _ui_drawMenuTop(ui_state_t* ui_state);
 extern void _ui_drawMenuBank(ui_state_t* ui_state);
@@ -136,7 +138,8 @@ const char *menu_items[] =
 #endif
     "Settings",
     "Info",
-    "About"
+    "About",
+    "Spectrum"
 };
 
 const char *settings_items[] =
@@ -328,6 +331,8 @@ static ui_state_t ui_state;
 static bool macro_menu = false;
 /* # that opened M17 dest entry must be released before # clears it. */
 static bool m17_hash_released = false;
+/* Key-down of 5 is held until release or the long-press spectrum shortcut. */
+static bool key5_armed = false;
 static bool layout_ready = false;
 static bool redraw_needed = true;
 
@@ -1809,6 +1814,100 @@ static enum vpGPSInfoFlags GetGPSDirectionOrSpeedChanged()
 }
 #endif // CONFIG_GPS
 
+static void _ui_openVfoDigit(uint8_t number)
+{
+    state.ui_screen = MAIN_VFO_INPUT;
+    ui_state.input_position = 1;
+    ui_state.input_set = SET_RX;
+    vp_announceInputReceiveOrTransmit(false, vpqInit);
+    vp_queueInteger(number);
+    vp_play();
+    ui_state.new_rx_frequency = 0;
+    ui_state.new_tx_frequency = 0;
+    ui_state.input_number = number;
+    ui_state.new_rx_frequency = _ui_freq_add_digit(ui_state.new_rx_frequency,
+                                                   ui_state.input_position,
+                                                   ui_state.input_number);
+}
+
+/**
+ * VFO that should follow the spectrum centre. A memory channel is left
+ * unchanged; its saved VFO snapshot moves instead.
+ */
+static channel_t *_ui_spectrum_vfo(void)
+{
+    channel_t *fch = dual_watch_focus_channel();
+
+    if (fch == &state.dw_channel)
+        return state.dw_is_mem ? &state.dw_vfo_channel : &state.dw_channel;
+    return state.channel_is_mem ? &state.vfo_channel : &state.channel;
+}
+
+static void _ui_enterSpectrum(void)
+{
+    channel_t *ch = dual_watch_focus_channel();
+    freq_t step = freq_steps[state.step_index];
+
+    if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
+        ui_state.last_main_state = state.ui_screen;
+    key5_armed = false;
+    spectrum_start(ch->rx_frequency, step);
+    state.ui_screen = MAIN_SPECTRUM;
+}
+
+static void _ui_spectrum_nudge(int dir)
+{
+    channel_t *dst = _ui_spectrum_vfo();
+    freq_t step = freq_steps[state.step_index];
+    freq_t center = spectrum_get_center();
+    freq_t next;
+    int64_t tx64;
+    freq_t tx;
+
+    if (step == 0 || center == 0)
+        return;
+    if (dir > 0)
+    {
+        if (center > UINT32_MAX - step)
+            return;
+        next = center + step;
+    }
+    else
+    {
+        if (center < step)
+            return;
+        next = center - step;
+    }
+
+    tx64 = (int64_t)next + (int64_t)dst->tx_frequency -
+           (int64_t)dst->rx_frequency;
+    if (tx64 < 0 || tx64 > 0xffffffffLL)
+        return;
+    tx = (freq_t)tx64;
+    if (!_ui_freq_check_limits(next) || !_ui_freq_check_limits(tx))
+        return;
+
+    dst->rx_frequency = next;
+    dst->tx_frequency = tx;
+    if (dst == &state.channel)
+        state.vfo_channel = state.channel;
+    else if (dst == &state.dw_channel)
+        state.dw_vfo_channel = state.dw_channel;
+    spectrum_set_center(next);
+}
+
+static void _ui_leaveSpectrum(bool *sync_rtx)
+{
+    uint8_t back = ui_state.last_main_state;
+
+    if (back != MAIN_VFO && back != MAIN_MEM)
+        back = MAIN_VFO;
+    spectrum_stop();
+    state.ui_screen = back;
+    state.txDisable = false;
+    *sync_rtx = true;
+}
+
 void ui_updateFSM(bool *sync_rtx)
 {
     // Check for events
@@ -2124,26 +2223,25 @@ void ui_updateFSM(bool *sync_rtx)
                             f1Handled = true;
                         }
                     }
+                    else if(msg.long_press && (msg.keys == KEY_5))
+                    {
+                        _ui_enterSpectrum();
+                    }
+                    else if(key5_armed && !(msg.keys & KEY_5))
+                    {
+                        bool short5 = (msg.keys == 0);
+
+                        key5_armed = false;
+                        if (short5)
+                            _ui_openVfoDigit(5);
+                    }
+                    else if((msg.keys == KEY_5) && !msg.long_press)
+                    {
+                        key5_armed = true;
+                    }
                     else if(input_isNumberPressed(msg))
                     {
-                        // Open Frequency input screen
-                        state.ui_screen = MAIN_VFO_INPUT;
-                        // Reset input position and selection
-                        ui_state.input_position = 1;
-                        ui_state.input_set = SET_RX;
-                        // do not play  because we will also announce the number just entered.
-                        vp_announceInputReceiveOrTransmit(false, vpqInit);
-                        vp_queueInteger(input_getPressedNumber(msg));
-                        vp_play();
-
-                        ui_state.new_rx_frequency = 0;
-                        ui_state.new_tx_frequency = 0;
-                        // Save pressed number to calculare frequency and show in GUI
-                        ui_state.input_number = input_getPressedNumber(msg);
-                        // Calculate portion of the new frequency
-                        ui_state.new_rx_frequency = _ui_freq_add_digit(ui_state.new_rx_frequency,
-                                                                       ui_state.input_position,
-                                                                       ui_state.input_number);
+                        _ui_openVfoDigit(input_getPressedNumber(msg));
                     }
                 }
             }
@@ -2252,7 +2350,11 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 else
                 {
-                    if (msg.long_press && (msg.keys & KEY_HASH))
+                    if (msg.long_press && (msg.keys == KEY_5))
+                    {
+                        _ui_enterSpectrum();
+                    }
+                    else if (msg.long_press && (msg.keys & KEY_HASH))
                     {
                         channel_t *fch = dual_watch_focus_channel();
                         if (fch == &state.channel)
@@ -2387,6 +2489,9 @@ void ui_updateFSM(bool *sync_rtx)
                             break;
                         case M_ABOUT:
                             state.ui_screen = MENU_ABOUT;
+                            break;
+                        case M_SPECTRUM:
+                            _ui_enterSpectrum();
                             break;
                     }
                     // Reset menu selection
@@ -3867,6 +3972,32 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                 }
                 break;
+            case MAIN_SPECTRUM:
+                if (msg.keys & KEY_ESC)
+                {
+                    _ui_leaveSpectrum(sync_rtx);
+                }
+                else if (msg.keys & KEY_ENTER)
+                {
+                    spectrum_set_hold(!spectrum_is_hold());
+                }
+                else if (msg.keys & KEY_UP)
+                {
+                    spectrum_step_up();
+                }
+                else if (msg.keys & KEY_DOWN)
+                {
+                    spectrum_step_down();
+                }
+                else if (msg.keys & KEY_RIGHT || msg.keys & KNOB_RIGHT)
+                {
+                    _ui_spectrum_nudge(+1);
+                }
+                else if (msg.keys & KEY_LEFT || msg.keys & KNOB_LEFT)
+                {
+                    _ui_spectrum_nudge(-1);
+                }
+                break;
         }
 
         // Enable Tx only if in MAIN_VFO or MAIN_MEM states
@@ -3914,7 +4045,8 @@ void ui_updateFSM(bool *sync_rtx)
         {
             _ui_exitStandby(now);
         }
-        else if (_ui_checkStandby(now - last_event_tick))
+        else if (state.ui_screen != MAIN_SPECTRUM &&
+                 _ui_checkStandby(now - last_event_tick))
         {
             _ui_enterStandby();
         }
@@ -4072,6 +4204,9 @@ bool ui_updateGUI()
         case LOW_BAT:
             _ui_drawLowBatteryScreen();
             break;
+        case MAIN_SPECTRUM:
+            _ui_drawSpectrum(&ui_state);
+            break;
     }
 
     // If MACRO menu is active draw it
@@ -4082,6 +4217,8 @@ bool ui_updateGUI()
     }
 
     redraw_needed = false;
+    if (last_state.ui_screen == MAIN_SPECTRUM)
+        redraw_needed = true;
     return true;
 }
 

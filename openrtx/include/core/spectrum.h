@@ -1,0 +1,150 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ * 
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef SPECTRUM_H
+#define SPECTRUM_H
+
+#include "core/datatypes.h"
+#include "rtx/rtx.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Maximum number of RSSI bins. The visible count is smaller and odd. */
+#define SPECTRUM_BINS_MAX 160
+
+/** Bar scale, in dBm. Matches the S-meter range. */
+#define SPECTRUM_FLOOR_DBM (-130)
+#define SPECTRUM_CEIL_DBM  (-50)
+
+/**
+ * PLL and RSSI settling time after a hop, in milliseconds.
+ * Shorter than this, the AT1846S reports full-scale RSSI on every bin.
+ */
+#define SPECTRUM_SETTLE_MS 5
+
+/** Peak-hold decay applied once per sweep, in dB. */
+#define SPECTRUM_PEAK_DECAY_DB 2
+
+/**
+ * Frequency of one bin. Index 0 is the lowest frequency. The middle index
+ * is the centre. Count must be odd so the centre lands on a bin.
+ *
+ * @param center: centre frequency, in Hz.
+ * @param step: distance between bins, in Hz.
+ * @param count: number of bins.
+ * @param index: bin index, from 0.
+ * @return frequency of that bin, in Hz.
+ */
+freq_t spectrum_bin_freq(freq_t center, freq_t step, uint8_t count,
+                         uint8_t index);
+
+/**
+ * True when freq sits inside a VHF or UHF range. Limits are in MHz, the
+ * same units as hwInfo_t.
+ *
+ * @param freq: frequency in Hz.
+ * @param vhf: true when the VHF range is usable.
+ * @param vhf_min: lower VHF bound, in MHz.
+ * @param vhf_max: upper VHF bound, in MHz.
+ * @param uhf: true when the UHF range is usable.
+ * @param uhf_min: lower UHF bound, in MHz.
+ * @param uhf_max: upper UHF bound, in MHz.
+ * @return true when the radio can be tuned there.
+ */
+bool spectrum_freq_in_limits(freq_t freq, bool vhf, uint16_t vhf_min,
+                             uint16_t vhf_max, bool uhf, uint16_t uhf_min,
+                             uint16_t uhf_max);
+
+/**
+ * Prepare the scanner. Safe to call again: the previous sweep is dropped.
+ * Must be called from the UI thread.
+ *
+ * @param center: centre frequency, in Hz.
+ * @param step: bin spacing, in Hz.
+ */
+void spectrum_start(freq_t center, freq_t step);
+
+/** Stop hopping. The UI thread then republishes the channel configuration. */
+void spectrum_stop(void);
+
+/** @return true while a spectrum screen owns the receiver. */
+bool spectrum_is_active(void);
+
+/** @return true when the sweep is paused on the centre frequency. */
+bool spectrum_is_hold(void);
+
+/**
+ * Pause or resume the sweep. Pausing retunes to the centre so the FM
+ * squelch can open. Resuming mutes the speaker again.
+ *
+ * @param hold: true to listen, false to sweep.
+ */
+void spectrum_set_hold(bool hold);
+
+/**
+ * Move the centre. A shift of a whole number of bins slides the stored
+ * readings with it. Any other change clears them.
+ *
+ * @param center: new centre frequency, in Hz.
+ */
+void spectrum_set_center(freq_t center);
+
+/** @return current centre frequency, in Hz. */
+freq_t spectrum_get_center(void);
+
+/** @return current bin spacing, in Hz. */
+freq_t spectrum_get_step(void);
+
+/** Next wider entry of freq_steps[]. Clears the readings. */
+void spectrum_step_up(void);
+
+/** Next narrower entry of freq_steps[]. Clears the readings. */
+void spectrum_step_down(void);
+
+/** @return number of bins currently in use. */
+uint8_t spectrum_bin_count(void);
+
+/**
+ * Bin the sweep will measure next. It wraps forever while the scan runs,
+ * so the graph can show that the analyser is still moving.
+ *
+ * @return index in 0 .. spectrum_bin_count()-1, or 0 when idle.
+ */
+uint8_t spectrum_scan_pos(void);
+
+/**
+ * Copy the latest reading and the peak hold, in dBm.
+ *
+ * @param live: destination for the last sweep, may be NULL.
+ * @param peak: destination for the held peaks, may be NULL.
+ * @param n: number of bins to copy.
+ */
+void spectrum_copy(int16_t *live, int16_t *peak, uint8_t n);
+
+/**
+ * Tune one bin and store its raw RSSI. Called only from the RTX thread.
+ * Skips the FM opmode update, which would sleep 30 ms and open the squelch.
+ *
+ * @param st: RTX status whose rxFrequency is written for the driver.
+ */
+void spectrum_hop(rtxStatus_t *st);
+
+/**
+ * Tune the centre once when listening. Called only from the RTX thread.
+ *
+ * @param st: RTX status whose rxFrequency is written for the driver.
+ */
+void spectrum_park(rtxStatus_t *st);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SPECTRUM_H */

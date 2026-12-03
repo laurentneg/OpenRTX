@@ -1,0 +1,477 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ * 
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "core/spectrum.h"
+#include "core/state.h"
+#include "hwconfig.h"
+#include "interfaces/delays.h"
+#include "interfaces/platform.h"
+#include "interfaces/radio.h"
+#include <pthread.h>
+#include <string.h>
+
+static pthread_mutex_t lock;
+static bool lock_ready;
+
+static bool active;
+static bool holding;
+static bool park_due;
+static bool af_muted;
+static uint32_t epoch;
+static freq_t center_freq;
+static freq_t step_hz;
+static uint8_t count;
+static uint8_t scan_index;
+static int16_t live_dbm[SPECTRUM_BINS_MAX];
+static int16_t peak_dbm[SPECTRUM_BINS_MAX];
+
+static void ensure_lock(void)
+{
+    if (lock_ready)
+        return;
+    pthread_mutex_init(&lock, NULL);
+    lock_ready = true;
+}
+
+static uint8_t bins_for_width(void)
+{
+    uint16_t n = CONFIG_SCREEN_WIDTH / 2;
+
+    if (n < 3)
+        n = 3;
+    if ((n % 2) == 0)
+        n--;
+    if (n > SPECTRUM_BINS_MAX)
+        n = SPECTRUM_BINS_MAX - 1;
+    if ((n % 2) == 0)
+        n--;
+    return (uint8_t)n;
+}
+
+static void clear_bins(void)
+{
+    for (uint8_t i = 0; i < SPECTRUM_BINS_MAX; i++)
+    {
+        live_dbm[i] = SPECTRUM_FLOOR_DBM;
+        peak_dbm[i] = SPECTRUM_FLOOR_DBM;
+    }
+    scan_index = 0;
+    epoch++;
+}
+
+static uint8_t index_of_step(freq_t step)
+{
+    for (size_t i = 0; i < n_freq_steps; i++)
+    {
+        if (freq_steps[i] == step)
+            return (uint8_t)i;
+    }
+    return 4;
+}
+
+static void slide_bins(int bins)
+{
+    int n = count;
+
+    if (bins == 0 || n == 0)
+        return;
+    if (bins >= n || bins <= -n)
+    {
+        clear_bins();
+        return;
+    }
+
+    if (bins > 0)
+    {
+        size_t keep = (size_t)(n - bins);
+        memmove(live_dbm, live_dbm + bins, keep * sizeof(live_dbm[0]));
+        memmove(peak_dbm, peak_dbm + bins, keep * sizeof(peak_dbm[0]));
+        for (int i = n - bins; i < n; i++)
+        {
+            live_dbm[i] = SPECTRUM_FLOOR_DBM;
+            peak_dbm[i] = SPECTRUM_FLOOR_DBM;
+        }
+    }
+    else
+    {
+        int k = -bins;
+        size_t keep = (size_t)(n - k);
+        memmove(live_dbm + k, live_dbm, keep * sizeof(live_dbm[0]));
+        memmove(peak_dbm + k, peak_dbm, keep * sizeof(peak_dbm[0]));
+        for (int i = 0; i < k; i++)
+        {
+            live_dbm[i] = SPECTRUM_FLOOR_DBM;
+            peak_dbm[i] = SPECTRUM_FLOOR_DBM;
+        }
+    }
+    epoch++;
+}
+
+#ifdef PLATFORM_LINUX
+/*
+ * The emulator RSSI does not depend on frequency. Carriers drift with
+ * time so the bars keep moving for as long as the sweep runs.
+ */
+static rssi_t demo_offset(freq_t freq)
+{
+    uint32_t k = (freq / 12500u) % 80u;
+    uint32_t drift = (uint32_t)((getTick() / 250) % 80u);
+    uint32_t d = (k + 80u - drift) % 80u;
+
+    if (d < 4)
+        return (rssi_t)(40 - (int)d * 6);
+    if (d > 28 && d < 34)
+        return 20;
+    return (rssi_t)((d % 5) - 2);
+}
+#endif
+
+freq_t spectrum_bin_freq(freq_t center, freq_t step, uint8_t n,
+                         uint8_t index)
+{
+    int32_t mid;
+    int32_t off;
+    int64_t freq;
+
+    if (n == 0)
+        return center;
+
+    mid = (int32_t)(n / 2);
+    off = (int32_t)index - mid;
+    freq = (int64_t)center + (int64_t)off * (int64_t)step;
+    if (freq < 0)
+        return 0;
+    if (freq > 0xffffffffLL)
+        return 0xffffffffu;
+    return (freq_t)freq;
+}
+
+bool spectrum_freq_in_limits(freq_t freq, bool vhf, uint16_t vhf_min,
+                             uint16_t vhf_max, bool uhf, uint16_t uhf_min,
+                             uint16_t uhf_max)
+{
+    uint64_t f = freq;
+
+    if (vhf && f >= (uint64_t)vhf_min * 1000000ull &&
+        f <= (uint64_t)vhf_max * 1000000ull)
+        return true;
+    if (uhf && f >= (uint64_t)uhf_min * 1000000ull &&
+        f <= (uint64_t)uhf_max * 1000000ull)
+        return true;
+    return false;
+}
+
+static bool freq_in_band(freq_t freq)
+{
+    const hwInfo_t *hw = platform_getHwInfo();
+
+    return spectrum_freq_in_limits(freq, hw->vhf_band, hw->vhf_minFreq,
+                                   hw->vhf_maxFreq, hw->uhf_band,
+                                   hw->uhf_minFreq, hw->uhf_maxFreq);
+}
+
+void spectrum_start(freq_t center, freq_t step)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    count = bins_for_width();
+    center_freq = center;
+    step_hz = step ? step : 12500;
+    active = true;
+    holding = false;
+    park_due = false;
+    af_muted = false;
+    clear_bins();
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_stop(void)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    active = false;
+    holding = false;
+    park_due = false;
+    af_muted = false;
+    epoch++;
+    pthread_mutex_unlock(&lock);
+}
+
+bool spectrum_is_active(void)
+{
+    bool on;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    on = active;
+    pthread_mutex_unlock(&lock);
+    return on;
+}
+
+bool spectrum_is_hold(void)
+{
+    bool on;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    on = holding;
+    pthread_mutex_unlock(&lock);
+    return on;
+}
+
+void spectrum_set_hold(bool hold)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (holding != hold)
+    {
+        holding = hold;
+        if (hold)
+            park_due = true;
+        else
+            af_muted = false;
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_set_center(freq_t center)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (center != center_freq && step_hz != 0)
+    {
+        int64_t delta = (int64_t)center - (int64_t)center_freq;
+
+        if ((delta % (int64_t)step_hz) == 0)
+            slide_bins((int)(delta / (int64_t)step_hz));
+        else
+            clear_bins();
+    }
+    center_freq = center;
+    if (holding)
+        park_due = true;
+    pthread_mutex_unlock(&lock);
+}
+
+freq_t spectrum_get_center(void)
+{
+    freq_t center;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    center = center_freq;
+    pthread_mutex_unlock(&lock);
+    return center;
+}
+
+freq_t spectrum_get_step(void)
+{
+    freq_t step;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    step = step_hz;
+    pthread_mutex_unlock(&lock);
+    return step;
+}
+
+void spectrum_step_up(void)
+{
+    uint8_t idx;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    idx = index_of_step(step_hz);
+    idx = (uint8_t)((idx + 1) % n_freq_steps);
+    step_hz = freq_steps[idx];
+    clear_bins();
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_step_down(void)
+{
+    uint8_t idx;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    idx = index_of_step(step_hz);
+    idx = (uint8_t)((idx + n_freq_steps - 1) % n_freq_steps);
+    step_hz = freq_steps[idx];
+    clear_bins();
+    pthread_mutex_unlock(&lock);
+}
+
+uint8_t spectrum_bin_count(void)
+{
+    uint8_t n;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    n = count;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+uint8_t spectrum_scan_pos(void)
+{
+    uint8_t index;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    index = scan_index;
+    pthread_mutex_unlock(&lock);
+    return index;
+}
+
+void spectrum_copy(int16_t *live, int16_t *peak, uint8_t n)
+{
+    uint8_t i;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (n > count)
+        n = count;
+    for (i = 0; i < n; i++)
+    {
+        if (live != NULL)
+            live[i] = live_dbm[i];
+        if (peak != NULL)
+            peak[i] = peak_dbm[i];
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+static void decay_peaks(void)
+{
+    for (uint8_t i = 0; i < count; i++)
+    {
+        if (peak_dbm[i] > SPECTRUM_FLOOR_DBM + SPECTRUM_PEAK_DECAY_DB)
+            peak_dbm[i] = (int16_t)(peak_dbm[i] - SPECTRUM_PEAK_DECAY_DB);
+        else
+            peak_dbm[i] = SPECTRUM_FLOOR_DBM;
+    }
+}
+
+static void write_sample(uint32_t seen, uint8_t index, rssi_t sample)
+{
+    pthread_mutex_lock(&lock);
+    if (active && !holding && seen == epoch && index < count)
+    {
+        if (index == 0)
+            decay_peaks();
+        if (sample > 32767)
+            sample = 32767;
+        if (sample < -32768)
+            sample = -32768;
+        live_dbm[index] = (int16_t)sample;
+        if (live_dbm[index] > peak_dbm[index])
+            peak_dbm[index] = live_dbm[index];
+        scan_index = (uint8_t)((index + 1) % count);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_hop(rtxStatus_t *st)
+{
+    freq_t freq;
+    freq_t center;
+    freq_t step;
+    uint8_t n;
+    uint8_t index;
+    uint32_t seen;
+    bool mute;
+    rssi_t sample = SPECTRUM_FLOOR_DBM;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (!active || holding || count == 0)
+    {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    center = center_freq;
+    step = step_hz;
+    n = count;
+    index = scan_index;
+    seen = epoch;
+    mute = !af_muted;
+    pthread_mutex_unlock(&lock);
+
+    freq = spectrum_bin_freq(center, step, n, index);
+    if (!freq_in_band(freq))
+    {
+        write_sample(seen, index, SPECTRUM_FLOOR_DBM);
+        return;
+    }
+
+    st->rxFrequency = freq;
+    st->txDisable = 1;
+    st->rxToneEn = 0;
+    st->txToneEn = 0;
+    st->toneEn = false;
+    st->opMode = OPMODE_FM;
+
+    /*
+     * Linux logs every enableRx(). A sweep would flood the console and
+     * stall the UI, and the emulator does not tune anyway.
+     */
+#ifndef PLATFORM_LINUX
+    if (mute)
+    {
+        radio_disableAfOutput();
+        pthread_mutex_lock(&lock);
+        af_muted = true;
+        pthread_mutex_unlock(&lock);
+    }
+    radio_enableRx();
+    st->opStatus = RX;
+    delayMs(SPECTRUM_SETTLE_MS);
+    sample = radio_getRssi();
+    if (sample > 0)
+    {
+        delayMs(2);
+        sample = radio_getRssi();
+    }
+    if (sample > 0)
+        sample = SPECTRUM_FLOOR_DBM;
+#else
+    (void)mute;
+    delayMs(SPECTRUM_SETTLE_MS);
+    sample = radio_getRssi();
+    sample += demo_offset(freq);
+#endif
+
+    write_sample(seen, index, sample);
+}
+
+void spectrum_park(rtxStatus_t *st)
+{
+    freq_t center;
+    bool due;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    due = park_due && active && holding;
+    center = center_freq;
+    if (due)
+    {
+        park_due = false;
+        af_muted = false;
+    }
+    pthread_mutex_unlock(&lock);
+
+    if (!due)
+        return;
+
+    st->rxFrequency = center;
+    st->txDisable = 1;
+    st->rxToneEn = 0;
+    st->txToneEn = 0;
+    st->toneEn = false;
+    st->opMode = OPMODE_FM;
+    radio_enableRx();
+    st->opStatus = RX;
+}

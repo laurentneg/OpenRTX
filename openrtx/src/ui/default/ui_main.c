@@ -14,6 +14,7 @@
 #include "ui/ui_strings.h"
 #include "core/utils.h"
 #include "core/dual_watch.h"
+#include "core/spectrum.h"
 #include "rtx/rtx.h"
 #include "ui/utils.h"
 #ifdef CONFIG_TETRA
@@ -1333,4 +1334,123 @@ void _ui_drawMainMEM(ui_state_t* ui_state)
     }
 
     _ui_drawMainBottom();
+}
+
+static uint16_t _ui_rssi_px(int16_t dbm, uint16_t height)
+{
+    if (dbm < SPECTRUM_FLOOR_DBM)
+        dbm = SPECTRUM_FLOOR_DBM;
+    if (dbm > SPECTRUM_CEIL_DBM)
+        dbm = SPECTRUM_CEIL_DBM;
+    return (uint16_t)(((int32_t)dbm - SPECTRUM_FLOOR_DBM) * height /
+                      (SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM));
+}
+
+static void _ui_format_step(char *buf, size_t len, freq_t step)
+{
+    unsigned long khz = step / 1000u;
+    unsigned long frac = step % 1000u;
+
+    if (frac == 0)
+        sniprintf(buf, len, "%lu kHz", khz);
+    else if ((frac % 100u) == 0)
+        sniprintf(buf, len, "%lu.%lu kHz", khz, frac / 100u);
+    else
+        sniprintf(buf, len, "%lu.%02lu kHz", khz, frac / 10u);
+}
+
+void _ui_drawSpectrum(ui_state_t *ui_state)
+{
+    static int16_t live[SPECTRUM_BINS_MAX];
+    static int16_t peak[SPECTRUM_BINS_MAX];
+    char step_buf[16];
+    uint8_t n = spectrum_bin_count();
+    uint8_t i;
+    uint16_t plot_top;
+    uint16_t plot_bot;
+    uint16_t plot_h;
+    uint16_t bar_w;
+    uint16_t x0;
+    uint16_t text_y;
+    const char *tag;
+    freq_t center = spectrum_get_center();
+    freq_t step = spectrum_get_step();
+
+    gfx_clearScreen();
+    _ui_drawMainTop(ui_state);
+    _ui_drawMhzCentered(layout.line1_pos.y, layout.line1_font, center);
+
+    if (n == 0 || n > SPECTRUM_BINS_MAX)
+        return;
+
+    spectrum_copy(live, peak, n);
+    text_y = (uint16_t)(CONFIG_SCREEN_HEIGHT - 2);
+    plot_top = (uint16_t)(layout.line2_pos.y);
+    plot_bot = (uint16_t)(text_y - gfx_getFontHeight(FONT_SIZE_6PT));
+    if (plot_bot <= plot_top)
+        plot_h = 1;
+    else
+        plot_h = (uint16_t)(plot_bot - plot_top);
+
+    bar_w = (uint16_t)(CONFIG_SCREEN_WIDTH / n);
+    if (bar_w < 1)
+        bar_w = 1;
+    x0 = (uint16_t)((CONFIG_SCREEN_WIDTH - bar_w * n) / 2);
+
+    for (i = 0; i < n; i++)
+    {
+        uint16_t ph = _ui_rssi_px(peak[i], plot_h);
+        uint16_t lh = _ui_rssi_px(live[i], plot_h);
+        point_t origin;
+
+        if (ph > 0)
+        {
+            origin.x = (int16_t)(x0 + i * bar_w);
+            origin.y = (int16_t)(plot_top + plot_h - ph);
+            gfx_drawRect(origin, bar_w, ph, color_grey, true);
+        }
+        if (lh > 0)
+        {
+            origin.x = (int16_t)(x0 + i * bar_w);
+            origin.y = (int16_t)(plot_top + plot_h - lh);
+            gfx_drawRect(origin, bar_w, lh, color_white, true);
+        }
+    }
+
+    {
+        point_t mark;
+        uint8_t mid = (uint8_t)(n / 2);
+
+        mark.x = (int16_t)(x0 + mid * bar_w + bar_w / 2);
+        mark.y = (int16_t)plot_top;
+        gfx_drawRect(mark, 1, plot_h, yellow_fab413, true);
+    }
+
+    /*
+     * The sweep never stops while SCAN is shown. Outline the bin that
+     * was just measured so the pass stays visible even on a quiet band.
+     */
+    if (!spectrum_is_hold() && n > 0)
+    {
+        uint8_t pos = spectrum_scan_pos();
+        uint8_t head = (uint8_t)((pos + n - 1) % n);
+        point_t head_pos;
+
+        head_pos.x = (int16_t)(x0 + head * bar_w);
+        head_pos.y = (int16_t)plot_top;
+        gfx_drawRect(head_pos, bar_w, plot_h, color_green, false);
+    }
+
+    _ui_format_step(step_buf, sizeof(step_buf), step);
+    gfx_print((point_t){ 2, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+              color_white, "%s", step_buf);
+    tag = spectrum_is_hold() ? "HOLD" : "SCAN";
+    {
+        uint16_t tw = gfx_getTextWidth(FONT_SIZE_6PT, tag);
+        uint16_t x = (CONFIG_SCREEN_WIDTH > tw + 2)
+                         ? (uint16_t)(CONFIG_SCREEN_WIDTH - tw - 2)
+                         : 0;
+        gfx_print((point_t){ x, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  color_white, "%s", tag);
+    }
 }

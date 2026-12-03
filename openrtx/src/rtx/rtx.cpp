@@ -7,6 +7,7 @@
 #include "interfaces/radio.h"
 #include "hwconfig.h"
 #include <string.h>
+#include "core/spectrum.h"
 #include "rtx/rtx.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
@@ -21,6 +22,7 @@ static rssi_t             rssi;         // Current RSSI in dBm
 static bool               reinitFilter; // Flag for RSSI filter re-initialisation
 
 static OpMode  *currMode;               // Pointer to currently active opMode handler
+static bool     spectrumScanning;       // FM squelch reset while sweeping
 static OpMode     noMode;               // Empty opMode handler for opmode::NONE
 static OpMode_FM  fmMode;               // FM mode handler
 #ifdef CONFIG_M17
@@ -122,6 +124,24 @@ void rtx_task()
         pthread_mutex_unlock(cfgMutex);
     }
 
+    /*
+     * A spectrum sweep must stay in FM with TX disabled. The UI may have
+     * posted the channel mode (M17, TETRA) when leaving the VFO.
+     */
+    if(spectrum_is_active())
+    {
+        if(rtxStatus.opMode != OPMODE_FM || rtxStatus.txDisable == 0 ||
+           rtxStatus.rxToneEn || rtxStatus.txToneEn || rtxStatus.toneEn)
+        {
+            rtxStatus.opMode = OPMODE_FM;
+            rtxStatus.txDisable = 1;
+            rtxStatus.rxToneEn = 0;
+            rtxStatus.txToneEn = 0;
+            rtxStatus.toneEn = false;
+            reconfigure = true;
+        }
+    }
+
     if(reconfigure)
     {
         // Force TX and RX tone squelch to off for OpModes different from FM.
@@ -175,6 +195,43 @@ void rtx_task()
 
         // Tell radio driver that there was a change in its configuration.
         radio_updateConfiguration();
+    }
+
+    /*
+     * While sweeping, do not run the FM handler: it sleeps 30 ms and opens
+     * the speaker on every strong bin. One hop per call, then return.
+     * Hold retunes the centre once and falls through so the squelch works.
+     */
+    if(spectrum_is_active())
+    {
+        if(!spectrum_is_hold())
+        {
+            if(!spectrumScanning && currMode->getID() == OPMODE_FM)
+            {
+                currMode->disable();
+                rtxStatus.opStatus = OFF;
+                currMode->enable();
+            }
+            spectrumScanning = true;
+            spectrum_hop(&rtxStatus);
+            return;
+        }
+
+        if(spectrumScanning)
+        {
+            if(currMode->getID() == OPMODE_FM)
+            {
+                currMode->disable();
+                rtxStatus.opStatus = OFF;
+                currMode->enable();
+            }
+            spectrumScanning = false;
+        }
+        spectrum_park(&rtxStatus);
+    }
+    else
+    {
+        spectrumScanning = false;
     }
 
     /*

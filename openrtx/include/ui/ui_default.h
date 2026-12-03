@@ -67,7 +67,8 @@ enum uiScreen
 #ifdef CONFIG_TETRA
     SETTINGS_TETRA_LIST_DELETE,
 #endif
-    LOW_BAT
+    LOW_BAT,
+    MAIN_SPECTRUM
 };
 
 /**
@@ -106,7 +107,8 @@ enum menuItems
 #endif
     M_SETTINGS,
     M_INFO,
-    M_ABOUT
+    M_ABOUT,
+    M_SPECTRUM
 };
 
 enum settingsItems
