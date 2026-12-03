@@ -45,6 +45,7 @@ private:
     void resetDmo();
     void receiveTmo(const int16_t *samples, size_t len);
     void resync(bool overrun);
+    void applyRxFilter(const rtxStatus_t *rtx);
     void startSampling();
     void stopSampling();
 
@@ -54,6 +55,11 @@ private:
     uint32_t demodJumps; // Demodulator slips and re-acquisitions seen
     pathId basebandPath;
     streamId basebandId;
+
+    uint32_t filterIssi;
+    uint32_t filterGroups[16];
+    uint8_t  filterNgroups;
+    bool     filterPromiscuous;
 };
 
 #endif /* OPMODE_TETRA_H */

@@ -212,6 +212,11 @@ void platform_ledOff(led_t led)
         printk("couldn't update strip: %d", ret);
 }
 
+void platform_setKeyboardBacklight(bool on)
+{
+    (void) on;
+}
+
 void platform_beepStart(uint16_t freq)
 {
     (void) freq;

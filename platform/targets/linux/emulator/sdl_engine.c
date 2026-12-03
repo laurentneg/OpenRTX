@@ -65,6 +65,7 @@ static bool sdk_key_code_to_key(SDL_Keycode sym, keyboard_t *key)
             return true;
 
         case SDLK_ASTERISK:
+        case SDLK_KP_MULTIPLY:
             *key = KEY_STAR;
             return true;
 
@@ -81,15 +82,23 @@ static bool sdk_key_code_to_key(SDL_Keycode sym, keyboard_t *key)
             return true;
 
         case SDLK_RETURN:
+        case SDLK_KP_ENTER:
             *key = KEY_ENTER;
             return true;
 
         case SDLK_HASH:
+        case SDLK_F3:
             *key = KEY_HASH;
             return true;
 
         case SDLK_n:
+        case SDLK_F1:
             *key = KEY_F1;
+            return true;
+
+        case SDLK_b:
+        case SDLK_F2:
+            *key = KEY_F2;
             return true;
 
         case SDLK_m:
@@ -252,7 +261,11 @@ void sdlEngine_init()
     // Set audio stream name hints before any SDL subsystem init so they take
     // effect when the first audio device is opened. SDL_HINT_APP_NAME works on
     // macOS (Core Audio); the DEVICE hints are Linux-specific but harmless.
+#ifdef EMULATOR_C62
+    SDL_SetHint(SDL_HINT_APP_NAME, "OpenRTX C62");
+#else
     SDL_SetHint(SDL_HINT_APP_NAME, "OpenRTX");
+#endif
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "OpenRTX");
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "Communications");
 
@@ -267,7 +280,12 @@ void sdlEngine_init()
 
     chan_init(&fb_sync);
 
-    window = SDL_CreateWindow("OpenRTX", SDL_WINDOWPOS_UNDEFINED,
+#ifdef EMULATOR_C62
+    const char *title = "OpenRTX C62";
+#else
+    const char *title = "OpenRTX";
+#endif
+    window = SDL_CreateWindow(title, SDL_WINDOWPOS_UNDEFINED,
                               SDL_WINDOWPOS_UNDEFINED, CONFIG_SCREEN_WIDTH * 3,
                               CONFIG_SCREEN_HEIGHT * 3, SDL_WINDOW_SHOWN);
 

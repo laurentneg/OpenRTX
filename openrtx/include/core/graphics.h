@@ -195,6 +195,20 @@ void gfx_drawCircle(point_t start, uint16_t r, color_t color);
 uint8_t gfx_getFontHeight(fontSize_t size);
 
 /**
+ * Pixels from the text baseline up to the top of a capital letter.
+ * @param size: text font size.
+ * @return ascent in pixels.
+ */
+uint8_t gfx_getFontAscent(fontSize_t size);
+
+/**
+ * Pixels from the text baseline down to the bottom of a capital letter.
+ * @param size: text font size.
+ * @return descent in pixels.
+ */
+uint8_t gfx_getFontDescent(fontSize_t size);
+
+/**
  * Prints text on the screen at the specified coordinates.
  * Reads text from a given char buffer
  * @param start: text line start point, in pixel coordinates.

@@ -206,6 +206,73 @@ static void afcUpdate(void)
 static volatile bool resetRequest;
 static volatile bool eqSeed = true; /* Start from CONFIG_TETRA_EQ_INIT */
 
+/* Centering kept per VFO frequency, so a hop does not search again. */
+struct tetraTuneSlot {
+    uint32_t freq;
+    uint32_t stamp;
+    bool used;
+    struct tetraDemodTune tune;
+};
+
+static struct tetraTuneSlot tuneSlot[2];
+static uint32_t tuneClock;
+static uint32_t tunedFreq;
+
+static void demodFresh(void)
+{
+    tetraDemod_init(&demod);
+#ifdef CONFIG_TETRA_EQ_INIT
+    static const float eqInit[TETRA_DEMOD_EQ_TAPS] = CONFIG_TETRA_EQ_INIT;
+    if (eqSeed)
+        tetraDemod_setEqualizer(&demod, eqInit);
+#endif
+}
+
+static void tuneSave(uint32_t freq)
+{
+    int slot = -1;
+    int oldest = 0;
+
+    /* A reset demodulator must not overwrite a tune learned earlier. */
+    if (freq == 0 || !demod.acquired)
+        return;
+
+    for (int i = 0; i < 2; i++) {
+        if (tuneSlot[i].used && tuneSlot[i].freq == freq)
+            slot = i;
+        if (tuneSlot[i].stamp < tuneSlot[oldest].stamp)
+            oldest = i;
+    }
+    if (slot < 0) {
+        for (int i = 0; i < 2; i++) {
+            if (!tuneSlot[i].used) {
+                slot = i;
+                break;
+            }
+        }
+    }
+    if (slot < 0)
+        slot = oldest;
+
+    tuneSlot[slot].used = true;
+    tuneSlot[slot].freq = freq;
+    tuneSlot[slot].stamp = ++tuneClock;
+    tetraDemod_saveTune(&demod, &tuneSlot[slot].tune);
+}
+
+static bool tuneLoad(uint32_t freq)
+{
+    for (int i = 0; i < 2; i++) {
+        if (!tuneSlot[i].used || tuneSlot[i].freq != freq)
+            continue;
+        demodFresh();
+        tetraDemod_loadTune(&demod, &tuneSlot[i].tune);
+        tuneSlot[i].stamp = ++tuneClock;
+        return true;
+    }
+    return false;
+}
+
 OpMode_TETRA::OpMode_TETRA()
     : startRx(false)
     , dataErrors(0)
@@ -213,7 +280,11 @@ OpMode_TETRA::OpMode_TETRA()
     , demodJumps(0)
     , basebandPath(-1)
     , basebandId(-1)
+    , filterIssi(0)
+    , filterNgroups(0)
+    , filterPromiscuous(true)
 {
+    memset(filterGroups, 0, sizeof(filterGroups));
 }
 
 OpMode_TETRA::~OpMode_TETRA()
@@ -223,12 +294,7 @@ OpMode_TETRA::~OpMode_TETRA()
 
 void OpMode_TETRA::initDemod()
 {
-    tetraDemod_init(&demod);
-#ifdef CONFIG_TETRA_EQ_INIT
-    static const float eqInit[TETRA_DEMOD_EQ_TAPS] = CONFIG_TETRA_EQ_INIT;
-    if (eqSeed)
-        tetraDemod_setEqualizer(&demod, eqInit);
-#endif
+    demodFresh();
     demodJumps = 0;
 }
 
@@ -267,14 +333,28 @@ void OpMode_TETRA::resetDmo()
  * stream (samples lost, the demodulator re-acquiring) it would otherwise
  * keep decoding on the old slot grid for seconds before noticing.
  */
+void OpMode_TETRA::applyRxFilter(const rtxStatus_t *rtx)
+{
+    filterIssi        = rtx->tetra_issi;
+    filterPromiscuous = rtx->tetra_promiscuous;
+    filterNgroups     = rtx->tetra_ngroups;
+    if (filterNgroups > 16)
+        filterNgroups = 16;
+    memcpy(filterGroups, rtx->tetra_groups,
+           filterNgroups * sizeof(uint32_t));
+}
+
 void OpMode_TETRA::resync(bool overrun)
 {
     crcBase += tetra_tmo_crc_ok(&tmo);
 
     struct tetra_rx_config cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.cb = tetraStatus_onEvent;
-    cfg.promiscuous = true;
+    cfg.cb          = tetraStatus_onEvent;
+    cfg.issi        = filterIssi;
+    cfg.groups      = filterNgroups ? filterGroups : NULL;
+    cfg.ngroups     = filterNgroups;
+    cfg.promiscuous = filterPromiscuous;
     tetra_tmo_init(&tmo, &cfg);
     tmoLastCrc = getTick() - MODE_HOLD_MS;
     tetraStatus_lostSync(overrun);
@@ -298,6 +378,16 @@ void OpMode_TETRA::enable()
     afcStart = getTick();
     lastCrcTick = afcStart; /* Not "lost" before trying */
 #endif
+    /*
+     * Until update() applies the latest rtxStatus filter, start open so a
+     * stale non-promiscuous filter from a previous channel cannot mute RX.
+     */
+    filterIssi        = 0;
+    filterNgroups     = 0;
+    filterPromiscuous = true;
+    memset(filterGroups, 0, sizeof(filterGroups));
+
+    tunedFreq = 0;
     reset();
     tetraSpeech_start();
     startRx = true;
@@ -305,6 +395,10 @@ void OpMode_TETRA::enable()
 
 void OpMode_TETRA::disable()
 {
+    if (tunedFreq != 0)
+        tuneSave(tunedFreq);
+    tunedFreq = 0;
+
     startRx = false;
     stopSampling();
     tetraSpeech_stop();
@@ -393,10 +487,40 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         startRx = false;
     }
 
-    /* A new frequency is a new cell: start from scratch */
+    /*
+     * A new frequency keeps the centering learned on that VFO. A diagnostic
+     * reset, or a new configuration on the same frequency, does not.
+     */
     if (newCfg || resetRequest) {
+        bool requested = resetRequest;
+        bool hop;
+
         resetRequest = false;
-        reset();
+        if (newCfg)
+            applyRxFilter(rtx);
+        hop = newCfg && rtx->rxFrequency != tunedFreq;
+        if (hop && tunedFreq != 0)
+            tuneSave(tunedFreq);
+        if (requested || !hop) {
+            if (requested)
+                reset();
+            else
+                resync(false);
+            if (newCfg)
+                tunedFreq = rtx->rxFrequency;
+        } else {
+            if (!tuneLoad(rtx->rxFrequency))
+                initDemod();
+            demodJumps = 0;
+            tunedFreq = rtx->rxFrequency;
+            settle = SETTLE_SAMPLES;
+            tmoRuns = dmoRuns = true;
+            resetDmo();
+            resync(false);
+            crcBase = 0;
+            lastCrc = 0;
+            tetraStatus_reset();
+        }
     }
 
     if (audioPath_getStatus(basebandPath) != PATH_OPEN) {
@@ -438,6 +562,8 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         receiveTmo(block.data, block.len);
     } else if (tmoRuns) {
         /* Its samples stop here: nothing it knows will hold */
+        if (tunedFreq != 0)
+            tuneSave(tunedFreq);
         initDemod();
         resync(false);
     }
@@ -473,6 +599,7 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     } else {
         tetraStatus_setDemod(tetraDemod_phaseError(&demod),
                              tetraDemod_carrierOffset(&demod));
+        tetraDemod_setTrack(&demod, tetraStatus_sync());
     }
 
     if (tetraStatus_sync())

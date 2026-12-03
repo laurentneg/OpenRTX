@@ -20,8 +20,13 @@ enum Mod17Flags {
 /* Screen has adjustable brightness */
 #define CONFIG_SCREEN_BRIGHTNESS
 
-/* Battery type */
+/*
+ * Battery type. The C62 emulator passes CONFIG_BAT_LIION so the charge
+ * curve matches the radio; the other Linux targets keep the LiPo curve.
+ */
+#ifndef CONFIG_BAT_LIION
 #define CONFIG_BAT_LIPO
+#endif
 #define CONFIG_BAT_NCELLS 2
 
 /* Device supports M17 mode */

@@ -50,6 +50,22 @@ By default it is downloaded while configuring. For offline builds, point the
 relative to the repository root or absolute; the build fails if its hash
 differs.
 
+## Simulator
+
+`openrtx_linux_c62` shows the C62 screen (160×128, RGB565) and the same
+menus, including TETRA and without GPS or the clock. It does not
+demodulate TETRA audio. Check the display here before flashing with
+cskburn.
+
+```bash
+meson setup build_linux
+meson compile -C build_linux openrtx_linux_c62
+./build_linux/openrtx_linux_c62
+```
+
+Keys: 0-9, Enter, Escape, Up, Down. Keypad `*` is `*`, `#` is F3.
+F1 is F1 or `n`, F2 is F2 or `b`, the side key is `m`.
+
 ## Flashing
 
 > **Warning:** This may brick your device! Use at your own risk!
@@ -74,3 +90,29 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all \
     0x100000 build/zephyr/dsp_firmware.bin \
     0x000000 build/zephyr/zephyr.bin
 ```
+
+## Codeplug and CHIRP
+
+Settings, VFOs and channels live in `storage_partition` at `0x2B0000`
+(640 KiB). The firmware keeps two copies there and writes the inactive
+one about a second after a change. Do not write `0x3B0000` or
+`0x3C0000`.
+
+Read the partition, turn it into a CSV, edit it, and write the partition
+back. The CSV follows CHIRP's generic columns. `OpenMode` is `FM`,
+`M17` or `T`, with `Can` and `Module` for M17. A leading
+`# Callsign,...` line carries the radio callsign.
+
+```bash
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
+    --read 0x2b0000:0xa0000:c62-storage.bin
+python3 scripts/c62_chirp.py export c62-storage.bin channels.csv
+python3 scripts/c62_chirp.py import channels.csv c62-storage.bin \
+    --from c62-storage.bin
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
+    0x2b0000 c62-storage.bin
+```
+
+`import` without `--from` builds a new partition and leaves the VFOs at
+the default frequency. The image is only the storage partition: flashing
+it does not replace the firmware or the calibration.

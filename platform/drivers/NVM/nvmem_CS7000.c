@@ -178,3 +178,68 @@ int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
 
     return 0;
 }
+
+int nvm_readDwChannelData(channel_t *channel)
+{
+    (void) channel;
+    return -1;
+}
+
+int nvm_writeDwChannelData(const channel_t *channel)
+{
+    (void) channel;
+    return -1;
+}
+
+int nvm_readTetraGroups(tetraGroup_t *groups)
+{
+    (void) groups;
+    return -1;
+}
+
+int nvm_writeTetraGroups(const tetraGroup_t *groups)
+{
+    (void) groups;
+    return -1;
+}
+
+int nvm_readTetraLists(tetraGroupList_t *lists)
+{
+    (void) lists;
+    return -1;
+}
+
+int nvm_writeTetraLists(const tetraGroupList_t *lists)
+{
+    (void) lists;
+    return -1;
+}
+
+int nvm_readUiChannelState(uint16_t *channel_index, uint8_t *ui_screen,
+                           bool *bank_enabled, uint16_t *bank)
+{
+    (void) channel_index;
+    (void) ui_screen;
+    (void) bank_enabled;
+    (void) bank;
+    return -1;
+}
+
+int nvm_writeUiChannelState(uint16_t channel_index, uint8_t ui_screen,
+                            bool bank_enabled, uint16_t bank)
+{
+    (void) channel_index;
+    (void) ui_screen;
+    (void) bank_enabled;
+    (void) bank;
+    return -1;
+}
+
+void nvm_poll(void)
+{
+}
+
+void nvm_flush(void)
+{
+}
+

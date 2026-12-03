@@ -108,6 +108,11 @@ void platform_ledOff(led_t led)
     (void)led;
 }
 
+void platform_setKeyboardBacklight(bool on)
+{
+    (void) on;
+}
+
 void platform_beepStart(uint16_t freq)
 {
     toneGen_sdl_start(freq);

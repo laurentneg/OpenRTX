@@ -8,6 +8,7 @@
 #define NVMEM_H
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "core/cps.h"
 #include "core/settings.h"
 #include "interfaces/platform.h"
@@ -152,6 +153,18 @@ void nvm_init();
 void nvm_terminate();
 
 /**
+ * Flush a pending C62 codeplug write once it has been waiting a second.
+ * Other platforms write immediately and this does nothing.
+ */
+void nvm_poll(void);
+
+/**
+ * Write a pending C62 codeplug image now.
+ * Other platforms write immediately and this does nothing.
+ */
+void nvm_flush(void);
+
+/**
  * Load calibration data from nonvolatile memory.
  *
  * @param buf: destination buffer for calibration data.
@@ -197,6 +210,78 @@ int nvm_writeSettings(const settings_t *settings);
  * @return 0 on success, -1 on failure
  */
 int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo);
+
+/**
+ * Read dual-watch secondary channel (VFO B) from storage.
+ *
+ * @param channel: pointer to the channel_t to populate.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_readDwChannelData(channel_t *channel);
+
+/**
+ * Write dual-watch secondary channel (VFO B) to storage.
+ *
+ * @param channel: pointer to the channel_t to write.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_writeDwChannelData(const channel_t *channel);
+
+/**
+ * Read the global TETRA group directory from storage.
+ *
+ * @param groups: array of TETRA_GROUP_MAX entries to populate.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_readTetraGroups(tetraGroup_t *groups);
+
+/**
+ * Write the global TETRA group directory to storage.
+ *
+ * @param groups: array of TETRA_GROUP_MAX entries to write.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_writeTetraGroups(const tetraGroup_t *groups);
+
+/**
+ * Read named TETRA group lists from storage.
+ *
+ * @param lists: array of TETRA_LIST_MAX entries to populate.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_readTetraLists(tetraGroupList_t *lists);
+
+/**
+ * Write named TETRA group lists to storage.
+ *
+ * @param lists: array of TETRA_LIST_MAX entries to write.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_writeTetraLists(const tetraGroupList_t *lists);
+
+/**
+ * Read persisted UI channel navigation state.
+ *
+ * @param channel_index: memory channel index.
+ * @param ui_screen: last main UI screen (VFO/MEM).
+ * @param bank_enabled: whether a bank filter is active.
+ * @param bank: bank index when enabled.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_readUiChannelState(uint16_t *channel_index, uint8_t *ui_screen,
+                           bool *bank_enabled, uint16_t *bank);
+
+/**
+ * Write UI channel navigation state.
+ *
+ * @param channel_index: memory channel index.
+ * @param ui_screen: last main UI screen (VFO/MEM).
+ * @param bank_enabled: whether a bank filter is active.
+ * @param bank: bank index when enabled.
+ * @return 0 on success, -1 on failure
+ */
+int nvm_writeUiChannelState(uint16_t channel_index, uint8_t ui_screen,
+                            bool bank_enabled, uint16_t bank);
 
 #ifdef __cplusplus
 }

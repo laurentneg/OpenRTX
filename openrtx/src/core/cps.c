@@ -6,6 +6,7 @@
 
 #include "interfaces/platform.h"
 #include "core/cps.h"
+#include <string.h>
 
 const uint16_t ctcss_tone[CTCSS_FREQ_NUM] =
 {
@@ -45,5 +46,11 @@ channel_t cps_getDefaultChannel()
     channel.fm.rxTone   = 0; //and no ctcss/dcs selected
     channel.fm.txToneEn = 0;
     channel.fm.txTone   = 0;
+
+    memset(channel.name, 0, sizeof(channel.name));
+    memset(channel.descr, 0, sizeof(channel.descr));
+    channel.tetra.issi       = 0;
+    channel.tetra.listen_all = 1;
+    channel.tetra.list_index = 0;
     return channel;
 }
