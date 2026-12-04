@@ -77,6 +77,17 @@ bool freq_tx_permitted(freq_t freq, bool am)
     return freq_tx_allowed(freq);
 }
 
+bool freq_mode_tx_allowed(uint8_t mode)
+{
+    /*
+     * OPMODE_AM = 5, OPMODE_TETRA = 4. Keep the numeric values here so
+     * this file does not pull in the whole RTX header.
+     */
+    if (mode == 4 || mode == 5)
+        return false;
+    return true;
+}
+
 bool freq_is_airband(freq_t freq)
 {
     return freq >= AIR_LO && freq < AIR_HI;

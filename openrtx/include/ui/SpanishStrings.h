@@ -122,5 +122,6 @@ const stringsTable_t spanishStrings =
     .keypad            = "Teclado",
     .extendedRx        = "RX extendida",
     .am                = "AM",
+    .txProhibited      = "TX prohibido",
 };
 #endif  // SPANISHSTRINGS_H

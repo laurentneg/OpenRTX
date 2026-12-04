@@ -323,13 +323,14 @@ void radio_enableRx()
 
 void radio_enableTx()
 {
-    if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
+    if (config->txDisable == 1)
         return;
     /*
-     * Amateur windows only, and never AM. Checked before the PA GPIOs
-     * are touched so a refused PTT leaves the receiver running.
+     * RX-only modes and out-of-band TX: leave before any PA or TX LED
+     * GPIO is touched so a refused PTT keeps the receiver running.
      */
-    if (!freq_tx_permitted(config->txFrequency, radioMode == OPMODE_AM))
+    if (!freq_mode_tx_allowed((uint8_t)radioMode) ||
+        !freq_tx_permitted(config->txFrequency, radioMode == OPMODE_AM))
         return;
 
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);

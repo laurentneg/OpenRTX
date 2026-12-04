@@ -77,6 +77,11 @@ TEST_CASE("TX stays in the amateur windows and AM never transmits", "[freq]")
     REQUIRE_FALSE(freq_tx_permitted(430000000, true));
     REQUIRE_FALSE(freq_tx_permitted(125000000, false));
     REQUIRE_FALSE(freq_tx_permitted(125000000, true));
+
+    REQUIRE(freq_mode_tx_allowed(1)); /* FM */
+    REQUIRE(freq_mode_tx_allowed(3)); /* M17 */
+    REQUIRE_FALSE(freq_mode_tx_allowed(4)); /* TETRA */
+    REQUIRE_FALSE(freq_mode_tx_allowed(5)); /* AM */
 }
 
 TEST_CASE("Extended entry uses eight keypad digits", "[freq]")

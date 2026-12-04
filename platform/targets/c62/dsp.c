@@ -69,8 +69,19 @@ void lsf_dsp_load(const void *addr, uint32_t size)
 
     __DMB();
 
-    /* Load DSP firmware to boot address */
-    memcpy((void *)AP_PSRAM_BASE, addr, size);
+    /*
+     * size is the flash partition (1 MiB). Only the firmware image is
+     * copied. The rest of that partition is cleared first, so bytes that
+     * do not belong to the DSP image are not left in its RAM.
+     */
+    uint32_t image = size;
+
+#ifdef C62_DSP_IMAGE_BYTES
+    if (image > C62_DSP_IMAGE_BYTES)
+        image = C62_DSP_IMAGE_BYTES;
+#endif
+    memset((void *)AP_PSRAM_BASE, 0x00, size);
+    memcpy((void *)AP_PSRAM_BASE, addr, image);
     dcache_clean_range(AP_PSRAM_BASE, AP_PSRAM_BASE + size);
 
     __DSB();

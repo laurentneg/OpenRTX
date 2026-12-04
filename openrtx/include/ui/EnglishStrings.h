@@ -122,5 +122,6 @@ const stringsTable_t englishStrings =
     .keypad            = "Keypad",
     .extendedRx        = "Extended RX",
     .am                = "AM",
+    .txProhibited      = "TX prohibited",
 };
 #endif  // ENGLISHSTRINGS_H
