@@ -217,4 +217,8 @@ else()
   endif()
 endif()
 
-message(STATUS "C62 DSP firmware: ${C62_DSP_FIRMWARE_OUT}, flash at 0x100000")
+file(SIZE "${C62_DSP_FIRMWARE_OUT}" C62_DSP_IMAGE_BYTES)
+target_compile_definitions(app PRIVATE
+  C62_DSP_IMAGE_BYTES=${C62_DSP_IMAGE_BYTES})
+message(STATUS "C62 DSP firmware: ${C62_DSP_FIRMWARE_OUT} "
+               "(${C62_DSP_IMAGE_BYTES} bytes), flash at 0x100000")

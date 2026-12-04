@@ -56,6 +56,15 @@ bool freq_tx_allowed(freq_t freq);
 bool freq_tx_permitted(freq_t freq, bool am);
 
 /**
+ * True when this operating mode may key the PA.
+ * AM and TETRA are receive-only on the C62.
+ *
+ * @param mode: enum opmode value from the channel.
+ * @return false for RX-only modes.
+ */
+bool freq_mode_tx_allowed(uint8_t mode);
+
+/**
  * Civil airband used for the automatic AM switch: 118.000–136.999 MHz.
  *
  * @param freq: frequency in Hz.

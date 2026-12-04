@@ -23,6 +23,7 @@
 #include "core/voicePrompts.h"
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
+#include "core/freq_limits.h"
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "pmu.h"
@@ -224,7 +225,8 @@ void *ui_threadFunc(void *arg)
                 ch_snap = state.channel;
             set_snap = state.settings;
             tone_en  = state.tone_enabled;
-            tx_disable = ch_snap.rx_only || state.txDisable;
+            tx_disable = ch_snap.rx_only || state.txDisable ||
+                         !freq_mode_tx_allowed(ch_snap.mode);
 #ifdef CONFIG_TETRA
             memcpy(ui_grp_snap, state.tetra_groups, sizeof(ui_grp_snap));
             memcpy(ui_list_snap, state.tetra_lists, sizeof(ui_list_snap));

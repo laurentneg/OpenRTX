@@ -365,6 +365,10 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         return 0;
     }
 #endif
+    if (index == R_CALLSIGN) {
+        sniprintf(buf, max_len, "%s", currentLanguage->callsign);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -438,6 +442,9 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                                                        currentLanguage->off);
             return 0;
 #endif
+        case R_CALLSIGN:
+            sniprintf(buf, max_len, "%s", last_state.settings.callsign);
+            return 0;
     }
 
     uint32_t div    = 1;
@@ -1260,6 +1267,13 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, "%s%cHz", buf, prefix);
+    }
+    else if ((ui_state->menu_selected == R_CALLSIGN) && (ui_state->edit_mode))
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, currentLanguage->callsign);
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
     }
     else
     {

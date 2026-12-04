@@ -199,6 +199,7 @@ const char *settings_radio_items[] =
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     "Extended RX",
 #endif
+    "Callsign",
 };
 
 const char * settings_m17_items[] =
@@ -1971,16 +1972,27 @@ static void _ui_enterSpectrum(void)
 static void _ui_spectrum_nudge(int dir)
 {
     channel_t *dst = _ui_spectrum_vfo();
-    freq_t step = freq_steps[state.step_index];
+    freq_t step = spectrum_get_step();
     freq_t center = spectrum_get_center();
     freq_t next;
     int64_t tx64;
     freq_t tx;
+    int32_t delta;
 
     if (step == 0 || center == 0)
         return;
-    next = center;
-    if (!_ui_step_one(&next, dir))
+    if (dir < 0 && center < step)
+        return;
+    if (dir > 0 && center > UINT32_MAX - step)
+        return;
+
+    delta = (dir > 0) ? (int32_t)step : -(int32_t)step;
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    next = freq_rx_step(center, delta, state.settings.extendedRx);
+#else
+    next = (dir > 0) ? (center + step) : (center - step);
+#endif
+    if (!_ui_freq_check_limits(next))
         return;
 
     tx64 = (int64_t)next + (int64_t)dst->tx_frequency -
@@ -2123,8 +2135,9 @@ void ui_updateFSM(bool *sync_rtx)
             // VFO screen
             case MAIN_VFO:
             {
-                // Enable Tx in MAIN_VFO mode
-                if (state.txDisable)
+                // Enable Tx in MAIN_VFO mode, except on RX-only modes
+                if (state.txDisable &&
+                    freq_mode_tx_allowed(dual_watch_focus_channel()->mode))
                 {
                     state.txDisable = false;
                     *sync_rtx = true;
@@ -2197,11 +2210,17 @@ void ui_updateFSM(bool *sync_rtx)
                         nvm_writeDwChannelData(&state.dw_channel);
                         *sync_rtx = true;
                     }
-                    else if (state.settings.dual_watch &&
-                             (msg.keys & KEY_STAR))
+                    else if (msg.keys & KEY_STAR)
                     {
-                        /* Toggle edit/TX focus A <-> B (RX hop stays silent) */
-                        dual_watch_toggle_focus();
+                        /*
+                         * Dual watch on: toggle edit/TX focus A <-> B.
+                         * Dual watch off: swap the two stored VFOs so the
+                         * second memory stays reachable as VFO 1 / VFO 2.
+                         */
+                        if (state.settings.dual_watch)
+                            dual_watch_toggle_focus();
+                        else
+                            dual_watch_swap(sync_rtx);
                     }
                     else if(msg.keys & KEY_ENTER)
                     {
@@ -2376,8 +2395,9 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             // MEM screen
             case MAIN_MEM:
-                // Enable Tx in MAIN_MEM mode
-                if (state.txDisable)
+                // Enable Tx in MAIN_MEM mode, except on RX-only modes
+                if (state.txDisable &&
+                    freq_mode_tx_allowed(dual_watch_focus_channel()->mode))
                 {
                     state.txDisable = false;
                     *sync_rtx = true;
@@ -2461,10 +2481,12 @@ void ui_updateFSM(bool *sync_rtx)
                         nvm_writeDwChannelData(&state.dw_channel);
                         *sync_rtx = true;
                     }
-                    else if (state.settings.dual_watch &&
-                             (msg.keys & KEY_STAR))
+                    else if (msg.keys & KEY_STAR)
                     {
-                        dual_watch_toggle_focus();
+                        if (state.settings.dual_watch)
+                            dual_watch_toggle_focus();
+                        else
+                            dual_watch_swap(sync_rtx);
                     }
                     else if(msg.keys & KEY_ENTER)
                     {
@@ -3161,11 +3183,35 @@ void ui_updateFSM(bool *sync_rtx)
                                     !state.settings.extendedRx;
                             break;
 #endif
+                        case R_CALLSIGN:
+                            if(msg.keys & KEY_ENTER)
+                            {
+                                _ui_textInputConfirm(ui_state.new_callsign);
+                                strncpy(state.settings.callsign,
+                                        ui_state.new_callsign, 10);
+                                ui_state.edit_mode = false;
+                            }
+                            else if(msg.keys & KEY_ESC)
+                                ui_state.edit_mode = false;
+                            else if (msg.keys & KEY_F2)
+                                _ui_textInputDel(ui_state.new_callsign);
+                            else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
+                                    msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
+                                _ui_textInputDel(ui_state.new_callsign);
+                            else if(input_isCharPressed(msg))
+                                _ui_textInputKeypad(ui_state.new_callsign, 9,
+                                                    msg, true);
+                            break;
                         default:
                             state.ui_screen = SETTINGS_RADIO;
                     }
-                    // If ENTER or ESC are pressed, exit edit mode, R_OFFSET is managed separately
-                    if((ui_state.menu_selected != R_OFFSET && msg.keys & KEY_ENTER) || msg.keys & KEY_ESC)
+                    // If ENTER or ESC are pressed, exit edit mode, R_OFFSET
+                    // and callsign text input are managed separately
+                    if((ui_state.menu_selected != R_OFFSET &&
+                        ui_state.menu_selected != R_CALLSIGN &&
+                        msg.keys & KEY_ENTER) ||
+                       (ui_state.menu_selected != R_CALLSIGN &&
+                        msg.keys & KEY_ESC))
                         ui_state.edit_mode = false;
                 }
                 else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
@@ -3177,6 +3223,14 @@ void ui_updateFSM(bool *sync_rtx)
                     // If we are entering R_OFFSET clear temp offset
                     if (ui_state.menu_selected == R_OFFSET)
                         ui_state.new_offset = 0;
+                    if (ui_state.menu_selected == R_CALLSIGN)
+                    {
+                        _ui_textInputReset(ui_state.new_callsign,
+                                           sizeof(ui_state.new_callsign));
+                        sniprintf(ui_state.new_callsign,
+                                  sizeof(ui_state.new_callsign), "%s",
+                                  state.settings.callsign);
+                    }
                     // Reset input position
                     ui_state.input_position = 0;
                 }
@@ -4089,12 +4143,17 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     spectrum_step_down();
                 }
-                else if (msg.keys & KEY_RIGHT || msg.keys & KNOB_RIGHT)
+                else if (msg.keys & KEY_F2 || msg.keys & KEY_RIGHT ||
+                         msg.keys & KNOB_RIGHT)
                 {
+                    /* P2: one analyser step up (graph moves right) */
                     _ui_spectrum_nudge(+1);
                 }
-                else if (msg.keys & KEY_LEFT || msg.keys & KNOB_LEFT)
+                else if (msg.keys & KEY_F1 || msg.keys & KEY_LEFT ||
+                         msg.keys & KNOB_LEFT)
                 {
+                    /* P1: one analyser step down (graph moves left) */
+                    f1Handled = true;
                     _ui_spectrum_nudge(-1);
                 }
                 break;
@@ -4106,6 +4165,30 @@ void ui_updateFSM(bool *sync_rtx)
         {
             state.txDisable = true;
             *sync_rtx = true;
+        }
+
+        /*
+         * RX-only modes: never key the PA. Show a short popup when PTT is
+         * pressed so the red TX LED is not expected to light.
+         */
+        {
+            channel_t *fch = dual_watch_focus_channel();
+            bool rx_only = !freq_mode_tx_allowed(fch->mode);
+
+            if (rx_only && inMemOrVfo && !macro_menu)
+            {
+                if (!state.txDisable)
+                {
+                    state.txDisable = true;
+                    *sync_rtx = true;
+                }
+                if (platform_getPttStatus() &&
+                    ui_state.tx_prohibit_until == 0)
+                    ui_state.tx_prohibit_until = getTick() + 1000;
+            }
+            if (ui_state.tx_prohibit_until != 0 &&
+                getTick() >= ui_state.tx_prohibit_until)
+                ui_state.tx_prohibit_until = 0;
         }
         if (!f1Handled && (msg.keys & KEY_F1) && (state.settings.vpLevel > vpBeep))
         {
@@ -4316,8 +4399,25 @@ bool ui_updateGUI()
         _ui_drawMacroMenu(&ui_state);
     }
 
+    if (ui_state.tx_prohibit_until != 0 &&
+        getTick() < ui_state.tx_prohibit_until)
+    {
+        point_t box = { 8, (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - 14) };
+        uint16_t bw = (uint16_t)(CONFIG_SCREEN_WIDTH - 16);
+        uint16_t bh = 28;
+        color_t fill = { 20, 20, 20, 255 };
+
+        gfx_drawRect(box, bw, bh, fill, true);
+        gfx_drawRect(box, bw, bh, color_white, false);
+        gfx_print((point_t){ 0, (int16_t)(box.y + 18) }, layout.menu_font,
+                  TEXT_ALIGN_CENTER, color_white, "%s",
+                  currentLanguage->txProhibited);
+    }
+
     redraw_needed = false;
     if (last_state.ui_screen == MAIN_SPECTRUM)
+        redraw_needed = true;
+    if (ui_state.tx_prohibit_until != 0)
         redraw_needed = true;
     return true;
 }

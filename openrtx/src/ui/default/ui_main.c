@@ -1008,14 +1008,17 @@ static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
 }
 
 /**
- * Side slot: channel number on a memory, "VFO" on a VFO.
+ * Side slot: channel number on a memory, "VFO A/B" on a VFO.
+ * dw_side_b tracks which stored VFO is currently in state.channel.
  */
 static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index)
 {
     if (mem)
         sniprintf(buf, len, "%u", (unsigned)(index + 1));
+    else if (last_state.dw_side_b)
+        sniprintf(buf, len, "VFO B");
     else
-        sniprintf(buf, len, "VFO");
+        sniprintf(buf, len, "VFO A");
 }
 
 /**
@@ -1181,7 +1184,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 #endif
     }
 
-    if (ptt && focused)
+    if (ptt && focused && freq_mode_tx_allowed(ch->mode))
     {
         uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
@@ -1284,8 +1287,8 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     }
 #endif
 
-    /* RX / TX only — never STBY when idle. */
-    if (ptt)
+    /* RX / TX only — never STBY when idle. No TX chip on RX-only modes. */
+    if (ptt && freq_mode_tx_allowed(ch->mode))
     {
         uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y, color_red,
@@ -1441,48 +1444,52 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         bar_w = 1;
     x0 = (uint16_t)((CONFIG_SCREEN_WIDTH - bar_w * n) / 2);
 
-    for (i = 0; i < n; i++)
     {
-        uint16_t ph = _ui_rssi_px(peak[i], plot_h);
-        uint16_t lh = _ui_rssi_px(live[i], plot_h);
-        point_t origin;
-
-        if (ph > 0)
-        {
-            origin.x = (int16_t)(x0 + i * bar_w);
-            origin.y = (int16_t)(plot_top + plot_h - ph);
-            gfx_drawRect(origin, bar_w, ph, color_grey, true);
-        }
-        if (lh > 0)
-        {
-            origin.x = (int16_t)(x0 + i * bar_w);
-            origin.y = (int16_t)(plot_top + plot_h - lh);
-            gfx_drawRect(origin, bar_w, lh, color_white, true);
-        }
-    }
-
-    {
-        point_t mark;
         uint8_t mid = (uint8_t)(n / 2);
+        uint8_t head = 0;
 
-        mark.x = (int16_t)(x0 + mid * bar_w + bar_w / 2);
-        mark.y = (int16_t)plot_top;
-        gfx_drawRect(mark, 1, plot_h, yellow_fab413, true);
-    }
+        if (!spectrum_is_hold() && n > 0)
+        {
+            uint8_t pos = spectrum_scan_pos();
+            head = (uint8_t)((pos + n - 1) % n);
+        }
 
-    /*
-     * The sweep never stops while SCAN is shown. Outline the bin that
-     * was just measured so the pass stays visible even on a quiet band.
-     */
-    if (!spectrum_is_hold() && n > 0)
-    {
-        uint8_t pos = spectrum_scan_pos();
-        uint8_t head = (uint8_t)((pos + n - 1) % n);
-        point_t head_pos;
+        for (i = 0; i < n; i++)
+        {
+            uint16_t ph = _ui_rssi_px(peak[i], plot_h);
+            uint16_t lh = _ui_rssi_px(live[i], plot_h);
+            point_t origin;
+            color_t live_col = color_white;
 
-        head_pos.x = (int16_t)(x0 + head * bar_w);
-        head_pos.y = (int16_t)plot_top;
-        gfx_drawRect(head_pos, bar_w, plot_h, color_green, false);
+            /*
+             * Colour the bar itself: yellow = tuned centre, green = scan
+             * head. No full-height vertical markers.
+             */
+            if (!spectrum_is_hold() && i == head)
+                live_col = color_green;
+            else if (i == mid)
+                live_col = yellow_fab413;
+
+            if (ph > 0)
+            {
+                origin.x = (int16_t)(x0 + i * bar_w);
+                origin.y = (int16_t)(plot_top + plot_h - ph);
+                gfx_drawRect(origin, bar_w, ph, color_grey, true);
+            }
+            if (lh > 0)
+            {
+                origin.x = (int16_t)(x0 + i * bar_w);
+                origin.y = (int16_t)(plot_top + plot_h - lh);
+                gfx_drawRect(origin, bar_w, lh, live_col, true);
+            }
+            else if ((!spectrum_is_hold() && i == head) || i == mid)
+            {
+                /* Quiet bin: still show a 1 px tip so the marker moves. */
+                origin.x = (int16_t)(x0 + i * bar_w);
+                origin.y = (int16_t)(plot_top + plot_h - 1);
+                gfx_drawRect(origin, bar_w, 1, live_col, true);
+            }
+        }
     }
 
     _ui_format_step(step_buf, sizeof(step_buf), step);

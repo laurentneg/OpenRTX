@@ -28,13 +28,20 @@
 /* Samples dropped after starting or retuning: 0.5 s */
 #define SETTLE_SAMPLES (TETRA_DEMOD_IN_RATE / 2)
 
-/* Large state: static, there is only one TETRA mode */
-static int16_t baseband[2 * HALF_SAMPLES];
-static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
-static struct tetraDemod demod;
-static struct tetra_tmo_rx tmo;
-static struct tetraBurst burst;
-static struct tetra_dmo_rx dmo;
+/*
+ * One TETRA receiver, so this state is static. It is about 50 kB.
+ * In SRAM it shrinks the newlib heap until Codec2 cannot allocate
+ * its thread, and M17 locks up on the first voice frame. PSRAM is
+ * not cleared at boot: each object is fully initialised before use.
+ */
+#define TETRA_STATE __attribute__((section(".psram_section")))
+
+static int16_t baseband[2 * HALF_SAMPLES] TETRA_STATE;
+static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)] TETRA_STATE;
+static struct tetraDemod demod TETRA_STATE;
+static struct tetra_tmo_rx tmo TETRA_STATE;
+static struct tetraBurst burst TETRA_STATE;
+static struct tetra_dmo_rx dmo TETRA_STATE;
 
 #ifndef CONFIG_TETRA_BURST_GAIN
 #define CONFIG_TETRA_BURST_GAIN 1.9e-5f

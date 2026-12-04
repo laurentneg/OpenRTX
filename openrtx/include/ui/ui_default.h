@@ -204,6 +204,7 @@ enum settingsRadioItems
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     R_EXTENDED_RX,
 #endif
+    R_CALLSIGN, /* Global callsign for every digital TX mode */
 };
 
 enum settingsM17Items
@@ -306,6 +307,8 @@ typedef struct ui_state_t
     freq_t new_offset;
     // Which state to return to when we exit menu
     uint8_t last_main_state;
+    /* Show "TX prohibited" until this tick (0 = hidden) */
+    long long tx_prohibit_until;
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;
 #endif // UI_NO_KEYBOARD

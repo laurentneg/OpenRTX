@@ -9,9 +9,7 @@
 #include "interfaces/radio.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/rtx.h"
-#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
 #include "core/freq_limits.h"
-#endif
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "drivers/baseband/AT1846S.h"
@@ -133,9 +131,14 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     if(platform_getPttStatus() && (status->opStatus != TX) &&
                                   (status->txDisable == 0))
     {
-        bool allowed = (modeId != OPMODE_AM);
+        bool allowed = freq_mode_tx_allowed((uint8_t)modeId);
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-        allowed = freq_tx_permitted(status->txFrequency, modeId == OPMODE_AM);
+        if (allowed)
+            allowed = freq_tx_permitted(status->txFrequency,
+                                        modeId == OPMODE_AM);
+#else
+        if (allowed && modeId == OPMODE_AM)
+            allowed = false;
 #endif
         if (!allowed) {
             if (!txDenied) {

@@ -13,11 +13,15 @@
 #include "interfaces/delays.h"
 
 /*
- * Two copies live in storage_partition. A write erases only the inactive
- * copy, then checks the read-back. A reset in the middle leaves the other
- * copy readable.
+ * Two copies live in storage_partition, after the first 16 KiB. That window
+ * is the EEPROM area of the firmware that only stored settings and the VFO.
+ * An image written at offset 0 covers it; it is moved, then the window is
+ * erased back to 0xFF so the old layout is empty again. A write erases only
+ * the inactive copy, then checks the read-back. A reset in the middle leaves
+ * the other copy readable.
  */
 #define C62_FLASH_PAGE 4096u
+#define C62_EEEP_WINDOW (16u * 1024u)
 
 typedef struct
 {
@@ -74,6 +78,11 @@ static size_t c62_slot_span(void)
     n = (n + 3u) & ~3u;
     n = (n + (C62_FLASH_PAGE - 1u)) & ~(C62_FLASH_PAGE - 1u);
     return n;
+}
+
+static off_t c62_slot_off(int slot)
+{
+    return (off_t)C62_EEEP_WINDOW + (off_t)slot * (off_t)c62_slot_span();
 }
 
 static bool c62_hdr_ok(const c62_slot_hdr_t *hdr)
@@ -133,11 +142,10 @@ static bool c62_readback_ok(const struct flash_area *fa, off_t off,
     return true;
 }
 
-static bool c62_load_slot(const struct flash_area *fa, int slot,
-                          uint32_t *seq)
+static bool c62_load_at(const struct flash_area *fa, off_t off,
+                        uint32_t *seq)
 {
     c62_slot_hdr_t hdr;
-    off_t off = (off_t)slot * (off_t)c62_slot_span();
 
     if (flash_area_read(fa, off, &hdr, sizeof(hdr)) != 0)
         return false;
@@ -157,11 +165,28 @@ static bool c62_load_slot(const struct flash_area *fa, int slot,
     return true;
 }
 
+static bool c62_load_slot(const struct flash_area *fa, int slot,
+                          uint32_t *seq)
+{
+    return c62_load_at(fa, c62_slot_off(slot), seq);
+}
+
+/* True when a storage image was written over the stable EEPROM window. */
+static bool c62_window_is_opnx(const struct flash_area *fa)
+{
+    c62_slot_hdr_t hdr;
+
+    if (flash_area_read(fa, 0, &hdr, sizeof(hdr)) != 0)
+        return false;
+    return hdr.magic == C62_STORAGE_MAGIC;
+}
+
 int c62_storage_load(void)
 {
     const struct flash_area *fa = NULL;
     int ret;
     bool any = false;
+    bool legacy = false;
     uint32_t best_seq = 0;
     int best_slot = 0;
 
@@ -182,7 +207,7 @@ int c62_storage_load(void)
         return -1;
     }
 
-    if (c62_slot_span() * 2u > fa->fa_size)
+    if (C62_EEEP_WINDOW + c62_slot_span() * 2u > fa->fa_size)
     {
         flash_area_close(fa);
         c62_storage_defaults();
@@ -206,6 +231,20 @@ int c62_storage_load(void)
             any       = true;
         }
     }
+
+    /*
+     * Image left at offset 0 by a previous firmware. Keep it if nothing
+     * valid sits past the EEPROM window, then erase that window.
+     */
+    if (!any && c62_load_at(fa, 0, &best_seq))
+    {
+        memcpy(&store, &snap, sizeof(store));
+        any       = true;
+        best_slot = 0;
+        legacy    = true;
+    }
+    if (c62_window_is_opnx(fa))
+        flash_area_erase(fa, 0, C62_EEEP_WINDOW);
     flash_area_close(fa);
 
     if (!any)
@@ -217,12 +256,14 @@ int c62_storage_load(void)
         return -1;
     }
 
-    slot_valid   = true;
+    slot_valid   = !legacy;
     active_slot  = best_slot;
     active_seq   = best_seq;
     store_loaded = true;
-    store_dirty  = false;
+    store_dirty  = legacy;
     pthread_mutex_unlock(&store_lock);
+    if (legacy)
+        c62_storage_save();
     return 0;
 }
 
@@ -264,7 +305,7 @@ int c62_storage_save(void)
     hdr.crc      = crc_ccitt(&snap, sizeof(snap));
     target       = slot_valid ? (1 - active_slot) : 0;
     span         = c62_slot_span();
-    off          = (off_t)target * (off_t)span;
+    off          = c62_slot_off(target);
 
     ret = flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa);
     if (ret != 0)
@@ -274,7 +315,7 @@ int c62_storage_save(void)
         return -1;
     }
 
-    if (span * 2u > fa->fa_size)
+    if (C62_EEEP_WINDOW + span * 2u > fa->fa_size)
     {
         flash_area_close(fa);
         dirty_tick = getTick();

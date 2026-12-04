@@ -127,6 +127,7 @@ typedef struct
     const char* keypad;
     const char *extendedRx;
     const char *am;
+    const char *txProhibited;
 }
 stringsTable_t;
 
