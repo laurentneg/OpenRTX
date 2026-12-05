@@ -125,6 +125,30 @@ void vp_announceRadioMode(const uint8_t mode, const enum vpQueueFlags flags)
             vp_queueStringTableEntry(&currentLanguage->am);
             break;
 
+        case OPMODE_USB:
+            vp_queueStringTableEntry(&currentLanguage->usb);
+            break;
+
+        case OPMODE_LSB:
+            vp_queueStringTableEntry(&currentLanguage->lsb);
+            break;
+
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+            vp_queueStringTableEntry(&currentLanguage->dstar);
+            break;
+#endif
+#ifdef CONFIG_NXDN
+        case OPMODE_NXDN:
+            vp_queueStringTableEntry(&currentLanguage->nxdn);
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            vp_queueStringTableEntry(&currentLanguage->dpmr);
+            break;
+#endif
+
         case OPMODE_M17:
             vp_queueStringTableEntry(&currentLanguage->m17);
             break;
@@ -239,6 +263,17 @@ void vp_announceChannelSummary(const channel_t *channel,
             } break;
 
             case OPMODE_AM:
+            case OPMODE_USB:
+            case OPMODE_LSB:
+#ifdef CONFIG_DSTAR
+            case OPMODE_DSTAR:
+#endif
+#ifdef CONFIG_NXDN
+            case OPMODE_NXDN:
+#endif
+#ifdef CONFIG_DPMR
+            case OPMODE_DPMR:
+#endif
                 break;
 
             default:

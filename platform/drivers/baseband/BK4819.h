@@ -157,6 +157,7 @@ enum BK4819_AF_Type_t {
     BK4819_AF_TYPE_MUTE = 0u,
     BK4819_AF_TYPE_FM = 1u,
     BK4819_AF_TYPE_BEEP = 3u,
+    BK4819_AF_TYPE_BASEBAND2 = 5u, /* USB product detector */
     BK4819_AF_TYPE_AM = 7u,
     BK4819_AF_TYPE_BYPASS = 9u
 };
@@ -433,7 +434,7 @@ uint16_t bk4819_get_rssi_raw(const struct BK4819 *dev);
 #define BK4819_AM_GAIN_STEPS 8u
 
 /**
- * Enable or leave the AM receive setup: wide IF and manual gain.
+ * Enable or leave the AM receive setup: voice IF and manual gain.
  * The AF route is left to the caller so the squelch can keep it muted.
  * Disabling restores the registers saved on the first enable.
  *
@@ -441,6 +442,16 @@ uint16_t bk4819_get_rssi_raw(const struct BK4819 *dev);
  * @param enable: true for AM, false to restore FM AGC and the IF filter.
  */
 void bk4819_set_am(const struct BK4819 *dev, bool enable);
+
+/**
+ * Move the product detector. side > 0 selects USB (IF word 0)
+ * and side == 0 restores the IF captured after reset.
+ * REG_3D bit 15, the high VCO select, is left unchanged.
+ *
+ * @param dev: pointer to device data.
+ * @param side: positive for USB, zero to restore.
+ */
+void bk4819_set_sideband(const struct BK4819 *dev, int side);
 
 /**
  * Set the manual LNA/mixer gain used while AM AGC is off.

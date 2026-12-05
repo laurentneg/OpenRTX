@@ -1,0 +1,58 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef MBE_CODEC_H
+#define MBE_CODEC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MBE_DSTAR 0
+#define MBE_PLUS  1
+#define MBE_PCM   160
+
+/**
+ * \brief True when a third-party vocoder was linked in.
+ */
+bool mbe_available(void);
+
+/**
+ * \brief True when that vocoder can encode this mode.
+ *
+ * The library is not part of this tree. The first call builds the
+ * encoder for @p kind. Only one mode is built: the two encoders
+ * together do not fit on the radio.
+ *
+ * @param kind MBE_DSTAR or MBE_PLUS.
+ */
+bool mbe_can_encode(int kind);
+
+/**
+ * \brief Decode one 20 ms voice codeword to 8 kHz PCM.
+ *
+ * @param kind MBE_DSTAR or MBE_PLUS.
+ * @param bits packed MSB first, 72 bits.
+ * @return 0 on success.
+ */
+int mbe_decode(int kind, const uint8_t *bits, int16_t *pcm);
+
+/**
+ * \brief Encode 160 PCM samples to a 72-bit codeword.
+ *
+ * @return 0 on success.
+ */
+int mbe_encode(int kind, const int16_t *pcm, uint8_t *bits);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MBE_CODEC_H */

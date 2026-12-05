@@ -10,6 +10,7 @@
 #include <string.h>
 #include <zephyr/storage/flash_map.h>
 #include "core/crc.h"
+#include "core/dv_config.h"
 #include "interfaces/delays.h"
 
 /*
@@ -45,6 +46,10 @@ static long long     dirty_tick;
 static pthread_mutex_t store_lock = PTHREAD_MUTEX_INITIALIZER;
 
 _Static_assert(sizeof(c62_storage_t) < 65535u, "storage image too large");
+_Static_assert(offsetof(c62_storage_t, dv) == 7232u,
+               "v4 image size changed; migration would mis-read");
+_Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 8192u,
+               "C62 storage no longer fits the 8 KiB slot");
 
 static void c62_storage_defaults(void)
 {
@@ -58,17 +63,25 @@ static void c62_storage_defaults(void)
     store.ui_screen      = 0; /* MAIN_VFO */
     store.bank_enabled   = 0;
     store.bank           = 0;
+    dv_config_defaults(&store.dv, store.settings.callsign);
     slot_valid           = false;
     active_slot          = 0;
     active_seq           = 0;
 }
 
-static uint16_t c62_storage_crc(const c62_storage_t *s)
+static uint16_t c62_crc_len(const c62_storage_t *s, size_t len)
 {
     const uint8_t *p = (const uint8_t *)s;
     size_t off = offsetof(c62_storage_t, settings);
 
-    return crc_ccitt(p + off, sizeof(c62_storage_t) - off);
+    if (len < off)
+        return 0;
+    return crc_ccitt(p + off, len - off);
+}
+
+static uint16_t c62_storage_crc(const c62_storage_t *s)
+{
+    return c62_crc_len(s, sizeof(c62_storage_t));
 }
 
 static size_t c62_slot_span(void)
@@ -87,10 +100,14 @@ static off_t c62_slot_off(int slot)
 
 static bool c62_hdr_ok(const c62_slot_hdr_t *hdr)
 {
-    return hdr->magic == C62_STORAGE_MAGIC &&
-           hdr->version == C62_STORAGE_VERSION &&
-           hdr->length == sizeof(c62_storage_t) &&
-           hdr->sequence != 0;
+    size_t v4 = offsetof(c62_storage_t, dv);
+
+    if (hdr->magic != C62_STORAGE_MAGIC || hdr->sequence == 0)
+        return false;
+    if (hdr->version == C62_STORAGE_V4 && hdr->length == v4)
+        return true;
+    return hdr->version == C62_STORAGE_VERSION &&
+           hdr->length == sizeof(c62_storage_t);
 }
 
 static int c62_write_aligned(const struct flash_area *fa, off_t off,
@@ -143,32 +160,40 @@ static bool c62_readback_ok(const struct flash_area *fa, off_t off,
 }
 
 static bool c62_load_at(const struct flash_area *fa, off_t off,
-                        uint32_t *seq)
+                        uint32_t *seq, bool *migrated)
 {
     c62_slot_hdr_t hdr;
 
+    *migrated = false;
     if (flash_area_read(fa, off, &hdr, sizeof(hdr)) != 0)
         return false;
     if (!c62_hdr_ok(&hdr))
         return false;
+    memset(&snap, 0, sizeof(snap));
     if (flash_area_read(fa, off + (off_t)sizeof(hdr),
-                        &snap, sizeof(snap)) != 0)
+                        &snap, hdr.length) != 0)
         return false;
-    if (hdr.crc != crc_ccitt(&snap, sizeof(snap)))
+    if (hdr.crc != crc_ccitt(&snap, hdr.length))
         return false;
     if (snap.magic != C62_STORAGE_MAGIC ||
-        snap.version != C62_STORAGE_VERSION ||
-        snap.crc != c62_storage_crc(&snap))
+        snap.version != hdr.version ||
+        snap.crc != c62_crc_len(&snap, hdr.length))
         return false;
+
+    if (hdr.version == C62_STORAGE_V4) {
+        dv_config_defaults(&snap.dv, snap.settings.callsign);
+        snap.version = C62_STORAGE_VERSION;
+        *migrated = true;
+    }
 
     *seq = hdr.sequence;
     return true;
 }
 
 static bool c62_load_slot(const struct flash_area *fa, int slot,
-                          uint32_t *seq)
+                          uint32_t *seq, bool *migrated)
 {
-    return c62_load_at(fa, c62_slot_off(slot), seq);
+    return c62_load_at(fa, c62_slot_off(slot), seq, migrated);
 }
 
 /* True when a storage image was written over the stable EEPROM window. */
@@ -187,6 +212,7 @@ int c62_storage_load(void)
     int ret;
     bool any = false;
     bool legacy = false;
+    bool best_migrated = false;
     uint32_t best_seq = 0;
     int best_slot = 0;
 
@@ -220,15 +246,17 @@ int c62_storage_load(void)
     for (int slot = 0; slot < 2; slot++)
     {
         uint32_t seq = 0;
+        bool migrated = false;
 
-        if (!c62_load_slot(fa, slot, &seq))
+        if (!c62_load_slot(fa, slot, &seq, &migrated))
             continue;
         if (!any || seq > best_seq)
         {
             memcpy(&store, &snap, sizeof(store));
-            best_seq  = seq;
-            best_slot = slot;
-            any       = true;
+            best_seq      = seq;
+            best_slot     = slot;
+            best_migrated = migrated;
+            any           = true;
         }
     }
 
@@ -236,7 +264,7 @@ int c62_storage_load(void)
      * Image left at offset 0 by a previous firmware. Keep it if nothing
      * valid sits past the EEPROM window, then erase that window.
      */
-    if (!any && c62_load_at(fa, 0, &best_seq))
+    if (!any && c62_load_at(fa, 0, &best_seq, &best_migrated))
     {
         memcpy(&store, &snap, sizeof(store));
         any       = true;
@@ -260,7 +288,7 @@ int c62_storage_load(void)
     active_slot  = best_slot;
     active_seq   = best_seq;
     store_loaded = true;
-    store_dirty  = legacy;
+    store_dirty  = legacy || best_migrated;
     pthread_mutex_unlock(&store_lock);
     if (legacy)
         c62_storage_save();

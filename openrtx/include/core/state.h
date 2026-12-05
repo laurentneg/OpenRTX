@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include "core/cps.h"
+#include "core/dv_config.h"
 #include "core/gps.h"
 
 #ifdef __cplusplus
@@ -62,6 +63,7 @@ typedef struct {
     long long dw_last_activity; // Tick of last RX activity (dual watch)
     tetraGroup_t tetra_groups[TETRA_GROUP_MAX];
     tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
+    dvConfig_t dv;          /* D-STAR, NXDN and dPMR addresses */
 } state_t;
 
 extern const uint32_t freq_steps[];

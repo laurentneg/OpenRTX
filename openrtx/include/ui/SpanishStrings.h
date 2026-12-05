@@ -123,5 +123,10 @@ const stringsTable_t spanishStrings =
     .extendedRx        = "RX extendida",
     .am                = "AM",
     .txProhibited      = "TX prohibido",
+    .dstar             = "D-STAR",
+    .nxdn              = "NXDN",
+    .dpmr              = "dPMR",
+    .usb               = "USB",
+    .lsb               = "LSB",
 };
 #endif  // SPANISHSTRINGS_H

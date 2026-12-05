@@ -1,0 +1,43 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef DV_IO_H
+#define DV_IO_H
+
+#include "rtx/dv_link.h"
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * \brief Arm one digital-voice mode. The first update() opens the receiver.
+ */
+void dv_io_begin(int kind);
+
+/**
+ * \brief Release the radio and the audio paths.
+ */
+void dv_io_end(void);
+
+/**
+ * \brief Receive, or transmit when a vocoder can encode.
+ *
+ * Without an encoder the PTT beeps and does not key the PA.
+ */
+void dv_io_update(rtxStatus_t *status);
+
+/**
+ * \brief True while a header or a voice frame is locked.
+ */
+bool dv_io_synced(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DV_IO_H */
