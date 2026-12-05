@@ -218,15 +218,16 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
         /* Wide characters: show fewer of them */
         size_t len = strlen(msg);
         while (len > 1
-               && gfx_getTextWidth(layout.line1_font, msg)
+               && gfx_getTextWidth(FONT_SIZE_5PT, msg)
                       > CONFIG_SCREEN_WIDTH - 2 * pad)
             msg[--len] = '\0';
-        gfx_print(layout.line1_pos, layout.line1_font, TEXT_ALIGN_CENTER,
+        gfx_print(layout.line1_pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER,
                   color_white, "%s", msg);
         return;
     }
 
-    // Phase error, carrier offset, lost sample blocks, resyncs
+    /* Phase error, carrier offset, lost blocks, resyncs. Small, so
+     * the VFO or channel chip above this line stays readable. */
     ui_state->m17_meta_text_scroll_position = 0;
     char a[40], b[40], c[24], d[8];
     snprintf(a, sizeof(a), "e%u%% %+dHz o%u r%u", ts.phaseErr, ts.carrierHz,
@@ -236,7 +237,7 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
     snprintf(c, sizeof(c), "e%u%% %+dHz", ts.phaseErr, ts.carrierHz);
     snprintf(d, sizeof(d), "e%u%%", ts.phaseErr);
     const char *demod[] = { a, b, c, d };
-    _ui_printFit(layout.line1_pos, layout.line1_font, pad, demod, 4);
+    _ui_printFit(layout.line1_pos, FONT_SIZE_5PT, pad, demod, 4);
 }
 #endif
 
@@ -255,6 +256,17 @@ static bool _ui_callShown(void)
         struct tetraStatus ts;
         tetra_getStatus(&ts);
         return _ui_tetraCallShown(&ts);
+    }
+#endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+    if (last_state.channel.mode == OPMODE_DSTAR ||
+        last_state.channel.mode == OPMODE_NXDN ||
+        last_state.channel.mode == OPMODE_DPMR) {
+        rtxStatus_t st = rtx_getCurrentStatus();
+
+        /* Who is transmitting, the same way M17 takes the screen. */
+        if (st.dv_synced && st.dv_rx[0] != '\0')
+            return true;
     }
 #endif
     return false;
@@ -393,6 +405,38 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                       color_white, "%s", currentLanguage->am);
             break;
+        case OPMODE_USB:
+            gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
+                      color_white, "%s", currentLanguage->usb);
+            break;
+        case OPMODE_LSB:
+            gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
+                      color_white, "%s", currentLanguage->lsb);
+            break;
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+        case OPMODE_DSTAR:
+        case OPMODE_NXDN:
+        case OPMODE_DPMR:
+        {
+            rtxStatus_t st = rtx_getCurrentStatus();
+            const char *name = currentLanguage->dstar;
+
+            if (last_state.channel.mode == OPMODE_NXDN)
+                name = currentLanguage->nxdn;
+            else if (last_state.channel.mode == OPMODE_DPMR)
+                name = currentLanguage->dpmr;
+            if (st.dv_synced && st.dv_rx[0] != '\0') {
+                gfx_print(layout.line1_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", name);
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", st.dv_rx);
+            } else {
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", name);
+            }
+            break;
+        }
+#endif
 
         case OPMODE_FM:
 
@@ -587,6 +631,13 @@ void _ui_drawMainBottom()
     switch(last_state.channel.mode)
     {
         case OPMODE_AM:
+        case OPMODE_USB:
+        case OPMODE_LSB:
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+        case OPMODE_DSTAR:
+        case OPMODE_NXDN:
+        case OPMODE_DPMR:
+#endif
         case OPMODE_FM:
             gfx_drawSmeter(meter_pos,
                            meter_width,
@@ -686,6 +737,12 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
         case OPMODE_AM:
             sniprintf(buf, len, "%s", currentLanguage->am);
             break;
+        case OPMODE_USB:
+            sniprintf(buf, len, "%s", currentLanguage->usb);
+            break;
+        case OPMODE_LSB:
+            sniprintf(buf, len, "%s", currentLanguage->lsb);
+            break;
         case OPMODE_FM:
         {
             bool tx = ch->fm.txToneEn;
@@ -722,6 +779,22 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 #ifdef CONFIG_TETRA
         case OPMODE_TETRA:
             sniprintf(buf, len, "T");
+            break;
+#endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+            sniprintf(buf, len, "%s", currentLanguage->dstar);
+            break;
+#endif
+#ifdef CONFIG_NXDN
+        case OPMODE_NXDN:
+            sniprintf(buf, len, "%s %s", currentLanguage->nxdn,
+                      last_state.dv.nxdn_96 ? "12.5" : "6.25");
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            sniprintf(buf, len, "%s", currentLanguage->dpmr);
             break;
 #endif
         default:
@@ -1315,6 +1388,18 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     }
 }
 
+#ifdef CONFIG_TETRA
+/* Same chip as the other modes: "VFO A/B" or the channel number. */
+static void _ui_drawTetraMark(bool mem_mode)
+{
+    char mark[8];
+
+    _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index);
+    _ui_drawChip(layout.horizontal_pad, (uint16_t)(layout.top_h + 1),
+                 mem_mode ? color_orange : color_blue, mark);
+}
+#endif
+
 void _ui_drawMainVFO(ui_state_t* ui_state)
 {
     gfx_clearScreen();
@@ -1333,6 +1418,7 @@ void _ui_drawMainVFO(ui_state_t* ui_state)
     else if (last_state.channel.mode == OPMODE_TETRA)
     {
         /* Cell MCC/MNC on the original lines, then the frequency. */
+        _ui_drawTetraMark(false);
         _ui_drawModeInfo(ui_state);
         _ui_drawFrequency();
         _ui_drawTetraLine1(ui_state);
@@ -1370,6 +1456,7 @@ void _ui_drawMainMEM(ui_state_t* ui_state)
 #ifdef CONFIG_TETRA
     else if (last_state.channel.mode == OPMODE_TETRA)
     {
+        _ui_drawTetraMark(true);
         _ui_drawModeInfo(ui_state);
         _ui_drawFrequency();
         _ui_drawTetraLine1(ui_state);

@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "core/cps.h"
+#include "core/dv_config.h"
 #include "core/settings.h"
 
 #ifdef __cplusplus
@@ -18,7 +19,8 @@ extern "C" {
 
 #define C62_CH_COUNT           64
 #define C62_STORAGE_MAGIC      0x584E504Fu  /* "OPNX" */
-#define C62_STORAGE_VERSION    4
+#define C62_STORAGE_V4         4
+#define C62_STORAGE_VERSION    5
 
 /**
  * On-flash / RAM image for C62 settings, VFOs, channels and TETRA data.
@@ -39,6 +41,7 @@ typedef struct
     tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
     uint8_t          channel_used[C62_CH_COUNT];
     channel_t        channels[C62_CH_COUNT];
+    dvConfig_t       dv;
 }
 __attribute__((packed)) c62_storage_t;
 

@@ -31,7 +31,15 @@ static uint32_t dw_hold_ms(void)
 
 bool dual_watch_rx_active(void)
 {
-    if (state.channel.mode == OPMODE_FM)
+    /*
+     * AM and SSB use the same RSSI squelch as FM. Without this, a
+     * busy channel never counted as activity and dual watch kept
+     * swapping.
+     */
+    if (state.channel.mode == OPMODE_FM ||
+        state.channel.mode == OPMODE_AM ||
+        state.channel.mode == OPMODE_USB ||
+        state.channel.mode == OPMODE_LSB)
         return rtx_rxSquelchOpen();
 
 #ifdef CONFIG_M17

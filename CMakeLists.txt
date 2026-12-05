@@ -95,6 +95,7 @@ target_sources(app
   PRIVATE
 
     openrtx/src/main.c
+    openrtx/src/core/dv_config.c
     openrtx/src/core/state.c
     openrtx/src/core/threads.c
     openrtx/src/core/dual_watch.c

@@ -730,6 +730,50 @@ static void _ui_cycle_mode(channel_t *ch, bool macro)
         return;
     }
     if (ch->mode == OPMODE_AM) {
+        ch->mode = OPMODE_USB;
+        return;
+    }
+    if (ch->mode == OPMODE_USB) {
+        ch->mode = OPMODE_LSB;
+        return;
+    }
+    if (ch->mode == OPMODE_LSB) {
+#if defined(CONFIG_DSTAR)
+        ch->mode = OPMODE_DSTAR;
+#elif defined(CONFIG_M17)
+        ch->mode = OPMODE_M17;
+#else
+        ch->mode = OPMODE_FM;
+#endif
+        return;
+    }
+#endif
+#ifdef CONFIG_DSTAR
+    if (ch->mode == OPMODE_DSTAR) {
+#ifdef CONFIG_NXDN
+        ch->mode = OPMODE_NXDN;
+#elif defined(CONFIG_M17)
+        ch->mode = OPMODE_M17;
+#else
+        ch->mode = OPMODE_FM;
+#endif
+        return;
+    }
+#endif
+#ifdef CONFIG_NXDN
+    if (ch->mode == OPMODE_NXDN) {
+#ifdef CONFIG_DPMR
+        ch->mode = OPMODE_DPMR;
+#elif defined(CONFIG_M17)
+        ch->mode = OPMODE_M17;
+#else
+        ch->mode = OPMODE_FM;
+#endif
+        return;
+    }
+#endif
+#ifdef CONFIG_DPMR
+    if (ch->mode == OPMODE_DPMR) {
 #ifdef CONFIG_M17
         ch->mode = OPMODE_M17;
 #else
@@ -1519,6 +1563,14 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
             break;
         case 4:
+#ifdef CONFIG_NXDN
+            if (mch->mode == OPMODE_NXDN)
+            {
+                state.dv.nxdn_96 = state.dv.nxdn_96 ? 0 : 1;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
             if(mch->mode == OPMODE_FM)
             {
                 mch->bandwidth++;
@@ -2017,12 +2069,63 @@ static void _ui_spectrum_nudge(int dir)
     spectrum_set_center(next);
 }
 
+/*
+ * The analyser step is not the VFO step. After P1/P2 the tuned
+ * frequency sits on the analyser grid; put it back on the step
+ * stored in the settings, choosing the nearest allowed frequency.
+ */
+static void _ui_snap_settings_step(channel_t *dst)
+{
+    freq_t step = freq_steps[state.step_index];
+    freq_t rx;
+    freq_t snapped;
+    int64_t delta;
+    int64_t tx64;
+
+    if (dst == NULL || step < 2)
+        return;
+
+    rx = dst->rx_frequency;
+    snapped = (freq_t)((((uint64_t)rx + step / 2u) / step) * step);
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    if (!freq_rx_allowed(snapped, state.settings.extendedRx)) {
+        freq_t up = freq_rx_step(snapped, (int32_t)step,
+                                 state.settings.extendedRx);
+        freq_t down = (snapped > step)
+                          ? freq_rx_step(snapped, -(int32_t)step,
+                                         state.settings.extendedRx)
+                          : snapped;
+        uint32_t du = (up > rx) ? (up - rx) : (rx - up);
+        uint32_t dd = (down > rx) ? (down - rx) : (rx - down);
+
+        snapped = (du < dd) ? up : down;
+    }
+#endif
+    if (!_ui_freq_check_limits(snapped))
+        return;
+
+    delta = (int64_t)snapped - (int64_t)rx;
+    tx64 = (int64_t)dst->tx_frequency + delta;
+    if (tx64 < 0 || tx64 > 0xffffffffLL)
+        return;
+    if (!_ui_freq_check_limits((freq_t)tx64))
+        return;
+
+    dst->rx_frequency = snapped;
+    dst->tx_frequency = (freq_t)tx64;
+    if (dst == &state.channel)
+        state.vfo_channel = state.channel;
+    else if (dst == &state.dw_channel)
+        state.dw_vfo_channel = state.dw_channel;
+}
+
 static void _ui_leaveSpectrum(bool *sync_rtx)
 {
     uint8_t back = ui_state.last_main_state;
 
     if (back != MAIN_VFO && back != MAIN_MEM)
         back = MAIN_VFO;
+    _ui_snap_settings_step(_ui_spectrum_vfo());
     spectrum_stop();
     state.ui_screen = back;
     state.txDisable = false;

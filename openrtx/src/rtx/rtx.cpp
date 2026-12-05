@@ -14,6 +14,15 @@
 #if defined(CONFIG_TETRA) && !defined(PLATFORM_LINUX)
 #include "rtx/OpMode_TETRA.hpp"
 #endif
+#ifdef CONFIG_DSTAR
+#include "rtx/OpMode_DSTAR.hpp"
+#endif
+#ifdef CONFIG_NXDN
+#include "rtx/OpMode_NXDN.hpp"
+#endif
+#ifdef CONFIG_DPMR
+#include "rtx/OpMode_DPMR.hpp"
+#endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
 static const rtxStatus_t *newCnf;       // Pointer for incoming config messages
@@ -26,6 +35,14 @@ static bool     spectrumScanning;       // FM squelch reset while sweeping
 static OpMode     noMode;               // Empty opMode handler for opmode::NONE
 static OpMode_FM  fmMode;               // FM mode handler
 static OpMode_FM amMode(OPMODE_AM);     // AM mode handler, RX only
+static OpMode_FM usbMode(OPMODE_USB);   // USB, RX only
+static OpMode_FM lsbMode(OPMODE_LSB);   // LSB, RX only
+
+static bool spectrumAnalog(enum opmode id)
+{
+    return id == OPMODE_FM || id == OPMODE_AM ||
+           id == OPMODE_USB || id == OPMODE_LSB;
+}
 
 extern "C" __attribute__((weak)) void radio_amAgcTick(void)
 {
@@ -35,6 +52,15 @@ static OpMode_M17 m17Mode;              // M17 mode handler
 #endif
 #if defined(CONFIG_TETRA) && !defined(PLATFORM_LINUX)
 static OpMode_TETRA tetraMode;          // TETRA mode handler
+#endif
+#ifdef CONFIG_DSTAR
+static OpMode_DSTAR dstarMode;
+#endif
+#ifdef CONFIG_NXDN
+static OpMode_NXDN nxdnMode;
+#endif
+#ifdef CONFIG_DPMR
+static OpMode_DPMR dpmrMode;
 #endif
 
 
@@ -178,6 +204,12 @@ void rtx_task()
                 case OPMODE_AM:
                     currMode = &amMode;
                     break;
+                case OPMODE_USB:
+                    currMode = &usbMode;
+                    break;
+                case OPMODE_LSB:
+                    currMode = &lsbMode;
+                    break;
 #ifdef CONFIG_M17
                 case OPMODE_M17:  currMode = &m17Mode; break;
                 #endif
@@ -195,6 +227,15 @@ void rtx_task()
                     #endif
                     break;
                 #endif
+#ifdef CONFIG_DSTAR
+                case OPMODE_DSTAR: currMode = &dstarMode; break;
+#endif
+#ifdef CONFIG_NXDN
+                case OPMODE_NXDN:  currMode = &nxdnMode;  break;
+#endif
+#ifdef CONFIG_DPMR
+                case OPMODE_DPMR:  currMode = &dpmrMode;  break;
+#endif
                 default:   currMode = &noMode;
             }
 
@@ -214,9 +255,8 @@ void rtx_task()
     {
         if(!spectrum_is_hold())
         {
-            if (!spectrumScanning
-                && (currMode->getID() == OPMODE_FM
-                    || currMode->getID() == OPMODE_AM)) {
+            if (!spectrumScanning &&
+                spectrumAnalog(currMode->getID())) {
                 currMode->disable();
                 rtxStatus.opStatus = OFF;
                 currMode->enable();
@@ -228,8 +268,7 @@ void rtx_task()
 
         if(spectrumScanning)
         {
-            if (currMode->getID() == OPMODE_FM
-                || currMode->getID() == OPMODE_AM) {
+            if (spectrumAnalog(currMode->getID())) {
                 currMode->disable();
                 rtxStatus.opStatus = OFF;
                 currMode->enable();

@@ -211,6 +211,9 @@ void *ui_threadFunc(void *arg)
         {
             channel_t ch_snap;
             settings_t set_snap;
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+            dvConfig_t dv_snap;
+#endif
             bool tone_en;
             bool tx_disable;
             pthread_mutex_lock(&state_mutex);
@@ -224,6 +227,9 @@ void *ui_threadFunc(void *arg)
             else
                 ch_snap = state.channel;
             set_snap = state.settings;
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+            dv_snap = state.dv;
+#endif
             tone_en  = state.tone_enabled;
             tx_disable = ch_snap.rx_only || state.txDisable ||
                          !freq_mode_tx_allowed(ch_snap.mode);
@@ -267,6 +273,9 @@ void *ui_threadFunc(void *arg)
              */
             rtx_cfg.can = (ch_snap.mode == OPMODE_M17) ? ch_snap.m17.txCan : 0;
             rtx_cfg.canRxEn = set_snap.m17_can_rx;
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+            rtx_cfg.dv = dv_snap;
+#endif
             strncpy(rtx_cfg.source_address, set_snap.callsign, 10);
             memset(rtx_cfg.destination_address, 0,
                    sizeof(rtx_cfg.destination_address));
@@ -429,6 +438,15 @@ void *rtx_threadFunc(void *arg)
  */
 void create_threads()
 {
+#if defined(__ZEPHYR__) && \
+    (defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR))
+    /*
+     * The vocoder stack does not fit in the SRAM left for newlib.
+     * PSRAM is up before the threads are created.
+     */
+    static uint8_t rtx_stk[RTX_THREAD_STKSIZE]
+        __attribute__((section(".psram_section.mbe"), aligned(8)));
+#endif
     // Create RTX state mutex
     pthread_mutex_init(&rtx_mutex, NULL);
 
@@ -438,6 +456,8 @@ void create_threads()
 
     #ifndef __ZEPHYR__
     pthread_attr_setstacksize(&rtx_attr, RTX_THREAD_STKSIZE);
+    #elif defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+    pthread_attr_setstack(&rtx_attr, rtx_stk, sizeof(rtx_stk));
     #else
     void *rtx_thread_stack = malloc(RTX_THREAD_STKSIZE * sizeof(uint8_t));
     pthread_attr_setstack(&rtx_attr, rtx_thread_stack, RTX_THREAD_STKSIZE);

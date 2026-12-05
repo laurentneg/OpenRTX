@@ -370,9 +370,14 @@ void OpMode_TETRA::resync(bool overrun)
 void OpMode_TETRA::enable()
 {
 #ifdef CONFIG_TETRA_AFC
-    /* The stored correction, once per power on */
-    if (!afcLoaded) {
+    /*
+     * Same starting point as a power-on. A correction learned in the
+     * previous visit is not stored until it has moved far enough, and
+     * keeping it made the next visit deaf until the radio was rebooted.
+     */
+    {
         int32_t stored = afcStored();
+
         if (stored > AFC_RANGE || stored < -AFC_RANGE)
             stored = 0;
         afcOffset = (stored / 10) * 10;
@@ -394,6 +399,13 @@ void OpMode_TETRA::enable()
     filterPromiscuous = true;
     memset(filterGroups, 0, sizeof(filterGroups));
 
+    /*
+     * The centering kept per frequency was learned with the previous
+     * visit's radio setup. Loading it after another mode leaves the
+     * demodulator off the signal until a reboot clears these slots.
+     */
+    memset(tuneSlot, 0, sizeof(tuneSlot));
+    tuneClock = 0;
     tunedFreq = 0;
     reset();
     tetraSpeech_start();
@@ -419,10 +431,29 @@ void OpMode_TETRA::disable()
 
 void OpMode_TETRA::startSampling()
 {
+    /*
+     * The previous mode may still hold the receiver path for a moment.
+     * A failed open used to be forgotten, so decoding never started
+     * again until the audio driver was reset by a power cycle.
+     */
+    if (basebandId >= 0)
+        return;
+    if (basebandPath >= 0)
+        audioPath_release(basebandPath);
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (basebandPath < 0) {
+        basebandPath = -1;
+        basebandId = -1;
+        return;
+    }
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    TETRA_DEMOD_IN_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    if (basebandId < 0) {
+        audioPath_release(basebandPath);
+        basebandPath = -1;
+        basebandId = -1;
+    }
 }
 
 void OpMode_TETRA::stopSampling()
@@ -490,6 +521,10 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
 
     if (startRx) {
         startSampling();
+        if (basebandId < 0) {
+            sleepFor(0, 10);
+            return;
+        }
         radio_enableRx();
         startRx = false;
     }

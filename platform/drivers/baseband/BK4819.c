@@ -44,6 +44,12 @@ void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data)
     spi_release(dev->spi);
 }
 
+/*
+ * FM centre in REG_3D after reset, without the high-VCO bit.
+ * USB writes 0 and restores this value on the way back to FM.
+ */
+static uint16_t bk4819_if_normal;
+
 void bk4819_init(const struct BK4819 *dev)
 {
     /* Configure CS as output, idle high */
@@ -126,6 +132,7 @@ void bk4819_init(const struct BK4819 *dev)
     BK4819_writeReg(dev, BK4819_REG_30, BK4819_REG30_MIC_ADC_ENABLE);
     delayMs(250);
     BK4819_writeReg(dev, BK4819_REG_30, power);
+    bk4819_if_normal = BK4819_readReg(dev, BK4819_REG_3D) & 0x7fffu;
 }
 
 uint8_t bk4819_int_get(const struct BK4819 *dev, bk4819_int_t interrupt)
@@ -172,12 +179,38 @@ static void bk4819_set_high_vco(const struct BK4819 *dev, bool high)
         return;
 
     if (high) {
-        bk4819_reg3d_saved = BK4819_readReg(dev, BK4819_REG_3D);
-        BK4819_writeReg(dev, BK4819_REG_3D, bk4819_reg3d_saved | 0x8000);
+        bk4819_reg3d_saved = BK4819_readReg(dev, BK4819_REG_3D) & 0x7fffu;
+        BK4819_writeReg(dev, BK4819_REG_3D, bk4819_reg3d_saved | 0x8000u);
     } else {
         BK4819_writeReg(dev, BK4819_REG_3D, bk4819_reg3d_saved);
     }
     bk4819_high_vco = high;
+}
+
+/**
+ * Write the 15-bit IF and keep bit 15 with the high VCO. The saved
+ * word is what leaving the high band restores, so it must not
+ * contain that bit.
+ */
+static void bk4819_write_if(const struct BK4819 *dev, uint16_t if15)
+{
+    bk4819_reg3d_saved = if15 & 0x7fffu;
+    if (bk4819_high_vco)
+        BK4819_writeReg(dev, BK4819_REG_3D,
+                        bk4819_reg3d_saved | 0x8000u);
+    else
+        BK4819_writeReg(dev, BK4819_REG_3D, bk4819_reg3d_saved);
+}
+
+void bk4819_set_sideband(const struct BK4819 *dev, int side)
+{
+    uint16_t if15;
+
+    if (side > 0)
+        if15 = 0;
+    else
+        if15 = bk4819_if_normal;
+    bk4819_write_if(dev, if15);
 }
 
 static uint16_t bk4819_reg37_for_hz(uint32_t hz)
@@ -343,12 +376,25 @@ static const uint16_t bk4819_am_gain[BK4819_AM_GAIN_STEPS] = {
     0x03BE, 0x037B, 0x033B, 0x02BB, 0x027B, 0x01BB, 0x013B, 0x007A,
 };
 
-/* 25 kHz mode, widest documented RF filters, bit 3 set. */
-#define BK4819_REG43_AM 0x7E28
+/*
+ * Voice AM. Code 7 is 4.5 kHz and each step is 0.25 kHz, so code 1
+ * is 3.0 kHz. Bits 5:4 stay 0 (12.5 kHz mode, width not doubled)
+ * and bit 3 stays set. The weak-signal field uses the same code,
+ * so a quiet carrier does not open the filter.
+ */
+#define BK4819_REG43_AM 0x1248
+/*
+ * REG_2B: bit 8 disables FM de-emphasis. AM is not pre-emphasized.
+ * Bits 10 and 9 stay clear, so the 300 Hz high-pass and the 3 kHz
+ * low-pass remain on.
+ */
+#define BK4819_REG2B_AM_MASK 0x0700u
+#define BK4819_REG2B_AM 0x0100u
 #define BK4819_REG7E_AGC_HOLD 0x8000
 
 static bool bk4819_am_saved;
 static uint16_t bk4819_saved_43;
+static uint16_t bk4819_saved_2b;
 static uint16_t bk4819_saved_7e;
 static uint16_t bk4819_saved_13;
 static uint16_t bk4819_saved_12;
@@ -380,6 +426,7 @@ void bk4819_set_am(const struct BK4819 *dev, bool enable)
     if (enable) {
         if (!bk4819_am_saved) {
             bk4819_saved_43 = BK4819_readReg(dev, BK4819_REG_43);
+            bk4819_saved_2b = BK4819_readReg(dev, BK4819_REG_2B);
             bk4819_saved_7e = BK4819_readReg(dev, BK4819_REG_7E);
             bk4819_saved_13 = BK4819_readReg(dev, BK4819_REG_13);
             bk4819_saved_12 = BK4819_readReg(dev, BK4819_REG_12);
@@ -389,6 +436,9 @@ void bk4819_set_am(const struct BK4819 *dev, bool enable)
             bk4819_am_saved = true;
         }
         BK4819_writeReg(dev, BK4819_REG_43, BK4819_REG43_AM);
+        agc = (bk4819_saved_2b & (uint16_t) ~BK4819_REG2B_AM_MASK)
+            | BK4819_REG2B_AM;
+        BK4819_writeReg(dev, BK4819_REG_2B, agc);
         agc = bk4819_saved_7e | BK4819_REG7E_AGC_HOLD;
         BK4819_writeReg(dev, BK4819_REG_7E, agc);
         bk4819_set_manual_gain(dev, BK4819_AM_GAIN_STEPS / 2);
@@ -398,6 +448,7 @@ void bk4819_set_am(const struct BK4819 *dev, bool enable)
     if (!bk4819_am_saved)
         return;
     BK4819_writeReg(dev, BK4819_REG_43, bk4819_saved_43);
+    BK4819_writeReg(dev, BK4819_REG_2B, bk4819_saved_2b);
     BK4819_writeReg(dev, BK4819_REG_7E, bk4819_saved_7e);
     BK4819_writeReg(dev, BK4819_REG_13, bk4819_saved_13);
     BK4819_writeReg(dev, BK4819_REG_12, bk4819_saved_12);

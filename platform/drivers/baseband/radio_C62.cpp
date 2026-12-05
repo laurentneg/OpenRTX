@@ -159,8 +159,39 @@ static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
  */
 static bool flatMode(enum opmode mode)
 {
-    return (mode == OPMODE_M17) || (mode == OPMODE_TETRA);
+    return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+        || (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN)
+        || (mode == OPMODE_DPMR)
+#endif
+        ;
 }
+
+/* AM, USB and LSB share the manual gain ladder. Sideband is RX only. */
+static bool envelopeMode(enum opmode mode)
+{
+    return mode == OPMODE_AM || mode == OPMODE_USB || mode == OPMODE_LSB;
+}
+
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#define C62_DV_REG43_125 0x7808
+#define C62_DV_REG43_625 0x7818
+
+static bool dvMode(enum opmode mode)
+{
+    return (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN) ||
+           (mode == OPMODE_DPMR);
+}
+
+static bool dvNarrow(void)
+{
+    if (radioMode == OPMODE_DPMR)
+        return true;
+    if (radioMode == OPMODE_NXDN && config->dv.nxdn_96 == 0)
+        return true;
+    return false;
+}
+#endif
 
 /**
  * Apply the M17 audio settings for receiving or transmitting.
@@ -193,6 +224,25 @@ static void applyM17Fields(bool transmit)
     if (!transmit && radioMode == OPMODE_TETRA) {
         uint16_t value = BK4819_readReg(&c62_bk4819, BK4819_REG_7E);
         BK4819_writeReg(&c62_bk4819, BK4819_REG_7E, (value & ~0x0007) | 0x0006);
+    }
+#endif
+
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+    if (dvMode(radioMode) && transmit) {
+        uint16_t value;
+
+        /*
+         * Same deviation word as M17 (0x1582). A smaller word that
+         * clears bit 12 leaves a carrier and no modulation.
+         */
+        value = BK4819_readReg(&c62_bk4819, BK4819_REG_40);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_40,
+                        (value & ~0x1fffu) | 0x1582u);
+        if (dvNarrow()) {
+            value = BK4819_readReg(&c62_bk4819, BK4819_REG_43);
+            BK4819_writeReg(&c62_bk4819, BK4819_REG_43,
+                            (value & ~0x0030u) | 0x0010u);
+        }
     }
 #endif
 }
@@ -231,6 +281,24 @@ void radio_tuneVcxo(const int16_t vhfOffset, const int16_t uhfOffset)
     (void)uhfOffset;
 }
 
+extern "C" void csk6_set_voice_kind(int kind);
+
+/*
+ * 0 = FM or digital, 1 = AM low-pass, 2 = LSB (invert then attenuate),
+ * 3 = USB (attenuate). The BK4819 baseband output clips the codec
+ * if it is played at the FM level.
+ */
+static int radio_voice_filter(void)
+{
+    if (radioMode == OPMODE_AM)
+        return 1;
+    if (radioMode == OPMODE_LSB)
+        return 2;
+    if (radioMode == OPMODE_USB)
+        return 3;
+    return 0;
+}
+
 void radio_setOpmode(const enum opmode mode)
 {
     if (mode == radioMode)
@@ -250,8 +318,9 @@ void radio_setOpmode(const enum opmode mode)
         bk4819_setFlatAudio(&c62_bk4819, false);
     }
 
-    if (radioMode == OPMODE_AM && mode != OPMODE_AM) {
+    if (envelopeMode(radioMode) && !envelopeMode(mode)) {
         bk4819_set_am(&c62_bk4819, false);
+        bk4819_set_sideband(&c62_bk4819, 0);
         amAvgInit = false;
     }
 
@@ -264,6 +333,7 @@ void radio_setOpmode(const enum opmode mode)
     }
 
     radioMode = mode;
+    csk6_set_voice_kind(radio_voice_filter());
 }
 
 bool radio_checkRxDigitalSquelch()
@@ -275,6 +345,8 @@ void radio_enableAfOutput()
 {
     if (flatMode(radioMode))
         BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_BYPASS);
+    else if (radioMode == OPMODE_USB || radioMode == OPMODE_LSB)
+        BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_BASEBAND2);
     else if (radioMode == OPMODE_AM)
         BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_AM);
     else
@@ -303,14 +375,43 @@ void radio_enableRx()
         gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
     }
 
-    bk4819_set_freq(&c62_bk4819, config->rxFrequency + rxOffset);
+    {
+        int64_t tune = (int64_t) config->rxFrequency + rxOffset;
+
+        /*
+         * LSB reuses the USB detector and shifts the LO down by the
+         * voice bandwidth. Flat modes stay on the displayed frequency.
+         */
+        if (radioMode == OPMODE_LSB)
+            tune -= 3000;
+        if (tune < 0)
+            tune = 0;
+        bk4819_set_freq(&c62_bk4819, (uint32_t) tune);
+    }
+
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+    if (dvMode(radioMode))
+        c62_rx_reg43 = dvNarrow() ? C62_DV_REG43_625 : C62_DV_REG43_125;
+    else
+        c62_rx_reg43 = C62_M17_RX_REG43;
+#else
+    c62_rx_reg43 = C62_M17_RX_REG43;
+#endif
 
     if (flatMode(radioMode)) {
         applyM17Fields(false);
-    } else if (radioMode == OPMODE_AM) {
+    } else if (envelopeMode(radioMode)) {
         amGain = BK4819_AM_GAIN_STEPS / 2;
         amAvgInit = false;
         bk4819_set_am(&c62_bk4819, true);
+        if (radioMode == OPMODE_USB || radioMode == OPMODE_LSB) {
+            /* Baseband audio is much hotter than AM. Hold a low gain. */
+            amGain = BK4819_AM_GAIN_STEPS - 2;
+            bk4819_set_manual_gain(&c62_bk4819, amGain);
+            bk4819_set_sideband(&c62_bk4819, 1);
+        } else {
+            bk4819_set_sideband(&c62_bk4819, 0);
+        }
     } else {
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
         if (config->rxToneEn)
@@ -330,8 +431,15 @@ void radio_enableTx()
      * GPIO is touched so a refused PTT keeps the receiver running.
      */
     if (!freq_mode_tx_allowed((uint8_t)radioMode) ||
-        !freq_tx_permitted(config->txFrequency, radioMode == OPMODE_AM))
+        !freq_tx_permitted(config->txFrequency, envelopeMode(radioMode)))
         return;
+#ifndef CONFIG_MBE
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+    /* Voice frames need the optional vocoder. */
+    if (dvMode(radioMode))
+        return;
+#endif
+#endif
 
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);

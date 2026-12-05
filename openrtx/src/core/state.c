@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "core/event.h"
+#include "core/dv_config.h"
 #include "core/state.h"
 #include "core/battery.h"
 #include "hwconfig.h"
@@ -60,6 +61,9 @@ void state_init()
     if (nvm_readTetraLists(state.tetra_lists) < 0) {
         memset(state.tetra_lists, 0, sizeof(state.tetra_lists));
     }
+
+    if (nvm_readDvConfig(&state.dv) < 0 || state.dv.dstar_my[0] == '\0')
+        dv_config_defaults(&state.dv, state.settings.callsign);
 
     /*
      * Initialise remaining fields
@@ -250,6 +254,7 @@ void state_task()
         nvm_writeDwChannelData(vfo_b);
         nvm_writeTetraGroups(state.tetra_groups);
         nvm_writeTetraLists(state.tetra_lists);
+        nvm_writeDvConfig(&state.dv);
         nvm_writeUiChannelState(state.channel_index, state.ui_screen,
                                 state.bank_enabled, state.bank);
     }
@@ -279,6 +284,7 @@ void state_resetSettingsAndVfo()
     state.dw_channel_index = 0;
     memset(state.tetra_groups, 0, sizeof(state.tetra_groups));
     memset(state.tetra_lists, 0, sizeof(state.tetra_lists));
+    dv_config_defaults(&state.dv, state.settings.callsign);
     state.dw_side_b = false;
     state.dw_focus_b = false;
     state.settings.dual_watch = 0;

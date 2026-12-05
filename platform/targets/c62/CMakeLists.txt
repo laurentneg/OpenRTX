@@ -153,8 +153,215 @@ if(C62_TETRA)
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraSpeech.c)
 endif()
 
+#
+# Conventional D-STAR, NXDN and dPMR. Off unless asked, so a normal
+# c62-build stays the firmware that is already on the radio.
+# -DC62_MBE=ON turns the three modes on and downloads the vocoder.
+# The vocoder is not shipped and is not fetched by west update.
+#
+option(C62_DSTAR "D-STAR conventional mode" OFF)
+option(C62_NXDN "NXDN conventional mode" OFF)
+option(C62_DPMR "dPMR direct mode" OFF)
+option(C62_MBE "Download an optional AMBE vocoder into the build tree" OFF)
+set(C62_MBE_URL
+    "https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz"
+    CACHE STRING "Vocoder archive. Fetched only when C62_MBE=ON")
+if(C62_MBE_URL MATCHES "szechyjs/mbevocoder")
+  set(C62_MBE_URL
+      "https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz"
+      CACHE STRING "Vocoder archive. Fetched only when C62_MBE=ON" FORCE)
+endif()
+set(C62_MBE_REV "" CACHE STRING "Pin appended to the vocoder extract directory")
+set(C62_MBE_DIR "" CACHE PATH "Already extracted vocoder tree, skips the download")
+
+if(C62_MBE)
+  set(C62_DSTAR ON)
+  set(C62_NXDN ON)
+  set(C62_DPMR ON)
+endif()
+
+if(C62_DSTAR OR C62_NXDN OR C62_DPMR)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/protocols/dv/fsk4.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/dv/gmsk.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DSTAR/dstar.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/nxdn.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/dpmr.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/mbe_codec.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/dv_link.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/dv_io.c)
+endif()
+if(C62_DSTAR)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DSTAR.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_DSTAR)
+endif()
+if(C62_NXDN)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_NXDN.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_NXDN)
+endif()
+if(C62_DPMR)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DPMR.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_DPMR)
+endif()
+
+if(C62_MBE)
+  set(mbe_src "")
+  if(C62_MBE_DIR)
+    get_filename_component(mbe_src "${C62_MBE_DIR}" ABSOLUTE
+                           BASE_DIR "${OPENRTX_ROOT}")
+  else()
+    if(C62_MBE_URL STREQUAL "")
+      message(FATAL_ERROR
+        "C62_MBE is ON but no archive is set. Set C62_MBE_URL to a pinned "
+        "mbevocoder archive, or C62_MBE_DIR to an extracted tree. "
+        "OpenRTX does not ship the vocoder.")
+    endif()
+    set(mbe_tgz ${CMAKE_BINARY_DIR}/mbe/vocoder${C62_MBE_REV}.tar.gz)
+    set(mbe_unpack ${CMAKE_BINARY_DIR}/mbe/src${C62_MBE_REV})
+    if(NOT EXISTS ${mbe_tgz})
+      file(DOWNLOAD ${C62_MBE_URL} ${mbe_tgz} STATUS mbe_st)
+      list(GET mbe_st 0 mbe_code)
+      if(NOT mbe_code EQUAL 0)
+        file(REMOVE ${mbe_tgz})
+        message(FATAL_ERROR
+          "Could not download the vocoder from ${C62_MBE_URL}. "
+          "Set C62_MBE_URL or C62_MBE_DIR, or build with -DC62_MBE=OFF.")
+      endif()
+    endif()
+    file(MAKE_DIRECTORY ${mbe_unpack})
+    file(ARCHIVE_EXTRACT INPUT ${mbe_tgz} DESTINATION ${mbe_unpack})
+    file(GLOB mbe_roots LIST_DIRECTORIES true ${mbe_unpack}/*)
+    list(LENGTH mbe_roots mbe_nroots)
+    if(mbe_nroots EQUAL 0)
+      message(FATAL_ERROR
+        "The vocoder archive ${C62_MBE_URL} extracted nothing. "
+        "Set C62_MBE_URL or C62_MBE_DIR.")
+    endif()
+    list(GET mbe_roots 0 mbe_src)
+  endif()
+  if(NOT EXISTS ${mbe_src})
+    message(FATAL_ERROR
+      "Vocoder directory ${mbe_src} does not exist. "
+      "Set C62_MBE_URL or C62_MBE_DIR.")
+  endif()
+  if(NOT EXISTS ${mbe_src}/include/mbevocoder/mbevocoder.h)
+    message(FATAL_ERROR
+      "No mbevocoder headers at ${mbe_src}. Set C62_MBE_URL or C62_MBE_DIR.")
+  endif()
+  file(GLOB_RECURSE mbe_keep
+    ${mbe_src}/src/*.c
+    ${mbe_src}/src/*.cc
+    ${mbe_src}/src/*.cpp)
+  if(NOT mbe_keep)
+    message(FATAL_ERROR
+      "No vocoder sources under ${mbe_src}. Set C62_MBE_URL or C62_MBE_DIR.")
+  endif()
+  file(READ ${mbe_src}/src/decoder/mbe_compiler.h mbe_txt)
+  string(REPLACE
+    "#endif /* MBELIB_NEO_INTERNAL_MBE_COMPILER_H */"
+    "#ifdef MBE_NO_TLS\n#undef MBE_THREAD_LOCAL\n#define MBE_THREAD_LOCAL\n#endif\n#endif /* MBELIB_NEO_INTERNAL_MBE_COMPILER_H */"
+    mbe_txt "${mbe_txt}")
+  file(WRITE ${mbe_src}/src/decoder/mbe_compiler.h "${mbe_txt}")
+  foreach(mbe_rel
+      src/analysis/imbe_vocoder/basic_op.h
+      src/analysis/imbe_vocoder/basicop2.cc
+      src/analysis/imbe_vocoder/rand_gen.cc)
+    file(READ ${mbe_src}/${mbe_rel} mbe_txt)
+    string(REPLACE "thread_local " "" mbe_txt "${mbe_txt}")
+    file(WRITE ${mbe_src}/${mbe_rel} "${mbe_txt}")
+  endforeach()
+  file(READ ${mbe_src}/src/encoder/dstar_analysis.cpp mbe_txt)
+  string(REPLACE "static thread_local double re[kFft], im[kFft];"
+    "static double re[kFft] __attribute__((section(\".psram_section.mbe\")));\n    static double im[kFft] __attribute__((section(\".psram_section.mbe\")));"
+    mbe_txt "${mbe_txt}")
+  string(REPLACE "static const Tables t;"
+    "static const Tables t __attribute__((section(\".psram_section.mbe\")));"
+    mbe_txt "${mbe_txt}")
+  file(WRITE ${mbe_src}/src/encoder/dstar_analysis.cpp "${mbe_txt}")
+  file(READ ${mbe_src}/src/bits/ecc_api.cpp mbe_txt)
+  string(REPLACE
+    "static const std::array<uint32_t, 4096> t = [] {"
+    "static const std::array<uint32_t, 4096> t __attribute__((section(\".psram_section.mbe\"))) = [] {"
+    mbe_txt "${mbe_txt}")
+  string(REPLACE
+    "static const std::array<uint16_t, 2048> standard = make(ecc::HammingVariant::Standard), imbe7100 = make(ecc::HammingVariant::Imbe7100);"
+    "static const std::array<uint16_t, 2048> standard __attribute__((section(\".psram_section.mbe\"))) = make(ecc::HammingVariant::Standard);\n    static const std::array<uint16_t, 2048> imbe7100 __attribute__((section(\".psram_section.mbe\"))) = make(ecc::HammingVariant::Imbe7100);"
+    mbe_txt "${mbe_txt}")
+  file(WRITE ${mbe_src}/src/bits/ecc_api.cpp "${mbe_txt}")
+  foreach(mbe_cache
+      "ambe3600x2400.c:ambe_cache"
+      "ambe3600x2450.c:ambe2450_cache"
+      "imbe7200x4400.c:imbe_cache")
+    string(REGEX REPLACE ":.*" "" mbe_fn "${mbe_cache}")
+    string(REGEX REPLACE ".*:" "" mbe_var "${mbe_cache}")
+    file(READ ${mbe_src}/src/decoder/${mbe_fn} mbe_txt)
+    string(REGEX REPLACE
+      "static MBE_THREAD_LOCAL struct ([A-Za-z0-9_]+) ${mbe_var} = \\{0\\};"
+      "static struct \\1 ${mbe_var} __attribute__((section(\".psram_section.mbe\")));"
+      mbe_txt "${mbe_txt}")
+    string(REPLACE "if (${mbe_var}.inited)"
+      "if (${mbe_var}.inited == 0xC62A11)" mbe_txt "${mbe_txt}")
+    string(REPLACE "${mbe_var}.inited = 1;"
+      "${mbe_var}.inited = 0xC62A11;" mbe_txt "${mbe_txt}")
+    file(WRITE ${mbe_src}/src/decoder/${mbe_fn} "${mbe_txt}")
+  endforeach()
+  set(mbe_gen ${CMAKE_BINARY_DIR}/mbe/include/mbevocoder)
+  file(MAKE_DIRECTORY ${mbe_gen})
+  file(WRITE ${mbe_gen}/version.h
+"#ifndef MBEVOCODER_VERSION_H\n#define MBEVOCODER_VERSION_H\n#define MBEVOCODER_VERSION_MAJOR 3\n#define MBEVOCODER_VERSION_MINOR 0\n#define MBEVOCODER_VERSION_PATCH 0\n#define MBEVOCODER_VERSION \"3.0.0\"\n#endif\n")
+  add_library(mbevocoder STATIC ${mbe_keep})
+  target_include_directories(mbevocoder
+    PUBLIC ${mbe_src}/include ${CMAKE_BINARY_DIR}/mbe/include
+    PRIVATE ${mbe_src}/src ${mbe_src}/src/decoder
+            ${mbe_src}/src/decoder/pffft)
+  target_compile_definitions(mbevocoder
+    PUBLIC MBE_STATIC
+    PRIVATE MBE_BUILDING
+            MBEVOCODER_CHIP_MEASURED=1
+            MBEVOCODER_DSTAR_WEIGHTED_QUANTIZER=1
+            MBEVOCODER_DSTAR_PITCH_ANALYSIS=0
+            MBEVOCODER_AMBE2450_PITCH_ANALYSIS=0
+            MBEVOCODER_IMBE_PITCH_ANALYSIS=0
+            MBEVOCODER_IMBE_VOICING_THRESHOLD=0
+            MBEVOCODER_ENCODER_INPUT_GAIN=1
+            MBEVOCODER_FLOAT_CLIP=0
+            PFFFT_SIMD_DISABLE=1
+            MBE_NO_TLS
+            _USE_MATH_DEFINES)
+  target_compile_options(mbevocoder PRIVATE
+    -mcpu=cortex-m33 -mthumb -mabi=aapcs
+    -mfpu=fpv5-sp-d16 -mfloat-abi=hard -mfp16-format=ieee
+    -ffunction-sections -fdata-sections -Wno-error
+    -Wno-unused-parameter -Wno-sign-conversion -Wno-conversion
+    -Wno-float-conversion -Wno-shadow
+    $<$<COMPILE_LANGUAGE:C>:-std=gnu17>
+    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17 -fno-exceptions -fno-rtti
+        -fno-threadsafe-statics>)
+  set_source_files_properties(
+    ${mbe_src}/src/decoder/pffft/pffft.c
+    ${mbe_src}/src/decoder/pffft/fftpack.c
+    PROPERTIES COMPILE_OPTIONS -w)
+  target_link_libraries(mbevocoder PUBLIC m)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/platform/targets/c62/psram_alloc.c
+    ${OPENRTX_ROOT}/platform/targets/c62/cxx_alloc.cpp)
+  zephyr_ld_options(
+    -Wl,--wrap=malloc
+    -Wl,--wrap=free
+    -Wl,--wrap=calloc
+    -Wl,--wrap=realloc
+  )
+  target_link_libraries(app PRIVATE mbevocoder)
+  target_compile_definitions(app PRIVATE CONFIG_MBE)
+endif()
+
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, TETRA ${C62_TETRA} "
-               "(speech ${C62_TETRA_SPEECH}), REG_43 sweep ${C62_REG43_SWEEP}, "
+               "(speech ${C62_TETRA_SPEECH}), D-STAR ${C62_DSTAR}, "
+               "NXDN ${C62_NXDN}, dPMR ${C62_DPMR}, vocoder ${C62_MBE}, "
+               "REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "
                "(${C62_BASEBAND_DUMP_BAUD} baud, format "
                "${C62_BASEBAND_DUMP_FORMAT}, burst ${C62_BASEBAND_DUMP_BURST})")

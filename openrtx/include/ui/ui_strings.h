@@ -128,6 +128,11 @@ typedef struct
     const char *extendedRx;
     const char *am;
     const char *txProhibited;
+    const char *dstar;
+    const char *nxdn;
+    const char *dpmr;
+    const char *usb;
+    const char *lsb;
 }
 stringsTable_t;
 

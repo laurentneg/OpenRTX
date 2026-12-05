@@ -80,10 +80,10 @@ bool freq_tx_permitted(freq_t freq, bool am)
 bool freq_mode_tx_allowed(uint8_t mode)
 {
     /*
-     * OPMODE_AM = 5, OPMODE_TETRA = 4. Keep the numeric values here so
-     * this file does not pull in the whole RTX header.
+     * TETRA = 4, AM = 5, USB = 9, LSB = 10. Numeric values so this
+     * file does not pull in the whole RTX header.
      */
-    if (mode == 4 || mode == 5)
+    if (mode == 4 || mode == 5 || mode == 9 || mode == 10)
         return false;
     return true;
 }

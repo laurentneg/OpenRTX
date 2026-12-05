@@ -236,6 +236,36 @@ int nvm_writeUiChannelState(uint16_t channel_index, uint8_t ui_screen,
     return 0;
 }
 
+int nvm_readDvConfig(dvConfig_t *cfg)
+{
+    c62_storage_t *s;
+
+    if (cfg == NULL)
+        return -1;
+    s = c62_storage_get();
+    c62_storage_lock();
+    *cfg = s->dv;
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_writeDvConfig(const dvConfig_t *cfg)
+{
+    c62_storage_t *s;
+
+    if (cfg == NULL)
+        return -1;
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(&s->dv, cfg, sizeof(s->dv)) != 0)
+    {
+        s->dv = *cfg;
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
+    return 0;
+}
+
 void nvm_poll(void)
 {
     c62_storage_poll();

@@ -10,6 +10,7 @@
 #include "core/datatypes.h"
 #include <stdint.h>
 #include "core/cps.h"
+#include "core/dv_config.h"
 #include <pthread.h>
 
 #ifdef __cplusplus
@@ -60,6 +61,10 @@ typedef struct
     uint32_t tetra_groups[16];         /**< Selected GSSI list         */
     uint8_t  tetra_ngroups;            /**< Number of selected GSSIs   */
     bool     tetra_promiscuous;        /**< Listen to all TETRA calls  */
+
+    dvConfig_t dv;                     /**< D-STAR, NXDN and dPMR IDs  */
+    char     dv_rx[21];                /**< Last decoded peer text     */
+    uint8_t  dv_synced;                /**< Header or frame locked     */
 }
 rtxStatus_t;
 
@@ -82,7 +87,12 @@ enum opmode
     OPMODE_DMR  = 2,        /**< DMR                */
     OPMODE_M17  = 3,        /**< M17                */
     OPMODE_TETRA = 4,       /**< TETRA (receive)    */
-    OPMODE_AM    = 5        /**< Analog AM, RX only */
+    OPMODE_AM    = 5,       /**< Analog AM, RX only */
+    OPMODE_DSTAR = 6,       /**< D-STAR             */
+    OPMODE_NXDN  = 7,       /**< NXDN conventional  */
+    OPMODE_DPMR  = 8,       /**< dPMR direct mode   */
+    OPMODE_USB   = 9,       /**< SSB USB, RX only   */
+    OPMODE_LSB   = 10       /**< SSB LSB, RX only   */
 };
 
 /**

@@ -374,6 +374,8 @@ static void apply_routes(void)
  * copies whole frames, so this uses the SDK's stream, channel mapping and
  * cache API directly.
  */
+static int16_t shape_voice(int16_t sample);
+
 static void capture_frame(void)
 {
     ICStream *ic = record.mICStream;
@@ -428,6 +430,8 @@ static void capture_frame(void)
                 /* On overflow discard the oldest FM sample. */
                 if (q->count == QUEUE_SAMPLES)
                     queue_pop(q);
+                if (sink == SINK_SPK && source == SOURCE_RTX)
+                    sample = shape_voice(sample);
                 queue_push(q, sample);
             }
         }
@@ -456,6 +460,47 @@ fail:
  * @param channel: SINK_SPK or SINK_RTX.
  * @return the sample.
  */
+
+/* Set from radio_C62.cpp. 0 leaves the sample alone. */
+static volatile int voice_kind;
+
+void csk6_set_voice_kind(int kind)
+{
+    voice_kind = kind;
+}
+
+/* 3 kHz cosine: one cycle is exactly 16 samples at 48 kHz. */
+static const int16_t ssb_cos[16] = {
+    32767, 30273, 23170, 12539, 0, -12539, -23170, -30273,
+    -32767, -30273, -23170, -12539, 0, 12539, 23170, 30273
+};
+
+static int16_t shape_voice(int16_t sample)
+{
+    static int32_t lp;
+    static uint8_t phase;
+    int kind = voice_kind;
+    int32_t y = sample;
+
+    if (kind == 1) {
+        lp += (y - lp) / 3;
+        return (int16_t) lp;
+    }
+    if (kind == 2) {
+        y = (y * ssb_cos[phase & 15]) >> 15;
+        phase++;
+    }
+    if (kind == 2 || kind == 3) {
+        y /= 2;
+        if (y > 32767)
+            y = 32767;
+        if (y < -32768)
+            y = -32768;
+        return (int16_t) y;
+    }
+    return sample;
+}
+
 static int16_t output_sample(unsigned int channel)
 {
     struct output_state *out = &outputs[channel];

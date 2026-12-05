@@ -131,13 +131,14 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     if(platform_getPttStatus() && (status->opStatus != TX) &&
                                   (status->txDisable == 0))
     {
+        bool rx_only = modeId == OPMODE_AM || modeId == OPMODE_USB ||
+                       modeId == OPMODE_LSB;
         bool allowed = freq_mode_tx_allowed((uint8_t)modeId);
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
         if (allowed)
-            allowed = freq_tx_permitted(status->txFrequency,
-                                        modeId == OPMODE_AM);
+            allowed = freq_tx_permitted(status->txFrequency, rx_only);
 #else
-        if (allowed && modeId == OPMODE_AM)
+        if (allowed && rx_only)
             allowed = false;
 #endif
         if (!allowed) {

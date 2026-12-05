@@ -20,7 +20,14 @@
 #else
 #define UI_THREAD_STKSIZE     2048
 #endif
-#if (defined(PLATFORM_C62) || defined(EMULATOR_C62)) && defined(CONFIG_TETRA)
+#if (defined(PLATFORM_C62) || defined(EMULATOR_C62)) && \
+    (defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR))
+/*
+ * The vocoder analysis keeps an 18 KB frame on this thread. The
+ * stack itself is placed in PSRAM by create_threads().
+ */
+#define RTX_THREAD_STKSIZE    (40 * 1024)
+#elif (defined(PLATFORM_C62) || defined(EMULATOR_C62)) && defined(CONFIG_TETRA)
 /*
  * The TETRA mode decodes in the rtx thread: libtetra needs up to about 1.5
  * KB (Viterbi, MAC, SDS), plus the event callback and newlib's snprintf.

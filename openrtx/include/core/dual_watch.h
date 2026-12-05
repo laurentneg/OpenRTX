@@ -15,8 +15,9 @@ extern "C" {
 #endif
 
 /**
- * True when the current RX side has usable audio: FM squelch open, or
- * digital voice (M17 LSF / TETRA voice). Ignores PTT / TX.
+ * True when the current RX side has usable audio: FM, AM or SSB
+ * squelch open, or digital voice (M17 LSF / TETRA voice).
+ * Ignores PTT / TX.
  *
  * @return true if receive audio is active on state.channel.
  */

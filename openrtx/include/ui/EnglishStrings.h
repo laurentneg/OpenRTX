@@ -123,5 +123,10 @@ const stringsTable_t englishStrings =
     .extendedRx        = "Extended RX",
     .am                = "AM",
     .txProhibited      = "TX prohibited",
+    .dstar             = "D-STAR",
+    .nxdn              = "NXDN",
+    .dpmr              = "dPMR",
+    .usb               = "USB",
+    .lsb               = "LSB",
 };
 #endif  // ENGLISHSTRINGS_H

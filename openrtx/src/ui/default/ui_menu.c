@@ -1419,6 +1419,13 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
                   color_white, bw_str);
     }
+#ifdef CONFIG_NXDN
+    else if (ch->mode == OPMODE_NXDN)
+    {
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT, color_white,
+                  state.dv.nxdn_96 ? "  12.5k" : "  6.25k");
+    }
+#endif
 #ifdef CONFIG_M17
     else if (ch->mode == OPMODE_M17)
     {
@@ -1444,6 +1451,14 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
                       "         AM");
             break;
+        case OPMODE_USB:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "        USB");
+            break;
+        case OPMODE_LSB:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "        LSB");
+            break;
         case OPMODE_DMR:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          DMR");
             break;
@@ -1455,6 +1470,24 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
 #ifdef CONFIG_TETRA
         case OPMODE_TETRA:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          T");
+            break;
+#endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "       DSTAR");
+            break;
+#endif
+#ifdef CONFIG_NXDN
+        case OPMODE_NXDN:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "        NXDN");
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "        dPMR");
             break;
 #endif
     }
@@ -1949,6 +1982,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
                 sniprintf(buf, max_len, "FM");
             else if (ch->mode == OPMODE_AM)
                 sniprintf(buf, max_len, "%s", currentLanguage->am);
+            else if (ch->mode == OPMODE_USB)
+                sniprintf(buf, max_len, "%s", currentLanguage->usb);
+            else if (ch->mode == OPMODE_LSB)
+                sniprintf(buf, max_len, "%s", currentLanguage->lsb);
 #ifdef CONFIG_M17
             else if (ch->mode == OPMODE_M17)
                 sniprintf(buf, max_len, "M17");
@@ -1956,6 +1993,18 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
 #ifdef CONFIG_TETRA
             else if (ch->mode == OPMODE_TETRA)
                 sniprintf(buf, max_len, "TETRA");
+#endif
+#ifdef CONFIG_DSTAR
+            else if (ch->mode == OPMODE_DSTAR)
+                sniprintf(buf, max_len, "%s", currentLanguage->dstar);
+#endif
+#ifdef CONFIG_NXDN
+            else if (ch->mode == OPMODE_NXDN)
+                sniprintf(buf, max_len, "%s", currentLanguage->nxdn);
+#endif
+#ifdef CONFIG_DPMR
+            else if (ch->mode == OPMODE_DPMR)
+                sniprintf(buf, max_len, "%s", currentLanguage->dpmr);
 #endif
             else
                 sniprintf(buf, max_len, "?");
