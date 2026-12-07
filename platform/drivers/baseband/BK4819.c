@@ -401,6 +401,7 @@ static uint16_t bk4819_saved_12;
 static uint16_t bk4819_saved_11;
 static uint16_t bk4819_saved_10;
 static uint16_t bk4819_saved_14;
+static uint16_t bk4819_saved_49;
 
 void bk4819_set_manual_gain(const struct BK4819 *dev, uint8_t index)
 {
@@ -433,6 +434,7 @@ void bk4819_set_am(const struct BK4819 *dev, bool enable)
             bk4819_saved_11 = BK4819_readReg(dev, BK4819_REG_11);
             bk4819_saved_10 = BK4819_readReg(dev, BK4819_REG_10);
             bk4819_saved_14 = BK4819_readReg(dev, BK4819_REG_14);
+            bk4819_saved_49 = BK4819_readReg(dev, BK4819_REG_49);
             bk4819_am_saved = true;
         }
         BK4819_writeReg(dev, BK4819_REG_43, BK4819_REG43_AM);
@@ -455,7 +457,37 @@ void bk4819_set_am(const struct BK4819 *dev, bool enable)
     BK4819_writeReg(dev, BK4819_REG_11, bk4819_saved_11);
     BK4819_writeReg(dev, BK4819_REG_10, bk4819_saved_10);
     BK4819_writeReg(dev, BK4819_REG_14, bk4819_saved_14);
+    BK4819_writeReg(dev, BK4819_REG_49, bk4819_saved_49);
     bk4819_am_saved = false;
+}
+
+/*
+ * AM gain table, chip AGC (as the UV-K5/K1 custom firmware does).
+ * REG_13..REG_10: -7, -24, -43, -58 dB. REG_14 (index -1): 0x0000, the
+ * lowest gain the front end has (about -93 dB), so a strong carrier no
+ * longer saturates the AM detector.
+ * REG_49: AGC high and low thresholds, 50 and 32 instead of the FM 84
+ * and 56: the AGC backs off sooner and keeps the envelope in range.
+ */
+#define BK4819_REG49_AM ((0u << 14) | (50u << 7) | 32u)
+#define BK4819_REG7E_AGC_INDEX_MASK 0x7000u
+#define BK4819_REG7E_AGC_INDEX_3 0x3000u
+
+void bk4819_set_am_agc(const struct BK4819 *dev)
+{
+    uint16_t value;
+
+    BK4819_writeReg(dev, BK4819_REG_13, 0x03BE);
+    BK4819_writeReg(dev, BK4819_REG_12, 0x037B);
+    BK4819_writeReg(dev, BK4819_REG_11, 0x027B);
+    BK4819_writeReg(dev, BK4819_REG_10, 0x007A);
+    BK4819_writeReg(dev, BK4819_REG_14, 0x0000);
+    BK4819_writeReg(dev, BK4819_REG_49, BK4819_REG49_AM);
+
+    value = BK4819_readReg(dev, BK4819_REG_7E);
+    value &= (uint16_t) ~(BK4819_REG7E_AGC_HOLD | BK4819_REG7E_AGC_INDEX_MASK);
+    value |= BK4819_REG7E_AGC_INDEX_3;
+    BK4819_writeReg(dev, BK4819_REG_7E, value);
 }
 
 uint16_t bk4819_get_mic_level(const struct BK4819 *dev)

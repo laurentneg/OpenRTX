@@ -61,15 +61,10 @@ static enum opstatus radioStatus; // Current operating status
 static volatile int32_t rxOffset;
 static enum opmode radioMode; // Current operating mode
 
-/* Manual AM gain. Index 0 is the most sensitive step. */
+/* Manual USB/LSB gain. Index 0 is the most sensitive step. */
 static uint8_t amGain = BK4819_AM_GAIN_STEPS / 2;
-static int32_t amAvg;
-static bool amAvgInit;
 
 #define C62_LNA_SPLIT_HZ 280000000u
-/* Raw RSSI window, 0.5 dB/step: about -90 dBm to -60 dBm. */
-#define C62_AM_RSSI_LO 140
-#define C62_AM_RSSI_HI 200
 
 /*
  * BK4819 REG_43 for M17 RX, written whole (see the V3 register list):
@@ -167,7 +162,11 @@ static bool flatMode(enum opmode mode)
         ;
 }
 
-/* AM, USB and LSB share the manual gain ladder. Sideband is RX only. */
+/*
+ * AM, USB and LSB share the envelope receive path. AM runs the chip AGC
+ * (bk4819_set_am_agc()); USB and LSB hold a manual gain. Sideband is RX
+ * only.
+ */
 static bool envelopeMode(enum opmode mode)
 {
     return mode == OPMODE_AM || mode == OPMODE_USB || mode == OPMODE_LSB;
@@ -319,7 +318,6 @@ void radio_setOpmode(const enum opmode mode)
     if (envelopeMode(radioMode) && !envelopeMode(mode)) {
         bk4819_set_am(&c62_bk4819, false);
         bk4819_set_sideband(&c62_bk4819, 0);
-        amAvgInit = false;
         /* AFC back on, so every other mode finds it as before. */
         BK4819_writeReg(&c62_bk4819, BK4819_REG_73,
                         BK4819_readReg(&c62_bk4819, BK4819_REG_73)
@@ -403,7 +401,6 @@ void radio_enableRx()
         applyM17Fields(false);
     } else if (envelopeMode(radioMode)) {
         amGain = BK4819_AM_GAIN_STEPS / 2;
-        amAvgInit = false;
         bk4819_set_am(&c62_bk4819, true);
         if (radioMode == OPMODE_USB || radioMode == OPMODE_LSB) {
             /* Baseband audio is much hotter than AM. Hold a low gain. */
@@ -412,6 +409,12 @@ void radio_enableRx()
             bk4819_set_sideband(&c62_bk4819, 1);
         } else {
             bk4819_set_sideband(&c62_bk4819, 0);
+            /*
+             * The manual RSSI ladder hunted (RSSI falls with the gain)
+             * and its lowest step (-58 dB) still let strong carriers
+             * saturate the detector.
+             */
+            bk4819_set_am_agc(&c62_bk4819);
         }
     } else {
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
@@ -556,31 +559,6 @@ enum opstatus radio_getStatus()
     return radioStatus;
 }
 
-extern "C" void radio_amAgcTick(void)
-{
-    uint16_t raw;
-
-    if (radioMode != OPMODE_AM || radioStatus != RX)
-        return;
-
-    raw = bk4819_get_rssi_raw(&c62_bk4819);
-    if (!amAvgInit) {
-        amAvg = raw;
-        amAvgInit = true;
-        return;
-    }
-
-    /* About 150 ms at the 30 ms analog tick. */
-    amAvg = (amAvg * 4 + (int32_t)raw) / 5;
-    if (amAvg > C62_AM_RSSI_HI &&
-        amGain + 1u < BK4819_AM_GAIN_STEPS) {
-        amGain++;
-        bk4819_set_manual_gain(&c62_bk4819, amGain);
-    } else if (amAvg < C62_AM_RSSI_LO && amGain > 0) {
-        amGain--;
-        bk4819_set_manual_gain(&c62_bk4819, amGain);
-    }
-}
 extern "C" void c62_setRxOffset(int32_t hz)
 {
     rxOffset = hz;
