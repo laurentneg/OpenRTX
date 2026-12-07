@@ -210,3 +210,22 @@ trame).
 - À tester sur la radio : NXDN RX depuis le poste de référence.
 - Même schéma en C4FM (`ysf_hpf_inverse_init(&ysf_rxm.post, 40, ...)`) :
   suspect pour l'audio RX C4FM, à vérifier avec une vraie capture C4FM.
+
+**7/12 nuit, NXDN RX, suite.** Test radio après le correctif HPF : RX
+toujours instable, voix quasi inaudible. TX vers le poste de référence :
+bon, avec une « vague rapide » dans la voix (à traiter ensuite).
+Banc étendu au décodage voix (vocodeur compilé sur PC) :
+- Table de désentrelacement AMBE+2 RX de `mbe_codec.c` identique à celle
+  de la bibliothèque (`MBE_LAYOUT_DMR`) : pas en cause.
+- Trames décodées : voix quasi parfaite (0-0,2 erreur corrigée par trame
+  voix). La voix inaudible vient des trames perdues.
+- Tolérance de 1-3 dibits sur la sync : n'aide pas.
+- Cause : l'acquisition. Après chaque redémarrage, le test « les symboles
+  tombent-ils sur leurs niveaux » arrive au bout de 32 symboles
+  (`ONSET_GUARD`), avant que la boucle de timing soit calée : le
+  démodulateur redémarre sans fin pendant l'appel.
+- Balayage : délai 32/64/96/128 x seuil x7/x5/x4. Retenu : délai 96, seuil
+  x7 inchangé (x4 se laisse tromper). Trames décodées sur les 6 phases de
+  décimation : 3 7 0 5 7 5 -> 8 8 9 8 8 8 (dsd-fme : 8).
+- Correctif : `nxdn_modem.c`, `ONSET_GUARD = 96`. Firmware compile.
+- `ysf_modem.c` a le même test d'onset : même faiblesse probable en C4FM.

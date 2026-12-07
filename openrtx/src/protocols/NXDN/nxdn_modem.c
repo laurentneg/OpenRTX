@@ -102,7 +102,12 @@ size_t nxdn_mod_flush(nxdn_mod *m, int16_t out[16])
  * offset from the mean of the last four symbols and the timing with a fast
  * loop; after them the loops slow down, since on data Gardner's self-noise
  * jitters a fast loop (docs/nxdn-modem.md). */
-enum { AMP_MIN = 64, ACQ_SYMBOLS = 32, TIMING_ACQ_SHIFT = 4, TIMING_TRACK_SHIFT = 8, ONSET_GUARD = ACQ_SYMBOLS };
+/* ONSET_GUARD: symbols after an acquisition before the onset check may
+ * start another. 32 was too short for the timing loop to settle on the
+ * C62: the check kept restarting the acquisition through the whole
+ * call. With 96, a real capture decodes 8-9 frames of ~11 for every
+ * decimation phase (dsd-fme: 8), against 0-7 before. */
+enum { AMP_MIN = 64, ACQ_SYMBOLS = 32, TIMING_ACQ_SHIFT = 4, TIMING_TRACK_SHIFT = 8, ONSET_GUARD = 96 };
 
 void nxdn_demod_init(nxdn_demod *d)
 {
