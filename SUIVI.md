@@ -144,4 +144,69 @@ commité par-dessus. Les nouveaux fichiers sont encore en CRLF.
 
 | Date | Mode | Test | Résultat |
 |------|------|------|----------|
-| | | | |
+| 7/12 | DMR | Dump baseband C62 en mode M17 (`c62_bbdump.py`), `dsd-fme -fs` sur `dmr_burst001.wav` | 1 seule sync (+DMR MS/DM MODE), LC FEC ERR, 55 erreurs audio : signal vu mais très dégradé |
+| 7/12 | NXDN | Idem, `nxdn_burst000.wav` | Lancé par erreur avec `-fs` (DMR) : à refaire avec `-fi` |
+| 7/12 | C4FM | Idem, `ysf_burst000.wav` | Lancé par erreur avec `-fs` (DMR) : à refaire avec `-fy` |
+| 7/12 | DMR/NXDN/C4FM | `fsk4_check.py` (histogramme des symboles) sur les 3 dumps | Captures de 0,9-1,3 s seulement (au lieu de ~10,4 s), saturation 0 dBFS (0,06-0,3 %), aucun des 3 ne montre les 4 niveaux 4FSK ; pic à 0 exact en C4FM = paquets UART perdus remplis de zéros ? À vérifier (sortie bbdump, comptage des zéros, CSV) avant de juger le démodulateur |
+
+**7/12 soir, suite de l'analyse des dumps :** très peu de zéros (DMR 0,
+NXDN 720, C4FM 2880 échantillons) : pas de perte de paquets notable.
+`fsk4_check.py` avec recherche du débit (±3 %) : débits trouvés incohérents
+(-2,55 %, +0,10 %, +1,15 %) et toujours aucun des 4 niveaux. L'écart
+d'horloge n'est pas la cause. Tous les modes numériques passent par le même
+chemin RX plat que le M17 (`flatMode()` dans `radio_C62.cpp`). Prochain
+test : capture témoin en M17 d'un signal M17 connu, pour valider la méthode,
+puis préciser mode de capture, émetteur (distance, puissance) et sortie de
+`c62_bbdump.py` (captures de ~1 s au lieu de ~10,4 s).
+
+**7/12 soir, nouvelles captures (RSSI -5 à -7 dBm, émetteur collé) :**
+- DMR et C4FM : signal 4FSK propre, 4 niveaux nets (±0,8 / ±0,27),
+  débit exact (+0,00 %), -9 dBFS sans saturation. La chaîne RX plate de la
+  C62 convient au DMR : DMR RX faisable sans toucher à la partie radio.
+- Les captures précédentes (saturées, sans 4 niveaux) étaient mauvaises.
+- Captures courtes = Ctrl-C trop tôt (l'audio arrive ~9x moins vite que le
+  temps réel à 115200 bauds), pas un bug.
+- `dsd-fme -fs` sur DMR : 0 sync malgré le signal propre, polarité
+  inversée probable : à refaire avec `-xr` / `-fa`. C4FM à refaire avec
+  `-fy`. NXDN : `burst000` = bruit avant émission, analyser `burst001`
+  (-38 dBm, 13 échantillons saturés).
+
+**7/12 soir, dsd-fme avec les bonnes options :**
+- NXDN (`nxdn_burst001.wav`, -38 dBm) : `dsd-fme -fi` décode (sync
+  NXDN48, RAN 01, VCALL groupe Src=12152 TG=10, 12 erreurs audio). La
+  partie radio de la C62 est bonne en NXDN RX : le problème RX est dans
+  le firmware (nxdn_modem.c / fsk4.c / dv_link.c / mbe_codec.c). Ce WAV
+  sert de référence pour tester le démodulateur NXDN sur PC.
+- DMR et C4FM : signaux 4FSK 4800 bauds propres et continus, mais rien
+  décodé (`-fs`, `-fs -xr`, `-fy`, `-fa`). Les deux captures sont presque
+  identiques et continues (un portatif DMR simplex émet 1 créneau sur 2) :
+  l'émetteur n'envoyait sans doute pas du DMR/C4FM standard. À préciser :
+  quel poste, quel mode ; essayer `-fz` (M17) et `-f1` (P25). Si c'était
+  une radio OpenRTX en YSF, son TX C4FM est faux.
+- `dsd-fme -fz` sur `dmr_burst000.wav` : syncs M17 STR. Les captures
+  « DMR » et « C4FM » étaient du M17 (l'émetteur était en M17 ; le mode
+  YSF d'OpenRTX passe par dv_io, pas par le modulateur M17). Bon test
+  témoin (la capture marche), mais DMR et C4FM restent à capturer avec un
+  vrai émetteur DMR / Yaesu C4FM.
+
+**7/12 nuit, NXDN RX : banc de test sur PC et correctif.**
+Banc hors radio (`nxdn_bench.c`, dans le scratchpad de la session) : il
+lit `nxdn_burst001.wav` (48 kHz), décime 1 sur 6 comme `csk6_codec.c`, et
+passe le vrai code `nxdn_modem.c` + `nxdn.c` du firmware, avec la même
+logique que `pull_nxdn()` (sync exacte, onset_reacquire coupé à la 1re
+trame).
+- Le dump : 0-0,6 s bruit de squelch ouvert (RMS ~13700), puis NXDN de
+  0,62 à 1,55 s (RMS ~1900), 4 niveaux très propres, débit exact.
+- Firmware tel quel : 0-1 trame décodée sur ~11 (dsd-fme : 8). Le suivi
+  d'offset part à ±12000 pour ±2000 de signal et le démodulateur se
+  resynchronise sans cesse.
+- Cause : l'inverse du passe-haut 40 Hz en RX (`nx_rxm.post`), qui
+  amplifie jusqu'à 32x sous 40 Hz le bruit qui précède le signal.
+- Sans lui : 3 à 7 trames selon le décalage de décimation. Une décimation
+  filtrée n'apporte rien. Reste une faiblesse d'acquisition (un décalage
+  donne 0 trame) : à améliorer plus tard.
+- Correctif : `dv_link.c`, suppression de `nxdn_hpf_inverse_init(
+  &nx_rxm.post, ...)` (le TX `nx_tx.pre` est inchangé). Compile.
+- À tester sur la radio : NXDN RX depuis le poste de référence.
+- Même schéma en C4FM (`ysf_hpf_inverse_init(&ysf_rxm.post, 40, ...)`) :
+  suspect pour l'audio RX C4FM, à vérifier avec une vraie capture C4FM.
