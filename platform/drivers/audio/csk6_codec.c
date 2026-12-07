@@ -487,8 +487,19 @@ static int16_t shape_voice(int16_t sample)
         return (int16_t) lp;
     }
     if (kind == 2) {
+        static int32_t lsb_lp1;
+        static int32_t lsb_lp2;
+
         y = (y * ssb_cos[phase & 15]) >> 15;
         phase++;
+        /*
+         * The 3 kHz product also leaves an image from 3 to 6 kHz,
+         * heard as a harsh hiss over LSB voice. Two one-pole stages
+         * near 3 kHz at 48 kHz (a = 0.4, 2/5) take it down.
+         */
+        lsb_lp1 += ((y - lsb_lp1) * 2) / 5;
+        lsb_lp2 += ((lsb_lp1 - lsb_lp2) * 2) / 5;
+        y = lsb_lp2;
     }
     if (kind == 2 || kind == 3) {
         y /= 2;

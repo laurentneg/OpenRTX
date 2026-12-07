@@ -14,7 +14,8 @@
 extern "C" {
 #endif
 
-#define DSTAR_PRE_BITS 64
+/* 1010 dotting, about 53 ms, so the far radio can open. */
+#define DSTAR_PRE_BITS 256
 #define DSTAR_FS_BITS  15
 #define DSTAR_HDR_BITS 660
 #define DSTAR_SYNC_BITS (32 + DSTAR_FS_BITS)

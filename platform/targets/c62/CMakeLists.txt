@@ -162,6 +162,7 @@ endif()
 option(C62_DSTAR "D-STAR conventional mode" OFF)
 option(C62_NXDN "NXDN conventional mode" OFF)
 option(C62_DPMR "dPMR direct mode" OFF)
+option(C62_YSF "C4FM / YSF mode" ON)
 option(C62_MBE "Download an optional AMBE vocoder into the build tree" OFF)
 set(C62_MBE_URL
     "https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz"
@@ -178,14 +179,16 @@ if(C62_MBE)
   set(C62_DSTAR ON)
   set(C62_NXDN ON)
   set(C62_DPMR ON)
+  set(C62_YSF ON)
 endif()
 
-if(C62_DSTAR OR C62_NXDN OR C62_DPMR)
+if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/fsk4.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/gmsk.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DSTAR/dstar.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/nxdn.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/nxdn_modem.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/dpmr.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/mbe_codec.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/dv_link.c
@@ -205,6 +208,13 @@ if(C62_DPMR)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DPMR.cpp)
   target_compile_definitions(app PRIVATE CONFIG_DPMR)
+endif()
+if(C62_YSF)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/ysf.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/ysf_modem.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_YSF.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_YSF)
 endif()
 
 if(C62_MBE)
@@ -331,7 +341,11 @@ if(C62_MBE)
             PFFFT_SIMD_DISABLE=1
             MBE_NO_TLS
             _USE_MATH_DEFINES)
+  # A plain library gets none of Zephyr's flags, so this one was built
+  # at -O0: one AMBE encode took up to 99 ms per 20 ms frame and the
+  # NXDN/C4FM transmit fell behind. -O2 here only, the rest stays -Os.
   target_compile_options(mbevocoder PRIVATE
+    -O2
     -mcpu=cortex-m33 -mthumb -mabi=aapcs
     -mfpu=fpv5-sp-d16 -mfloat-abi=hard -mfp16-format=ieee
     -ffunction-sections -fdata-sections -Wno-error
@@ -360,7 +374,7 @@ endif()
 
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}), D-STAR ${C62_DSTAR}, "
-               "NXDN ${C62_NXDN}, dPMR ${C62_DPMR}, vocoder ${C62_MBE}, "
+               "NXDN ${C62_NXDN}, dPMR ${C62_DPMR}, YSF ${C62_YSF}, vocoder ${C62_MBE}, "
                "REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "
                "(${C62_BASEBAND_DUMP_BAUD} baud, format "

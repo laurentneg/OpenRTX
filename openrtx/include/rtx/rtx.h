@@ -91,6 +91,7 @@ enum opmode
     OPMODE_DSTAR = 6,       /**< D-STAR             */
     OPMODE_NXDN  = 7,       /**< NXDN conventional  */
     OPMODE_DPMR  = 8,       /**< dPMR direct mode   */
+    OPMODE_YSF   = 11,      /**< C4FM / YSF         */
     OPMODE_USB   = 9,       /**< SSB USB, RX only   */
     OPMODE_LSB   = 10       /**< SSB LSB, RX only   */
 };

@@ -52,5 +52,23 @@ channel_t cps_getDefaultChannel()
     channel.tetra.issi       = 0;
     channel.tetra.listen_all = 1;
     channel.tetra.list_index = 0;
+    channel.nxdn_ran = 0;
+    channel.nxdn_96 = 0;
+    channel.nxdn_src = 1;
+    channel.nxdn_dst = 1;
+    channel.ysf_rx_dgid = 0;
+    channel.ysf_tx_dgid = 0;
+    channel.ysf_narrow = 0;
+    channel.ysf_dt = 2;
+    memset(channel.ysf_dest, ' ', sizeof(channel.ysf_dest));
+    memcpy(channel.ysf_dest, "ALL", 3);
+    memset(channel.dstar_ur, ' ', sizeof(channel.dstar_ur));
+    memcpy(channel.dstar_ur, "CQCQCQ  ", 8);
+    memset(channel.dstar_rpt1, ' ', sizeof(channel.dstar_rpt1));
+    memcpy(channel.dstar_rpt1, "DIRECT  ", 8);
+    memset(channel.dstar_rpt2, ' ', sizeof(channel.dstar_rpt2));
+    memcpy(channel.dstar_rpt2, "DIRECT  ", 8);
+    channel.dpmr_own = 1;
+    channel.dpmr_called = 1;
     return channel;
 }

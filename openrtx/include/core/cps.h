@@ -222,6 +222,32 @@ typedef struct
 }
 __attribute__((packed)) tetraInfo_t; // 6B
 
+/*
+ * Digital parameters that belong to one channel. Kept as a tail so the
+ * C62 flash image can store the historical channel prefix unchanged.
+ */
+#define DV_CHAN_FIELDS \
+    uint8_t  nxdn_ran; \
+    uint8_t  nxdn_96;          /* kept for layout, always 0 */ \
+    uint16_t nxdn_src; \
+    uint16_t nxdn_dst; \
+    uint8_t  ysf_rx_dgid; \
+    uint8_t  ysf_tx_dgid; \
+    uint8_t  ysf_narrow; \
+    uint8_t  ysf_dt; \
+    char     ysf_dest[10]; \
+    char     dstar_ur[8]; \
+    char     dstar_rpt1[8]; \
+    char     dstar_rpt2[8]; \
+    uint32_t dpmr_own; \
+    uint32_t dpmr_called;
+
+typedef struct
+{
+    DV_CHAN_FIELDS
+}
+__attribute__((packed)) dvChan_t;
+
 /**
  * Global TETRA talkgroup directory entry (GSSI + label).
  */
@@ -300,6 +326,18 @@ typedef struct
      * fields cannot clobber ISSI / listen_all / list_index.
      */
     tetraInfo_t tetra;
+
+    /*
+     * Per-channel digital parameters. They are not in the 5-byte
+     * FM/DMR/M17 union, and they are not edited from the global
+     * Digital menu. The shared callsign stays in settings.
+     * The anonymous struct matches dvChan_t so the tail can be
+     * stored apart from the historical channel prefix.
+     */
+    struct
+    {
+        DV_CHAN_FIELDS
+    };
 }
 __attribute__((packed)) channel_t;
 

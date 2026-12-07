@@ -122,6 +122,16 @@ openrtx/src/protocols/M17/Modulator.cpp
 openrtx/src/rtx/OpMode_FM.cpp
 openrtx/src/rtx/OpMode_M17.cpp
 openrtx/src/rtx/OpMode_TETRA.cpp
+openrtx/src/rtx/OpMode_YSF.cpp
+openrtx/include/rtx/OpMode_YSF.hpp
+openrtx/src/protocols/YSF/ysf.c
+openrtx/src/protocols/YSF/ysf_modem.c
+openrtx/include/protocols/YSF/ysf.h
+openrtx/include/protocols/YSF/ysf_modem.h
+openrtx/src/rtx/dv_link.c
+openrtx/src/rtx/dv_io.c
+openrtx/include/protocols/DSTAR/dstar.h
+tests/unit/ysf_frame.cpp
 openrtx/src/rtx/rtx.cpp
 openrtx/src/ui/default/ui.c
 openrtx/src/ui/default/ui_main.c

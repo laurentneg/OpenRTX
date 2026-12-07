@@ -11,6 +11,9 @@
  * 48-bit direct-mode sync used as FS2 by the common implementations of
  * ETSI TS 102 658, then a header (type, called id, own id, CRC) and one
  * 72-bit voice codeword. Symbol rate is 2400, the 6.25 kHz channel.
+ *
+ * The UV-32DM firmware has no dPMR modem, so this layer stays on that
+ * ETSI layout. Called and own IDs are the 24-bit fields of the header.
  */
 static const uint8_t sync_bytes[6] = {
     0x57, 0xff, 0x5f, 0x75, 0xd5, 0xdd

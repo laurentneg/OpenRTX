@@ -46,7 +46,7 @@ int nvm_readVfoChannelData(channel_t *channel)
 
     s = c62_storage_get();
     c62_storage_lock();
-    *channel = s->vfo_a;
+    c62_channel_load(channel, &s->vfo_a, &s->vfo_dv[0]);
     c62_storage_unlock();
     return 0;
 }
@@ -92,12 +92,20 @@ int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
 
     s = c62_storage_get();
     c62_storage_lock();
-    if (memcmp(&s->settings, settings, sizeof(*settings)) != 0 ||
-        memcmp(&s->vfo_a, vfo, sizeof(*vfo)) != 0)
     {
-        s->settings = *settings;
-        s->vfo_a    = *vfo;
-        c62_storage_mark_dirty_held();
+        c62_channel_prefix_t prefix;
+        dvChan_t dv;
+
+        c62_channel_store(&prefix, &dv, vfo);
+        if (memcmp(&s->settings, settings, sizeof(*settings)) != 0 ||
+            memcmp(&s->vfo_a, &prefix, sizeof(prefix)) != 0 ||
+            memcmp(&s->vfo_dv[0], &dv, sizeof(dv)) != 0)
+        {
+            s->settings = *settings;
+            s->vfo_a    = prefix;
+            s->vfo_dv[0] = dv;
+            c62_storage_mark_dirty_held();
+        }
     }
     c62_storage_unlock();
     return 0;
@@ -112,7 +120,7 @@ int nvm_readDwChannelData(channel_t *channel)
 
     s = c62_storage_get();
     c62_storage_lock();
-    *channel = s->vfo_b;
+    c62_channel_load(channel, &s->vfo_b, &s->vfo_dv[1]);
     c62_storage_unlock();
     return 0;
 }
@@ -126,10 +134,18 @@ int nvm_writeDwChannelData(const channel_t *channel)
 
     s = c62_storage_get();
     c62_storage_lock();
-    if (memcmp(&s->vfo_b, channel, sizeof(*channel)) != 0)
     {
-        s->vfo_b = *channel;
-        c62_storage_mark_dirty_held();
+        c62_channel_prefix_t prefix;
+        dvChan_t dv;
+
+        c62_channel_store(&prefix, &dv, channel);
+        if (memcmp(&s->vfo_b, &prefix, sizeof(prefix)) != 0 ||
+            memcmp(&s->vfo_dv[1], &dv, sizeof(dv)) != 0)
+        {
+            s->vfo_b = prefix;
+            s->vfo_dv[1] = dv;
+            c62_storage_mark_dirty_held();
+        }
     }
     c62_storage_unlock();
     return 0;

@@ -23,8 +23,8 @@ extern "C" {
 
 /**
  * One conventional voice frame. payload is 18 bits, MSB first in 3 bytes.
- * voice is 288 bits, MSB first in 36 bytes. The symbol rate is not part
- * of the frame: 2400 sym/s is 6.25 kHz, 4800 sym/s is 12.5 kHz.
+ * voice is 288 bits, MSB first in 36 bytes. OpenRTX sends this frame
+ * at 2400 sym/s, the 6.25 kHz channel.
  */
 typedef struct
 {
@@ -46,6 +46,15 @@ size_t nxdn_sync_dibits(uint8_t *dibits);
 
 int nxdn_frame_encode(const nxdn_frame_t *frame, uint8_t out[48]);
 int nxdn_frame_decode(const uint8_t in[48], nxdn_frame_t *frame);
+
+/**
+ * \brief Direct-mode announcement: VCALL, or TX_REL when release is set.
+ *
+ * Both FACCH1 halves carry the same 80-bit message. The SACCH is idle.
+ * @return 0 on success.
+ */
+int nxdn_header_encode(uint8_t ran, uint16_t src, uint16_t dst,
+                       int release, uint8_t out[48]);
 
 /** Expand 384 bits to 192 dibits, MSB pair first. */
 void nxdn_bits_to_dibits(const uint8_t in[48], uint8_t dibits[192]);

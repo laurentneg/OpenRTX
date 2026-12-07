@@ -133,6 +133,10 @@ typedef struct
     const char *dpmr;
     const char *usb;
     const char *lsb;
+    const char *ysf;
+    const char *ran;
+    const char *dgid;
+    const char *digital;
 }
 stringsTable_t;
 

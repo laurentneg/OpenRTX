@@ -1342,6 +1342,12 @@ m17_replay_test = executable('m17_replay_test',
                              sources : unit_test_src + m17_replay_src + m17_signal_src + ['tests/unit/M17_replay.cpp'],
                              kwargs  : m17_replay_test_opts)
 
+ysf_frame_test = executable('ysf_frame_test',
+    sources : ['openrtx/src/protocols/YSF/ysf.c', 'tests/unit/ysf_frame.cpp'],
+    include_directories : linux_inc,
+    dependencies : catch2_dep)
+
+test('YSF Frame Test', ysf_frame_test)
 test('M17 Golay Unit Test',   m17_golay_test)
 test('M17 Viterbi Unit Test', m17_viterbi_test)
 test('M17 Demodulator Test',  m17_demodulator_test)

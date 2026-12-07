@@ -50,6 +50,8 @@ enum uiScreen
     SETTINGS_RADIO,
     SETTINGS_M17,
     SETTINGS_FM,
+    SETTINGS_DIGITAL,
+    SETTINGS_DV_PAGE,
 #if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
     SETTINGS_TETRA,
 #endif
@@ -84,6 +86,19 @@ enum channelEditItems
     CE_M17_CAN,
     CE_M17_DEST,
     CE_TETRA_LIST,
+    CE_NXDN_RAN,
+    CE_NXDN_SRC,
+    CE_NXDN_DST,
+    CE_DSTAR_UR,
+    CE_DSTAR_RPT1,
+    CE_DSTAR_RPT2,
+    CE_YSF_RX,
+    CE_YSF_TX,
+    CE_YSF_DEST,
+    CE_YSF_DEV,
+    CE_YSF_DT,
+    CE_DPMR_OWN,
+    CE_DPMR_CALLED,
     CE_SAVE,
     CE_NUM
 };
@@ -120,13 +135,8 @@ enum settingsItems
     S_GPS,
 #endif
     S_RADIO,
-#ifdef CONFIG_M17
-    S_M17,
-#endif
     S_FM,
-#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
-    S_TETRA,
-#endif
+    S_DIGITAL,
     S_ACCESSIBILITY,
     S_RESET2DEFAULTS,
 };
@@ -204,13 +214,22 @@ enum settingsRadioItems
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     R_EXTENDED_RX,
 #endif
-    R_CALLSIGN, /* Global callsign for every digital TX mode */
+};
+
+enum dvMenuKind
+{
+    DV_KIND_CALL = 0,
+    DV_KIND_M17,
+    DV_KIND_DSTAR,
+    DV_KIND_NXDN,
+    DV_KIND_DPMR,
+    DV_KIND_YSF,
+    DV_KIND_TETRA
 };
 
 enum settingsM17Items
 {
-    M17_CALLSIGN = 0,
-    M17_METATEXT,
+    M17_METATEXT = 0,
     M17_CAN,
     M17_CAN_RX
 };
@@ -307,6 +326,7 @@ typedef struct ui_state_t
     freq_t new_offset;
     // Which state to return to when we exit menu
     uint8_t last_main_state;
+    uint8_t dv_page; /* which digital mode the settings page edits */
     /* Show "TX prohibited" until this tick (0 = hidden) */
     long long tx_prohibit_until;
 #if defined(CONFIG_UI_NO_KEYBOARD)

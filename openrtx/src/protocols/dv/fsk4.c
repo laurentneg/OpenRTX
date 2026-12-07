@@ -6,8 +6,17 @@
 
 #include "protocols/dv/fsk4.h"
 
-/* Peak of a +3 symbol. +1 is one third of this. */
-#define FSK4_AMP 6000
+/* Default +1 level. Callers set the real deviation with fsk4_set_unit. */
+static int fsk4_unit = 6000;
+
+void fsk4_set_unit(int counts)
+{
+    if (counts < 200)
+        counts = 200;
+    if (counts > 12000)
+        counts = 12000;
+    fsk4_unit = counts;
+}
 
 /* Last symbol, so a frame continues the previous edge. */
 static int16_t tx_prev;
@@ -86,7 +95,7 @@ size_t fsk4_mod(const uint8_t *dibits, size_t n, int sym_rate,
         return 0;
 
     for (i = 0; i < n; i++) {
-        int16_t level = (int16_t) (symbol_level(dibits[i]) * FSK4_AMP);
+        int16_t level = (int16_t) (symbol_level(dibits[i]) * fsk4_unit);
         int edge = sps / 5;
         int k;
 
@@ -214,7 +223,7 @@ int fsk4_sync(const int16_t *in, size_t n, int sym_rate,
      * stalls the RTX thread. Step, then check the neighbours. The
      * larger magnitude wins, so an inverted discriminator still locks.
      */
-    for (pos = 0; pos + need <= n; pos += 4) {
+    for (pos = 0; pos + need <= n; pos += 1) {
         int32_t score = fsk4_score(in + pos, sps, sync, ns);
         int32_t mag = (score < 0) ? -score : score;
 

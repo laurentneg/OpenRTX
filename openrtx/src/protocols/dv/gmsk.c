@@ -11,7 +11,11 @@
 #define GMSK_SPS  (GMSK_RATE / GMSK_BPS)
 #define GMSK_SPAN 3
 #define GMSK_TAPS (GMSK_SPAN * GMSK_SPS)
-#define GMSK_AMP  8000
+/*
+ * D-STAR peak deviation is about ±1200 Hz. M17's outer symbol is
+ * about 23000 counts at ±2400 Hz on this radio.
+ */
+#define GMSK_AMP  11500
 
 static float taps[GMSK_TAPS];
 static int taps_ready;

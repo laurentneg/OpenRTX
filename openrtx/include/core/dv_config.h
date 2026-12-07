@@ -29,10 +29,18 @@ typedef struct
     uint16_t nxdn_src;
     uint16_t nxdn_dst;
     uint8_t  nxdn_ran;
-    uint8_t  nxdn_96;     /* 0 = 6.25 kHz, 1 = 12.5 kHz */
+    uint8_t  nxdn_96;     /* kept for layout, always 0 */
     uint8_t  _pad[2];
     uint32_t dpmr_own;    /* 24 bits used */
     uint32_t dpmr_called;
+    uint8_t  ysf_rx_dgid; /* 0 = receive every DG-ID */
+    uint8_t  ysf_tx_dgid;
+    uint8_t  ysf_narrow;  /* 0 = wide +/-2700 Hz, 1 = narrow */
+    uint8_t  ysf_dt;      /* 0 V/D-1, 1 Data FR, 2 DN, 3 VW */
+    char     ysf_dest[10];
+    char     ysf_src[10];
+    char     ysf_down[10];
+    char     ysf_up[10];
 }
 __attribute__((packed)) dvConfig_t;
 

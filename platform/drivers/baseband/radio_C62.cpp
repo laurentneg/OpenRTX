@@ -160,9 +160,9 @@ static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
 static bool flatMode(enum opmode mode)
 {
     return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
         || (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN)
-        || (mode == OPMODE_DPMR)
+        || (mode == OPMODE_DPMR) || (mode == OPMODE_YSF)
 #endif
         ;
 }
@@ -173,21 +173,19 @@ static bool envelopeMode(enum opmode mode)
     return mode == OPMODE_AM || mode == OPMODE_USB || mode == OPMODE_LSB;
 }
 
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
 #define C62_DV_REG43_125 0x7808
 #define C62_DV_REG43_625 0x7818
 
 static bool dvMode(enum opmode mode)
 {
     return (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN) ||
-           (mode == OPMODE_DPMR);
+           (mode == OPMODE_DPMR) || (mode == OPMODE_YSF);
 }
 
 static bool dvNarrow(void)
 {
-    if (radioMode == OPMODE_DPMR)
-        return true;
-    if (radioMode == OPMODE_NXDN && config->dv.nxdn_96 == 0)
+    if (radioMode == OPMODE_DPMR || radioMode == OPMODE_NXDN)
         return true;
     return false;
 }
@@ -227,7 +225,7 @@ static void applyM17Fields(bool transmit)
     }
 #endif
 
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
     if (dvMode(radioMode) && transmit) {
         uint16_t value;
 
@@ -322,6 +320,10 @@ void radio_setOpmode(const enum opmode mode)
         bk4819_set_am(&c62_bk4819, false);
         bk4819_set_sideband(&c62_bk4819, 0);
         amAvgInit = false;
+        /* AFC back on, so every other mode finds it as before. */
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_73,
+                        BK4819_readReg(&c62_bk4819, BK4819_REG_73)
+                        & (uint16_t) ~(1u << 4));
     }
 
     // Save the FM values; radio_enableRx/Tx() apply the M17 ones
@@ -389,14 +391,13 @@ void radio_enableRx()
         bk4819_set_freq(&c62_bk4819, (uint32_t) tune);
     }
 
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
-    if (dvMode(radioMode))
-        c62_rx_reg43 = dvNarrow() ? C62_DV_REG43_625 : C62_DV_REG43_125;
-    else
-        c62_rx_reg43 = C62_M17_RX_REG43;
-#else
+    /*
+     * NXDN 6.25 kHz used to select REG_43 0x7818. On this radio that
+     * bandwidth mode drives the discriminator to the ADC rails even
+     * with no carrier, so a real signal has no eye left. M17 receives
+     * on the wide flat filter; ±1050 Hz still fits in it.
+     */
     c62_rx_reg43 = C62_M17_RX_REG43;
-#endif
 
     if (flatMode(radioMode)) {
         applyM17Fields(false);
@@ -418,6 +419,22 @@ void radio_enableRx()
             bk4819_enable_rx_ctcss(&c62_bk4819, config->rxTone);
     }
 
+    /*
+     * REG_73 bit 4 disables the AFC. It pulled AM and sideband audio
+     * towards the carrier or the voice, a warble on USB/LSB. The
+     * UV-K1/K5 v3 firmware turns it off outside FM; M17 and the other
+     * flat modes keep the value they had.
+     */
+    if (!flatMode(radioMode)) {
+        uint16_t r73 = BK4819_readReg(&c62_bk4819, BK4819_REG_73);
+
+        if (envelopeMode(radioMode))
+            r73 |= (uint16_t) (1u << 4);
+        else
+            r73 &= (uint16_t) ~(1u << 4);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_73, r73);
+    }
+
     bk4819_rx_on(&c62_bk4819);
     radioStatus = RX;
 }
@@ -434,7 +451,7 @@ void radio_enableTx()
         !freq_tx_permitted(config->txFrequency, envelopeMode(radioMode)))
         return;
 #ifndef CONFIG_MBE
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
     /* Voice frames need the optional vocoder. */
     if (dvMode(radioMode))
         return;

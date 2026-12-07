@@ -106,10 +106,18 @@ void platform_init_csk6()
 
     /* C62 can boot with power button off when charging.
      * That's why we put a wait here until the power button is switched on.
+     * The green LED shows the charge. Red is tied to the PA, so it cannot
+     * be mixed in to make orange without transmitting.
      */
     do {
-        sleepFor(0, 10);
+        sleepFor(0, 100);
+        (void) platform_getVbat();
+        if (is_battery_charging)
+            platform_ledOn(GREEN);
+        else
+            platform_ledOff(GREEN);
     } while (!platform_pwrButtonStatus());
+    platform_ledOff(GREEN);
 
     // Enable keyboard backlight
     gpio_pin_set_dt(&led_keyboard, 1);
@@ -198,6 +206,11 @@ uint16_t platform_getVbat()
 
     //printk("Battery: %d mV\n", battery_voltage_mv);
     return (uint16_t)battery_voltage_mv;
+}
+
+bool platform_isCharging(void)
+{
+    return is_battery_charging;
 }
 
 uint8_t platform_getMicLevel()

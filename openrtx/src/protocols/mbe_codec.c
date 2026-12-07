@@ -36,6 +36,20 @@ int mbe_encode(int kind, const int16_t *pcm, uint8_t *bits)
     return -1;
 }
 
+int mbe_decode_ambe49(const uint8_t *parms, int16_t *pcm)
+{
+    (void) parms;
+    (void) pcm;
+    return -1;
+}
+
+int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms)
+{
+    (void) pcm;
+    (void) parms;
+    return -1;
+}
+
 #else
 
 #include <mbelib/mbelib.h>
@@ -48,7 +62,9 @@ int mbe_encode(int kind, const int16_t *pcm, uint8_t *bits)
 #endif
 
 static MBE_STORE mbe_parms cur_p, prev_p, enh_p;
+static MBE_STORE mbe_parms tx_cur, tx_prev, tx_enh;
 static int parms_ready;
+static int tx_ready;
 
 /* D-STAR on-air bit i lands in ambe_fr[w][x]. */
 static const int dstar_w[72] = {
@@ -68,6 +84,31 @@ static const int dstar_x[72] = {
     2, 0, 1, 13, 0, 12, 10, 11, 0, 12, 1, 13
 };
 
+/*
+ * AMBE+2 on-air dibit i: the high bit lands in fr[w][x] and the low
+ * bit in fr[y][z]. NXDN, dPMR and YSF V/D-1 share this map.
+ */
+static const int plus_w[36] = {
+    0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 2,
+    0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2
+};
+static const int plus_x[36] = {
+    23, 10, 22, 9, 21, 8, 20, 7, 19, 6, 18, 5,
+    17, 4, 16, 3, 15, 2, 14, 1, 13, 0, 12, 10,
+    11, 9, 10, 8, 9, 7, 8, 6, 7, 5, 6, 4
+};
+static const int plus_y[36] = {
+    0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 0, 3,
+    1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3,
+    1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3
+};
+static const int plus_z[36] = {
+    5, 3, 4, 2, 3, 1, 2, 0, 1, 13, 0, 12,
+    22, 11, 21, 10, 20, 9, 19, 8, 18, 7, 17, 6,
+    16, 5, 15, 4, 14, 3, 13, 2, 12, 1, 11, 0
+};
+
 static int bit_get(const uint8_t *p, unsigned i)
 {
     return (p[i >> 3] & (uint8_t) (0x80u >> (i & 7))) != 0;
@@ -85,11 +126,89 @@ static void bits_to_fr(int kind, const uint8_t *bits, char fr[4][24])
         if (kind == MBE_DSTAR) {
             row = dstar_w[i];
             col = dstar_x[i];
-        } else {
-            row = (int) (i / 24);
-            col = (int) (i % 24);
+            fr[row][col] = bit_get(bits, i) ? 1 : 0;
         }
-        fr[row][col] = bit_get(bits, i) ? 1 : 0;
+    }
+    if (kind != MBE_DSTAR) {
+        for (i = 0; i < 36; i++) {
+            fr[plus_w[i]][plus_x[i]] = bit_get(bits, 2 * i) ? 1 : 0;
+            fr[plus_y[i]][plus_z[i]] =
+                bit_get(bits, 2 * i + 1) ? 1 : 0;
+        }
+    }
+}
+
+/*
+ * Receive level. The vocoder's own short conversion clipped loud
+ * speech before anything here could lower it; only whispers came
+ * through clean. A fixed float factor was no better: the float scale
+ * differs between vocoder versions and the voice became inaudible.
+ *
+ * So the level is set from the signal itself, whatever its scale:
+ * the peak of each 20 ms frame, held and decaying slowly (about 3 s
+ * to halve), is brought to MBE_RX_TARGET. A loud frame raises the
+ * hold before it is scaled, so it is never clipped. Pauses do not
+ * lower the hold quickly, so noise is not pumped up between words.
+ */
+#define MBE_RX_TARGET 10000.0f /* peak of speech, about -10 dBFS */
+#define MBE_RX_KNEE   14000.0f /* safety: linear below, compressed above */
+#define MBE_RX_CEIL   30000.0f /* never reached: no hard clip */
+#define MBE_RX_DECAY  0.985f   /* hold decay per 20 ms frame: 1 s to halve */
+#define MBE_RX_ATTACK 2.0f     /* hold rise per frame, at most */
+#define MBE_RX_FLOOR  16.0f    /* hold never below the call's peak / 16 */
+
+static float rx_hold;
+static float rx_long;
+
+static void pcm_from_float(const float *in, int16_t *pcm)
+{
+    const float room = MBE_RX_CEIL - MBE_RX_KNEE;
+    float peak = 0.0f;
+    float gain;
+    unsigned i;
+
+    for (i = 0; i < MBE_PCM; i++) {
+        float a = (in[i] < 0.0f) ? -in[i] : in[i];
+
+        if (a > peak && a < 1.0e30f)
+            peak = a;
+    }
+    /*
+     * A frame with bit errors can come out far louder than speech.
+     * Taken whole, it held the gain down for many seconds and the
+     * voice seemed to drop out. The hold rises by MBE_RX_ATTACK at
+     * most per frame; the limiter below takes the rest of the spike.
+     */
+    rx_hold *= MBE_RX_DECAY;
+    if (peak > rx_hold) {
+        if (rx_hold > 1.0e-6f && peak > rx_hold * MBE_RX_ATTACK)
+            rx_hold *= MBE_RX_ATTACK;
+        else
+            rx_hold = peak;
+    }
+    /*
+     * In pauses the hold keeps falling. Without a floor the gain grew
+     * until vocoder noise was as loud as speech.
+     */
+    rx_long *= 0.999f;
+    if (rx_hold > rx_long)
+        rx_long = rx_hold;
+    if (rx_hold < rx_long / MBE_RX_FLOOR)
+        rx_hold = rx_long / MBE_RX_FLOOR;
+    gain = (rx_hold > 0.0f) ? MBE_RX_TARGET / rx_hold : 0.0f;
+
+    for (i = 0; i < MBE_PCM; i++) {
+        float x = in[i] * gain;
+        float a = (x < 0.0f) ? -x : x;
+
+        if (!(a <= MBE_RX_CEIL))
+            a = MBE_RX_CEIL;
+        if (a > MBE_RX_KNEE) {
+            float over = a - MBE_RX_KNEE;
+
+            a = MBE_RX_KNEE + over / (1.0f + over / room);
+        }
+        pcm[i] = (int16_t) ((x < 0.0f) ? -a : a);
     }
 }
 
@@ -135,6 +254,7 @@ int mbe_decode(int kind, const uint8_t *bits, int16_t *pcm)
 {
     char fr[4][24];
     char data[49];
+    float out[MBE_PCM];
     int err = 0;
     int err2 = 0;
     char text[64];
@@ -145,12 +265,13 @@ int mbe_decode(int kind, const uint8_t *bits, int16_t *pcm)
     bits_to_fr(kind, bits, fr);
     memset(text, 0, sizeof(text));
     if (kind == MBE_DSTAR) {
-        mbe_processAmbe3600x2400Frame(pcm, &err, &err2, text, fr, data,
-                                     &cur_p, &prev_p, &enh_p, 3);
+        mbe_processAmbe3600x2400Framef(out, &err, &err2, text, fr, data,
+                                      &cur_p, &prev_p, &enh_p, 3);
     } else {
-        mbe_processAmbe3600x2450Frame(pcm, &err, &err2, text, fr, data,
-                                     &cur_p, &prev_p, &enh_p, 3);
+        mbe_processAmbe3600x2450Framef(out, &err, &err2, text, fr, data,
+                                      &cur_p, &prev_p, &enh_p, 3);
     }
+    pcm_from_float(out, pcm);
     return 0;
 }
 
@@ -175,6 +296,65 @@ int mbe_encode(int kind, const int16_t *pcm, uint8_t *bits)
             bits[i >> 3] = (uint8_t) (bits[i >> 3] |
                 (uint8_t) (0x80u >> (i & 7)));
     }
+    return 0;
+}
+
+static void pack49(const char d[49], uint8_t *parms)
+{
+    unsigned i;
+
+    memset(parms, 0, 7);
+    for (i = 0; i < 49; i++) {
+        if (d[i] & 1)
+            parms[i >> 3] = (uint8_t) (parms[i >> 3] |
+                (uint8_t) (0x80u >> (i & 7)));
+    }
+}
+
+int mbe_decode_ambe49(const uint8_t *parms, int16_t *pcm)
+{
+    char d[49];
+    float out[MBE_PCM];
+    int err = 0;
+    int err2 = 0;
+    char text[64];
+    unsigned i;
+
+    if (parms == NULL || pcm == NULL)
+        return -1;
+    parms_init();
+    for (i = 0; i < 49; i++)
+        d[i] = bit_get(parms, i) ? 1 : 0;
+    memset(text, 0, sizeof(text));
+    mbe_processAmbe2450Dataf(out, &err, &err2, text, d,
+                             &cur_p, &prev_p, &enh_p, 3);
+    pcm_from_float(out, pcm);
+    return 0;
+}
+
+int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms)
+{
+    uint8_t air[9];
+    char fr[4][24];
+    char data[49];
+    int16_t dump[MBE_PCM];
+    int err = 0;
+    int err2 = 0;
+    char text[64];
+
+    if (pcm == NULL || parms == NULL)
+        return -1;
+    if (mbe_encode(MBE_PLUS, pcm, air) != 0)
+        return -1;
+    if (!tx_ready) {
+        mbe_initMbeParms(&tx_cur, &tx_prev, &tx_enh);
+        tx_ready = 1;
+    }
+    bits_to_fr(MBE_PLUS, air, fr);
+    memset(text, 0, sizeof(text));
+    mbe_processAmbe3600x2450Frame(dump, &err, &err2, text, fr, data,
+                                  &tx_cur, &tx_prev, &tx_enh, 3);
+    pack49(data, parms);
     return 0;
 }
 

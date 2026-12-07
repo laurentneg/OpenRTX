@@ -5,8 +5,15 @@
  */
 
 #include "core/battery.h"
+#include "interfaces/platform.h"
 #include "hwconfig.h"
 #include <math.h>
+
+__attribute__((weak))
+bool platform_isCharging(void)
+{
+    return false;
+}
 
 /*
  * Minimum and maximum battery voltages expressed in fixed point Q8.8 format.

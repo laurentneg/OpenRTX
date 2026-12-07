@@ -211,7 +211,7 @@ void *ui_threadFunc(void *arg)
         {
             channel_t ch_snap;
             settings_t set_snap;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
             dvConfig_t dv_snap;
 #endif
             bool tone_en;
@@ -227,8 +227,27 @@ void *ui_threadFunc(void *arg)
             else
                 ch_snap = state.channel;
             set_snap = state.settings;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
             dv_snap = state.dv;
+            dv_snap.nxdn_ran = ch_snap.nxdn_ran;
+            dv_snap.nxdn_96 = 0;
+            dv_snap.nxdn_src = ch_snap.nxdn_src;
+            dv_snap.nxdn_dst = ch_snap.nxdn_dst;
+            dv_snap.ysf_rx_dgid = ch_snap.ysf_rx_dgid;
+            dv_snap.ysf_tx_dgid = ch_snap.ysf_tx_dgid;
+            dv_snap.ysf_narrow = ch_snap.ysf_narrow;
+            dv_snap.ysf_dt = ch_snap.ysf_dt;
+            memcpy(dv_snap.ysf_dest, ch_snap.ysf_dest, 10);
+            memcpy(dv_snap.dstar_ur, ch_snap.dstar_ur, 8);
+            memcpy(dv_snap.dstar_rpt1, ch_snap.dstar_rpt1, 8);
+            memcpy(dv_snap.dstar_rpt2, ch_snap.dstar_rpt2, 8);
+            dv_snap.dpmr_own = ch_snap.dpmr_own;
+            dv_snap.dpmr_called = ch_snap.dpmr_called;
+            memset(dv_snap.dstar_my, ' ', 8);
+            memcpy(dv_snap.dstar_my, set_snap.callsign, 8);
+            memset(dv_snap.ysf_src, ' ', 10);
+            memcpy(dv_snap.ysf_src, set_snap.callsign, 10);
+            state.dv = dv_snap;
 #endif
             tone_en  = state.tone_enabled;
             tx_disable = ch_snap.rx_only || state.txDisable ||
@@ -267,18 +286,24 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.txDisable = tx_disable;
 
             /*
-             * CAN belongs to the channel on the air. A one-letter module
-             * is local to that channel and must stay off the LSF
-             * destination, otherwise other radios drop the transmission.
+             * CAN belongs to the channel on the air. The module letter
+             * is the LSF destination. Empty means broadcast, shown as ALL.
              */
             rtx_cfg.can = (ch_snap.mode == OPMODE_M17) ? ch_snap.m17.txCan : 0;
             rtx_cfg.canRxEn = set_snap.m17_can_rx;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
             rtx_cfg.dv = dv_snap;
 #endif
             strncpy(rtx_cfg.source_address, set_snap.callsign, 10);
             memset(rtx_cfg.destination_address, 0,
                    sizeof(rtx_cfg.destination_address));
+            if (ch_snap.mode == OPMODE_M17)
+            {
+                char mod = channel_m17_module(&ch_snap);
+
+                if (mod != '\0')
+                    rtx_cfg.destination_address[0] = mod;
+            }
 
 #ifdef CONFIG_TETRA
             rtx_cfg.tetra_issi = ch_snap.tetra.issi;

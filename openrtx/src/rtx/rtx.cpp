@@ -5,6 +5,7 @@
  */
 
 #include "interfaces/radio.h"
+#include "interfaces/platform.h"
 #include "hwconfig.h"
 #include <string.h>
 #include "core/spectrum.h"
@@ -22,6 +23,9 @@
 #endif
 #ifdef CONFIG_DPMR
 #include "rtx/OpMode_DPMR.hpp"
+#endif
+#ifdef CONFIG_YSF
+#include "rtx/OpMode_YSF.hpp"
 #endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
@@ -61,6 +65,9 @@ static OpMode_NXDN nxdnMode;
 #endif
 #ifdef CONFIG_DPMR
 static OpMode_DPMR dpmrMode;
+#endif
+#ifdef CONFIG_YSF
+static OpMode_YSF ysfMode;
 #endif
 
 
@@ -236,6 +243,9 @@ void rtx_task()
 #ifdef CONFIG_DPMR
                 case OPMODE_DPMR:  currMode = &dpmrMode;  break;
 #endif
+#ifdef CONFIG_YSF
+                case OPMODE_YSF:   currMode = &ysfMode;   break;
+#endif
                 default:   currMode = &noMode;
             }
 
@@ -331,6 +341,13 @@ void rtx_task()
      * version of the RSSI level.
      */
     currMode->update(&rtxStatus, reconfigure);
+
+    /*
+     * Charge indicator only while nothing else owns the LED.
+     * RX and TX set it themselves just above; leave that choice.
+     */
+    if (rtxStatus.opStatus == OFF && platform_isCharging())
+        platform_ledOn(GREEN);
 }
 
 rssi_t rtx_getRssi()

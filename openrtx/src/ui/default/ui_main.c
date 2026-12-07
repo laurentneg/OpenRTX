@@ -258,10 +258,11 @@ static bool _ui_callShown(void)
         return _ui_tetraCallShown(&ts);
     }
 #endif
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
     if (last_state.channel.mode == OPMODE_DSTAR ||
         last_state.channel.mode == OPMODE_NXDN ||
-        last_state.channel.mode == OPMODE_DPMR) {
+        last_state.channel.mode == OPMODE_DPMR ||
+        last_state.channel.mode == OPMODE_YSF) {
         rtxStatus_t st = rtx_getCurrentStatus();
 
         /* Who is transmitting, the same way M17 takes the screen. */
@@ -413,10 +414,11 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                       color_white, "%s", currentLanguage->lsb);
             break;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
         case OPMODE_DSTAR:
         case OPMODE_NXDN:
         case OPMODE_DPMR:
+        case OPMODE_YSF:
         {
             rtxStatus_t st = rtx_getCurrentStatus();
             const char *name = currentLanguage->dstar;
@@ -425,6 +427,8 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                 name = currentLanguage->nxdn;
             else if (last_state.channel.mode == OPMODE_DPMR)
                 name = currentLanguage->dpmr;
+            else if (last_state.channel.mode == OPMODE_YSF)
+                name = currentLanguage->ysf;
             if (st.dv_synced && st.dv_rx[0] != '\0') {
                 gfx_print(layout.line1_pos, layout.line2_font,
                           TEXT_ALIGN_CENTER, color_white, "%s", name);
@@ -633,10 +637,11 @@ void _ui_drawMainBottom()
         case OPMODE_AM:
         case OPMODE_USB:
         case OPMODE_LSB:
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
         case OPMODE_DSTAR:
         case OPMODE_NXDN:
         case OPMODE_DPMR:
+        case OPMODE_YSF:
 #endif
         case OPMODE_FM:
             gfx_drawSmeter(meter_pos,
@@ -788,8 +793,17 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 #endif
 #ifdef CONFIG_NXDN
         case OPMODE_NXDN:
-            sniprintf(buf, len, "%s %s", currentLanguage->nxdn,
-                      last_state.dv.nxdn_96 ? "12.5" : "6.25");
+            sniprintf(buf, len, "%s 6.25 R%u", currentLanguage->nxdn,
+                      ch->nxdn_ran);
+            break;
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+            sniprintf(buf, len, "%s %s T%u R%u",
+                      currentLanguage->ysf,
+                      ch->ysf_narrow ? "N" : "W",
+                      (unsigned) ch->ysf_tx_dgid,
+                      (unsigned) ch->ysf_rx_dgid);
             break;
 #endif
 #ifdef CONFIG_DPMR
@@ -831,18 +845,16 @@ static void _ui_tetraNetText(char *buf, size_t len, bool active_rx)
     struct tetraStatus ts;
 
     buf[0] = '\0';
+    /*
+     * The other VFO keeps its own channel text. Network data is drawn
+     * only for the receiver that is actually on this frequency.
+     */
     if (!active_rx)
-    {
-        sniprintf(buf, len, "Scan");
         return;
-    }
 
     tetra_getStatus(&ts);
     if (!ts.sync)
-    {
-        sniprintf(buf, len, "Scan");
         return;
-    }
     if (ts.sysinfo)
         sniprintf(buf, len, "%u-%u LA %u", ts.mcc, ts.mnc, ts.la);
     else
@@ -1084,11 +1096,12 @@ static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
  * Side slot: channel number on a memory, "VFO A/B" on a VFO.
  * dw_side_b tracks which stored VFO is currently in state.channel.
  */
-static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index)
+static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
+                          int side)
 {
     if (mem)
         sniprintf(buf, len, "%u", (unsigned)(index + 1));
-    else if (last_state.dw_side_b)
+    else if (side == 1 || (side < 0 && last_state.dw_side_b))
         sniprintf(buf, len, "VFO B");
     else
         sniprintf(buf, len, "VFO A");
@@ -1225,7 +1238,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
         uint16_t side_w;
 
         _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
-        _ui_sideMark(mark, sizeof(mark), mem, index);
+        _ui_sideMark(mark, sizeof(mark), mem, index, is_a ? 0 : 1);
         gfx_print((point_t){ pad, by }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   side_col, "%s", mark);
         side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
@@ -1341,7 +1354,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     uint16_t x = pad;
 
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, true, ui);
-    _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index);
+    _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
 
     if (mem_mode)
         x = (uint16_t)(pad + _ui_drawChip(pad, y, color_orange, mark) + 4);
@@ -1394,7 +1407,7 @@ static void _ui_drawTetraMark(bool mem_mode)
 {
     char mark[8];
 
-    _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index);
+    _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
     _ui_drawChip(layout.horizontal_pad, (uint16_t)(layout.top_h + 1),
                  mem_mode ? color_orange : color_blue, mark);
 }

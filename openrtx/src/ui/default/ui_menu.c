@@ -365,10 +365,6 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         return 0;
     }
 #endif
-    if (index == R_CALLSIGN) {
-        sniprintf(buf, max_len, "%s", currentLanguage->callsign);
-        return 0;
-    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -442,9 +438,6 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                                                        currentLanguage->off);
             return 0;
 #endif
-        case R_CALLSIGN:
-            sniprintf(buf, max_len, "%s", last_state.settings.callsign);
-            return 0;
     }
 
     uint32_t div    = 1;
@@ -489,10 +482,6 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
 
     switch(index)
     {
-        case M17_CALLSIGN:
-            sniprintf(buf, max_len, "%s", last_state.settings.callsign);
-            break;
-
         case M17_METATEXT:
             // limit display to 8 characters
             if (strlen(last_state.settings.M17_meta_text) > 7)
@@ -571,17 +560,21 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 
     switch (index) {
         case CTCSS_Tone: {
-            uint16_t tone = ctcss_tone[last_state.channel.fm.txTone];
+            const channel_t *fch = _ui_focusChannel();
+            uint16_t tone = ctcss_tone[fch->fm.txTone];
             sniprintf(buf, max_len, "%d.%d", (tone / 10), (tone % 10));
             break;
         }
 
         case CTCSS_Enabled:
+        {
+            const channel_t *fch = _ui_focusChannel();
             sniprintf(buf, max_len, "%s",
-                    _ui_getToneEnabledString(last_state.channel.fm.txToneEn,
-                                             last_state.channel.fm.rxToneEn,
+                    _ui_getToneEnabledString(fch->fm.txToneEn,
+                                             fch->fm.rxToneEn,
                                              false));
             break;
+        }
     }
 
     return 0;
@@ -1104,23 +1097,6 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
     // Print "M17 Settings" on top bar
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, currentLanguage->m17settings);
-    if((ui_state->edit_mode) && (ui_state->menu_selected == M17_CALLSIGN))
-    {
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
-        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                               (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
-
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                    layout.horizontal_pad, layout.menu_font,
-                    TEXT_ALIGN_LEFT, color_white, currentLanguage->callsign);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        // Print M17 callsign being typed
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
-    }
-    else
     if((ui_state->edit_meta_text) && (ui_state->menu_selected == M17_METATEXT))
     {
         const uint8_t BOX_PAD = 2;
@@ -1267,13 +1243,6 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, "%s%cHz", buf, prefix);
-    }
-    else if ((ui_state->menu_selected == R_CALLSIGN) && (ui_state->edit_mode))
-    {
-        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->callsign);
-        gfx_print(layout.line3_large_pos, layout.input_font,
-                  TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
     }
     else
     {
@@ -1423,7 +1392,18 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     else if (ch->mode == OPMODE_NXDN)
     {
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT, color_white,
-                  state.dv.nxdn_96 ? "  12.5k" : "  6.25k");
+                  "  6.25k");
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                  "R%u", ch->nxdn_ran);
+    }
+#endif
+#ifdef CONFIG_YSF
+    else if (ch->mode == OPMODE_YSF)
+    {
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT, color_white,
+                  ch->ysf_narrow ? "  Narrow" : "    Wide");
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                  "DG%u", ch->ysf_tx_dgid);
     }
 #endif
 #ifdef CONFIG_M17
@@ -1882,6 +1862,39 @@ static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
         fields[n++] = CE_TETRA_LIST;
     }
 #endif
+#ifdef CONFIG_NXDN
+    else if (ch->mode == OPMODE_NXDN)
+    {
+        fields[n++] = CE_NXDN_RAN;
+        fields[n++] = CE_NXDN_SRC;
+        fields[n++] = CE_NXDN_DST;
+    }
+#endif
+#ifdef CONFIG_DSTAR
+    else if (ch->mode == OPMODE_DSTAR)
+    {
+        fields[n++] = CE_DSTAR_UR;
+        fields[n++] = CE_DSTAR_RPT1;
+        fields[n++] = CE_DSTAR_RPT2;
+    }
+#endif
+#ifdef CONFIG_YSF
+    else if (ch->mode == OPMODE_YSF)
+    {
+        fields[n++] = CE_YSF_RX;
+        fields[n++] = CE_YSF_TX;
+        fields[n++] = CE_YSF_DEST;
+        fields[n++] = CE_YSF_DEV;
+        fields[n++] = CE_YSF_DT;
+    }
+#endif
+#ifdef CONFIG_DPMR
+    else if (ch->mode == OPMODE_DPMR)
+    {
+        fields[n++] = CE_DPMR_OWN;
+        fields[n++] = CE_DPMR_CALLED;
+    }
+#endif
     fields[n++] = CE_SAVE;
     if (index >= n)
         return CE_SAVE;
@@ -1900,6 +1913,22 @@ uint8_t _ui_channelEditFieldCount(const channel_t *ch)
 #ifdef CONFIG_TETRA
     else if (ch->mode == OPMODE_TETRA)
         n += 1;
+#endif
+#ifdef CONFIG_NXDN
+    else if (ch->mode == OPMODE_NXDN)
+        n += 3;
+#endif
+#ifdef CONFIG_DSTAR
+    else if (ch->mode == OPMODE_DSTAR)
+        n += 3;
+#endif
+#ifdef CONFIG_YSF
+    else if (ch->mode == OPMODE_YSF)
+        n += 5;
+#endif
+#ifdef CONFIG_DPMR
+    else if (ch->mode == OPMODE_DPMR)
+        n += 2;
 #endif
     return n;
 }
@@ -1945,6 +1974,45 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_TETRA_LIST:
             sniprintf(buf, max_len, "%s", currentLanguage->activeList);
+            break;
+        case CE_NXDN_RAN:
+            sniprintf(buf, max_len, "%s", currentLanguage->ran);
+            break;
+        case CE_NXDN_SRC:
+            sniprintf(buf, max_len, "Src");
+            break;
+        case CE_NXDN_DST:
+            sniprintf(buf, max_len, "Dst");
+            break;
+        case CE_DSTAR_UR:
+            sniprintf(buf, max_len, "UR");
+            break;
+        case CE_DSTAR_RPT1:
+            sniprintf(buf, max_len, "RPT1");
+            break;
+        case CE_DSTAR_RPT2:
+            sniprintf(buf, max_len, "RPT2");
+            break;
+        case CE_YSF_RX:
+            sniprintf(buf, max_len, "DG RX");
+            break;
+        case CE_YSF_TX:
+            sniprintf(buf, max_len, "DG TX");
+            break;
+        case CE_YSF_DEST:
+            sniprintf(buf, max_len, "Dest");
+            break;
+        case CE_YSF_DEV:
+            sniprintf(buf, max_len, "Dev");
+            break;
+        case CE_YSF_DT:
+            sniprintf(buf, max_len, "DT");
+            break;
+        case CE_DPMR_OWN:
+            sniprintf(buf, max_len, "Own");
+            break;
+        case CE_DPMR_CALLED:
+            sniprintf(buf, max_len, "Called");
             break;
         case CE_SAVE:
             sniprintf(buf, max_len, "%s", currentLanguage->save);
@@ -2006,6 +2074,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             else if (ch->mode == OPMODE_DPMR)
                 sniprintf(buf, max_len, "%s", currentLanguage->dpmr);
 #endif
+#ifdef CONFIG_YSF
+            else if (ch->mode == OPMODE_YSF)
+                sniprintf(buf, max_len, "%s", currentLanguage->ysf);
+#endif
             else
                 sniprintf(buf, max_len, "?");
             break;
@@ -2047,6 +2119,48 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             buf[0] = '\0';
 #endif
             break;
+        case CE_NXDN_RAN:
+            sniprintf(buf, max_len, "%u", ch->nxdn_ran);
+            break;
+        case CE_NXDN_SRC:
+            sniprintf(buf, max_len, "%u", ch->nxdn_src);
+            break;
+        case CE_NXDN_DST:
+            sniprintf(buf, max_len, "%u", ch->nxdn_dst);
+            break;
+        case CE_DSTAR_UR:
+            sniprintf(buf, max_len, "%.8s", ch->dstar_ur);
+            break;
+        case CE_DSTAR_RPT1:
+            sniprintf(buf, max_len, "%.8s", ch->dstar_rpt1);
+            break;
+        case CE_DSTAR_RPT2:
+            sniprintf(buf, max_len, "%.8s", ch->dstar_rpt2);
+            break;
+        case CE_YSF_RX:
+            sniprintf(buf, max_len, "%u", ch->ysf_rx_dgid);
+            break;
+        case CE_YSF_TX:
+            sniprintf(buf, max_len, "%u", ch->ysf_tx_dgid);
+            break;
+        case CE_YSF_DEST:
+            sniprintf(buf, max_len, "%.10s", ch->ysf_dest);
+            break;
+        case CE_YSF_DEV:
+            sniprintf(buf, max_len, "%s", ch->ysf_narrow ? "N" : "W");
+            break;
+        case CE_YSF_DT:
+        {
+            static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+            sniprintf(buf, max_len, "%s", dt[ch->ysf_dt & 3]);
+            break;
+        }
+        case CE_DPMR_OWN:
+            sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_own);
+            break;
+        case CE_DPMR_CALLED:
+            sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
+            break;
         case CE_SAVE:
             buf[0] = '\0';
             break;
@@ -2064,6 +2178,21 @@ void _ui_drawChannelEdit(ui_state_t *ui_state)
     _ui_ce_ch = ui_state->edit_channel;
 
     if (ui_state->edit_mode &&
+        (_ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected) == CE_RX_FREQ ||
+         _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected) == CE_TX_FREQ))
+    {
+        uint8_t f = _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected);
+
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s",
+                  f == CE_RX_FREQ ? currentLanguage->rxFrequency
+                                  : currentLanguage->txFrequency);
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%lu.%06lu",
+                  (unsigned long)(ui_state->new_rx_frequency / 1000000lu),
+                  (unsigned long)(ui_state->new_rx_frequency % 1000000lu));
+    }
+    else if (ui_state->edit_mode &&
         _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected) == CE_LABEL)
     {
         gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
@@ -2071,13 +2200,28 @@ void _ui_drawChannelEdit(ui_state_t *ui_state)
         gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
                   color_white, "%s", ui_state->new_channel_name);
     }
-    else if (ui_state->edit_mode &&
-             _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected) == CE_M17_DEST)
+    else if (ui_state->edit_mode)
     {
-        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s", currentLanguage->module);
-        gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s", ui_state->new_callsign);
+        uint8_t f = _ui_ceFieldAt(&_ui_ce_ch, ui_state->menu_selected);
+        char title[24];
+
+        if (f == CE_DSTAR_UR || f == CE_DSTAR_RPT1 ||
+            f == CE_DSTAR_RPT2 || f == CE_YSF_DEST ||
+            f == CE_DPMR_OWN || f == CE_DPMR_CALLED)
+        {
+            title[0] = '\0';
+            _ui_getCeEntryName(title, sizeof(title), ui_state->menu_selected);
+            gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                      color_white, "%s", title);
+            gfx_print(layout.line3_large_pos, layout.input_font,
+                      TEXT_ALIGN_CENTER, color_white, "%s",
+                      ui_state->new_callsign);
+        }
+        else
+        {
+            _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                                  _ui_getCeEntryName, _ui_getCeValueName);
+        }
     }
     else
     {
@@ -2101,3 +2245,250 @@ void _ui_drawSettingsTetraListDelete(ui_state_t *ui_state)
               color_white, "%s", currentLanguage->confirmDelete);
 }
 #endif
+
+int _ui_dvMenuCount(void)
+{
+    return 1
+#ifdef CONFIG_M17
+        + 1
+#endif
+#ifdef CONFIG_DSTAR
+        + 1
+#endif
+#ifdef CONFIG_NXDN
+        + 1
+#endif
+#ifdef CONFIG_DPMR
+        + 1
+#endif
+#ifdef CONFIG_YSF
+        + 1
+#endif
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
+        + 1
+#endif
+        ;
+}
+
+int _ui_dvMenuKind(uint8_t index)
+{
+    uint8_t n = 0;
+
+    if (index == n++)
+        return DV_KIND_CALL;
+#ifdef CONFIG_M17
+    if (index == n++)
+        return DV_KIND_M17;
+#endif
+#ifdef CONFIG_DSTAR
+    if (index == n++)
+        return DV_KIND_DSTAR;
+#endif
+#ifdef CONFIG_NXDN
+    if (index == n++)
+        return DV_KIND_NXDN;
+#endif
+#ifdef CONFIG_DPMR
+    if (index == n++)
+        return DV_KIND_DPMR;
+#endif
+#ifdef CONFIG_YSF
+    if (index == n++)
+        return DV_KIND_YSF;
+#endif
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
+    if (index == n++)
+        return DV_KIND_TETRA;
+#endif
+    (void) n;
+    return DV_KIND_CALL;
+}
+
+int _ui_dvMenuIndex(int kind)
+{
+    uint8_t i;
+
+    for (i = 0; i < (uint8_t) _ui_dvMenuCount(); i++)
+    {
+        if (_ui_dvMenuKind(i) == kind)
+            return (int) i;
+    }
+    return 0;
+}
+
+int _ui_getDvEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= (uint8_t) _ui_dvMenuCount())
+        return -1;
+    switch (_ui_dvMenuKind(index))
+    {
+        case DV_KIND_CALL:
+            sniprintf(buf, max_len, "%s", currentLanguage->callsign);
+            break;
+        case DV_KIND_M17:
+            sniprintf(buf, max_len, "M17");
+            break;
+        case DV_KIND_DSTAR:
+            sniprintf(buf, max_len, "%s", currentLanguage->dstar);
+            break;
+        case DV_KIND_NXDN:
+            sniprintf(buf, max_len, "%s", currentLanguage->nxdn);
+            break;
+        case DV_KIND_DPMR:
+            sniprintf(buf, max_len, "%s", currentLanguage->dpmr);
+            break;
+        case DV_KIND_YSF:
+            sniprintf(buf, max_len, "%s", currentLanguage->ysf);
+            break;
+        case DV_KIND_TETRA:
+            sniprintf(buf, max_len, "TETRA");
+            break;
+        default:
+            buf[0] = '\0';
+            break;
+    }
+    return 0;
+}
+
+int _ui_getDvValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= (uint8_t) _ui_dvMenuCount())
+        return -1;
+    if (_ui_dvMenuKind(index) == DV_KIND_CALL)
+        sniprintf(buf, max_len, "%.9s", state.settings.callsign);
+    else
+        buf[0] = '\0';
+    return 0;
+}
+
+static uint8_t dv_shown_page;
+
+static int dv_page_rows(uint8_t page)
+{
+    if (page == 1)
+        return 3;
+    if (page == 2)
+        return 3;
+    if (page == 3)
+        return 2;
+    if (page == 4)
+        return 5;
+    return 1;
+}
+
+int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
+{
+    static const char *dstar[] = { "UR", "RPT1", "RPT2" };
+    static const char *nxdn[] = { "RAN", "Src", "Dst" };
+    static const char *dpmr[] = { "Own", "Called" };
+    static const char *ysf[] = { "DG RX", "DG TX", "Dest", "Dev", "DT" };
+    const char *const *names = dstar;
+
+    if (index >= dv_page_rows(dv_shown_page))
+        return -1;
+    if (dv_shown_page == 2)
+        names = nxdn;
+    else if (dv_shown_page == 3)
+        names = dpmr;
+    else if (dv_shown_page == 4)
+        names = ysf;
+    sniprintf(buf, max_len, "%s", names[index]);
+    return 0;
+}
+
+int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+
+    if (index >= dv_page_rows(dv_shown_page))
+        return -1;
+    const channel_t *ch = _ui_focusChannel();
+
+    if (dv_shown_page == 1) {
+        const char *s = ch->dstar_ur;
+        if (index == 1)
+            s = ch->dstar_rpt1;
+        else if (index == 2)
+            s = ch->dstar_rpt2;
+        sniprintf(buf, max_len, "%.8s", s);
+        return 0;
+    }
+    if (dv_shown_page == 2) {
+        if (index == 0)
+            sniprintf(buf, max_len, "%u", ch->nxdn_ran);
+        else if (index == 1)
+            sniprintf(buf, max_len, "%u", ch->nxdn_src);
+        else
+            sniprintf(buf, max_len, "%u", ch->nxdn_dst);
+        return 0;
+    }
+    if (dv_shown_page == 3) {
+        sniprintf(buf, max_len, "%lu",
+                  (unsigned long)(index ? ch->dpmr_called : ch->dpmr_own));
+        return 0;
+    }
+    if (index == 0)
+        sniprintf(buf, max_len, "%u", ch->ysf_rx_dgid);
+    else if (index == 1)
+        sniprintf(buf, max_len, "%u", ch->ysf_tx_dgid);
+    else if (index == 2)
+        sniprintf(buf, max_len, "%.10s", ch->ysf_dest);
+    else if (index == 3)
+        sniprintf(buf, max_len, "%s", ch->ysf_narrow ? "N" : "W");
+    else
+        sniprintf(buf, max_len, "%s", dt[ch->ysf_dt & 3]);
+    return 0;
+}
+
+void _ui_drawSettingsDigital(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, currentLanguage->digital);
+    if (ui_state->edit_mode)
+    {
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s", currentLanguage->callsign);
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%s",
+                  ui_state->new_callsign);
+        return;
+    }
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getDvEntryName, _ui_getDvValueName);
+}
+
+void _ui_drawSettingsDvPage(ui_state_t *ui_state)
+{
+    const char *title = "Digital";
+
+    dv_shown_page = ui_state->dv_page;
+    if (dv_shown_page == 1)
+        title = currentLanguage->dstar;
+    else if (dv_shown_page == 2)
+        title = currentLanguage->nxdn;
+    else if (dv_shown_page == 3)
+        title = currentLanguage->dpmr;
+    else if (dv_shown_page == 4)
+        title = currentLanguage->ysf;
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, title);
+    if (ui_state->edit_mode &&
+        (dv_shown_page == 1 || dv_shown_page == 3 ||
+         (dv_shown_page == 4 && ui_state->menu_selected == 2)))
+    {
+        char name[16];
+
+        name[0] = '\0';
+        _ui_getDvPageName(name, sizeof(name), ui_state->menu_selected);
+        gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+                  color_white, "%s", name);
+        gfx_print(layout.line3_large_pos, layout.input_font,
+                  TEXT_ALIGN_CENTER, color_white, "%s",
+                  ui_state->new_callsign);
+        return;
+    }
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getDvPageName, _ui_getDvPageValue);
+}
