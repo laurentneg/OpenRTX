@@ -475,17 +475,51 @@ static const int16_t ssb_cos[16] = {
     -32767, -30273, -23170, -12539, 0, 12539, 23170, 30273
 };
 
+/*
+ * AM voice low-pass: 4th order Butterworth, 2.8 kHz at 48 kHz, as two
+ * biquads in Q14 (b0, b1, b2, a1, a2). The former one-pole filter
+ * (6 dB/octave) left the detector hiss above 3 kHz audible on weak
+ * signals; this one is 24 dB/octave.
+ */
+static const int32_t am_lp_coef[2][5] = {
+    { 409, 818, 409, -22982, 8233 },  /* Q = 0.541 */
+    { 478, 957, 478, -26902, 12432 }, /* Q = 1.307 */
+};
+
+static int16_t am_lowpass(int16_t sample)
+{
+    static int32_t x1[2], x2[2], y1[2], y2[2];
+    int32_t x = sample;
+
+    for (int i = 0; i < 2; i++) {
+        const int32_t *c = am_lp_coef[i];
+        int64_t acc = (int64_t) c[0] * x + (int64_t) c[1] * x1[i]
+                    + (int64_t) c[2] * x2[i] - (int64_t) c[3] * y1[i]
+                    - (int64_t) c[4] * y2[i];
+        int32_t y = (int32_t) (acc >> 14);
+
+        x2[i] = x1[i];
+        x1[i] = x;
+        y2[i] = y1[i];
+        y1[i] = y;
+        x = y;
+    }
+
+    if (x > 32767)
+        x = 32767;
+    if (x < -32768)
+        x = -32768;
+    return (int16_t) x;
+}
+
 static int16_t shape_voice(int16_t sample)
 {
-    static int32_t lp;
     static uint8_t phase;
     int kind = voice_kind;
     int32_t y = sample;
 
-    if (kind == 1) {
-        lp += (y - lp) / 3;
-        return (int16_t) lp;
-    }
+    if (kind == 1)
+        return am_lowpass(sample);
     if (kind == 2) {
         static int32_t lsb_lp1;
         static int32_t lsb_lp2;
