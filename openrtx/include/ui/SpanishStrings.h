@@ -128,5 +128,9 @@ const stringsTable_t spanishStrings =
     .dpmr              = "dPMR",
     .usb               = "USB",
     .lsb               = "LSB",
+    .ysf               = "C4FM",
+    .ran               = "RAN",
+    .dgid              = "DG-ID",
+    .digital           = "Digital",
 };
 #endif  // SPANISHSTRINGS_H

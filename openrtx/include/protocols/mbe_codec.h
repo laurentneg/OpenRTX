@@ -51,6 +51,22 @@ int mbe_decode(int kind, const uint8_t *bits, int16_t *pcm);
  */
 int mbe_encode(int kind, const int16_t *pcm, uint8_t *bits);
 
+/**
+ * \brief Decode 49 AMBE+2 parameter bits (YSF DN) to 8 kHz PCM.
+ *
+ * @param parms 49 bits, MSB first, in the first 7 bytes.
+ * @return 0 on success.
+ */
+int mbe_decode_ambe49(const uint8_t *parms, int16_t *pcm);
+
+/**
+ * \brief Encode 160 PCM samples to 49 AMBE+2 parameter bits.
+ *
+ * @param parms receives 49 bits, MSB first.
+ * @return 0 on success.
+ */
+int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms);
+
 #ifdef __cplusplus
 }
 #endif

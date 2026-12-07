@@ -5,6 +5,12 @@
  */
 
 #include "protocols/NXDN/nxdn.h"
+/*
+ * SACCH (structure and RAN in the first byte, CRC-6 poly 0x27) and the
+ * PN9 scrambler (seed 0xE4, XOR on the first bit of each dibit after the
+ * frame sync) match the UV-32DM frame layer. Voice on air is four 72-bit
+ * codewords, assembled by dv_link.
+ */
 #include <stdlib.h>
 #include <string.h>
 
@@ -80,11 +86,14 @@ static int crc6_ok(const uint8_t *buf, unsigned length)
     return 1;
 }
 
-static int lich_parity(uint8_t lich)
+/* Even parity of the RF channel type and the functional channel type. */
+static int lich_parity_bit(uint8_t lich)
 {
-    uint8_t hi = (uint8_t) (lich & 0xf0);
+    uint8_t n = (uint8_t) ((lich >> 4) & 0x0f);
 
-    return hi == 0x80 || hi == 0xb0;
+    n ^= (uint8_t) (n >> 2);
+    n ^= (uint8_t) (n >> 1);
+    return n & 1;
 }
 
 static void conv_encode(const uint8_t *in, uint8_t *out, unsigned nbits)
@@ -238,7 +247,7 @@ static void lich_write(uint8_t *frame, uint8_t lich)
 {
     unsigned i;
 
-    if (lich_parity(lich))
+    if (lich_parity_bit(lich))
         lich = (uint8_t) (lich | 0x01);
     else
         lich = (uint8_t) (lich & 0xfe);
@@ -257,7 +266,7 @@ static int lich_read(const uint8_t *frame, uint8_t *lich)
     for (i = 0; i < 8; i++)
         bit_set(&v, i, bit_get(frame, NXDN_FSW_BITS + 2 * i));
     *lich = v;
-    return lich_parity(v) == ((v & 0x01) != 0);
+    return lich_parity_bit(v) == ((v & 0x01) != 0);
 }
 
 int nxdn_frame_encode(const nxdn_frame_t *frame, uint8_t out[48])
@@ -320,6 +329,97 @@ int nxdn_frame_decode(const uint8_t in[48], nxdn_frame_t *frame)
         bit_set(frame->payload, i, bit_get(sacch, 8 + i));
     for (i = 0; i < NXDN_VOICE_BITS; i++)
         bit_set(frame->voice, i, bit_get(in, 96 + i));
+    return 0;
+}
+
+static uint16_t crc12(const uint8_t *in, unsigned length)
+{
+    uint16_t crc = 0x0fff;
+    unsigned i;
+
+    for (i = 0; i < length; i++) {
+        int b1 = bit_get(in, i);
+        int hi = (crc & 0x0800) != 0;
+
+        crc = (uint16_t) ((crc << 1) & 0x0fff);
+        if (b1 ^ hi)
+            crc ^= 0x080f;
+    }
+    return crc;
+}
+
+/* 144 kept bits of one FACCH1, interleaved 16 by 9. */
+static unsigned facch_at(unsigned i)
+{
+    return (i % 16u) * 9u + i / 16u;
+}
+
+static void facch1_put(uint8_t *frame, const uint8_t *l3,
+                       unsigned which)
+{
+    uint8_t in[12];
+    uint8_t coded[24];
+    uint8_t punct[18];
+    uint16_t c;
+    unsigned i;
+    unsigned n = 0;
+    unsigned base;
+
+    memset(in, 0, sizeof(in));
+    memset(coded, 0, sizeof(coded));
+    memcpy(in, l3, 10);
+    c = crc12(in, 80);
+    for (i = 0; i < 12; i++)
+        bit_set(in, 80 + i, ((c >> (11 - i)) & 1) != 0);
+    conv_encode(in, coded, 96);
+    memset(punct, 0, sizeof(punct));
+    for (i = 0; i < 192; i++) {
+        if ((i % 4u) == 1u)
+            continue;
+        bit_set(punct, n++, bit_get(coded, i));
+    }
+    base = 96u + which * 144u;
+    for (i = 0; i < 144; i++)
+        bit_set(frame, base + facch_at(i), bit_get(punct, i));
+}
+
+int nxdn_header_encode(uint8_t ran, uint16_t src, uint16_t dst,
+                       int release, uint8_t out[48])
+{
+    uint8_t sacch[5];
+    uint8_t l3[10];
+    uint8_t lich;
+    uint32_t idle;
+    unsigned i;
+
+    if (out == NULL)
+        return -1;
+
+    memset(out, 0, 48);
+    for (i = 0; i < NXDN_FSW_BITS; i++)
+        bit_set(out, i, bit_get(fsw_bytes, i));
+
+    /* RDCH, non-superframe SACCH, both payload halves stolen. */
+    lich = (uint8_t) (2u << 6);
+    lich_write(out, lich);
+
+    memset(sacch, 0, sizeof(sacch));
+    sacch[0] = (uint8_t) (ran & 0x3f);
+    idle = 0x10u << 10;
+    for (i = 0; i < 18; i++)
+        bit_set(sacch, 8 + i, ((idle >> (17u - i)) & 1u) != 0);
+    crc6_write(sacch, 26);
+    sacch_encode(out, sacch);
+
+    memset(l3, 0, sizeof(l3));
+    l3[0] = release ? 0x08 : 0x01;
+    l3[2] = (uint8_t) (1u << 5);
+    l3[3] = (uint8_t) (src >> 8);
+    l3[4] = (uint8_t) src;
+    l3[5] = (uint8_t) (dst >> 8);
+    l3[6] = (uint8_t) dst;
+    facch1_put(out, l3, 0);
+    facch1_put(out, l3, 1);
     return 0;
 }
 

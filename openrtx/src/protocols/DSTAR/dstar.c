@@ -11,6 +11,8 @@
  * On-air header: CRC-16, K=3 rate-1/2 convolutional code, the 24-step
  * interleaver used by the JARL radio header, then the 720-bit scrambler.
  * Slow data uses the first 24 bits of that same scrambler.
+ * The UV-32DM tree has callsign storage only, no D-STAR modem, so this
+ * header stays on the JARL layout. Voice bits are decoded in dv_link.
  */
 static const uint8_t scramble_tab[90] = {
     0x0e, 0xf2, 0xc9, 0x02, 0x26, 0x2e, 0xb6, 0x0c, 0xd4, 0xe7,

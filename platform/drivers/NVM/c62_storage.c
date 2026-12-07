@@ -48,8 +48,11 @@ static pthread_mutex_t store_lock = PTHREAD_MUTEX_INITIALIZER;
 _Static_assert(sizeof(c62_storage_t) < 65535u, "storage image too large");
 _Static_assert(offsetof(c62_storage_t, dv) == 7232u,
                "v4 image size changed; migration would mis-read");
-_Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 8192u,
-               "C62 storage no longer fits the 8 KiB slot");
+_Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 16384u,
+               "C62 storage no longer fits the 16 KiB slot");
+_Static_assert(sizeof(dvChan_t) ==
+               sizeof(channel_t) - offsetof(channel_t, nxdn_ran),
+               "dvChan_t does not match the channel tail");
 
 static void c62_storage_defaults(void)
 {
@@ -57,8 +60,12 @@ static void c62_storage_defaults(void)
     store.magic          = C62_STORAGE_MAGIC;
     store.version        = C62_STORAGE_VERSION;
     store.settings       = default_settings;
-    store.vfo_a          = cps_getDefaultChannel();
-    store.vfo_b          = cps_getDefaultChannel();
+    {
+        channel_t def = cps_getDefaultChannel();
+
+        c62_channel_store(&store.vfo_a, &store.vfo_dv[0], &def);
+        c62_channel_store(&store.vfo_b, &store.vfo_dv[1], &def);
+    }
     store.channel_index  = 0;
     store.ui_screen      = 0; /* MAIN_VFO */
     store.bank_enabled   = 0;
@@ -105,6 +112,9 @@ static bool c62_hdr_ok(const c62_slot_hdr_t *hdr)
     if (hdr->magic != C62_STORAGE_MAGIC || hdr->sequence == 0)
         return false;
     if (hdr->version == C62_STORAGE_V4 && hdr->length == v4)
+        return true;
+    if (hdr->version == C62_STORAGE_V5 &&
+        hdr->length == offsetof(c62_storage_t, vfo_dv))
         return true;
     return hdr->version == C62_STORAGE_VERSION &&
            hdr->length == sizeof(c62_storage_t);
@@ -182,6 +192,9 @@ static bool c62_load_at(const struct flash_area *fa, off_t off,
 
     if (hdr.version == C62_STORAGE_V4) {
         dv_config_defaults(&snap.dv, snap.settings.callsign);
+        snap.version = C62_STORAGE_VERSION;
+        *migrated = true;
+    } else if (hdr.version == C62_STORAGE_V5) {
         snap.version = C62_STORAGE_VERSION;
         *migrated = true;
     }

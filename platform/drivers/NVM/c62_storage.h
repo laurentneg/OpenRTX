@@ -8,7 +8,9 @@
 #define C62_STORAGE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "core/cps.h"
 #include "core/dv_config.h"
 #include "core/settings.h"
@@ -20,7 +22,21 @@ extern "C" {
 #define C62_CH_COUNT           64
 #define C62_STORAGE_MAGIC      0x584E504Fu  /* "OPNX" */
 #define C62_STORAGE_V4         4
-#define C62_STORAGE_VERSION    5
+#define C62_STORAGE_V5         5
+#define C62_STORAGE_VERSION    6
+
+/*
+ * Bytes of channel_t that already existed when dv was appended.
+ * Newer per-channel digital fields start at nxdn_ran and are stored
+ * after dv, so a v4 image still lines up.
+ */
+#define C62_CHAN_PREFIX (offsetof(channel_t, nxdn_ran))
+
+typedef struct
+{
+    uint8_t raw[C62_CHAN_PREFIX];
+}
+__attribute__((packed)) c62_channel_prefix_t;
 
 /**
  * On-flash / RAM image for C62 settings, VFOs, channels and TETRA data.
@@ -31,8 +47,8 @@ typedef struct
     uint16_t         version;
     uint16_t         crc;
     settings_t       settings;
-    channel_t        vfo_a;
-    channel_t        vfo_b;
+    c62_channel_prefix_t vfo_a;
+    c62_channel_prefix_t vfo_b;
     uint16_t         channel_index;
     uint8_t          ui_screen;
     uint8_t          bank_enabled;
@@ -40,10 +56,29 @@ typedef struct
     tetraGroup_t     tetra_groups[TETRA_GROUP_MAX];
     tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
     uint8_t          channel_used[C62_CH_COUNT];
-    channel_t        channels[C62_CH_COUNT];
+    c62_channel_prefix_t channels[C62_CH_COUNT];
     dvConfig_t       dv;
+    dvChan_t         vfo_dv[2];
+    dvChan_t         ch_dv[C62_CH_COUNT];
 }
 __attribute__((packed)) c62_storage_t;
+
+static inline void c62_channel_load(channel_t *dst,
+                                    const c62_channel_prefix_t *prefix,
+                                    const dvChan_t *dv)
+{
+    memset(dst, 0, sizeof(*dst));
+    memcpy(dst, prefix->raw, sizeof(prefix->raw));
+    memcpy(&dst->nxdn_ran, dv, sizeof(*dv));
+}
+
+static inline void c62_channel_store(c62_channel_prefix_t *prefix,
+                                     dvChan_t *dv,
+                                     const channel_t *src)
+{
+    memcpy(prefix->raw, src, sizeof(prefix->raw));
+    memcpy(dv, &src->nxdn_ran, sizeof(*dv));
+}
 
 /**
  * Load storage from flash into the RAM cache (idempotent).

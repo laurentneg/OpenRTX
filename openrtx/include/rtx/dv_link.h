@@ -19,7 +19,8 @@ enum dv_kind
 {
     DV_KIND_DSTAR = 0,
     DV_KIND_NXDN,
-    DV_KIND_DPMR
+    DV_KIND_DPMR,
+    DV_KIND_YSF
 };
 
 /**
@@ -29,12 +30,17 @@ enum dv_kind
 void dv_link_reset(int kind, int sym_rate);
 
 /**
+ * \brief Sample rate of the flat discriminator for this mode.
+ */
+int dv_link_sample_rate(int kind);
+
+/**
  * \brief Feed discriminator samples. Updates dv_rx and dv_synced.
  */
 void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status);
 
 /**
- * \brief Build the next transmit chunk at 48 kHz.
+ * \brief Build the next transmit chunk at the mode sample rate.
  *
  * The first call of a PTT sends the header. Later calls send one voice
  * frame. mic is 8 kHz, or NULL for silence. Returns 0 when out is too
@@ -42,6 +48,53 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status);
  */
 size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
                   rtxStatus_t *status);
+
+/**
+ * \brief Encode one voice slot while a transmit half is going out.
+ *
+ * NXDN needs four slots per superframe. Doing them all when the
+ * buffer is empty opens a hole and the other radio drops the call
+ * after the RAN. Returns non-zero when a slot was encoded.
+ */
+int dv_link_prime(rtxStatus_t *status);
+
+/**
+ * \brief One vocoder step: decode a queued slot, or encode one.
+ *
+ * Called on the RTX thread while the other DMA half is still playing.
+ */
+int dv_link_work(rtxStatus_t *status);
+
+/**
+ * \brief The transmit chunk was fully handed to the codec.
+ */
+void dv_link_after_tx(int drained);
+
+/**
+ * \brief Keep one 20 ms microphone frame for the NXDN voice queue.
+ *
+ * Other modes ignore it. NXDN sends a superframe only when four frames
+ * are waiting, so the modulator is not starved between them.
+ */
+void dv_link_push_mic(const int16_t *mic);
+
+/**
+ * \brief PTT was released. NXDN still owes one end-of-call frame.
+ */
+void dv_link_end(void);
+
+/**
+ * \brief Non-zero when dv_link_tx has nothing left after dv_link_end().
+ */
+int dv_link_finished(void);
+
+/**
+ * \brief NXDN counters since the last call, then cleared: voice
+ * superframes received, received slots dropped, superframes sent and
+ * superframes sent as silence because the encoder was behind.
+ */
+void dv_link_stats(unsigned *rx_sf, unsigned *rx_drop,
+                   unsigned *tx_sf, unsigned *tx_sil);
 
 int dv_link_synced(void);
 

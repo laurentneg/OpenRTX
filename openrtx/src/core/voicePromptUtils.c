@@ -148,6 +148,11 @@ void vp_announceRadioMode(const uint8_t mode, const enum vpQueueFlags flags)
             vp_queueStringTableEntry(&currentLanguage->dpmr);
             break;
 #endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+            vp_queueStringTableEntry(&currentLanguage->ysf);
+            break;
+#endif
 
         case OPMODE_M17:
             vp_queueStringTableEntry(&currentLanguage->m17);

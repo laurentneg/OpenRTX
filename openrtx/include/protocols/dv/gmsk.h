@@ -14,6 +14,7 @@
 extern "C" {
 #endif
 
+/* Same discriminator rate TETRA already uses on this radio. */
 #define GMSK_RATE 48000
 #define GMSK_BPS  4800
 

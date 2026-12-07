@@ -29,6 +29,7 @@ int cps_create(char *cps_name)
     c62_storage_lock();
     memset(s->channel_used, 0, sizeof(s->channel_used));
     memset(s->channels, 0, sizeof(s->channels));
+    memset(s->ch_dv, 0, sizeof(s->ch_dv));
     c62_storage_mark_dirty_held();
     c62_storage_unlock();
     return c62_storage_save();
@@ -55,7 +56,7 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         return -1;
     }
 
-    *channel = s->channels[pos];
+    c62_channel_load(channel, &s->channels[pos], &s->ch_dv[pos]);
     c62_storage_unlock();
     return 0;
 }
@@ -123,7 +124,7 @@ int cps_writeChannel(channel_t channel, uint16_t pos)
     c62_storage_t *s = c62_storage_get();
 
     c62_storage_lock();
-    s->channels[pos]     = channel;
+    c62_channel_store(&s->channels[pos], &s->ch_dv[pos], &channel);
     s->channel_used[pos] = 1;
     c62_storage_mark_dirty_held();
     c62_storage_unlock();
@@ -189,7 +190,8 @@ int cps_deleteChannel(channel_t channel, uint16_t pos)
 
     c62_storage_lock();
     s->channel_used[pos] = 0;
-    memset(&s->channels[pos], 0, sizeof(channel_t));
+    memset(&s->channels[pos], 0, sizeof(s->channels[pos]));
+    memset(&s->ch_dv[pos], 0, sizeof(s->ch_dv[pos]));
     c62_storage_mark_dirty_held();
     c62_storage_unlock();
     return 0;

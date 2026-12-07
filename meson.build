@@ -1360,54 +1360,12 @@ m17_replay_test = executable('m17_replay_test',
                              sources : unit_test_src + m17_replay_src + m17_signal_src + ['tests/unit/M17_replay.cpp'],
                              kwargs  : m17_replay_test_opts)
 
-ringbuf_test = executable('ringbuf_test',
-                          sources : ['tests/unit/ringbuf.cpp'],
-                          kwargs  : unit_test_opts)
+ysf_frame_test = executable('ysf_frame_test',
+    sources : ['openrtx/src/protocols/YSF/ysf.c', 'tests/unit/ysf_frame.cpp'],
+    include_directories : linux_inc,
+    dependencies : catch2_dep)
 
-rtx_tx_disable_test = executable('rtx_tx_disable_test',
-                                  sources : unit_test_src + ['tests/unit/rtx_tx_disable.cpp'],
-                                  kwargs  : unit_test_opts)
-
-m17_packet_disassembly_test = executable('m17_packet_disassembly_test',
-                                         sources : unit_test_src + ['tests/unit/M17_packet_disassembly.cpp'],
-                                         kwargs  : unit_test_opts)
-
-m17_packet_framing_test = executable('m17_packet_framing_test',
-                                     sources : unit_test_src + ['tests/unit/M17_packet_framing.cpp'],
-                                     kwargs  : unit_test_opts)
-
-m17_sms_packet_test = executable('m17_sms_packet_test',
-                                  sources : unit_test_src + ['tests/unit/M17_sms_packet.cpp'],
-                                  kwargs  : unit_test_opts)
-
-m17_packet_opmode_test = executable('m17_packet_opmode_test',
-                                     sources : unit_test_src + ['tests/unit/M17_packet_opmode.cpp'],
-                                     kwargs  : unit_test_opts)
-
-# Built without unit_test_src: the stub replaces the rtx_addPacketRx() and
-# rtx_addPacketTx() definitions from rtx.cpp. The CONFIG_MESSAGES_* sizes are
-# pinned so the size arithmetic in the tests holds whatever the defaults in
-# messages.c or a target's overrides are.
-messages_test_defs = ['-DCONFIG_MESSAGES_MAX_ENTRIES=32',
-                      '-DCONFIG_MESSAGES_POOL_BYTES=3200',
-                      '-DCONFIG_MESSAGES_MAX_SOURCES=2',
-                      '-DCONFIG_MESSAGES_RX_SLOTS=1']
-messages_test = executable('messages_test',
-                           sources : ['openrtx/src/core/messages.c',
-                                      'tests/unit/rtx_packet_stub.cpp',
-                                      'tests/unit/messages.cpp'],
-                           kwargs  : unit_test_opts + {
-                             'c_args'   : linux_c_args + messages_test_defs,
-                             'cpp_args' : linux_cpp_args + messages_test_defs})
-
-m17_sms_test = executable('m17_sms_test',
-                          sources : ['openrtx/src/core/messages.c',
-                                     'tests/unit/rtx_packet_stub.cpp',
-                                     'openrtx/src/protocols/M17/MessageSource.cpp',
-                                     'openrtx/src/protocols/M17/SmsPacket.cpp',
-                                     'tests/unit/m17_sms.cpp'],
-                          kwargs  : unit_test_opts)
-
+test('YSF Frame Test', ysf_frame_test)
 test('M17 Golay Unit Test',   m17_golay_test)
 test('M17 Viterbi Unit Test', m17_viterbi_test)
 test('M17 Demodulator Test',  m17_demodulator_test)

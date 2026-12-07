@@ -128,5 +128,9 @@ const stringsTable_t englishStrings =
     .dpmr              = "dPMR",
     .usb               = "USB",
     .lsb               = "LSB",
+    .ysf               = "C4FM",
+    .ran               = "RAN",
+    .dgid              = "DG-ID",
+    .digital           = "Digital",
 };
 #endif  // ENGLISHSTRINGS_H

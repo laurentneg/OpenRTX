@@ -8,14 +8,24 @@
 #include "protocols/DPMR/dpmr.h"
 #include "protocols/DSTAR/dstar.h"
 #include "protocols/NXDN/nxdn.h"
+#include "protocols/NXDN/nxdn_modem.h"
+#ifdef CONFIG_YSF
+#include "protocols/YSF/ysf.h"
+#include "protocols/YSF/ysf_modem.h"
+#endif
 #include "protocols/dv/fsk4.h"
 #include "protocols/dv/gmsk.h"
 #include "protocols/mbe_codec.h"
+#include "core/dsp.h"
 #include "interfaces/delays.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
 #define RX_CAP 8192
+/* 8000 Hz / 4800 bit/s, Q16. Five samples span three bits. */
+#define DS_SPS_Q16 109227
+#define DS_AMP     11500
 
 static int      kind;
 static int      sym_rate;
@@ -23,29 +33,131 @@ static int16_t  rx[RX_CAP];
 static size_t   rx_n;
 static int      locked;
 static size_t   cursor;
+static size_t   dstar_scanned;
 static int      header_sent;
 static int      nxdn_part;
 static uint16_t nxdn_src_rx;
 static uint16_t nxdn_dst_rx;
-static int16_t  pcm[MBE_PCM];
-static int      have_pcm;
+static uint32_t nxdn_sf[4];
+static uint8_t  nxdn_sf_mask;
+static int16_t  pcm_q[4][MBE_PCM];
+static int      pcm_n;
+static int      pcm_r;
+/*
+ * Encoded transmit slots, oldest first. The encoder keeps adding while
+ * a superframe goes out, so it has the whole call to keep up, not 80
+ * ms per superframe. Four of them make a superframe at send time.
+ */
+#define NX_TX_RING 12
+static uint8_t  nxdn_txq[NX_TX_RING][9];
+static int      nxdn_txq_r;
+static int      nxdn_txq_n;
+static int      nxdn_hdr_left;
+static int      nxdn_closing;
+static int      nxdn_rel_sent;
+/*
+ * Received voice slots waiting for the decoder, oldest first. A new
+ * superframe is appended. It used to be dropped whole when the four
+ * slots before it were not all decoded yet, which happened as soon as
+ * the decoder was fast enough to fill the speaker queue: 80 ms holes.
+ */
+#define NX_RX_RING 12
+static uint8_t  nxdn_pend[NX_RX_RING][9];
+static int      nxdn_pend_n;
+static int      nxdn_pend_r;
+#define NX_MIC_RING 8
+static int16_t  nxdn_mic[NX_MIC_RING][160];
+static int      nxdn_mic_n;
 static uint8_t  slow[10][3];
 static unsigned slow_n;
-static unsigned voice_n;
 static unsigned dstar_n;
+static uint8_t  dstar_tx_bits[DSTAR_PRE_BITS + DSTAR_FS_BITS
+                              + DSTAR_HDR_BITS];
+static size_t   dstar_tx_n;
+static size_t   dstar_tx_i;
+static int32_t  ds_hist[5];
+static int      ds_err;
+static int32_t  ds_adj;
+static int64_t  ds_clk;
+static uint32_t ds_samp;
+static int32_t  ds_dc;
+static int      ds_prev;
+static int      ds_have_prev;
+static int16_t  ds_ring[64];
+static uint8_t  ds_bits[1280];
+static size_t   ds_bn;
+static int      ds_in_voice;
+static int      ds_pol;
+static unsigned ds_fr;
+static uint8_t  dstar_primed[96];
+static int      dstar_ready;
+static int16_t  dstar_mic[160];
+static int      dstar_mic_have;
+/* Counters for the console report, see dv_link_stats(). */
+static unsigned st_rx_sf;
+static unsigned st_rx_drop;
+static unsigned st_tx_sf;
+static unsigned st_tx_sil;
+static int      nxdn_hdr_done;
+/*
+ * The voice encoder may run on its own thread (see dv_io.c): it takes
+ * 20 to 100 ms per slot here, more than one 20 ms DMA half. This lock
+ * covers the microphone queue, the built slots and the superframe
+ * state. It is never held across an encode, so the transmit fill
+ * never waits for the vocoder. enc_gen changes on every reset, so a
+ * slot encoded before a reset is dropped.
+ */
+static pthread_mutex_t enc_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned enc_gen;
 static int rx_invert;
 static long long meta_tick;
+static nxdn_mod nx_tx;
+static nxdn_demod nx_rxm;
+static uint8_t nx_db[640];
+static size_t nx_dn;
+static int nx_soft;
+#ifdef CONFIG_YSF
+static ysf_mod ysf_txm;
+static ysf_demod ysf_rxm;
+static uint8_t ysf_db[960];
+static size_t ysf_dn;
+static uint8_t ysf_slot[8][13];
+static uint8_t ysf_slot_kind[8];
+static int ysf_slot_n;
+static int ysf_slot_r;
+static int16_t ysf_mic[5][160];
+static int ysf_mic_n;
+static int ysf_closing;
+static int ysf_done;
+static uint8_t ysf_fn;
+static int ysf_narrow_applied;
+static uint8_t ysf_hold[5][13];
+static int ysf_hold_n;
+static int ysf_voice_ready;
+static int ysf_hdr_done;
+static int ysf_hdr_left;
+static char ysf_who[11];
+#endif
 static const uint8_t dstar_fs[DSTAR_FS_BITS] = {
     1, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0
 };
 
 static void remember(rtxStatus_t *status, const char *text)
 {
-    memset(status->dv_rx, 0, sizeof(status->dv_rx));
-    if (text != NULL)
-        sniprintf(status->dv_rx, sizeof(status->dv_rx), "%s", text);
-    status->dv_synced = 1;
-    meta_tick = getTick();
+    /*
+     * Rewriting the same call every frame made the UI flicker and
+     * kept the banner up after the carrier ended. Only change the
+     * string when it changes; always refresh the timeout.
+     */
+    if (text != NULL && text[0] != '\0') {
+        if (strncmp(status->dv_rx, text, sizeof(status->dv_rx)) != 0) {
+            memset(status->dv_rx, 0, sizeof(status->dv_rx));
+            sniprintf(status->dv_rx, sizeof(status->dv_rx), "%s",
+                      text);
+        }
+        status->dv_synced = 1;
+        meta_tick = getTick();
+    }
 }
 
 static void call_text(char *dst, size_t cap, const char *a, const char *b)
@@ -73,109 +185,188 @@ static void drop_front(size_t n)
         cursor -= n;
     else
         cursor = 0;
+    if (dstar_scanned >= n)
+        dstar_scanned -= n;
+    else
+        dstar_scanned = 0;
 }
 
-static void __attribute__((unused))
-take_voice(int mbe_kind, const uint8_t *bits)
+static void take_voice(int mbe_kind, const uint8_t *bits)
 {
-    if (!mbe_available())
+    int16_t *dst;
+
+    if (!mbe_available() || pcm_n >= 4)
         return;
-    if (mbe_decode(mbe_kind, bits, pcm) == 0)
-        have_pcm = 1;
+    dst = pcm_q[(pcm_r + pcm_n) & 3];
+    if (mbe_decode(mbe_kind, bits, dst) == 0) {
+        pcm_n++;
+    }
 }
 
-static int pull_dstar(rtxStatus_t *status)
+static const int16_t ds_tap[5] = { 16, 64, 96, 64, 16 };
+
+static int ds_bit(size_t i)
 {
-    uint8_t sync[DSTAR_SYNC_BITS];
-    uint8_t bits[DSTAR_SYNC_BITS + DSTAR_HDR_BITS];
-    size_t sync_n;
-    size_t total;
-    int at;
+    int b = ds_bits[i] ? 1 : 0;
 
-    sync_n = dstar_sync_bits(sync);
-    total = sync_n + DSTAR_HDR_BITS;
-    at = gmsk_sync(rx, rx_n, sync, sync_n);
-    if (at < 0)
-        return 0;
-    /*
-     * The bit centres, not the filter tail. A following voice frame
-     * holds the tail; requiring it here dropped headers that were
-     * already complete in the buffer.
-     */
-    if ((size_t) at + gmsk_bit_center(total - 1) >= rx_n)
-        return 0;
-    if (gmsk_demod(rx + at, rx_n - (size_t) at, bits, total) != total)
-        return 0;
-    rx_invert = gmsk_sync_inverted();
-    if (rx_invert) {
-        size_t i;
-
-        for (i = 0; i < total; i++)
-            bits[i] ^= 1;
-    }
-    {
-        dstar_header_t hdr;
-        char text[21];
-
-        if (dstar_header_decode(bits + sync_n, &hdr) != 0) {
-            drop_front((size_t) at + (GMSK_RATE / GMSK_BPS));
-            return 0;
-        }
-        call_text(text, sizeof(text), hdr.my, hdr.ur);
-        remember(status, text);
-        cursor = (size_t) at + gmsk_bit_center(total);
-        locked = 1;
-        slow_n = 0;
-    }
-    return 1;
+    if (ds_pol)
+        b ^= 1;
+    return b;
 }
 
-static uint8_t voice_acc[96];
+static void ds_drop(size_t n)
+{
+    if (n > ds_bn)
+        n = ds_bn;
+    if (n == 0)
+        return;
+    memmove(ds_bits, ds_bits + n, ds_bn - n);
+    ds_bn -= n;
+}
 
-static void dstar_voice_bit(rtxStatus_t *status)
+static int dstar8_sync_ok(const uint8_t raw[3])
+{
+    static const uint8_t sync[3] = { 0x55, 0x2d, 0x16 };
+    int err = 0;
+    int i;
+
+    for (i = 0; i < 24; i++) {
+        int a = (raw[i >> 3] >> (7 - (i & 7))) & 1;
+        int b = (sync[i >> 3] >> (7 - (i & 7))) & 1;
+
+        if (a != b)
+            err++;
+    }
+    return err <= 6;
+}
+
+static size_t dstar8_tx(const uint8_t *bits, size_t nbits,
+                        int16_t *out, size_t cap)
+{
+    size_t w = 0;
+    size_t i;
+
+    for (i = 0; i < nbits && w < cap; i++) {
+        int32_t nrz = bits[i] ? DS_AMP : -DS_AMP;
+
+        ds_err += 5;
+        while (ds_err >= 3 && w < cap) {
+            int32_t acc = 0;
+            int t;
+
+            ds_err -= 3;
+            for (t = 4; t > 0; t--)
+                ds_hist[t] = ds_hist[t - 1];
+            ds_hist[0] = nrz;
+            for (t = 0; t < 5; t++)
+                acc += ds_hist[t] * (int32_t) ds_tap[t];
+            acc >>= 8;
+            if (acc > 32767)
+                acc = 32767;
+            if (acc < -32767)
+                acc = -32767;
+            out[w++] = (int16_t) acc;
+        }
+    }
+    return w;
+}
+
+static void dstar8_push(const int16_t *in, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        int32_t s = in[i];
+        int32_t ac;
+
+        ds_dc += (s - ds_dc) >> 5;
+        ac = s - ds_dc;
+        if (ac > 32767)
+            ac = 32767;
+        if (ac < -32767)
+            ac = -32767;
+        ds_ring[ds_samp & 63] = (int16_t) ac;
+        if (ds_have_prev && ((ac >= 0) != (ds_prev >= 0))) {
+            int64_t period = DS_SPS_Q16;
+            int64_t edge = (int64_t) ds_samp << 16;
+            int64_t err = edge + period / 2 - ds_clk;
+
+            err %= period;
+            if (err > period / 2)
+                err -= period;
+            else if (err < -(period / 2))
+                err += period;
+            ds_adj += (int32_t) (err >> 4);
+            if (ds_adj > (int32_t) (period / 8))
+                ds_adj = (int32_t) (period / 8);
+            if (ds_adj < (int32_t) -(period / 8))
+                ds_adj = (int32_t) -(period / 8);
+        }
+        ds_prev = (int) ac;
+        ds_have_prev = 1;
+        ds_samp++;
+        if (ds_bn + 8 >= sizeof(ds_bits))
+            ds_drop(256);
+        while (ds_bn < sizeof(ds_bits)) {
+            uint32_t c = (uint32_t) (ds_clk >> 16);
+            int32_t sum;
+            int64_t step;
+
+            if (ds_samp < 4 || c + 1 >= ds_samp)
+                break;
+            sum = ds_ring[(c - 1) & 63];
+            sum += ds_ring[c & 63];
+            sum += ds_ring[(c + 1) & 63];
+            ds_bits[ds_bn++] = (uint8_t) (sum >= 0);
+            step = (int64_t) DS_SPS_Q16 + ds_adj;
+            if (step < DS_SPS_Q16 / 2)
+                step = DS_SPS_Q16 / 2;
+            if (step > (int64_t) DS_SPS_Q16 + DS_SPS_Q16 / 2)
+                step = (int64_t) DS_SPS_Q16 + DS_SPS_Q16 / 2;
+            ds_clk += step;
+            ds_adj -= ds_adj >> 3;
+        }
+    }
+}
+
+static void dstar8_frame(rtxStatus_t *status)
 {
     uint8_t voice[9];
+    uint8_t slowb[3];
     unsigned i;
 
-    if (cursor >= rx_n)
-        return;
-    {
-        int bit = (rx[cursor] >= 0) ? 1 : 0;
-
-        if (rx_invert)
-            bit ^= 1;
-        voice_acc[voice_n++] = (uint8_t) bit;
-    }
-    cursor += GMSK_RATE / GMSK_BPS;
-    if (voice_n < 96)
-        return;
-    voice_n = 0;
-
     memset(voice, 0, sizeof(voice));
+    memset(slowb, 0, sizeof(slowb));
     for (i = 0; i < 72; i++) {
-        if (voice_acc[i])
+        if (ds_bit(i))
             voice[i >> 3] = (uint8_t) (voice[i >> 3] |
                 (uint8_t) (0x80u >> (i & 7)));
     }
+    for (i = 0; i < 24; i++) {
+        if (ds_bit(72 + i))
+            slowb[i >> 3] = (uint8_t) (slowb[i >> 3] |
+                (uint8_t) (0x80u >> (i & 7)));
+    }
+    take_voice(MBE_DSTAR, voice);
     /*
-     * Voice decode is intentionally not run here. The slow-data text
-     * is metadata; it must not replace the callsign already shown.
+     * The screen drops 1.5 s after the last good sync. A voice
+     * superframe carries that sync every 21 frames. Noise does not,
+     * so the callsign does not stay up after the carrier ends.
      */
-    if (slow_n < 10) {
-        slow[slow_n][0] = 0;
-        slow[slow_n][1] = 0;
-        slow[slow_n][2] = 0;
-        for (i = 0; i < 24; i++) {
-            if (voice_acc[72 + i])
-                slow[slow_n][i >> 3] = (uint8_t)
-                    (slow[slow_n][i >> 3] | (uint8_t) (0x80u >> (i & 7)));
-        }
+    if ((ds_fr % 21u) == 0 &&
+        (dstar8_sync_ok(slowb) || ds_fr == 0))
+        meta_tick = getTick();
+    ds_fr++;
+    ds_drop(96);
+    /* Slow data must not replace a callsign already on screen. */
+    if (slow_n < 10 && status->dv_rx[0] == '\0') {
+        memcpy(slow[slow_n], slowb, 3);
         slow_n++;
         if (slow_n == 10) {
             char msg[20];
 
-            if (dstar_slow_decode((const uint8_t (*)[3]) slow, msg) == 0
-                && status->dv_rx[0] == '\0') {
+            if (dstar_slow_decode((const uint8_t (*)[3]) slow,
+                                  msg) == 0) {
                 char show[21];
 
                 memcpy(show, msg, 20);
@@ -185,6 +376,148 @@ static void dstar_voice_bit(rtxStatus_t *status)
             slow_n = 0;
         }
     }
+}
+
+static int ds_score(size_t pos, const uint8_t *sync, int inv)
+{
+    int hit = 0;
+    size_t i;
+
+    for (i = 0; i < DSTAR_SYNC_BITS; i++) {
+        int b = ds_bits[pos + i] ? 1 : 0;
+
+        if (inv)
+            b ^= 1;
+        if (b == (sync[i] ? 1 : 0))
+            hit++;
+    }
+    return hit;
+}
+
+static void dstar8_rx(rtxStatus_t *status)
+{
+    uint8_t sync[DSTAR_SYNC_BITS];
+    size_t need = DSTAR_SYNC_BITS + DSTAR_HDR_BITS;
+    size_t p;
+    size_t best_p = 0;
+    int best = 0;
+    int best_inv = 0;
+
+    if (ds_in_voice) {
+        if (ds_bn >= 96 && pcm_n < 4)
+            dstar8_frame(status);
+        return;
+    }
+    if (ds_bn < DSTAR_SYNC_BITS)
+        return;
+    dstar_sync_bits(sync);
+    for (p = 0; p + DSTAR_SYNC_BITS <= ds_bn; p++) {
+        int hit = ds_score(p, sync, 0);
+        int inv = ds_score(p, sync, 1);
+
+        if (hit > best) {
+            best = hit;
+            best_p = p;
+            best_inv = 0;
+        }
+        if (inv > best) {
+            best = inv;
+            best_p = p;
+            best_inv = 1;
+        }
+    }
+    if (best >= 40 && best_p + need <= ds_bn) {
+        uint8_t hdrbits[DSTAR_HDR_BITS];
+        dstar_header_t hdr;
+        char text[21];
+        size_t i;
+
+        for (i = 0; i < DSTAR_HDR_BITS; i++) {
+            int b = ds_bits[best_p + DSTAR_SYNC_BITS + i] ? 1 : 0;
+
+            if (best_inv)
+                b ^= 1;
+            hdrbits[i] = (uint8_t) b;
+        }
+        if (dstar_header_decode(hdrbits, &hdr) != 0) {
+            ds_drop(best_p + DSTAR_SYNC_BITS);
+            return;
+        }
+        ds_pol = best_inv;
+        ds_drop(best_p + need);
+        call_text(text, sizeof(text), hdr.my, hdr.ur);
+        remember(status, text);
+        ds_in_voice = 1;
+        ds_fr = 0;
+        slow_n = 0;
+        locked = 1;
+        if (ds_bn >= 96 && pcm_n < 4)
+            dstar8_frame(status);
+        return;
+    }
+    if (best >= 40) {
+        ds_drop(best_p);
+        return;
+    }
+    if (ds_bn > need + 64)
+        ds_drop(ds_bn - (need + 64));
+}
+
+static uint32_t nxdn_load18(const uint8_t *p)
+{
+    uint32_t v = 0;
+    unsigned i;
+
+    for (i = 0; i < 18; i++) {
+        v <<= 1;
+        if (p[i >> 3] & (uint8_t) (0x80u >> (i & 7)))
+            v |= 1u;
+    }
+    return v;
+}
+
+static void nxdn_store_bit(uint8_t *p, unsigned i, int bit)
+{
+    uint8_t mask = (uint8_t) (0x80u >> (i & 7));
+
+    if (bit)
+        p[i >> 3] = (uint8_t) (p[i >> 3] | mask);
+    else
+        p[i >> 3] = (uint8_t) (p[i >> 3] & (uint8_t) ~mask);
+}
+
+/*
+ * Four SACCH parts carry one VCALL. Structure counts 3,2,1,0.
+ * The numeric IDs are in that message, not in a single part.
+ */
+static void nxdn_take_part(const nxdn_frame_t *frame, char *text, size_t cap)
+{
+    unsigned part = 3u - (frame->structure & 3u);
+    uint8_t l3[9];
+    unsigned p;
+    unsigned b;
+
+    nxdn_sf[part] = nxdn_load18(frame->payload);
+    nxdn_sf_mask = (uint8_t) (nxdn_sf_mask | (uint8_t) (1u << part));
+    if (nxdn_sf_mask == 0x0f) {
+        memset(l3, 0, sizeof(l3));
+        for (p = 0; p < 4; p++) {
+            for (b = 0; b < 18; b++) {
+                nxdn_store_bit(l3, p * 18u + b,
+                               (nxdn_sf[p] & (1u << (17u - b))) != 0);
+            }
+        }
+        nxdn_sf_mask = 0;
+        if ((l3[0] & 0x3f) == 0x01) {
+            nxdn_src_rx = (uint16_t) ((l3[3] << 8) | l3[4]);
+            nxdn_dst_rx = (uint16_t) ((l3[5] << 8) | l3[6]);
+        }
+    }
+    if (nxdn_src_rx != 0 || nxdn_dst_rx != 0)
+        sniprintf(text, cap, "%u>%u r%u",
+                  nxdn_src_rx, nxdn_dst_rx, frame->ran);
+    else
+        sniprintf(text, cap, "r%u", frame->ran);
 }
 
 static int pull_nxdn(rtxStatus_t *status)
@@ -198,9 +531,42 @@ static int pull_nxdn(rtxStatus_t *status)
     char text[21];
     unsigned i;
 
+    nxdn_sync_dibits(sync);
+    if (nx_soft) {
+        size_t p;
+
+        if (nx_dn < 192)
+            return 0;
+        at = -1;
+        for (p = 0; p + 192 <= nx_dn; p++) {
+            unsigned k;
+            int inv = 1;
+            int same = 1;
+
+            for (k = 0; k < 10; k++) {
+                if (nx_db[p + k] != sync[k])
+                    same = 0;
+                if (nx_db[p + k] != (uint8_t) (sync[k] ^ 2))
+                    inv = 0;
+            }
+            if (same || inv) {
+                at = (int) p;
+                rx_invert = inv;
+                break;
+            }
+        }
+        if (at < 0)
+            return 0;
+        memcpy(dibits, nx_db + at, 192);
+        if (rx_invert) {
+            for (i = 0; i < 192; i++)
+                dibits[i] = (uint8_t) (dibits[i] ^ 2);
+        }
+        memmove(nx_db, nx_db + at + 192, nx_dn - (size_t) at - 192);
+        nx_dn -= (size_t) at + 192;
+    } else {
     if (sps == 0)
         return 0;
-    nxdn_sync_dibits(sync);
     at = fsk4_sync(rx, rx_n, sym_rate, sync, 10);
     if (at < 0)
         return 0;
@@ -212,37 +578,203 @@ static int pull_nxdn(rtxStatus_t *status)
         for (i = 0; i < 192; i++)
             dibits[i] = (uint8_t) (dibits[i] ^ 2);
     }
+    }
     nxdn_pn_dibits(dibits);
     nxdn_dibits_to_bits(dibits, packed);
     if (nxdn_frame_decode(packed, &frame) != 0) {
-        drop_front((size_t) at + (size_t) sps);
+        if (!nx_soft)
+            drop_front((size_t) at + (size_t) sps);
         return 0;
     }
 
-    if (frame.structure == 0) {
-        nxdn_dst_rx = 0;
-        for (i = 0; i < 16; i++) {
-            if (frame.payload[i >> 3] & (uint8_t) (0x80u >> (i & 7)))
-                nxdn_dst_rx = (uint16_t) ((nxdn_dst_rx << 1) | 1);
-            else
-                nxdn_dst_rx = (uint16_t) (nxdn_dst_rx << 1);
-        }
-    } else {
-        nxdn_src_rx = 0;
-        for (i = 0; i < 16; i++) {
-            if (frame.payload[i >> 3] & (uint8_t) (0x80u >> (i & 7)))
-                nxdn_src_rx = (uint16_t) ((nxdn_src_rx << 1) | 1);
-            else
-                nxdn_src_rx = (uint16_t) (nxdn_src_rx << 1);
+    /*
+     * RAN 0 listens to every access number. A non-zero RAN drops
+     * frames that belong to another repeater.
+     */
+    if (status->dv.nxdn_ran != 0 &&
+        frame.ran != (status->dv.nxdn_ran & 0x3f)) {
+        if (!nx_soft)
+            drop_front((size_t) at + 192u * (size_t) sps);
+        return 1;
+    }
+
+    nxdn_take_part(&frame, text, sizeof(text));
+    remember(status, text);
+    /* Stop restarting the clock on every noisy symbol. */
+    nx_rxm.onset_reacquire = false;
+    /*
+     * Option 3 is four voice slots. Anything else has stolen FACCH
+     * where a vocoder frame would be.
+     */
+    if (frame.option == 3) {
+        unsigned k;
+
+        st_rx_sf++;
+        for (k = 0; k < 4; k++) {
+            if (nxdn_pend_n >= NX_RX_RING) {
+                /* Too far behind: drop the oldest slot. */
+                nxdn_pend_r = (nxdn_pend_r + 1) % NX_RX_RING;
+                nxdn_pend_n--;
+                st_rx_drop++;
+            }
+            memcpy(nxdn_pend[(nxdn_pend_r + nxdn_pend_n) % NX_RX_RING],
+                   frame.voice + 9 * k, 9);
+            nxdn_pend_n++;
         }
     }
-    sniprintf(text, sizeof(text), "%u>%u r%u",
-             nxdn_src_rx, nxdn_dst_rx, frame.ran);
-    remember(status, text);
-    drop_front((size_t) at + 192u * (size_t) sps);
+    if (!nx_soft)
+        drop_front((size_t) at + 192u * (size_t) sps);
     locked = 1;
     return 1;
 }
+
+#ifdef CONFIG_YSF
+static void ysf_queue(uint8_t kindb, const uint8_t *src, size_t n)
+{
+    int w;
+
+    if (ysf_slot_n >= 8) {
+        ysf_slot_r = (ysf_slot_r + 1) & 7;
+        ysf_slot_n--;
+    }
+    w = (ysf_slot_r + ysf_slot_n) & 7;
+    memset(ysf_slot[w], 0, sizeof(ysf_slot[w]));
+    if (n > sizeof(ysf_slot[w]))
+        n = sizeof(ysf_slot[w]);
+    memcpy(ysf_slot[w], src, n);
+    ysf_slot_kind[w] = kindb;
+    ysf_slot_n++;
+}
+
+static void ysf_emit_one(void)
+{
+    uint8_t *s;
+    int idx;
+
+    if (ysf_slot_n <= 0 || pcm_n >= 4 || !mbe_available())
+        return;
+    idx = ysf_slot_r;
+    s = ysf_slot[idx];
+    if (ysf_slot_kind[idx] == 2) {
+        int16_t *dst = pcm_q[(pcm_r + pcm_n) & 3];
+
+        if (mbe_decode_ambe49(s, dst) == 0) {
+            pcm_n++;
+        }
+    } else {
+        take_voice(MBE_PLUS, s);
+    }
+    ysf_slot_r = (ysf_slot_r + 1) & 7;
+    ysf_slot_n--;
+}
+
+static int ysf_keep_who(const uint8_t *src)
+{
+    unsigned i;
+    unsigned n = 0;
+
+    if (src == NULL)
+        return 0;
+    for (i = 0; i < 10; i++) {
+        unsigned c = src[i];
+
+        if (c == 0)
+            break;
+        if (c != ' ' && (c < 0x20u || c > 0x7eu))
+            return 0;
+        if (c != ' ')
+            n++;
+    }
+    if (n == 0)
+        return 0;
+    n = 0;
+    for (i = 0; i < 10 && src[i] != 0; i++)
+        ysf_who[n++] = (char) src[i];
+    while (n > 0 && ysf_who[n - 1] == ' ')
+        n--;
+    ysf_who[n] = '\0';
+    return 1;
+}
+
+static int pull_ysf(rtxStatus_t *status)
+{
+    size_t at;
+    uint8_t packed[YSF_FRAME_BYTES];
+    ysf_fich fich;
+    uint8_t dch[20];
+    char text[21];
+    const uint8_t *payload;
+    unsigned b;
+
+    if (ysf_dn < YSF_FRAME_DIBITS)
+        return 0;
+    at = ysf_find_sync(ysf_db, ysf_dn, YSF_SYNC_MAX_ERRORS);
+    if (at == (size_t) -1) {
+        if (ysf_dn > 40) {
+            memmove(ysf_db, ysf_db + ysf_dn - 40, 40);
+            ysf_dn = 40;
+        }
+        return 0;
+    }
+    if (at + YSF_FRAME_DIBITS > ysf_dn) {
+        if (at > 0) {
+            memmove(ysf_db, ysf_db + at, ysf_dn - at);
+            ysf_dn -= at;
+        }
+        return 0;
+    }
+    ysf_dibits_to_bytes(ysf_db + at, YSF_FRAME_DIBITS, packed);
+    memset(dch, 0, sizeof(dch));
+    if (!ysf_frame_decode(packed, &fich, dch, NULL, NULL)) {
+        memmove(ysf_db, ysf_db + at + 1, ysf_dn - at - 1);
+        ysf_dn -= at + 1;
+        return 0;
+    }
+    memmove(ysf_db, ysf_db + at + YSF_FRAME_DIBITS,
+            ysf_dn - at - YSF_FRAME_DIBITS);
+    ysf_dn -= at + YSF_FRAME_DIBITS;
+
+    if (status->dv.ysf_rx_dgid != 0 &&
+        fich.fi == YSF_FI_COMMUNICATION &&
+        fich.sc != (status->dv.ysf_rx_dgid & 0x7f)) {
+        locked = 1;
+        return 1;
+    }
+
+    memset(text, 0, sizeof(text));
+    /*
+     * DN frames rewrite the ten bytes in front of the DG-ID on
+     * every block, so the callsign flickered. Keep the source from
+     * the header and only refresh the DG-ID afterwards.
+     */
+    if (fich.fi == YSF_FI_HEADER)
+        ysf_keep_who(dch + 10);
+    if (ysf_who[0] != '\0')
+        sniprintf(text, sizeof(text), "%s dg%u", ysf_who, fich.sc);
+    else
+        sniprintf(text, sizeof(text), "dg%u", fich.sc);
+    if (text[0] != '\0')
+        remember(status, text);
+
+    if (fich.fi == YSF_FI_COMMUNICATION) {
+        payload = packed + YSF_SYNC_BYTES + YSF_FICH_BYTES;
+        if (fich.dt == YSF_DT_VD_MODE1) {
+            for (b = 0; b < YSF_BLOCKS; b++)
+                ysf_queue(1, payload + 18 * b + 9, 9);
+        } else if (fich.dt == YSF_DT_VD_MODE2) {
+            for (b = 0; b < YSF_BLOCKS; b++) {
+                uint8_t parms[7];
+
+                ysf_vd2_unpack(payload + 18 * b + 5, parms);
+                ysf_queue(2, parms, 7);
+            }
+        }
+    }
+    locked = 1;
+    ysf_rxm.onset_reacquire = false;
+    return 1;
+}
+#endif
 
 static int pull_dpmr(rtxStatus_t *status)
 {
@@ -279,6 +811,7 @@ static int pull_dpmr(rtxStatus_t *status)
              (unsigned) (frame.own & 0xffffffu),
              (unsigned) (frame.called & 0xffffffu));
     remember(status, text);
+    take_voice(MBE_PLUS, frame.voice);
     drop_front((size_t) at + 96u * (size_t) sps);
     locked = 1;
     return 1;
@@ -286,23 +819,105 @@ static int pull_dpmr(rtxStatus_t *status)
 
 void dv_link_reset(int new_kind, int rate)
 {
+    pthread_mutex_lock(&enc_lock);
+    enc_gen++;
     kind = new_kind;
     sym_rate = rate;
     rx_n = 0;
     locked = 0;
     cursor = 0;
+    dstar_scanned = 0;
     header_sent = 0;
     nxdn_part = 0;
     nxdn_src_rx = 0;
     nxdn_dst_rx = 0;
-    have_pcm = 0;
+    nxdn_sf_mask = 0;
+    memset(nxdn_sf, 0, sizeof(nxdn_sf));
+    pcm_n = 0;
+    pcm_r = 0;
+    nxdn_hdr_left = 0;
+    nxdn_closing = 0;
+    nxdn_rel_sent = 0;
+    nxdn_pend_n = 0;
+    nxdn_pend_r = 0;
+    nxdn_mic_n = 0;
+    nxdn_txq_r = 0;
+    nxdn_txq_n = 0;
+    nxdn_hdr_done = 0;
     slow_n = 0;
-    voice_n = 0;
     dstar_n = 0;
+    dstar_tx_n = 0;
+    dstar_tx_i = 0;
+    dstar_ready = 0;
+    dstar_mic_have = 0;
+    ds_err = 0;
+    ds_adj = 0;
+    ds_clk = (int64_t) 2 << 16;
+    ds_samp = 0;
+    ds_dc = 0;
+    ds_prev = 0;
+    ds_have_prev = 0;
+    ds_bn = 0;
+    ds_in_voice = 0;
+    ds_pol = 0;
+    ds_fr = 0;
+    memset(ds_hist, 0, sizeof(ds_hist));
+    memset(ds_ring, 0, sizeof(ds_ring));
+    memset(ds_bits, 0, sizeof(ds_bits));
     rx_invert = 0;
     meta_tick = 0;
     gmsk_tx_reset();
     fsk4_tx_reset();
+    nxdn_mod_init(&nx_tx, (23000 * 256) / 2400);
+    /*
+     * Flat TX still has a mild high-pass in the codec path. Without
+     * this inverse the FACCH header survives and the voice stream
+     * dies — the same pattern DM32 saw at ~40 Hz.
+     */
+    nxdn_hpf_inverse_init(&nx_tx.pre, 40, NXDN_TX_LEAK);
+    nxdn_demod_init(&nx_rxm);
+    nxdn_hpf_inverse_init(&nx_rxm.post, 40, NXDN_RX_LEAK);
+    /*
+     * Open-squelch noise is louder than +-1050 Hz of NXDN deviation.
+     * Without this the level tracker stays on the noise and every
+     * symbol of the carrier is sliced as an inner level.
+     */
+    nx_rxm.onset_reacquire = true;
+    nx_dn = 0;
+    nx_soft = (new_kind == DV_KIND_NXDN && rate <= 2400);
+#ifdef CONFIG_YSF
+    /* 23000 counts = 2400 Hz on the C62, as for M17 and NXDN. */
+    ysf_mod_init(&ysf_txm, (23000 * 256) / 2400);
+    ysf_hpf_inverse_init(&ysf_txm.pre, 40, YSF_TX_LEAK);
+    ysf_demod_init(&ysf_rxm);
+    ysf_hpf_inverse_init(&ysf_rxm.post, 40, YSF_RX_LEAK);
+    ysf_rxm.onset_reacquire = true;
+    ysf_dn = 0;
+    ysf_slot_n = 0;
+    ysf_slot_r = 0;
+    ysf_mic_n = 0;
+    ysf_closing = 0;
+    ysf_done = 0;
+    ysf_fn = 0;
+    ysf_narrow_applied = -1;
+    ysf_hold_n = 0;
+    ysf_voice_ready = 0;
+    ysf_hdr_done = 0;
+    ysf_hdr_left = 0;
+    ysf_who[0] = '\0';
+#endif
+    pthread_mutex_unlock(&enc_lock);
+}
+
+int dv_link_sample_rate(int mode_kind)
+{
+    if (mode_kind == DV_KIND_NXDN && sym_rate <= 2400)
+        return 8000;
+    if (mode_kind == DV_KIND_YSF)
+        return 8000;
+    if (mode_kind == DV_KIND_DSTAR)
+        return 8000;
+    return 48000;
 }
 
 void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
@@ -313,13 +928,82 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
         return;
 
     /*
-     * Drop the callsign about a second after the last good frame so
-     * the frequency comes back. Voice decode is not part of this path.
+     * Drop the callsign soon after the last good frame so the
+     * frequency comes back. Voice decode is not part of this path.
      */
     if (status->dv_synced && meta_tick != 0
-        && getTick() - meta_tick > 1500) {
+        && getTick() - meta_tick > 300) {
         status->dv_synced = 0;
+        status->dv_rx[0] = '\0';
         locked = 0;
+        ds_in_voice = 0;
+        ds_bn = 0;
+        ds_fr = 0;
+#ifdef CONFIG_YSF
+        ysf_who[0] = '\0';
+#endif
+    }
+
+    /* One slot here so the speaker opens even if the worker is late. */
+    if (nx_soft && nxdn_pend_n > 0 && pcm_n < 4) {
+        take_voice(MBE_PLUS, nxdn_pend[nxdn_pend_r]);
+        nxdn_pend_r = (nxdn_pend_r + 1) % NX_RX_RING;
+        nxdn_pend_n--;
+    }
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF)
+        ysf_emit_one();
+#endif
+
+    if (nx_soft) {
+        uint8_t got[256];
+        size_t produced;
+        size_t i;
+
+        produced = nxdn_demod_samples(&nx_rxm, samples, n, got,
+                                      sizeof(got));
+        for (i = 0; i < produced; i++) {
+            if (nx_dn >= sizeof(nx_db)) {
+                memmove(nx_db, nx_db + 192, nx_dn - 192);
+                nx_dn -= 192;
+            }
+            nx_db[nx_dn++] = got[i];
+        }
+        while (pull_nxdn(status))
+            ;
+        return;
+    }
+
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF) {
+        uint8_t got[256];
+        size_t produced;
+        size_t i;
+
+        produced = ysf_demod_samples(&ysf_rxm, samples, n, got,
+                                     sizeof(got));
+        for (i = 0; i < produced; i++) {
+            if (ysf_dn >= sizeof(ysf_db)) {
+                memmove(ysf_db, ysf_db + 240, ysf_dn - 240);
+                ysf_dn -= 240;
+            }
+            ysf_db[ysf_dn++] = got[i];
+        }
+        while (pull_ysf(status))
+            ;
+        return;
+    }
+#endif
+
+    /*
+     * 4800 bit/s at 8 kHz is the same clock as C4FM. The bit centre
+     * follows the 1010 preamble. A fixed 48 kHz slice never made
+     * the header CRC, so the radio showed no reception.
+     */
+    if (kind == DV_KIND_DSTAR) {
+        dstar8_push(samples, n);
+        dstar8_rx(status);
+        return;
     }
 
     while (n > 0) {
@@ -332,6 +1016,12 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
             continue;
         }
         memcpy(rx + rx_n, samples, take * sizeof(int16_t));
+        {
+            static struct dcBlock dcb;
+
+            /* Same DC removal the M17 demodulator applies. */
+            dsp_removeDcOffset(&dcb, rx + rx_n, take);
+        }
         rx_n += take;
         samples += take;
         n -= take;
@@ -345,18 +1035,6 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
      */
     if (!locked && rx_n > 7800)
         drop_front(rx_n - 7600);
-
-    if (kind == DV_KIND_DSTAR) {
-        if (!locked) {
-            while (!locked && guard < 8 && pull_dstar(status))
-                guard++;
-        }
-        while (locked && cursor + (GMSK_RATE / GMSK_BPS) <= rx_n)
-            dstar_voice_bit(status);
-        if (cursor > 2000)
-            drop_front(cursor);
-        return;
-    }
 
     guard = 0;
     while (guard < 4) {
@@ -372,7 +1050,9 @@ static void voice_bits(int mbe_kind, const int16_t *mic, uint8_t *bits,
                        size_t nbytes)
 {
     int16_t silence[MBE_PCM];
+    int16_t soft[MBE_PCM];
     const int16_t *src = mic;
+    unsigned i;
 
     memset(bits, 0, nbytes);
     if (!mbe_can_encode(mbe_kind))
@@ -380,9 +1060,423 @@ static void voice_bits(int mbe_kind, const int16_t *mic, uint8_t *bits,
     if (src == NULL) {
         memset(silence, 0, sizeof(silence));
         src = silence;
+    } else {
+        /*
+         * The C62 mic is hot. Full-scale speech made harsh AMBE
+         * frames the far radio rejected after the header.
+         */
+        for (i = 0; i < MBE_PCM; i++)
+            soft[i] = (int16_t) (src[i] / 4);
+        src = soft;
     }
     mbe_encode(mbe_kind, src, bits);
 }
+
+void dv_link_push_mic(const int16_t *mic)
+{
+    if (mic == NULL)
+        return;
+    pthread_mutex_lock(&enc_lock);
+    if (kind == DV_KIND_DSTAR) {
+        memcpy(dstar_mic, mic, sizeof(dstar_mic));
+        dstar_mic_have = 1;
+        pthread_mutex_unlock(&enc_lock);
+        return;
+    }
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF) {
+        if (ysf_mic_n >= 5) {
+            memmove(ysf_mic[0], ysf_mic[1], 4 * sizeof(ysf_mic[0]));
+            ysf_mic_n = 4;
+        }
+        memcpy(ysf_mic[ysf_mic_n], mic, sizeof(ysf_mic[0]));
+        ysf_mic_n++;
+        pthread_mutex_unlock(&enc_lock);
+        return;
+    }
+#endif
+    if (kind != DV_KIND_NXDN) {
+        pthread_mutex_unlock(&enc_lock);
+        return;
+    }
+    if (nxdn_mic_n >= NX_MIC_RING) {
+        memmove(nxdn_mic[0], nxdn_mic[1],
+                (NX_MIC_RING - 1) * sizeof(nxdn_mic[0]));
+        nxdn_mic_n = NX_MIC_RING - 1;
+    }
+    memcpy(nxdn_mic[nxdn_mic_n], mic, sizeof(nxdn_mic[0]));
+    nxdn_mic_n++;
+    pthread_mutex_unlock(&enc_lock);
+}
+
+static size_t nxdn_send_packed(const uint8_t packed[48],
+                               int16_t *out, size_t cap)
+{
+    uint8_t dibits[192];
+    size_t w = 0;
+    unsigned s;
+
+    nxdn_bits_to_dibits(packed, dibits);
+    nxdn_pn_dibits(dibits);
+    if (!nx_soft) {
+        fsk4_set_unit((800 * 23000) / 2400);
+        return fsk4_mod(dibits, 192, sym_rate, out, cap);
+    }
+    for (s = 0; s < 192 && w + 4 <= cap; s++)
+        w += nxdn_mod_dibit(&nx_tx, dibits[s], out + w);
+    return w;
+}
+
+void dv_link_end(void)
+{
+    pthread_mutex_lock(&enc_lock);
+    if (kind == DV_KIND_NXDN && header_sent)
+        nxdn_closing = 1;
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF && header_sent)
+        ysf_closing = 1;
+#endif
+    pthread_mutex_unlock(&enc_lock);
+}
+
+void dv_link_stats(unsigned *rx_sf, unsigned *rx_drop,
+                   unsigned *tx_sf, unsigned *tx_sil)
+{
+    pthread_mutex_lock(&enc_lock);
+    *rx_sf = st_rx_sf;
+    *rx_drop = st_rx_drop;
+    *tx_sf = st_tx_sf;
+    *tx_sil = st_tx_sil;
+    st_rx_sf = 0;
+    st_rx_drop = 0;
+    st_tx_sf = 0;
+    st_tx_sil = 0;
+    pthread_mutex_unlock(&enc_lock);
+}
+
+int dv_link_finished(void)
+{
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF)
+        return !header_sent || ysf_done;
+#endif
+    if (kind != DV_KIND_NXDN || !header_sent)
+        return 1;
+    return nxdn_rel_sent;
+}
+
+#ifdef CONFIG_YSF
+static size_t ysf_send(const uint8_t packed[YSF_FRAME_BYTES],
+                       int16_t *out, size_t cap)
+{
+    uint8_t dibits[YSF_FRAME_DIBITS];
+    size_t w = 0;
+    unsigned s;
+
+    ysf_bytes_to_dibits(packed, YSF_FRAME_BYTES, dibits);
+    for (s = 0; s < YSF_FRAME_DIBITS && w + 4 <= cap; s++)
+        w += ysf_mod_dibit(&ysf_txm, dibits[s], out + w);
+    return w;
+}
+
+static void ysf_apply(uint8_t *packed, uint8_t dt)
+{
+    uint8_t *payload = packed + YSF_SYNC_BYTES + YSF_FICH_BYTES;
+    unsigned b;
+
+    if (dt == YSF_DT_VD_MODE2) {
+        for (b = 0; b < YSF_BLOCKS; b++)
+            memcpy(payload + 18 * b + 5, ysf_hold[b], 13);
+    } else if (dt == YSF_DT_VD_MODE1) {
+        for (b = 0; b < YSF_BLOCKS; b++)
+            memcpy(payload + 18 * b + 9, ysf_hold[b], 9);
+    }
+}
+
+/*
+ * One voice block. Five of them fill the next C4FM frame. The encode
+ * runs outside enc_lock; the transmit side only ever copies a
+ * finished set of five.
+ */
+static int ysf_prime_one(rtxStatus_t *status)
+{
+    uint8_t dt;
+    int16_t pcm[MBE_PCM];
+    uint8_t block[13];
+    unsigned gen;
+    int have_mic = 0;
+
+    if (status == NULL)
+        return 0;
+    pthread_mutex_lock(&enc_lock);
+    if (!ysf_hdr_done || ysf_closing || ysf_voice_ready ||
+        ysf_hold_n >= 5) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    dt = (uint8_t) (status->dv.ysf_dt & 3);
+    if (dt != YSF_DT_VD_MODE1 && dt != YSF_DT_VD_MODE2) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    /* Only a real microphone frame, as for NXDN. */
+    if (ysf_mic_n == 0) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    memcpy(pcm, ysf_mic[0], sizeof(pcm));
+    have_mic = 1;
+    ysf_mic_n--;
+    if (ysf_mic_n > 0)
+        memmove(ysf_mic[0], ysf_mic[1],
+                (size_t) ysf_mic_n * sizeof(ysf_mic[0]));
+    gen = enc_gen;
+    pthread_mutex_unlock(&enc_lock);
+
+    memset(block, 0, sizeof(block));
+    if (dt == YSF_DT_VD_MODE2) {
+        uint8_t parms[7];
+        int16_t soft[MBE_PCM];
+        unsigned i;
+
+        for (i = 0; i < MBE_PCM; i++)
+            soft[i] = (int16_t) (pcm[i] / 4);
+        if (mbe_encode_ambe49(soft, parms) == 0)
+            ysf_vd2_pack(parms, block);
+    } else {
+        voice_bits(MBE_PLUS, have_mic ? pcm : NULL, block, 9);
+    }
+
+    pthread_mutex_lock(&enc_lock);
+    if (gen == enc_gen && !ysf_voice_ready && ysf_hold_n < 5) {
+        memcpy(ysf_hold[ysf_hold_n], block, sizeof(block));
+        ysf_hold_n++;
+        if (ysf_hold_n >= 5) {
+            ysf_hold_n = 0;
+            ysf_voice_ready = 1;
+        }
+    }
+    pthread_mutex_unlock(&enc_lock);
+    return 1;
+}
+#endif
+
+static void dstar_pack_voice(const int16_t *mic, uint8_t bits[96])
+{
+    static const uint8_t sync_data[3] = { 0x55, 0x2d, 0x16 };
+    static const uint8_t idle_data[3] = { 0x66, 0x66, 0x66 };
+    const uint8_t *data;
+    unsigned i;
+
+    /*
+     * No vocoder here. Opening the D-STAR encoder while the PA is
+     * on never returns, so the radio stays in transmit. The header
+     * and the 24-bit sync still go out; voice bits stay at zero.
+     */
+    (void) mic;
+    memset(bits, 0, 96);
+    data = ((dstar_n % 21u) == 0) ? sync_data : idle_data;
+    dstar_n++;
+    for (i = 0; i < 24; i++) {
+        uint8_t mask = (uint8_t) (0x80u >> (i & 7));
+
+        bits[72 + i] = (data[i >> 3] & mask) ? 1 : 0;
+    }
+}
+
+static const uint8_t nxdn_silence[9] = {
+    0xb9, 0xe8, 0x81, 0x52, 0x61, 0x73, 0x00, 0x2a, 0x6b
+};
+
+static int nxdn_assemble(rtxStatus_t *status,
+                         const uint8_t slots[4][9],
+                         uint8_t packed[48])
+{
+    nxdn_frame_t frame;
+    uint8_t l3[9];
+    unsigned i;
+    unsigned part;
+    uint16_t src;
+    uint16_t dst;
+
+    memset(&frame, 0, sizeof(frame));
+    frame.rfct = 2;
+    frame.fct = 2;
+    frame.option = 3;
+    frame.direction = 0;
+    frame.ran = (uint8_t) (status->dv.nxdn_ran & 0x3f);
+    src = status->dv.nxdn_src;
+    dst = status->dv.nxdn_dst;
+    memset(l3, 0, sizeof(l3));
+    l3[0] = 0x01;
+    l3[2] = (uint8_t) (1u << 5);
+    l3[3] = (uint8_t) (src >> 8);
+    l3[4] = (uint8_t) src;
+    l3[5] = (uint8_t) (dst >> 8);
+    l3[6] = (uint8_t) dst;
+    part = (unsigned) (nxdn_part & 3);
+    frame.structure = (uint8_t) (3u - part);
+    for (i = 0; i < 18; i++) {
+        unsigned at = part * 18u + i;
+
+        if (l3[at >> 3] & (uint8_t) (0x80u >> (at & 7)))
+            nxdn_store_bit(frame.payload, i, 1);
+    }
+    memcpy(frame.voice, slots, sizeof(frame.voice));
+    nxdn_part++;
+    return nxdn_frame_encode(&frame, packed);
+}
+
+/*
+ * One AMBE slot. Four of them make the next superframe. The encode
+ * runs outside enc_lock, so the transmit fill (dv_link_tx) can take
+ * the lock at any time without waiting for the vocoder.
+ */
+static int nxdn_one_slot(rtxStatus_t *status)
+{
+    int16_t pcm[MBE_PCM];
+    uint8_t slot[9];
+    unsigned gen;
+    int have_mic = 0;
+
+    if (status == NULL || !nx_soft)
+        return 0;
+    pthread_mutex_lock(&enc_lock);
+    /*
+     * Start as soon as the last VCALL is queued. Waiting until the
+     * DMA drained it left the first voice frame as silence only.
+     */
+    /*
+     * Only a real microphone frame is encoded. Encoding silence when
+     * the next frame had not arrived yet put coded silence between
+     * the words: the cyclic dip heard on the far radio. When the
+     * queue runs short, dv_link_tx sends a silence superframe itself.
+     */
+    if (nxdn_closing || !nxdn_hdr_done || nxdn_txq_n >= NX_TX_RING ||
+        nxdn_mic_n == 0) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    memcpy(pcm, nxdn_mic[0], sizeof(pcm));
+    have_mic = 1;
+    nxdn_mic_n--;
+    if (nxdn_mic_n > 0)
+        memmove(nxdn_mic[0], nxdn_mic[1],
+                (size_t) nxdn_mic_n * sizeof(nxdn_mic[0]));
+    gen = enc_gen;
+    pthread_mutex_unlock(&enc_lock);
+
+    if (mbe_can_encode(MBE_PLUS))
+        voice_bits(MBE_PLUS, have_mic ? pcm : NULL, slot, 9);
+    else
+        memcpy(slot, nxdn_silence, 9);
+
+    pthread_mutex_lock(&enc_lock);
+    if (gen == enc_gen && nxdn_txq_n < NX_TX_RING) {
+        memcpy(nxdn_txq[(nxdn_txq_r + nxdn_txq_n) % NX_TX_RING], slot, 9);
+        nxdn_txq_n++;
+    }
+    pthread_mutex_unlock(&enc_lock);
+    return 1;
+}
+
+/* Valid superframe with no vocoder, so the carrier does not stop. */
+static int nxdn_silence_super(rtxStatus_t *status, uint8_t packed[48])
+{
+    uint8_t slots[4][9];
+    unsigned i;
+
+    for (i = 0; i < 4; i++)
+        memcpy(slots[i], nxdn_silence, 9);
+    return nxdn_assemble(status, slots, packed);
+}
+
+int dv_link_prime(rtxStatus_t *status)
+{
+    if (status == NULL)
+        return 0;
+    /* D-STAR TX sends silence frames with no vocoder. */
+    if (kind == DV_KIND_DSTAR)
+        return 0;
+    if (kind == DV_KIND_NXDN)
+        return nxdn_one_slot(status);
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF)
+        return ysf_prime_one(status);
+#endif
+    return 0;
+}
+
+int dv_link_work(rtxStatus_t *status)
+{
+    if (status == NULL)
+        return 0;
+    /*
+     * Receive first. A queued slot is one 20 ms voice frame; the
+     * side thread drains them while the DMA plays the speaker.
+     */
+    if (nx_soft && nxdn_pend_n > 0 && pcm_n < 4) {
+        take_voice(MBE_PLUS, nxdn_pend[nxdn_pend_r]);
+        nxdn_pend_r = (nxdn_pend_r + 1) % NX_RX_RING;
+        nxdn_pend_n--;
+        return 1;
+    }
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF && ysf_slot_n > 0 && pcm_n < 4) {
+        ysf_emit_one();
+        return 1;
+    }
+#endif
+    return dv_link_prime(status);
+}
+
+void dv_link_after_tx(int drained)
+{
+    (void) drained;
+    /* hdr_done is set when the last header is queued, see dv_link_tx. */
+}
+
+#ifdef CONFIG_YSF
+/* DN silence from a real AMBE encode of zeros, not empty parms. */
+static uint8_t ysf_dn_sil[13];
+static int     ysf_dn_sil_ok;
+
+static void ysf_ensure_dn_silence(void)
+{
+    int16_t z[MBE_PCM];
+    uint8_t parms[7];
+
+    if (ysf_dn_sil_ok)
+        return;
+    memset(z, 0, sizeof(z));
+    if (mbe_encode_ambe49(z, parms) != 0)
+        return;
+    ysf_vd2_pack(parms, ysf_dn_sil);
+    ysf_dn_sil_ok = 1;
+}
+
+/* Coded silence, not the PRN filler. A Yaesu drops a frame of noise. */
+static void ysf_put_silence(uint8_t *packed, uint8_t dt)
+{
+    uint8_t *payload = packed + YSF_SYNC_BYTES + YSF_FICH_BYTES;
+    unsigned b;
+
+    if (dt == YSF_DT_VD_MODE2) {
+        ysf_ensure_dn_silence();
+        for (b = 0; b < YSF_BLOCKS; b++) {
+            if (ysf_dn_sil_ok) {
+                memcpy(payload + 18 * b + 5, ysf_dn_sil, 13);
+            } else {
+                memset(payload + 18 * b + 5, 0, 13);
+                memcpy(payload + 18 * b + 5, nxdn_silence, 9);
+            }
+        }
+    } else if (dt == YSF_DT_VD_MODE1) {
+        for (b = 0; b < YSF_BLOCKS; b++)
+            memcpy(payload + 18 * b + 9, nxdn_silence, 9);
+    }
+}
+#endif
 
 size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
                   rtxStatus_t *status)
@@ -392,8 +1486,6 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
 
     if (kind == DV_KIND_DSTAR) {
         if (!header_sent) {
-            static uint8_t bits[DSTAR_PRE_BITS + DSTAR_FS_BITS
-                                + DSTAR_HDR_BITS];
             dstar_header_t hdr;
             size_t n = 0;
             unsigned i;
@@ -408,68 +1500,242 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             hdr.flags[1] = 0;
             hdr.flags[2] = 0;
             gmsk_tx_reset();
+            dstar_ready = 0;
             dstar_n = 0;
             for (i = 0; i < DSTAR_PRE_BITS; i++)
-                bits[n++] = (uint8_t) (1 - (i & 1));
-            memcpy(bits + n, dstar_fs, DSTAR_FS_BITS);
+                dstar_tx_bits[n++] = (uint8_t) (1 - (i & 1));
+            memcpy(dstar_tx_bits + n, dstar_fs, DSTAR_FS_BITS);
             n += DSTAR_FS_BITS;
-            dstar_header_encode(&hdr, bits + n);
+            dstar_header_encode(&hdr, dstar_tx_bits + n);
             n += DSTAR_HDR_BITS;
+            dstar_tx_n = n;
+            dstar_tx_i = 0;
             header_sent = 1;
-            return gmsk_tx(bits, n, out, cap);
+        }
+        /*
+         * TX is 48 kHz GMSK (10 samples/bit), same family as M17.
+         * The 8 kHz path froze the radio after the header. Chunks
+         * of 48 bits are one 10 ms DMA half.
+         */
+        if (dstar_tx_n > 0 && dstar_tx_i < dstar_tx_n) {
+            size_t chunk = dstar_tx_n - dstar_tx_i;
+            size_t w;
+
+            if (chunk > 48)
+                chunk = 48;
+            w = gmsk_tx(dstar_tx_bits + dstar_tx_i, chunk, out, cap);
+            dstar_tx_i += chunk;
+            if (dstar_tx_i >= dstar_tx_n)
+                dstar_tx_n = 0;
+            return w;
+        }
+        if (dstar_ready) {
+            size_t left = 96u - (size_t) dstar_tx_i;
+            size_t chunk = left > 48 ? 48 : left;
+            size_t w;
+
+            w = gmsk_tx(dstar_primed + dstar_tx_i, chunk, out, cap);
+            dstar_tx_i += chunk;
+            if (dstar_tx_i >= 96) {
+                dstar_ready = 0;
+                dstar_tx_i = 0;
+            }
+            return w;
         }
         {
-            uint8_t bits[96];
-            uint8_t voice[9];
-            /* First frame of each 21-frame superframe, then idle data. */
-            static const uint8_t sync_data[3] = { 0x55, 0x2d, 0x16 };
-            static const uint8_t idle_data[3] = { 0x66, 0x66, 0x66 };
-            const uint8_t *data;
-            unsigned i;
-
-            voice_bits(MBE_DSTAR, mic, voice, sizeof(voice));
-            memset(bits, 0, sizeof(bits));
-            for (i = 0; i < 72; i++) {
-                uint8_t mask = (uint8_t) (0x80u >> (i & 7));
-
-                bits[i] = (voice[i >> 3] & mask) ? 1 : 0;
-            }
-            data = ((dstar_n % 21u) == 0) ? sync_data : idle_data;
-            dstar_n++;
-            for (i = 0; i < 24; i++) {
-                uint8_t mask = (uint8_t) (0x80u >> (i & 7));
-
-                bits[72 + i] = (data[i >> 3] & mask) ? 1 : 0;
-            }
-            return gmsk_tx(bits, 96, out, cap);
+            (void) mic;
+            dstar_pack_voice(NULL, dstar_primed);
+            dstar_ready = 1;
+            dstar_tx_i = 48;
+            return gmsk_tx(dstar_primed, 48, out, cap);
         }
     }
 
     if (kind == DV_KIND_NXDN) {
-        nxdn_frame_t frame;
-        uint8_t packed[48];
-        uint8_t dibits[192];
-        unsigned i;
-        uint16_t id;
+        uint16_t src;
+        uint16_t dst;
 
-        memset(&frame, 0, sizeof(frame));
-        frame.rfct = NXDN_RFCT_RTCH;
-        frame.ran = status->dv.nxdn_ran;
-        frame.structure = (uint8_t) (nxdn_part & 1);
-        id = frame.structure ? status->dv.nxdn_src : status->dv.nxdn_dst;
-        for (i = 0; i < 16; i++) {
-            if (id & (uint16_t) (1u << (15 - i)))
-                frame.payload[i >> 3] = (uint8_t)
-                    (frame.payload[i >> 3] | (uint8_t) (0x80u >> (i & 7)));
+        /*
+         * Direct-mode voice: RDCH, superframe SACCH, no stealing.
+         * That LICH is 0xAC, the same as a radio-to-radio call.
+         */
+        if (nx_soft && !header_sent) {
+            size_t w = 0;
+            unsigned s;
+
+            header_sent = 1;
+            /* Same count as when the reference first showed the RAN. */
+            nxdn_hdr_left = 2;
+            for (s = 0; s < 48 && w + 4 <= cap; s++) {
+                uint8_t dib;
+
+                if (s >= 36) {
+                    static const uint8_t pre[3] = { 0x57, 0x75, 0xfd };
+                    unsigned k = s - 36;
+
+                    dib = (uint8_t) ((pre[k / 4] >>
+                                      (6 - 2 * (k % 4))) & 3);
+                } else if (((48u - 12u - 1u - s) % 2u) != 0) {
+                    dib = 1;
+                } else {
+                    dib = 3;
+                }
+                w += nxdn_mod_dibit(&nx_tx, dib, out + w);
+            }
+            return w;
         }
-        nxdn_part++;
-        voice_bits(MBE_PLUS, mic, frame.voice, sizeof(frame.voice));
-        if (nxdn_frame_encode(&frame, packed) != 0)
-            return 0;
-        nxdn_bits_to_dibits(packed, dibits);
-        nxdn_pn_dibits(dibits);
-        return fsk4_mod(dibits, 192, sym_rate, out, cap);
+
+        src = status->dv.nxdn_src;
+        dst = status->dv.nxdn_dst;
+        if (nxdn_hdr_left > 0) {
+            uint8_t ann[48];
+
+            if (nxdn_header_encode((uint8_t) (status->dv.nxdn_ran & 0x3f),
+                                   src, dst, 0, ann) != 0)
+                return 0;
+            nxdn_hdr_left--;
+            if (nxdn_hdr_left == 0) {
+                pthread_mutex_lock(&enc_lock);
+                nxdn_hdr_done = 1;
+                pthread_mutex_unlock(&enc_lock);
+            }
+            return nxdn_send_packed(ann, out, cap);
+        }
+        if (nxdn_closing) {
+            uint8_t ann[48];
+
+            if (nxdn_rel_sent)
+                return 0;
+            if (nxdn_header_encode((uint8_t) (status->dv.nxdn_ran & 0x3f),
+                                   src, dst, 1, ann) != 0)
+                return 0;
+            nxdn_rel_sent = 1;
+            return nxdn_send_packed(ann, out, cap);
+        }
+
+        /*
+         * Four slots the encoder already made. Otherwise send
+         * silence at once, keeping what is queued for the next one:
+         * encoding here is what made the reference drop the RAN.
+         */
+        {
+            uint8_t super[48];
+            uint8_t slots[4][9];
+            int ok = 1;
+            unsigned k;
+
+            pthread_mutex_lock(&enc_lock);
+            st_tx_sf++;
+            if (nxdn_txq_n >= 4) {
+                for (k = 0; k < 4; k++) {
+                    memcpy(slots[k], nxdn_txq[nxdn_txq_r], 9);
+                    nxdn_txq_r = (nxdn_txq_r + 1) % NX_TX_RING;
+                    nxdn_txq_n--;
+                }
+                if (nxdn_assemble(status, slots, super) != 0)
+                    ok = 0;
+            } else {
+                st_tx_sil++;
+                if (nxdn_silence_super(status, super) != 0)
+                    ok = 0;
+            }
+            pthread_mutex_unlock(&enc_lock);
+            if (!ok)
+                return 0;
+            return nxdn_send_packed(super, out, cap);
+        }
     }
+
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF) {
+        ysf_fich fich;
+        uint8_t dch[20];
+        uint8_t csd2[20];
+        uint8_t packed[YSF_FRAME_BYTES];
+        int narrow = status->dv.ysf_narrow ? 1 : 0;
+
+        if (narrow != ysf_narrow_applied) {
+            int32_t g = (23000 * 256) / 2400;
+
+            if (narrow)
+                g /= 2;
+            ysf_mod_init(&ysf_txm, g);
+            ysf_narrow_applied = narrow;
+        }
+        memset(&fich, 0, sizeof(fich));
+        memset(dch, ' ', sizeof(dch));
+        memset(csd2, ' ', sizeof(csd2));
+        memcpy(dch, status->dv.ysf_dest, 10);
+        memcpy(dch + 10, status->dv.ysf_src, 10);
+        fich.cm = YSF_CM_GROUP;
+        fich.dt = (uint8_t) (status->dv.ysf_dt & 3);
+        fich.dev = narrow ? 1 : 0;
+        fich.sc = (uint8_t) (status->dv.ysf_tx_dgid & 0x7f);
+        /* MMDVM and DM32 leave FT/BN/BT at 0 on transmit. */
+        fich.ft = 0;
+        fich.bn = 0;
+        fich.bt = 0;
+        if (ysf_closing) {
+            if (ysf_done)
+                return 0;
+            fich.fi = YSF_FI_TERMINATOR;
+            ysf_frame_build(&fich, dch, csd2, packed);
+            ysf_done = 1;
+            return ysf_send(packed, out, cap);
+        }
+        if (!header_sent) {
+            header_sent = 1;
+            /*
+             * Two headers. The PA is still rising on the first, and
+             * YSF has no preamble of its own.
+             */
+            ysf_hdr_left = 2;
+        }
+        if (ysf_hdr_left > 0) {
+            fich.fi = YSF_FI_HEADER;
+            fich.fn = 0;
+            ysf_frame_build(&fich, dch, csd2, packed);
+            ysf_hdr_left--;
+            if (ysf_hdr_left == 0) {
+                pthread_mutex_lock(&enc_lock);
+                ysf_hdr_done = 1;
+                pthread_mutex_unlock(&enc_lock);
+            }
+            return ysf_send(packed, out, cap);
+        }
+        fich.fi = YSF_FI_COMMUNICATION;
+        fich.fn = (uint8_t) (ysf_fn & 7);
+        if (fich.dt == YSF_DT_VD_MODE2) {
+            uint8_t unit[10];
+            unsigned fn = (unsigned) (ysf_fn & 7);
+
+            /* DN DCH rotation: Dest, Src, then spaces (MMDVM). */
+            memset(unit, ' ', sizeof(unit));
+            if (fn == 0)
+                memcpy(unit, status->dv.ysf_dest, 10);
+            else if (fn == 1)
+                memcpy(unit, status->dv.ysf_src, 10);
+            memcpy(dch, unit, 10);
+        }
+        ysf_fn++;
+        ysf_frame_build(&fich, dch, NULL, packed);
+        /*
+         * Voice was encoded while the previous frame played.
+         * Until those five blocks exist, send coded silence so
+         * the other radio stays in the call.
+         */
+        pthread_mutex_lock(&enc_lock);
+        if (ysf_voice_ready) {
+            ysf_apply(packed, fich.dt);
+            ysf_voice_ready = 0;
+            pthread_mutex_unlock(&enc_lock);
+        } else {
+            pthread_mutex_unlock(&enc_lock);
+            ysf_put_silence(packed, fich.dt);
+        }
+        return ysf_send(packed, out, cap);
+    }
+#endif
 
     {
         dpmr_frame_t frame;
@@ -483,6 +1749,8 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         if (dpmr_frame_encode(&frame, packed) != 0)
             return 0;
         dpmr_bits_to_dibits(packed, dibits);
+        /* dPMR outer symbols are ±1050 Hz, the same family as NXDN 6.25. */
+        fsk4_set_unit((350 * 23000) / 2400);
         return fsk4_mod(dibits, 96, sym_rate, out, cap);
     }
 }
@@ -494,9 +1762,10 @@ int dv_link_synced(void)
 
 int dv_link_take_pcm(int16_t *dst)
 {
-    if (!have_pcm || dst == NULL)
+    if (pcm_n <= 0 || dst == NULL)
         return -1;
-    memcpy(dst, pcm, sizeof(pcm));
-    have_pcm = 0;
+    memcpy(dst, pcm_q[pcm_r], sizeof(pcm_q[0]));
+    pcm_r = (pcm_r + 1) & 3;
+    pcm_n--;
     return 0;
 }

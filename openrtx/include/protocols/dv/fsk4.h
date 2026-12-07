@@ -15,6 +15,7 @@ extern "C" {
 #endif
 
 /* Baseband sample rate of the flat BK4819 path. */
+/* Same discriminator rate TETRA already uses on this radio. */
 #define FSK4_RATE 48000
 
 /*
@@ -30,10 +31,19 @@ void fsk4_tx_reset(void);
 int fsk4_sps(int sym_rate);
 
 /**
+ * \brief Counts for a +1 symbol. +3 is three times this.
+ *
+ * M17's outer symbol is about 23000 counts at ±2400 Hz, so one hertz
+ * is about 9.6 counts on this radio's flat modulator.
+ */
+void fsk4_set_unit(int counts);
+
+/**
  * \brief Modulate dibits. The symbol centre stays at full level.
  *
  * @return samples written, or 0 if the buffer is too small.
  */
+
 size_t fsk4_mod(const uint8_t *dibits, size_t n, int sym_rate,
                 int16_t *out, size_t cap);
 
