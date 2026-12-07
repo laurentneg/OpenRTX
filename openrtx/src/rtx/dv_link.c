@@ -876,7 +876,13 @@ void dv_link_reset(int new_kind, int rate)
      */
     nxdn_hpf_inverse_init(&nx_tx.pre, 40, NXDN_TX_LEAK);
     nxdn_demod_init(&nx_rxm);
-    nxdn_hpf_inverse_init(&nx_rxm.post, 40, NXDN_RX_LEAK);
+    /*
+     * No RX high-pass inverse: on the C62 flat path it lifts the
+     * squelch noise below 40 Hz up to 32x, and the offset it leaves
+     * after the noise (+-12000 against +-2000 of signal) keeps the
+     * level tracker and the onset detector from locking. On a real
+     * capture, frames decoded went from 0-1 to 3-7 of ~11 without it.
+     */
     /*
      * Open-squelch noise is louder than +-1050 Hz of NXDN deviation.
      * Without this the level tracker stays on the noise and every
