@@ -162,6 +162,22 @@ static int nx_soft;
 #define NX_REACQ_SYMBOLS  720
 #define YSF_REACQ_SYMBOLS 1440
 static uint32_t nx_quiet;
+#if defined(CONFIG_YSF) || defined(CONFIG_DMR)
+/*
+ * NXDN 12.5 kHz (9600 bit/s, EHR voice): the same 192-symbol frames as
+ * 6.25 kHz at 4800 symbols/s, so a 40 ms frame. Symbols use the C4FM
+ * modem (RRC 0.2, same dibit map) at +-2400 Hz outer deviation. The
+ * frame layer, the vocoder and the 6.25 kHz code are shared, untouched.
+ * Voice needs one frame in two: the others repeat the call (VCALL).
+ */
+#define DV_NX96
+#define NX96_TX_GAIN ((23000 * 256 / 2700) * 2400 / 2700)
+#define NX96_REACQ_SYMBOLS 1440
+static ysf_demod nx96_rxm;
+static ysf_mod nx96_txm;
+static int nx96_phase;
+#endif
+static int nx96;
 #ifdef CONFIG_YSF
 static ysf_mod ysf_txm;
 /*
@@ -1781,7 +1797,17 @@ void dv_link_reset(int new_kind, int rate)
     nx_rxm.onset_reacquire = true;
     nx_quiet = 0;
     nx_dn = 0;
-    nx_soft = (new_kind == DV_KIND_NXDN && rate <= 2400);
+    nx96 = 0;
+#ifdef DV_NX96
+    nx96 = (new_kind == DV_KIND_NXDN && rate == 4800);
+    ysf_demod_init(&nx96_rxm);
+    nx96_rxm.onset_reacquire = true;
+    ysf_mod_init(&nx96_txm, NX96_TX_GAIN);
+    ysf_hpf_inverse_init(&nx96_txm.pre, 40, YSF_TX_LEAK);
+    nx96_phase = 0;
+#endif
+    /* 12.5 kHz shares the 6.25 kHz soft path: queues, vocoder, frames. */
+    nx_soft = (new_kind == DV_KIND_NXDN && (rate <= 2400 || nx96));
     auto_on = (new_kind == DV_KIND_AUTO);
     auto_lock = -1;
     auto_fm = 0;
@@ -1838,7 +1864,7 @@ void dv_link_reset(int new_kind, int rate)
 
 int dv_link_sample_rate(int mode_kind)
 {
-    if (mode_kind == DV_KIND_NXDN && sym_rate <= 2400)
+    if (mode_kind == DV_KIND_NXDN && (sym_rate <= 2400 || nx96))
         return 8000;
     if (mode_kind == DV_KIND_YSF || mode_kind == DV_KIND_DMR)
         return 8000;
@@ -1891,6 +1917,34 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF)
         ysf_emit_one();
+#endif
+
+#ifdef DV_NX96
+    if (nx96) {
+        uint8_t got[256];
+        size_t produced;
+        size_t i;
+
+        produced = ysf_demod_samples(&nx96_rxm, samples, n, got,
+                                     sizeof(got));
+        for (i = 0; i < produced; i++) {
+            if (nx_dn >= sizeof(nx_db)) {
+                memmove(nx_db, nx_db + 192, nx_dn - 192);
+                nx_dn -= 192;
+            }
+            nx_db[nx_dn++] = got[i];
+        }
+        nx_quiet += (uint32_t) produced;
+        while (pull_nxdn(status))
+            ;
+        /* pull_nxdn clears nx_quiet on a good frame. */
+        if (nx_quiet == 0)
+            nx96_rxm.onset_reacquire = false;
+        else if (!nx96_rxm.onset_reacquire &&
+                 nx_quiet > NX96_REACQ_SYMBOLS)
+            nx96_rxm.onset_reacquire = true;
+        return;
+    }
 #endif
 
     if (nx_soft) {
@@ -3039,11 +3093,118 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
 }
 #endif
 
+#ifdef DV_NX96
+static size_t nx96_send(const uint8_t packed[48], int16_t *out, size_t cap)
+{
+    uint8_t dibits[192];
+    size_t w = 0;
+    unsigned i;
+
+    nxdn_bits_to_dibits(packed, dibits);
+    nxdn_pn_dibits(dibits);
+    for (i = 0; i < 192 && w + 4 <= cap; i++)
+        w += ysf_mod_dibit(&nx96_txm, dibits[i], out + w);
+    return w;
+}
+
+/*
+ * NXDN 12.5 kHz transmit, one frame per call: preamble, two VCALL
+ * frames, then a voice frame and a VCALL frame in turn (EHR fills one
+ * 40 ms frame in two), and TX_REL at the end. The queue and the
+ * encoder are the 6.25 kHz ones.
+ */
+static size_t nx96_tx(int16_t *out, size_t cap, rtxStatus_t *status)
+{
+    uint8_t ran = (uint8_t) (status->dv.nxdn_ran & 0x3f);
+    uint16_t src = status->dv.nxdn_src;
+    uint16_t dst = status->dv.nxdn_dst;
+    uint8_t packed[48];
+
+    if (!header_sent) {
+        static const uint8_t pre[3] = { 0x57, 0x75, 0xfd };
+        size_t w = 0;
+        unsigned i;
+
+        header_sent = 1;
+        nxdn_hdr_left = 2;
+        /* 72 alternating symbols, then the frame sync. */
+        for (i = 0; i < 84 && w + 4 <= cap; i++) {
+            uint8_t dib;
+
+            if (i >= 72) {
+                unsigned k = i - 72;
+
+                dib = (uint8_t) ((pre[k / 4] >> (6 - 2 * (k % 4))) & 3);
+            } else {
+                dib = (i & 1) ? 3 : 1;
+            }
+            w += ysf_mod_dibit(&nx96_txm, dib, out + w);
+        }
+        return w;
+    }
+    if (nxdn_hdr_left > 0) {
+        if (nxdn_header_encode(ran, src, dst, 0, packed) != 0)
+            return 0;
+        nxdn_hdr_left--;
+        if (nxdn_hdr_left == 0) {
+            pthread_mutex_lock(&enc_lock);
+            nxdn_hdr_done = 1;
+            pthread_mutex_unlock(&enc_lock);
+        }
+        return nx96_send(packed, out, cap);
+    }
+    if (nxdn_closing) {
+        if (nxdn_rel_sent)
+            return 0;
+        if (nxdn_header_encode(ran, src, dst, 1, packed) != 0)
+            return 0;
+        nxdn_rel_sent = 1;
+        return nx96_send(packed, out, cap);
+    }
+    nx96_phase ^= 1;
+    if (!nx96_phase) {
+        if (nxdn_header_encode(ran, src, dst, 0, packed) != 0)
+            return 0;
+        return nx96_send(packed, out, cap);
+    }
+    {
+        uint8_t slots[4][9];
+        int ok = 1;
+        unsigned k;
+
+        pthread_mutex_lock(&enc_lock);
+        st_tx_sf++;
+        if (nxdn_txq_n >= 4) {
+            for (k = 0; k < 4; k++) {
+                memcpy(slots[k], nxdn_txq[nxdn_txq_r], 9);
+                nxdn_txq_r = (nxdn_txq_r + 1) % NX_TX_RING;
+                nxdn_txq_n--;
+            }
+            if (nxdn_assemble(status, slots, packed) != 0)
+                ok = 0;
+        } else {
+            st_tx_sil++;
+            if (nxdn_silence_super(status, packed) != 0)
+                ok = 0;
+        }
+        pthread_mutex_unlock(&enc_lock);
+        if (!ok)
+            return 0;
+        return nx96_send(packed, out, cap);
+    }
+}
+#endif
+
 size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
                   rtxStatus_t *status)
 {
     if (out == NULL || status == NULL)
         return 0;
+
+#ifdef DV_NX96
+    if (kind == DV_KIND_NXDN && nx96)
+        return nx96_tx(out, cap, status);
+#endif
 
 #ifdef CONFIG_DMR
     if (kind == DV_KIND_DMR)
