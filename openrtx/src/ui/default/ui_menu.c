@@ -1454,10 +1454,10 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     else if (ch->mode == OPMODE_DMR)
     {
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT, color_white,
-                  "  CC%u",
+                  "  TS%u CC%u", (((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u),
                   (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
                                         : 1u);
-        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_RIGHT, color_white,
                   "TG%lu", (unsigned long) ch->dpmr_called);
     }
 #endif
@@ -1957,6 +1957,7 @@ static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
         fields[n++] = CE_DPMR_OWN;
         fields[n++] = CE_DPMR_CALLED;
         fields[n++] = CE_DMR_CC;
+        fields[n++] = CE_DMR_TS;
         fields[n++] = CE_DMR_CALL;
     }
 #endif
@@ -2086,6 +2087,9 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DMR_CALL:
             sniprintf(buf, max_len, "Call");
+            break;
+        case CE_DMR_TS:
+            sniprintf(buf, max_len, "TS");
             break;
         case CE_SAVE:
             sniprintf(buf, max_len, "%s", currentLanguage->save);
@@ -2243,6 +2247,9 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       ((ch->nxdn_96 & 0x90u) == 0x90u) ? "Private"
                                                        : "Group");
+            break;
+        case CE_DMR_TS:
+            sniprintf(buf, max_len, "%u", (((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u));
             break;
         case CE_SAVE:
             buf[0] = '\0';

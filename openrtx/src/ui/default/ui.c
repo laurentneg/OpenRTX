@@ -719,8 +719,9 @@ static bool _ui_step_pair(channel_t *ch, int dir)
 }
 
 /*
- * DMR colour code and call type live in the spare NXDN byte: CC in bits
- * 0..3, private call in bit 4, bit 7 once set here (else CC 1, group).
+ * DMR colour code, call type and timeslot live in the spare NXDN byte:
+ * CC in bits 0..3, private call in bit 4, TS1 in bit 5 (clear: TS2),
+ * bit 7 once set here (else CC 1, group, TS2).
  */
 static uint8_t _ui_dmrFlags(const channel_t *ch)
 {
@@ -1948,6 +1949,15 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
             break;
         case 4:
+#ifdef CONFIG_DMR
+            /* DMR: timeslot 1 or 2. */
+            if (mch->mode == OPMODE_DMR)
+            {
+                mch->nxdn_96 = (uint8_t) (_ui_dmrFlags(mch) ^ 0x20u);
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
 #ifdef CONFIG_YSF
             if (mch->mode == OPMODE_YSF)
             {
@@ -2097,7 +2107,8 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_NXDN_DST ||
            field == CE_YSF_RX || field == CE_YSF_TX ||
            field == CE_YSF_DEV || field == CE_YSF_DT ||
-           field == CE_DMR_CC || field == CE_DMR_CALL;
+           field == CE_DMR_CC || field == CE_DMR_CALL ||
+           field == CE_DMR_TS;
 }
 
 
@@ -2279,6 +2290,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
         }
         case CE_DMR_CALL:
             ch->nxdn_96 = (uint8_t) (_ui_dmrFlags(ch) ^ 0x10u);
+            break;
+        case CE_DMR_TS:
+            ch->nxdn_96 = (uint8_t) (_ui_dmrFlags(ch) ^ 0x20u);
             break;
         default:
             break;

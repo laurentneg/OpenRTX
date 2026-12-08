@@ -835,7 +835,7 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 #endif
 #ifdef CONFIG_DMR
         case OPMODE_DMR:
-            sniprintf(buf, len, "DMR CC%u %s%lu",
+            sniprintf(buf, len, "DMR TS%u CC%u %s%lu", (((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u),
                       (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
                                             : 1u,
                       ((ch->nxdn_96 & 0x90u) == 0x90u) ? "ID" : "TG",
