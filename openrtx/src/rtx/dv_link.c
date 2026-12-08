@@ -1258,6 +1258,42 @@ static void dmr_show(rtxStatus_t *status)
     remember(status, text);
 }
 
+/*
+ * Timeslot asked on the channel: bit 5 of the flags byte selects TS1,
+ * so a channel that never set it (and the default) follows TS2, the
+ * slot an MMDVM simplex hotspot uses.
+ */
+static int dmr_ts_wanted(const rtxStatus_t *status)
+{
+    uint8_t f = status->dv.nxdn_96;
+
+    return ((f & 0x80u) && (f & 0x20u)) ? 0 : 1;
+}
+
+/*
+ * Whether a burst found at dmr_db[burst] is on the asked timeslot.
+ * Only a repeater (base station syncs, with a CACH) or the direct-mode
+ * TS1 / TS2 syncs say which slot a burst is on; mobile syncs of a radio
+ * in plain direct mode, or of a hotspot, have no slot and are taken.
+ */
+static int dmr_on_slot(const rtxStatus_t *status, size_t burst, int sync)
+{
+    int want = dmr_ts_wanted(status);
+
+    if (sync == DMR_SYNC_TS1_VOICE || sync == DMR_SYNC_TS1_DATA)
+        return want == 0;
+    if (sync == DMR_SYNC_TS2_VOICE || sync == DMR_SYNC_TS2_DATA)
+        return want == 1;
+    if ((sync == DMR_SYNC_BS_VOICE || sync == DMR_SYNC_BS_DATA) &&
+        burst >= DMR_CACH_DIBITS) {
+        int tc = dmr_cach_slot(dmr_db + burst - DMR_CACH_DIBITS);
+
+        if (tc >= 0)
+            return tc == want;
+    }
+    return 1;
+}
+
 static void dmr_take_lc(const dmr_lc *lc)
 {
     /* Talker alias and GPS LCs ride the same field: only calls. */
@@ -1497,25 +1533,31 @@ static void pull_dmr(rtxStatus_t *status)
             size_t p;
             size_t first = DMR_LEAD + DMR_SYNC_AT;
 
-            if (dmr_dn < DMR_LEAD + DMR_BURST_DIBITS)
+            /* The CACH in front of the burst says its timeslot. */
+            if (dmr_dn < DMR_CACH_DIBITS + DMR_BURST_DIBITS)
                 return;
-            for (p = first; p + DMR_SYNC_DIBITS + (DMR_BURST_DIBITS
-                 - DMR_SYNC_AT - DMR_SYNC_DIBITS) <= dmr_dn; p++) {
+            for (p = DMR_CACH_DIBITS + DMR_SYNC_AT;
+                 p + DMR_BURST_DIBITS - DMR_SYNC_AT <= dmr_dn; p++) {
                 sync = dmr_lock_sync(p, &inv);
-                if (sync != DMR_SYNC_NONE)
-                    break;
+                if (sync != DMR_SYNC_NONE) {
+                    if (inv)
+                        dmr_flip_all();
+                    if (dmr_on_slot(status, p - DMR_SYNC_AT, sync))
+                        break;
+                    if (inv)
+                        dmr_flip_all();
+                    sync = DMR_SYNC_NONE;
+                }
             }
             if (p + DMR_BURST_DIBITS - DMR_SYNC_AT > dmr_dn) {
                 /* Keep what a sync could still start in. */
-                size_t keep = DMR_LEAD + DMR_BURST_DIBITS;
+                size_t keep = DMR_CACH_DIBITS + DMR_BURST_DIBITS;
 
                 if (dmr_dn > keep)
                     dmr_drop(dmr_dn - keep);
                 return;
             }
             dmr_drop(p - first);
-            if (inv)
-                dmr_flip_all();
             dmr_track = 1;
             dmr_seen = 0;
             dmr_miss = 0;

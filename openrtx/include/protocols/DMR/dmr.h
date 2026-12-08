@@ -101,6 +101,14 @@ int dmr_sync_match(const uint8_t *d, int max_err, int *err);
  */
 void dmr_sync_put(uint8_t *burst, int type);
 
+/**
+ * \brief Timeslot of the burst that follows a CACH (repeater stream).
+ *
+ * @param d: the 12 CACH dibits.
+ * @return 0 for TS1, 1 for TS2, -1 when the TACT does not check.
+ */
+int dmr_cach_slot(const uint8_t *d);
+
 void dmr_dibits_to_bits(const uint8_t *d, size_t ndibits, uint8_t *bits);
 void dmr_bits_to_dibits(const uint8_t *bits, size_t ndibits, uint8_t *d);
 
