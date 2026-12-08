@@ -569,3 +569,24 @@ hotspot).**
 - Noté : mbevocoder a un encodeur IMBE 7200x4400 avec la mise en trame
   YSF VW (`mbe_encoderCreate(MBE_RATE_IMBE7200x4400)`) : l'émission VW
   est faisable.
+
+**8/12 (4), quatrième série d'essais et correctifs.**
+- dsd-fme sur l'émission D-STAR de la C62 : en-tête décodé (RPT1/RPT2
+  F4ALT B/G, flag REPEATER), synchros voix régulières, mais en
+  `-DSTAR` = polarité inversée (le même dsd-fme montre le NXDN de
+  l'AnyTone en normal). Hotspot muet : l'ADF7021 ne décode pas un GMSK
+  inversé. Correctif : signe de la sortie GMSK D-STAR inversé
+  (`ds_gmsk_tx`). La réception détecte la polarité seule.
+- C4FM émission C62 → FT5D :
+  - Wide avec mot 0xf80 : presque tout KO (pire que 0x7c0). Narrow :
+    V/D1 OK, DN perturbé/coupé ou bruit de fond, VW et Data sans son
+    (normal : pas d'encodeur VW, pas de voix en Data).
+  - Mots essayés en C4FM : 0x843 KO, 0x7c0 son aléatoire, 0xf80 KO.
+    Les mots hauts semblent non linéaires. Retour au plus près du M17
+    validé : mot 0x633 (0x582 x 2700/2400), échantillons au pic M17
+    (23000 = 2700 Hz) en wide, moitié en narrow. ~3,7 % d'échantillons
+    écrêtés en wide (crêtes entre symboles).
+- C4FM réception FT5D → C62 : narrow OK pour tous les types (VW
+  compris) ; wide : DN OK, VW KO.
+- Bruit de fond micro en V/D1 et DN : même chaîne micro que NXDN,
+  pas de gain propre au C4FM. À comparer avec le NXDN.
