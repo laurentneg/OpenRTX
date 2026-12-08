@@ -540,3 +540,32 @@ hotspot).**
   bruit 0,5) : 0 erreur. Build C62 OK (flash 64 %, RAM 75 %).
 - À retester : D-STAR (logs sync missed / call ended / polarity),
   C4FM VW (log call end), C4FM wide émission (0x7c0).
+
+**8/12 (3), troisième série d'essais de Laurent et correctifs.**
+- D-STAR réception : `sync missed` aux trames 21, 42, 63 à chaque fois
+  (9-10 erreurs, donc pas de synchro dans la fenêtre), fin d'appel à 63,
+  puis entrée tardive sur la synchro exacte suivante : c'est la coupure
+  de ~1,2 s. La voix reste alignée entre deux : il manque des trames
+  entières, pas des bits. Une demi-période d'entrée perdue (160 éch. à
+  8 kHz = 20 ms) fait exactement une trame de 96 bits.
+  - Correctif : une synchro exacte (≤ 1 erreur) vue sur une trame non
+    attendue recale le compteur de supertrame (`D-STAR sync at frame N,
+    expected at 21`). Au banc, avec une trame sur 7 ou 13 supprimée,
+    l'appel ne coupe plus (avant : fin d'appel).
+  - Diagnostic : `input late N` dans la ligne `dv rx:` par seconde
+    (attente d'entrée > 30 ms = demi-tampon sauté).
+- D-STAR émission vers le hotspot : l'en-tête partait avec flag1 = 0.
+  MMDVMHost rejette un en-tête sans le bit répéteur 0x40 (« non repeater
+  RF header received »). Flag 0x40 posé quand RPT1 n'est ni vide ni
+  DIRECT. Rappel : RPT1 = indicatif du hotspot + module (ex. `F4XXX  B`),
+  RPT2 = `F4XXX  G`, sinon MMDVMHost rejette aussi (« wrong repeater »).
+- C4FM réception FT5D VW narrow : 16 trames (15 voix), 3 FICH ratés ;
+  wide : rien. Le réglage narrow/wide de la C62 ne touche que
+  l'émission. Ajout console : `C4FM FICH failed after N frames (sync
+  errors E)` (5 premiers par appel).
+- C4FM émission wide (C62 → FT5D) : déclenche mais son aléatoire avec
+  échantillons doublés. Maintenant échantillons identiques au narrow
+  (qui marche) et mot de déviation doublé : 0x7c0 → 0xf80 en wide.
+- Noté : mbevocoder a un encodeur IMBE 7200x4400 avec la mise en trame
+  YSF VW (`mbe_encoderCreate(MBE_RATE_IMBE7200x4400)`) : l'émission VW
+  est faisable.
