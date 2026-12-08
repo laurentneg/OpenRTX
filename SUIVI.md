@@ -652,3 +652,44 @@ hotspot).**
   existantes).
 - À vérifier à l'essai : ouverture du relais, fréquence exacte (facteur
   10.32444 repris du firmware Quansheng) et niveau de déviation.
+
+**8/12 (9), DMR (reprise, demande de Laurent).**
+- Nouveau mode DMR (Tier I/II direct, vers un hotspot MMDVM ou une autre
+  radio en direct). Option de compilation `C62_DMR`, activée avec
+  `-DC62_MBE=ON` comme les autres modes numériques. Cycle des modes :
+  … C4FM → DMR → M17.
+- Couche 2 (`protocols/DMR/dmr.c`) : mots de sync (BS, MS, direct TS1/TS2),
+  slot type Golay(20,8), EMB QR(16,7), BPTC(196,96), LC complet RS(12,9)
+  (masques en-tête / fin), LC embarqué (4 fragments, Hamming(16,11) +
+  somme de contrôle 5 bits), 3 trames AMBE+2 par burst. Testé avec des
+  erreurs injectées (jusqu'à 3 bits par champ).
+- Modem : celui du C4FM (même filtre RRC 0.2, même 4800 symboles/s, même
+  correspondance des dibits), gain d'émission ramené à 1944 Hz pour le
+  symbole extérieur, même mot de déviation 0x1633. Décodage voix par le
+  vocodeur AMBE+2 déjà validé en NXDN / C4FM V/D1.
+- Réception : un slot est suivi (burst toutes les 288 symboles). Le
+  démodulateur C4FM a une fenêtre optionnelle (désactivée en C4FM, rien
+  ne change pour lui) : la grille de symboles n'est plus redémarrée par
+  la détection d'attaque, une intégrale tient la dérive d'horloge
+  (±200 ppm au banc) et, si l'autre slot est du bruit (radio qui
+  n'émet que 30 ms sur 60), les niveaux ne bougent que sur le slot suivi.
+  La polarité est trouvée sur un en-tête ou une fin dont le LC passe sa
+  parité (sync voix et data sont l'inverse l'une de l'autre) et gardée.
+  Affichage « ID > TG208 » (ou « ID > ID » en privé) depuis l'en-tête ou
+  le LC embarqué (entrée en cours d'appel), fin d'appel sur le
+  terminateur. Le dual watch tient le côté pendant un appel DMR.
+- Émission : comme MMDVM_HS en simplex : porteuse continue, notre burst
+  dans un slot et le remplissage PR_FILL de MMDVM dans l'autre ; syncs
+  « mobile » (MS) que le hotspot attend ; 3 en-têtes LC, supertrames
+  voix (sync en A, EMB + LC embarqué en B..E, nul en F), 2 terminateurs.
+- Banc PC (appel émis puis reçu, 144 trames) : porteuse continue et
+  salves 30 ms, bruit, ±80 ppm, polarité inversée, passe-haut 10 à 40 Hz,
+  entrée en cours d'appel : identifiants et voix décodés ; aucun
+  verrouillage sur 60 s de bruit.
+- Réglages par canal (Éditer le canal, mode DMR) : My ID, TG/ID, CC
+  (code couleur, 1 par défaut comme MMDVM), Call (Group / Private).
+  Stockés dans des champs existants (IDs dPMR, octet NXDN libre) : pas
+  de changement de la sauvegarde. Quick menu : 1 groupe/privé, 2/3 CC.
+- À tester : réception du hotspot (CC du hotspot = CC du canal),
+  émission vers le hotspot avec son vrai ID DMR, réception d'une radio
+  DMR en direct.
