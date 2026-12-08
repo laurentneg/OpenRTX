@@ -1385,6 +1385,25 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   color_white, " DG+");
     }
 #endif
+#ifdef CONFIG_DMR
+    /* DMR: 1 group / private call, 2 / 3 colour code down / up. */
+    if (ch->mode == OPMODE_DMR)
+    {
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  yellow_fab413, "1");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  color_white, "  %s",
+                  ((ch->nxdn_96 & 0x90u) == 0x90u) ? "Priv" : "Grp");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  yellow_fab413, "2");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  color_white, "       CC-");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
+                  yellow_fab413, "3        ");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
+                  color_white, " CC+");
+    }
+#endif
 
     // Second row
     // Calculate symmetric second row position, line2_pos is asymmetric like main screen
@@ -1429,6 +1448,17 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   ch->ysf_narrow ? "  Narrow" : "    Wide");
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
                   "DG%u", ch->ysf_tx_dgid);
+    }
+#endif
+#ifdef CONFIG_DMR
+    else if (ch->mode == OPMODE_DMR)
+    {
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT, color_white,
+                  "  CC%u",
+                  (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
+                                        : 1u);
+        gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                  "TG%lu", (unsigned long) ch->dpmr_called);
     }
 #endif
 #ifdef CONFIG_M17
@@ -1920,6 +1950,16 @@ static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
         fields[n++] = CE_DPMR_CALLED;
     }
 #endif
+#ifdef CONFIG_DMR
+    /* DMR keeps its IDs in the dPMR fields, 24 bits as well. */
+    else if (ch->mode == OPMODE_DMR)
+    {
+        fields[n++] = CE_DPMR_OWN;
+        fields[n++] = CE_DPMR_CALLED;
+        fields[n++] = CE_DMR_CC;
+        fields[n++] = CE_DMR_CALL;
+    }
+#endif
     fields[n++] = CE_SAVE;
     if (index >= n)
         return CE_SAVE;
@@ -2034,10 +2074,18 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "DT");
             break;
         case CE_DPMR_OWN:
-            sniprintf(buf, max_len, "Own");
+            sniprintf(buf, max_len, "%s",
+                      _ui_ce_ch.mode == OPMODE_DMR ? "My ID" : "Own");
             break;
         case CE_DPMR_CALLED:
-            sniprintf(buf, max_len, "Called");
+            sniprintf(buf, max_len, "%s",
+                      _ui_ce_ch.mode == OPMODE_DMR ? "TG/ID" : "Called");
+            break;
+        case CE_DMR_CC:
+            sniprintf(buf, max_len, "CC");
+            break;
+        case CE_DMR_CALL:
+            sniprintf(buf, max_len, "Call");
             break;
         case CE_SAVE:
             sniprintf(buf, max_len, "%s", currentLanguage->save);
@@ -2185,6 +2233,16 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DPMR_CALLED:
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
+            break;
+        case CE_DMR_CC:
+            sniprintf(buf, max_len, "%u",
+                      (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
+                                            : 1u);
+            break;
+        case CE_DMR_CALL:
+            sniprintf(buf, max_len, "%s",
+                      ((ch->nxdn_96 & 0x90u) == 0x90u) ? "Private"
+                                                       : "Group");
             break;
         case CE_SAVE:
             buf[0] = '\0';

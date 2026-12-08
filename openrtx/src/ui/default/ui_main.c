@@ -258,11 +258,12 @@ static bool _ui_callShown(void)
         return _ui_tetraCallShown(&ts);
     }
 #endif
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
     if (last_state.channel.mode == OPMODE_DSTAR ||
         last_state.channel.mode == OPMODE_NXDN ||
         last_state.channel.mode == OPMODE_DPMR ||
-        last_state.channel.mode == OPMODE_YSF) {
+        last_state.channel.mode == OPMODE_YSF ||
+        last_state.channel.mode == OPMODE_DMR) {
         rtxStatus_t st = rtx_getCurrentStatus();
 
         /* Who is transmitting, the same way M17 takes the screen. */
@@ -414,7 +415,7 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                       color_white, "%s", currentLanguage->lsb);
             break;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
         case OPMODE_DSTAR:
         case OPMODE_NXDN:
         case OPMODE_DPMR:
@@ -469,10 +470,31 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             break;
 
         case OPMODE_DMR:
+#ifdef CONFIG_DMR
+        {
+            rtxStatus_t st = rtx_getCurrentStatus();
+
+            /* The caller and talkgroup, as the other digital modes. */
+            if (st.dv_synced && st.dv_rx[0] != '\0') {
+                gfx_print(layout.line1_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "DMR");
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", st.dv_rx);
+            } else {
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "DMR %s%lu",
+                          ((last_state.channel.nxdn_96 & 0x90u) == 0x90u)
+                              ? "ID" : "TG",
+                          (unsigned long) last_state.channel.dpmr_called);
+            }
+            break;
+        }
+#else
             // Print talkgroup
             gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                     color_white, "DMR TG%s", "");
             break;
+#endif
 
         #ifdef CONFIG_M17
         case OPMODE_M17:
@@ -637,7 +659,7 @@ void _ui_drawMainBottom()
         case OPMODE_AM:
         case OPMODE_USB:
         case OPMODE_LSB:
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
         case OPMODE_DSTAR:
         case OPMODE_NXDN:
         case OPMODE_DPMR:
@@ -809,6 +831,15 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 #ifdef CONFIG_DPMR
         case OPMODE_DPMR:
             sniprintf(buf, len, "%s", currentLanguage->dpmr);
+            break;
+#endif
+#ifdef CONFIG_DMR
+        case OPMODE_DMR:
+            sniprintf(buf, len, "DMR CC%u %s%lu",
+                      (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
+                                            : 1u,
+                      ((ch->nxdn_96 & 0x90u) == 0x90u) ? "ID" : "TG",
+                      (unsigned long) ch->dpmr_called);
             break;
 #endif
         default:

@@ -211,7 +211,7 @@ void *ui_threadFunc(void *arg)
         {
             channel_t ch_snap;
             settings_t set_snap;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
             dvConfig_t dv_snap;
 #endif
             bool tone_en;
@@ -227,10 +227,11 @@ void *ui_threadFunc(void *arg)
             else
                 ch_snap = state.channel;
             set_snap = state.settings;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
             dv_snap = state.dv;
             dv_snap.nxdn_ran = ch_snap.nxdn_ran;
-            dv_snap.nxdn_96 = 0;
+            /* NXDN leaves it 0; DMR keeps its colour code and call type there */
+            dv_snap.nxdn_96 = ch_snap.nxdn_96;
             dv_snap.nxdn_src = ch_snap.nxdn_src;
             dv_snap.nxdn_dst = ch_snap.nxdn_dst;
             dv_snap.ysf_rx_dgid = ch_snap.ysf_rx_dgid;
@@ -293,7 +294,7 @@ void *ui_threadFunc(void *arg)
              */
             rtx_cfg.can = (ch_snap.mode == OPMODE_M17) ? ch_snap.m17.txCan : 0;
             rtx_cfg.canRxEn = set_snap.m17_can_rx;
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
             rtx_cfg.dv = dv_snap;
 #endif
             strncpy(rtx_cfg.source_address, set_snap.callsign, 10);

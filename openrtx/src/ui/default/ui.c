@@ -718,6 +718,15 @@ static bool _ui_step_pair(channel_t *ch, int dir)
     return true;
 }
 
+/*
+ * DMR colour code and call type live in the spare NXDN byte: CC in bits
+ * 0..3, private call in bit 4, bit 7 once set here (else CC 1, group).
+ */
+static uint8_t _ui_dmrFlags(const channel_t *ch)
+{
+    return (ch->nxdn_96 & 0x80u) ? ch->nxdn_96 : (uint8_t) 0x81u;
+}
+
 static void _ui_cycle_mode(channel_t *ch, bool macro)
 {
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
@@ -782,6 +791,18 @@ static void _ui_cycle_mode(channel_t *ch, bool macro)
 #endif
 #ifdef CONFIG_YSF
     if (ch->mode == OPMODE_YSF) {
+#ifdef CONFIG_DMR
+        ch->mode = OPMODE_DMR;
+#elif defined(CONFIG_M17)
+        ch->mode = OPMODE_M17;
+#else
+        ch->mode = OPMODE_FM;
+#endif
+        return;
+    }
+#endif
+#ifdef CONFIG_DMR
+    if (ch->mode == OPMODE_DMR) {
 #ifdef CONFIG_M17
         ch->mode = OPMODE_M17;
 #else
@@ -1804,6 +1825,15 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                 break;
             }
 #endif
+#ifdef CONFIG_DMR
+            /* DMR: group or private call. */
+            if (mch->mode == OPMODE_DMR)
+            {
+                mch->nxdn_96 = (uint8_t) (_ui_dmrFlags(mch) ^ 0x10u);
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
             if(mch->mode == OPMODE_FM)
             {
                 uint8_t tone_flags =
@@ -1848,6 +1878,17 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                 break;
             }
 #endif
+#ifdef CONFIG_DMR
+            /* DMR: colour code down. */
+            if (mch->mode == OPMODE_DMR)
+            {
+                uint8_t f = _ui_dmrFlags(mch);
+
+                mch->nxdn_96 = (uint8_t) ((f & 0xF0u) | ((f + 15u) & 15u));
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
             if (mch->mode == OPMODE_FM)
             {
                 if (mch->fm.txTone == 0)
@@ -1878,6 +1919,17 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                 mch->ysf_tx_dgid =
                     (uint8_t) ((mch->ysf_tx_dgid + 1) & 127);
                 mch->ysf_rx_dgid = mch->ysf_tx_dgid;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
+#ifdef CONFIG_DMR
+            /* DMR: colour code up. */
+            if (mch->mode == OPMODE_DMR)
+            {
+                uint8_t f = _ui_dmrFlags(mch);
+
+                mch->nxdn_96 = (uint8_t) ((f & 0xF0u) | ((f + 1u) & 15u));
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -2044,8 +2096,10 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_NXDN_RAN || field == CE_NXDN_SRC ||
            field == CE_NXDN_DST ||
            field == CE_YSF_RX || field == CE_YSF_TX ||
-           field == CE_YSF_DEV || field == CE_YSF_DT;
+           field == CE_YSF_DEV || field == CE_YSF_DT ||
+           field == CE_DMR_CC || field == CE_DMR_CALL;
 }
+
 
 static unsigned long _ui_parseU(const char *s, unsigned long maxv)
 {
@@ -2132,6 +2186,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
 #ifdef CONFIG_YSF
             modes[n++] = OPMODE_YSF;
 #endif
+#ifdef CONFIG_DMR
+            modes[n++] = OPMODE_DMR;
+#endif
 #ifdef CONFIG_M17
             modes[n++] = OPMODE_M17;
 #endif
@@ -2211,6 +2268,17 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
         case CE_YSF_DT:
             ch->ysf_dt = (uint8_t) ((ch->ysf_dt +
                                      (dir > 0 ? 1 : 3)) & 3);
+            break;
+        case CE_DMR_CC:
+        {
+            uint8_t f = _ui_dmrFlags(ch);
+
+            ch->nxdn_96 = (uint8_t) ((f & 0xF0u) |
+                                     ((f + (dir > 0 ? 1u : 15u)) & 15u));
+            break;
+        }
+        case CE_DMR_CALL:
+            ch->nxdn_96 = (uint8_t) (_ui_dmrFlags(ch) ^ 0x10u);
             break;
         default:
             break;
