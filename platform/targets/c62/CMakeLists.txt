@@ -163,6 +163,7 @@ option(C62_DSTAR "D-STAR conventional mode" OFF)
 option(C62_NXDN "NXDN conventional mode" OFF)
 option(C62_DPMR "dPMR direct mode" OFF)
 option(C62_YSF "C4FM / YSF mode" ON)
+option(C62_DMR "DMR direct mode (Tier I/II simplex, hotspot)" OFF)
 option(C62_MBE "Download an optional AMBE vocoder into the build tree" OFF)
 set(C62_MBE_URL
     "https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz"
@@ -180,9 +181,10 @@ if(C62_MBE)
   set(C62_NXDN ON)
   set(C62_DPMR ON)
   set(C62_YSF ON)
+  set(C62_DMR ON)
 endif()
 
-if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF)
+if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF OR C62_DMR)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/fsk4.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/gmsk.c
@@ -215,6 +217,17 @@ if(C62_YSF)
     ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/ysf_modem.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_YSF.cpp)
   target_compile_definitions(app PRIVATE CONFIG_YSF)
+endif()
+if(C62_DMR)
+  # DMR rides on the C4FM modem: same pulse, rate and dibit map.
+  if(NOT C62_YSF)
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/ysf_modem.c)
+  endif()
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/dmr.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_DMR)
 endif()
 
 if(C62_MBE)
@@ -478,7 +491,8 @@ endif()
 
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}), D-STAR ${C62_DSTAR}, "
-               "NXDN ${C62_NXDN}, dPMR ${C62_DPMR}, YSF ${C62_YSF}, vocoder ${C62_MBE}, "
+               "NXDN ${C62_NXDN}, dPMR ${C62_DPMR}, YSF ${C62_YSF}, "
+               "DMR ${C62_DMR}, vocoder ${C62_MBE}, "
                "REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "
                "(${C62_BASEBAND_DUMP_BAUD} baud, format "
