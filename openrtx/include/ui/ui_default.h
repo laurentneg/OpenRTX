@@ -102,6 +102,7 @@ enum channelEditItems
     CE_DMR_CC,
     CE_DMR_CALL,
     CE_DMR_TS,
+    CE_NXDN_BW,
     CE_SAVE,
     CE_NUM
 };

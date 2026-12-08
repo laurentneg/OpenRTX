@@ -1974,8 +1974,13 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
 #endif
 #ifdef CONFIG_NXDN
+            /* NXDN: 6.25 kHz (4800 bit/s) or 12.5 kHz (9600 bit/s). */
             if (mch->mode == OPMODE_NXDN)
+            {
+                mch->nxdn_96 = (uint8_t) (mch->nxdn_96 ^ 0x40u);
+                _ui_focusChannelChanged(mch, sync_rtx);
                 break;
+            }
 #endif
             if(mch->mode == OPMODE_FM)
             {
@@ -2115,7 +2120,7 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_YSF_RX || field == CE_YSF_TX ||
            field == CE_YSF_DEV || field == CE_YSF_DT ||
            field == CE_DMR_CC || field == CE_DMR_CALL ||
-           field == CE_DMR_TS;
+           field == CE_DMR_TS || field == CE_NXDN_BW;
 }
 
 
@@ -2303,6 +2308,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             break;
         case CE_DMR_TS:
             ch->nxdn_96 = (uint8_t) (_ui_dmrFlags(ch) ^ 0x20u);
+            break;
+        case CE_NXDN_BW:
+            ch->nxdn_96 = (uint8_t) (ch->nxdn_96 ^ 0x40u);
             break;
         default:
             break;

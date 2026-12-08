@@ -866,7 +866,8 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 #endif
 #ifdef CONFIG_NXDN
         case OPMODE_NXDN:
-            sniprintf(buf, len, "%s 6.25 R%u", currentLanguage->nxdn,
+            sniprintf(buf, len, "%s %s R%u", currentLanguage->nxdn,
+                      (ch->nxdn_96 & 0x40u) ? "12.5" : "6.25",
                       ch->nxdn_ran);
             break;
 #endif
