@@ -62,6 +62,51 @@ void dv_config_defaults(dvConfig_t *cfg, const char *callsign)
  * Platforms other than the C62 keep the addresses in RAM only.
  * nvmem_c62.c provides the real functions.
  */
+void dmr_config_defaults(dmrConfig_t *cfg)
+{
+    if (cfg == NULL)
+        return;
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->my_id   = 1;
+    cfg->moni_cc = 0;
+    cfg->moni_tg = 1;
+}
+
+const char *dmr_contact_name(const dmrEntry_t *contacts, uint32_t id,
+                             bool priv)
+{
+    size_t i;
+
+    if (contacts == NULL || id == 0)
+        return NULL;
+    for (i = 0; i < DMR_CONTACT_MAX; i++) {
+        const dmrEntry_t *c = &contacts[i];
+
+        if ((c->id & DMR_ID_MAX) != id)
+            continue;
+        if (((c->id & DMR_CONTACT_PRIVATE) != 0) != priv)
+            continue;
+        if (c->name[0] == '\0')
+            return NULL;
+        return c->name;
+    }
+    return NULL;
+}
+
+__attribute__((weak))
+int nvm_readDmrConfig(dmrConfig_t *cfg)
+{
+    (void) cfg;
+    return -1;
+}
+
+__attribute__((weak))
+int nvm_writeDmrConfig(const dmrConfig_t *cfg)
+{
+    (void) cfg;
+    return 0;
+}
+
 __attribute__((weak))
 int nvm_readDvConfig(dvConfig_t *cfg)
 {
