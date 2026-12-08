@@ -20,7 +20,7 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | TETRA | OK, ne pas modifier | - |
 | AM | **Validé par Laurent (8/12)**, commit `e8b81498` | Gelé : ne plus modifier sans demande expresse |
 | USB/LSB | **Validé par Laurent (8/12)**, essai 2 | Gelé : ne plus modifier sans demande expresse |
-| NXDN | **RX validé par Laurent (8/12)**, gelé ; TX parfait (`d4dc9676`), niveau voix +12 dB à tester | RX : ne plus modifier sans demande expresse. TX : vérifier le volume sur l'AnyTone |
+| NXDN 6,25 | **Validé par Laurent (8/12), RX et TX, gelé** (`8d0a484b`) | Ne plus modifier sans demande expresse |
 | C4FM | TX non reçu par le poste de test, audio RX problématique ; même correctif RX que NXDN | Capture d'un vrai émetteur C4FM + dsd-fme |
 | D-STAR | Non fonctionnel | À reprendre |
 | dPMR | Non testé | Premier test |
@@ -418,3 +418,8 @@ maximum pour une écoute normale (le même signal reçu sur la C62 : mi-course).
 - À tester : émission NXDN vers l'AnyTone, volume à mi-course ; voix
   forte et normale. Si la voix sonne dure ou saturée : `DV_MIC_DIV` 2
   (+6 dB seulement).
+
+**8/12, NXDN 6,25 kHz validé et clôturé par Laurent** (émission à +12 dB
+« parfait »). Gelé : aucune modification du NXDN 6,25 (RX et TX) sans
+demande expresse. Suite demandée : NXDN 12,5 kHz, avis sur un mode
+« inverted », correction de YSF et D-STAR.
