@@ -515,3 +515,28 @@ hotspot).**
     dans quel sens arrive le GMSK du hotspot.
 - Banc D-STAR repassé : 190/190 trames, 0 erreur.
 - Reste : émission C4FM VW (encodeur IMBE), NXDN 12,5.
+
+**8/12 (2), deuxième série d'essais de Laurent et correctifs.**
+- Relevés : C4FM V/D1 émis vers FT5D OK (thread 27-32 ms, retards
+  seulement à la 1re seconde) ; FT5D en VW reçu en DN : 1 supertrame
+  puis rien, audio ~250 ms. D-STAR réception : coupure toutes les
+  ~1,2 s (piste audio arrêtée/relancée). D-STAR émission : thread
+  31-42 ms, 11-12 trames de silence/s, hotspot et dsd-fme muets.
+- D-STAR, encodeur trop lent (silences) : quantificateur pondéré de
+  mbevocoder désactivé (`MBEVOCODER_DSTAR_WEIGHTED_QUANTIZER=0`,
+  ~30 % du temps d'encodage au profilage hôte) ; `gmsk_tx` sur une
+  table d'impulsions précalculée en entiers (sortie identique à ±1).
+- D-STAR réception : seuil de synchro data relevé à 4 erreurs, fin
+  d'appel seulement après 3 synchros manquées. Console :
+  `D-STAR sync missed (frame, erreurs, décalage)`, `D-STAR call ended
+  after N frames`, polarité à l'entrée tardive.
+- C4FM : bilan par appel en console, `dv rx: C4FM call end: ...`
+  (trames OK, FICH, rejet DG-ID, voix, dernier DT/FN/FT) pour comprendre
+  l'arrêt du VW.
+- Quick menu en C4FM : touche 1 = type (V/D1, Data, DN, VW), touches
+  2 / 3 = DG-ID -/+ (réception et émission ensemble). Ligne 1 du menu
+  dessinée pour le C4FM.
+- Banc D-STAR repassé (normal, inversé +100 ppm bruit 0,3, -150 ppm
+  bruit 0,5) : 0 erreur. Build C62 OK (flash 64 %, RAM 75 %).
+- À retester : D-STAR (logs sync missed / call ended / polarity),
+  C4FM VW (log call end), C4FM wide émission (0x7c0).
