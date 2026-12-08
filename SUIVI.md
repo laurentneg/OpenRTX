@@ -622,3 +622,10 @@ hotspot).**
   caractère à la fois, une touche ajoute à la fin. Même chose dans
   l'éditeur de canal. Corrige aussi Entrée sans modification, qui ne
   gardait que le premier caractère dans les réglages DV.
+- Retour Laurent : RPT1 « F4ALT  B » : le B n'apparaissait pas dans la
+  liste et revenait en « BF ». Deux bugs : l'enregistrement copiait 8
+  octets bruts (le zéro de fin et des restes du tampon entraient dans
+  le champ, la liste s'arrête au zéro) ; le rechargement lisait 10
+  caractères d'un champ de 8 (débordait sur RPT2 : « BF4 »). Copie du
+  texte seul complété d'espaces, rechargement sur 8 (zéro lu comme
+  espace). RPT2 était épargné car suivi d'octets nuls.

@@ -1529,8 +1529,15 @@ static void _ui_dvApplyText(ui_state_t *ui)
     }
     if (dst == NULL)
         return;
+    /*
+     * Copy the text only, space padded. A plain memcpy of n bytes
+     * also stored the terminator and old buffer bytes after it: the
+     * list (which stops at the NUL) then hid the module letter.
+     */
     memset(dst, ' ', (size_t) n);
-    memcpy(dst, ui->new_callsign, (size_t) n);
+    for (int i = 0; i < n && ui->new_callsign[i] != '\0' &&
+                    ui->new_callsign[i] != '_'; i++)
+        dst[i] = ui->new_callsign[i];
 }
 
 static bool _ui_dvTextField(const ui_state_t *ui)
@@ -1712,8 +1719,23 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
                                           ? ch->dpmr_called
                                           : ch->dpmr_own));
             else
-                sniprintf(ui_state.new_callsign,
-                          sizeof(ui_state.new_callsign), "%.10s", src);
+            {
+                /*
+                 * D-STAR fields are 8 characters, not terminated:
+                 * reading 10 took the first letters of the next
+                 * field (RPT1 "F4ALT  B" came back as "...BF4").
+                 * A stray NUL inside reads as a space.
+                 */
+                size_t n = (ui_state.dv_page == 4)
+                               ? sizeof(ui_state.new_callsign) - 1
+                               : 8;
+                size_t i;
+
+                for (i = 0; i < n; i++)
+                    ui_state.new_callsign[i] =
+                        src[i] != '\0' ? src[i] : ' ';
+                ui_state.new_callsign[n] = '\0';
+            }
             _ui_textInputResume(ui_state.new_callsign);
         }
     }
