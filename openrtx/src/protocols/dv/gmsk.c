@@ -96,11 +96,46 @@ size_t gmsk_mod(const uint8_t *bits, size_t nbits,
     return ns;
 }
 
-static float tx_hist[GMSK_TAPS];
+/*
+ * Transmit. The NRZ input is held for GMSK_SPS samples, so the 30-tap
+ * filter output at sample k of a bit only depends on the last four
+ * bits: out = sum over j of nrz[i - j] * pulse[j][k]. The pulse table
+ * is built once from the taps (already scaled by GMSK_AMP); a sample
+ * then costs four integer multiply-adds instead of a 30-tap float
+ * filter and a 29-float shift. Same output as before to within
+ * rounding. At 48 kHz that left more CPU to the voice encoder thread.
+ */
+#define GMSK_HIST ((GMSK_TAPS + GMSK_SPS - 1) / GMSK_SPS + 1)
+static int32_t tx_pulse[GMSK_HIST][GMSK_SPS];
+static int     tx_pulse_ready;
+static int8_t  tx_bits[GMSK_HIST];   /* nrz of bit i, i-1, ...: +1, -1, or 0 before the start */
+
+static void gmsk_tx_init(void)
+{
+    int j;
+    int k;
+
+    gmsk_init();
+    if (tx_pulse_ready)
+        return;
+    for (j = 0; j < GMSK_HIST; j++) {
+        for (k = 0; k < GMSK_SPS; k++) {
+            float acc = 0.0f;
+            int t;
+
+            /* tx_hist[t] held the sample t steps back: bit (t - k + SPS - 1) / SPS back */
+            for (t = 0; t < GMSK_TAPS; t++)
+                if ((t + (GMSK_SPS - 1 - k)) / GMSK_SPS == j)
+                    acc += taps[t];
+            tx_pulse[j][k] = (int32_t) lrintf(acc * (float) GMSK_AMP * 256.0f);
+        }
+    }
+    tx_pulse_ready = 1;
+}
 
 void gmsk_tx_reset(void)
 {
-    memset(tx_hist, 0, sizeof(tx_hist));
+    memset(tx_bits, 0, sizeof(tx_bits));
 }
 
 size_t gmsk_tx(const uint8_t *bits, size_t nbits,
@@ -109,7 +144,7 @@ size_t gmsk_tx(const uint8_t *bits, size_t nbits,
     size_t n;
     size_t i;
 
-    gmsk_init();
+    gmsk_tx_init();
     if (bits == NULL || out == NULL || nbits == 0)
         return 0;
     n = nbits * (size_t) GMSK_SPS;
@@ -117,23 +152,21 @@ size_t gmsk_tx(const uint8_t *bits, size_t nbits,
         return 0;
 
     for (i = 0; i < nbits; i++) {
-        float nrz = bits[i] ? 1.0f : -1.0f;
         int k;
+        int j;
 
+        memmove(tx_bits + 1, tx_bits, GMSK_HIST - 1);
+        tx_bits[0] = bits[i] ? 1 : -1;
         for (k = 0; k < GMSK_SPS; k++) {
-            float acc = 0.0f;
-            int t;
+            int32_t acc = 0;
 
-            memmove(tx_hist + 1, tx_hist,
-                    (GMSK_TAPS - 1) * sizeof(tx_hist[0]));
-            tx_hist[0] = nrz;
-            for (t = 0; t < GMSK_TAPS; t++)
-                acc += tx_hist[t] * taps[t];
-            acc *= (float) GMSK_AMP;
-            if (acc > 32767.0f)
-                acc = 32767.0f;
-            if (acc < -32767.0f)
-                acc = -32767.0f;
+            for (j = 0; j < GMSK_HIST; j++)
+                acc += tx_bits[j] * tx_pulse[j][k];
+            acc = (acc + 128) >> 8;
+            if (acc > 32767)
+                acc = 32767;
+            if (acc < -32767)
+                acc = -32767;
             out[i * (size_t) GMSK_SPS + (size_t) k] = (int16_t) acc;
         }
     }

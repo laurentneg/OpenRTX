@@ -432,7 +432,10 @@ ${mbe_loop}"
     PUBLIC MBE_STATIC
     PRIVATE MBE_BUILDING
             MBEVOCODER_CHIP_MEASURED=1
-            MBEVOCODER_DSTAR_WEIGHTED_QUANTIZER=1
+            # D-STAR: no weighted shape refinement, about 30 % of a 3600x2400
+            # encode; with it the encoder thread averaged over 20 ms a frame
+            # and 11-12 frames a second went out as silence.
+            MBEVOCODER_DSTAR_WEIGHTED_QUANTIZER=0
             MBEVOCODER_DSTAR_PITCH_ANALYSIS=0
             MBEVOCODER_AMBE2450_PITCH_ANALYSIS=0
             MBEVOCODER_IMBE_PITCH_ANALYSIS=0
