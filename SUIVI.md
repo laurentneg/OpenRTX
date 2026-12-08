@@ -486,3 +486,32 @@ hotspot).**
 - Risque non vérifiable au banc : la polarité TX vue par le hotspot (MMDVM
   ne la détecte pas toute seule). Si le hotspot ne voit rien, c'est le
   premier suspect.
+
+**8/12, essais de Laurent (FT5D, hotspot) et correctifs.**
+- C4FM, émission C62 : narrow OK en DN et V/D-1 ; wide KO partout ; VW
+  (« VM ») : bruit, normal, l'émission VW (IMBE) n'existe pas encore ;
+  Data FR ne porte pas de voix.
+- C4FM, réception C62 : DN, V/D-1 OK ; VW : appel affiché, aucun audio
+  (non décodé). Parfois la C62 restait en réception après la fin.
+- D-STAR : la C62 reçoit le hotspot mais coupe toutes les ~0,5 s ; le
+  hotspot et dsd-fme ne reçoivent rien de la C62.
+- Correctifs :
+  - C4FM VW en réception : IMBE 7200x4400 (`mbe_decode_imbe_vw`,
+    entrelacement YSF VW de mbevocoder, vérifié contre MMDVMHost) ;
+    première trame (FN 0, FT 1) : DCH + 2 blocs, sinon 5 blocs.
+  - C4FM wide : mot de déviation 0x843 (au-dessus de 0x800, débordement
+    soupçonné) remplacé par 0x7c0, échantillons x1410/1984 (0,2 %
+    écrêtés au banc). Hypothèse à confirmer à l'essai.
+  - Blocage en réception : le verrou (`locked`) expire seul 300 ms après
+    la dernière trame, même sans texte (trame d'un autre DG-ID).
+  - D-STAR émission : les demi-tampons de 10 ms (48 kHz) attendaient
+    chacun la trame micro suivante de 20 ms (`inputStream_getData`
+    bloque) : une moitié sur deux en retard, le codec rejouait l'ancienne,
+    flux GMSK faux dès l'en-tête. Demi-tampons de 20 ms (960 éch.).
+  - D-STAR réception : décodage AMBE à la file (comme NXDN), une trame
+    par passage ; avant, plusieurs décodages d'affilée faisaient prendre
+    du retard aux bits jusqu'à en jeter 256 : la coupure régulière.
+  - Console : `dv rx: D-STAR header, polarity normal|inverted` pour voir
+    dans quel sens arrive le GMSK du hotspot.
+- Banc D-STAR repassé : 190/190 trames, 0 erreur.
+- Reste : émission C4FM VW (encodeur IMBE), NXDN 12,5.
