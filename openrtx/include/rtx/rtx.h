@@ -40,7 +40,8 @@ typedef struct {
     uint16_t txToneEn : 1;  /**< TX CTC/DCS tone enable        */
     uint16_t txTone   : 15; /**< TX CTC/DCS tone               */
 
-    bool toneEn;
+    bool     toneEn;
+    uint16_t toneHz;        /**< Tone burst frequency, in Hz   */
 
     uint8_t can     : 4; /**< M17 Channel Access Number     */
     uint8_t canRxEn : 1; /**< M17 Check CAN on RX           */

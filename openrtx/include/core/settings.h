@@ -80,7 +80,9 @@ typedef struct
     uint8_t ch_display;           // ch_display_t
     uint8_t dual_watch;           // 0 = off, 1 = on
     uint8_t dw_hold;              // dw_hold_t
-    uint8_t kbd_timer;            // Keypad light, same scale as display_timer
+    uint8_t kbd_timer       : 4,  // Keypad light, same scale as display_timer
+            tone_burst      : 3,  // FM tone burst, index in tone_burst_hz
+            _reserved2      : 1;  // (bits of the old kbd_timer byte)
 }
 __attribute__((packed)) settings_t;
 
@@ -116,6 +118,30 @@ static const settings_t default_settings =
     0,                            // Dual watch off
     DW_HOLD_1S,                   // 1 s dwell
     TIMER_30S,                    // Keypad light, 30 seconds
+    0,                            // Tone burst 1750 Hz
+    0,                            // not used
 };
+
+/*
+ * FM repeater tone burst, sent with PTT + MONI. 1750 Hz is the
+ * European standard; the others open some repeaters elsewhere. Only a
+ * radio whose tone generator is programmable offers the choice.
+ */
+#define TONE_BURST_COUNT 4
+
+static inline uint16_t tone_burst_freq(uint8_t index)
+{
+    switch (index % TONE_BURST_COUNT)
+    {
+        case 1:
+            return 2100;
+        case 2:
+            return 1000;
+        case 3:
+            return 1450;
+        default:
+            return 1750;
+    }
+}
 
 #endif /* SETTINGS_H */
