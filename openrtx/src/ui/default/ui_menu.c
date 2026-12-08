@@ -1507,6 +1507,12 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          T");
             break;
 #endif
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "        Auto");
+            break;
+#endif
 #ifdef CONFIG_DSTAR
         case OPMODE_DSTAR:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
@@ -2138,6 +2144,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
 #ifdef CONFIG_TETRA
             else if (ch->mode == OPMODE_TETRA)
                 sniprintf(buf, max_len, "TETRA");
+#endif
+#ifdef CONFIG_DVAUTO
+            else if (ch->mode == OPMODE_AUTO)
+                sniprintf(buf, max_len, "Auto");
 #endif
 #ifdef CONFIG_DSTAR
             else if (ch->mode == OPMODE_DSTAR)

@@ -828,6 +828,13 @@ static void _ui_cycle_mode(channel_t *ch, bool macro)
     }
 #endif
 #endif
+#ifdef CONFIG_DVAUTO
+    /* Auto closes the cycle, after the last mode. */
+    if (ch->mode != OPMODE_AUTO) {
+        ch->mode = OPMODE_AUTO;
+        return;
+    }
+#endif
     ch->mode = OPMODE_FM;
     (void)macro;
 }
@@ -2174,7 +2181,7 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
     {
         case CE_MODE:
         {
-            uint8_t modes[12];
+            uint8_t modes[14];
             uint8_t n = 0;
             uint8_t i;
             int at = 0;
@@ -2205,6 +2212,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
 #endif
 #ifdef CONFIG_TETRA
             modes[n++] = OPMODE_TETRA;
+#endif
+#ifdef CONFIG_DVAUTO
+            modes[n++] = OPMODE_AUTO;
 #endif
             for (i = 0; i < n; i++)
             {

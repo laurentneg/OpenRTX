@@ -18,6 +18,29 @@
 #include "core/freq_limits.h"
 #include "rtx/rtx.h"
 #include "ui/utils.h"
+#ifdef CONFIG_DVAUTO
+#include "rtx/dv_auto.h"
+
+/* Name of what the Auto mode is receiving now, or NULL. */
+static const char *_ui_autoHeard(void)
+{
+    switch (dv_link_auto_heard())
+    {
+        case DV_HEARD_DSTAR:
+            return currentLanguage->dstar;
+        case DV_HEARD_NXDN:
+            return currentLanguage->nxdn;
+        case DV_HEARD_YSF:
+            return currentLanguage->ysf;
+        case DV_HEARD_DMR:
+            return "DMR";
+        case DV_HEARD_FM:
+            return "FM";
+        default:
+            return NULL;
+    }
+}
+#endif
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 
@@ -263,7 +286,11 @@ static bool _ui_callShown(void)
         last_state.channel.mode == OPMODE_NXDN ||
         last_state.channel.mode == OPMODE_DPMR ||
         last_state.channel.mode == OPMODE_YSF ||
-        last_state.channel.mode == OPMODE_DMR) {
+        last_state.channel.mode == OPMODE_DMR
+#ifdef CONFIG_DVAUTO
+        || last_state.channel.mode == OPMODE_AUTO
+#endif
+        ) {
         rtxStatus_t st = rtx_getCurrentStatus();
 
         /* Who is transmitting, the same way M17 takes the screen. */
@@ -438,6 +465,27 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             } else {
                 gfx_print(layout.line2_pos, layout.line2_font,
                           TEXT_ALIGN_CENTER, color_white, "%s", name);
+            }
+            break;
+        }
+#endif
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+        {
+            rtxStatus_t st = rtx_getCurrentStatus();
+            const char *heard = _ui_autoHeard();
+
+            if (heard != NULL && st.dv_synced && st.dv_rx[0] != '\0') {
+                gfx_print(layout.line1_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "Auto %s", heard);
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", st.dv_rx);
+            } else if (heard != NULL) {
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "Auto %s", heard);
+            } else {
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "Auto");
             }
             break;
         }
@@ -665,6 +713,9 @@ void _ui_drawMainBottom()
         case OPMODE_DPMR:
         case OPMODE_YSF:
 #endif
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+#endif
         case OPMODE_FM:
             gfx_drawSmeter(meter_pos,
                            meter_width,
@@ -841,6 +892,18 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
                       ((ch->nxdn_96 & 0x90u) == 0x90u) ? "ID" : "TG",
                       (unsigned long) ch->dpmr_called);
             break;
+#endif
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+        {
+            const char *heard = _ui_autoHeard();
+
+            if (heard != NULL)
+                sniprintf(buf, len, "Auto %s", heard);
+            else
+                sniprintf(buf, len, "Auto");
+            break;
+        }
 #endif
         default:
             sniprintf(buf, len, "---");
