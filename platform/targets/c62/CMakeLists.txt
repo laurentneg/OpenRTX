@@ -352,6 +352,61 @@ ${mbe_loop}"
       file(WRITE ${mbe_src}/src/analysis/imbe_vocoder/pitch_est.cc "${mbe_txt}")
     endif()
   endif()
+  # AMBE decoder: the phase-continuous voiced synthesis ran its per-sample
+  # recurrence in double precision, which the Cortex-M33 does in software:
+  # up to 30 ms to decode a 20 ms voiced frame, so normal speech broke up
+  # in receive and whispers (unvoiced) did not. Single precision instead:
+  # 81 dB SNR against the double version, 3 LSB at most, on a host test.
+  file(READ ${mbe_src}/src/decoder/mbelib.c mbe_txt)
+  string(FIND "${mbe_txt}" [=[        const double b = (double)pw0l + (double)deltawl;
+        const double c = ((double)cw0 - (double)pw0) * (double)l / (double)(2 * N);
+        const double q = pow((double)curAmp / (double)prevAmp, 1.0 / (double)N);
+        double a = (double)prevAmp;
+        double zr = cos((double)prev_mp->PHIl[l]), zi = sin((double)prev_mp->PHIl[l]);
+        double wr = cos(b + c), wi = sin(b + c);           /* theta_1 - theta_0 */
+        const double ur = cos(2.0 * c), ui = sin(2.0 * c); /* the step's own rotation */
+        for (int n = 0; n < N; n++) {
+            Ss[n] += (float)(2.0 * a * zr);
+            const double nr = zr * wr - zi * wi, ni = zr * wi + zi * wr;
+            const double vr = wr * ur - wi * ui, vi = wr * ui + wi * ur;
+            zr = nr; zi = ni; wr = vr; wi = vi;
+            a *= q;
+        }]=] mbe_at)
+  if(NOT mbe_at EQUAL -1)
+    string(REPLACE [=[        const double b = (double)pw0l + (double)deltawl;
+        const double c = ((double)cw0 - (double)pw0) * (double)l / (double)(2 * N);
+        const double q = pow((double)curAmp / (double)prevAmp, 1.0 / (double)N);
+        double a = (double)prevAmp;
+        double zr = cos((double)prev_mp->PHIl[l]), zi = sin((double)prev_mp->PHIl[l]);
+        double wr = cos(b + c), wi = sin(b + c);           /* theta_1 - theta_0 */
+        const double ur = cos(2.0 * c), ui = sin(2.0 * c); /* the step's own rotation */
+        for (int n = 0; n < N; n++) {
+            Ss[n] += (float)(2.0 * a * zr);
+            const double nr = zr * wr - zi * wi, ni = zr * wi + zi * wr;
+            const double vr = wr * ur - wi * ui, vi = wr * ui + wi * ur;
+            zr = nr; zi = ni; wr = vr; wi = vi;
+            a *= q;
+        }]=] [=[        /* OpenRTX C62: single precision. The Cortex-M33 FPU has no double, so this
+         * loop ran in software, up to 30 ms per voiced frame. */
+        const float b = pw0l + deltawl;
+        const float c = (cw0 - pw0) * (float)l / (float)(2 * N);
+        const float q = powf(curAmp / prevAmp, 1.0f / (float)N);
+        float a = prevAmp;
+        float zr = cosf(prev_mp->PHIl[l]), zi = sinf(prev_mp->PHIl[l]);
+        float wr = cosf(b + c), wi = sinf(b + c);
+        const float ur = cosf(2.0f * c), ui = sinf(2.0f * c);
+        for (int n = 0; n < N; n++) {
+            Ss[n] += 2.0f * a * zr;
+            const float nr = zr * wr - zi * wi, ni = zr * wi + zi * wr;
+            const float vr = wr * ur - wi * ui, vi = wr * ui + wi * ur;
+            zr = nr; zi = ni; wr = vr; wi = vi;
+            a *= q;
+        }]=] mbe_txt "${mbe_txt}")
+    file(WRITE ${mbe_src}/src/decoder/mbelib.c "${mbe_txt}")
+  elseif(mbe_txt MATCHES "OpenRTX C62: single precision")
+  else()
+    message(WARNING "C62: vocoder voiced synthesis not found, decoder left as is")
+  endif()
   # One translation unit for the fixed-point analysis, so the ETSI basic
   # operators (L_add, L_mult, ...) are inlined instead of called: about
   # 250 000 calls per 20 ms frame before. Same object code semantics.
