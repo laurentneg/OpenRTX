@@ -166,6 +166,9 @@ static ysf_demod ysf_rxm;
 static uint32_t ysf_quiet;
 static uint8_t ysf_db[960];
 static uint8_t ysf_inv;  /* 2 when the received symbols are negated */
+/* Per-call receive diagnostics, printed when the call ends. */
+static unsigned ysf_d_ok, ysf_d_fich, ysf_d_dgid, ysf_d_voice;
+static uint8_t  ysf_d_dt, ysf_d_fn, ysf_d_ft, ysf_d_sc;
 static size_t ysf_dn;
 static uint8_t ysf_slot[8][18];  /* VD-1 9, DN 7, VW 18 bytes */
 static uint8_t ysf_slot_kind[8];
@@ -456,7 +459,7 @@ static void dstar8_frame(rtxStatus_t *status)
 
     /*
      * Every 21st frame carries the data sync: realign on it within
-     * +-DS_LAG bits. Two superframes without it end the call (no end
+     * +-DS_LAG bits. Three superframes without it end the call (no end
      * pattern received, carrier lost, or another station's noise).
      */
     if ((ds_fr % 21u) == 0) {
@@ -472,13 +475,22 @@ static void dstar8_frame(rtxStatus_t *status)
                 best_d = d;
             }
         }
-        if (best <= 3) {
+        if (best <= 4) {
             ds_off += best_d;
             ds_missed = 0;
-        } else if (++ds_missed >= 2) {
-            ds_in_voice = 0;
-            locked = 0;
-            return;
+        } else {
+#if defined(PLATFORM_C62)
+            printf("dv rx: D-STAR sync missed (frame %u, best %d errors"
+                   " at %+d bits)\n", ds_fr, best, best_d);
+#endif
+            if (++ds_missed >= 3) {
+#if defined(PLATFORM_C62)
+                printf("dv rx: D-STAR call ended after %u frames\n", ds_fr);
+#endif
+                ds_in_voice = 0;
+                locked = 0;
+                return;
+            }
         }
     }
     base = (size_t) (DS_LAG + ds_off);
@@ -559,6 +571,10 @@ static int dstar8_late_entry(void)
         for (pol = 0; pol < 2; pol++) {
             ds_pol = pol;
             if (ds_dsync_err(p) == 0) {
+#if defined(PLATFORM_C62)
+                printf("dv rx: D-STAR late entry, polarity %s\n",
+                       pol ? "inverted" : "normal");
+#endif
                 ds_drop(p - 72 - DS_LAG);
                 ds_in_voice = 1;
                 ds_fr = 0;
@@ -962,6 +978,7 @@ static int pull_ysf(rtxStatus_t *status)
          */
         if (!ysf_fich_decode(packed + YSF_SYNC_BYTES, &fich) ||
             fich.fi != YSF_FI_COMMUNICATION) {
+            ysf_d_fich++;
             memmove(ysf_db, ysf_db + at + 1, ysf_dn - at - 1);
             ysf_dn -= at + 1;
             return 0;
@@ -975,6 +992,8 @@ static int pull_ysf(rtxStatus_t *status)
     if (status->dv.ysf_rx_dgid != 0 &&
         fich.fi == YSF_FI_COMMUNICATION &&
         fich.sc != (status->dv.ysf_rx_dgid & 0x7f)) {
+        ysf_d_dgid++;
+        ysf_d_sc = fich.sc;
         locked = 1;
         meta_tick = getTick();
         return 1;
@@ -995,9 +1014,15 @@ static int pull_ysf(rtxStatus_t *status)
     if (text[0] != '\0')
         remember(status, text);
 
+    ysf_d_ok++;
+    ysf_d_dt = fich.dt;
+    ysf_d_fn = fich.fn;
+    ysf_d_ft = fich.ft;
+    ysf_d_sc = fich.sc;
     if (fich.fi == YSF_FI_COMMUNICATION) {
         /* Console stats: one C4FM frame counts as a superframe. */
         st_rx_sf++;
+        ysf_d_voice++;
         if (ysf_slot_n >= 4)
             st_rx_drop += (unsigned) ysf_slot_n - 3u;
         payload = packed + YSF_SYNC_BYTES + YSF_FICH_BYTES;
@@ -1284,8 +1309,17 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
         while (pull_ysf(status))
             ;
         /* As for NXDN: acquire the next call again. */
-        if (!ysf_rxm.onset_reacquire && ysf_quiet > YSF_REACQ_SYMBOLS)
+        if (!ysf_rxm.onset_reacquire && ysf_quiet > YSF_REACQ_SYMBOLS) {
             ysf_rxm.onset_reacquire = true;
+#if defined(PLATFORM_C62)
+            if (ysf_d_ok || ysf_d_fich || ysf_d_dgid)
+                printf("dv rx: C4FM call end: frames %u (voice %u), FICH"
+                       " failed %u, other DG-ID %u; last DT %u FN %u FT %u"
+                       " DG-ID %u\n", ysf_d_ok, ysf_d_voice, ysf_d_fich,
+                       ysf_d_dgid, ysf_d_dt, ysf_d_fn, ysf_d_ft, ysf_d_sc);
+#endif
+            ysf_d_ok = ysf_d_fich = ysf_d_dgid = ysf_d_voice = 0;
+        }
         return;
     }
 #endif
