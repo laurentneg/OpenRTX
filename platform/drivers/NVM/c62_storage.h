@@ -23,7 +23,8 @@ extern "C" {
 #define C62_STORAGE_MAGIC      0x584E504Fu  /* "OPNX" */
 #define C62_STORAGE_V4         4
 #define C62_STORAGE_V5         5
-#define C62_STORAGE_VERSION    6
+#define C62_STORAGE_V6         6
+#define C62_STORAGE_VERSION    7
 
 /*
  * Bytes of channel_t that already existed when dv was appended.
@@ -60,6 +61,7 @@ typedef struct
     dvConfig_t       dv;
     dvChan_t         vfo_dv[2];
     dvChan_t         ch_dv[C62_CH_COUNT];
+    dmrConfig_t      dmr;           /* v7 */
 }
 __attribute__((packed)) c62_storage_t;
 

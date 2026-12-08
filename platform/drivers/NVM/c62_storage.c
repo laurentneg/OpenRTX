@@ -50,6 +50,9 @@ _Static_assert(offsetof(c62_storage_t, dv) == 7232u,
                "v4 image size changed; migration would mis-read");
 _Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 16384u,
                "C62 storage no longer fits the 16 KiB slot");
+/* Slot 1 sits one span after slot 0: a longer span would lose it. */
+_Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 12288u,
+               "C62 slot span grew; older images in slot 1 would be lost");
 _Static_assert(sizeof(dvChan_t) ==
                sizeof(channel_t) - offsetof(channel_t, nxdn_ran),
                "dvChan_t does not match the channel tail");
@@ -71,6 +74,7 @@ static void c62_storage_defaults(void)
     store.bank_enabled   = 0;
     store.bank           = 0;
     dv_config_defaults(&store.dv, store.settings.callsign);
+    dmr_config_defaults(&store.dmr);
     slot_valid           = false;
     active_slot          = 0;
     active_seq           = 0;
@@ -115,6 +119,9 @@ static bool c62_hdr_ok(const c62_slot_hdr_t *hdr)
         return true;
     if (hdr->version == C62_STORAGE_V5 &&
         hdr->length == offsetof(c62_storage_t, vfo_dv))
+        return true;
+    if (hdr->version == C62_STORAGE_V6 &&
+        hdr->length == offsetof(c62_storage_t, dmr))
         return true;
     return hdr->version == C62_STORAGE_VERSION &&
            hdr->length == sizeof(c62_storage_t);
@@ -194,10 +201,14 @@ static bool c62_load_at(const struct flash_area *fa, off_t off,
         dv_config_defaults(&snap.dv, snap.settings.callsign);
         snap.version = C62_STORAGE_VERSION;
         *migrated = true;
-    } else if (hdr.version == C62_STORAGE_V5) {
+    } else if (hdr.version == C62_STORAGE_V5 ||
+               hdr.version == C62_STORAGE_V6) {
         snap.version = C62_STORAGE_VERSION;
         *migrated = true;
     }
+    /* Images before v7 have no DMR settings: start from defaults. */
+    if (hdr.version != C62_STORAGE_VERSION)
+        dmr_config_defaults(&snap.dmr);
 
     *seq = hdr.sequence;
     return true;

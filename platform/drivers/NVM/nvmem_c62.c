@@ -265,6 +265,36 @@ int nvm_readDvConfig(dvConfig_t *cfg)
     return 0;
 }
 
+int nvm_readDmrConfig(dmrConfig_t *cfg)
+{
+    c62_storage_t *s;
+
+    if (cfg == NULL)
+        return -1;
+    s = c62_storage_get();
+    c62_storage_lock();
+    *cfg = s->dmr;
+    c62_storage_unlock();
+    return 0;
+}
+
+int nvm_writeDmrConfig(const dmrConfig_t *cfg)
+{
+    c62_storage_t *s;
+
+    if (cfg == NULL)
+        return -1;
+    s = c62_storage_get();
+    c62_storage_lock();
+    if (memcmp(&s->dmr, cfg, sizeof(s->dmr)) != 0)
+    {
+        s->dmr = *cfg;
+        c62_storage_mark_dirty_held();
+    }
+    c62_storage_unlock();
+    return 0;
+}
+
 int nvm_writeDvConfig(const dvConfig_t *cfg)
 {
     c62_storage_t *s;
