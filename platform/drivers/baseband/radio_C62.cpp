@@ -157,9 +157,10 @@ static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
 static bool flatMode(enum opmode mode)
 {
     return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
         || (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN)
         || (mode == OPMODE_DPMR) || (mode == OPMODE_YSF)
+        || (mode == OPMODE_DMR)
 #endif
         ;
 }
@@ -190,14 +191,15 @@ static bool sidebandMode(enum opmode mode)
 static uint16_t ssbSavedReg48;
 static bool ssbReg48Saved;
 
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
 #define C62_DV_REG43_125 0x7808
 #define C62_DV_REG43_625 0x7818
 
 static bool dvMode(enum opmode mode)
 {
     return (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN) ||
-           (mode == OPMODE_DPMR) || (mode == OPMODE_YSF);
+           (mode == OPMODE_DPMR) || (mode == OPMODE_YSF) ||
+           (mode == OPMODE_DMR);
 }
 
 /*
@@ -206,11 +208,12 @@ static bool dvMode(enum opmode mode)
  * 2700/2400 (0x633) and the samples keep the M17 peak (23000 counts at
  * 2700 Hz), narrow halves the samples. Words from 0x7c0 up gave
  * garbled or no audio on the FT5D (0x7c0, 0x843, 0xf80 tried).
+ * DMR uses the C4FM word too, with samples scaled to 1944 Hz.
  * The other modes keep 0x582.
  */
 static uint16_t dvDeviationWord(void)
 {
-    if (radioMode == OPMODE_YSF)
+    if (radioMode == OPMODE_YSF || radioMode == OPMODE_DMR)
         return 0x1633u;
     return 0x1582u;
 }
@@ -257,7 +260,7 @@ static void applyM17Fields(bool transmit)
     }
 #endif
 
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
     if (dvMode(radioMode) && transmit) {
         uint16_t value;
 
@@ -556,7 +559,7 @@ void radio_enableTx()
         return;
     }
 #ifndef CONFIG_MBE
-#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
     /* Voice frames need the optional vocoder. */
     if (dvMode(radioMode))
         return;
