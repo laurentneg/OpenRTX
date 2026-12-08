@@ -140,19 +140,22 @@ static uint32_t nx_quiet;
 static ysf_mod ysf_txm;
 /*
  * 23000 counts = 2400 Hz on the C62 with the M17 deviation word
- * (0x582). C4FM needs +-2700 Hz outer symbols, and the pulse
+ * (0x582 = 1410). C4FM needs +-2700 Hz outer symbols, and the pulse
  * overshoot plus the high-pass pre-compensation put 8 % of the
  * samples past full scale at that gain. radio_C62 raises the
- * deviation word by 3/2 in C4FM, so the samples are scaled by 2/3:
- * the same +-2700 Hz, about 0.1 % of the samples clipped.
+ * deviation word in C4FM to 0x7c0 (1984, kept below 0x800: with 0x843
+ * wide C4FM was not decoded by the FT5D while narrow was, overflow
+ * of the word suspected), and the
+ * samples are scaled by 1410/1984: the same +-2700 Hz, about 0.3 % of
+ * the samples clipped.
  */
-#define YSF_TX_GAIN ((23000 * 256 * 2) / (2400 * 3))
+#define YSF_TX_GAIN ((23000 * 256 / 2400) * 1410 / 1984)
 static ysf_demod ysf_rxm;
 static uint32_t ysf_quiet;
 static uint8_t ysf_db[960];
 static uint8_t ysf_inv;  /* 2 when the received symbols are negated */
 static size_t ysf_dn;
-static uint8_t ysf_slot[8][13];
+static uint8_t ysf_slot[8][18];  /* VD-1 9, DN 7, VW 18 bytes */
 static uint8_t ysf_slot_kind[8];
 static int ysf_slot_n;
 static int ysf_slot_r;
@@ -818,6 +821,11 @@ static void ysf_emit_one(void)
         if (mbe_decode_ambe49(s, dst) == 0) {
             pcm_n++;
         }
+    } else if (ysf_slot_kind[idx] == 3) {
+        int16_t *dst = pcm_q[(pcm_r + pcm_n) & 3];
+
+        if (mbe_decode_imbe_vw(s, dst) == 0)
+            pcm_n++;
     } else {
         take_voice(MBE_PLUS, s);
     }
@@ -934,6 +942,7 @@ static int pull_ysf(rtxStatus_t *status)
         fich.fi == YSF_FI_COMMUNICATION &&
         fich.sc != (status->dv.ysf_rx_dgid & 0x7f)) {
         locked = 1;
+        meta_tick = getTick();
         return 1;
     }
 
@@ -968,6 +977,16 @@ static int pull_ysf(rtxStatus_t *status)
                 ysf_vd2_unpack(payload + 18 * b + 5, parms);
                 ysf_queue(2, parms, 7);
             }
+        } else if (fich.dt == YSF_DT_VOICE_FR) {
+            /*
+             * VW (voice full rate, IMBE 144 bits a block). The first
+             * frame after the header (FN 0, FT 1) carries a DCH in
+             * its first 45 bytes and two voice blocks; every other
+             * frame five (MMDVMHost YSFControl).
+             */
+            b = (fich.fn == 0 && fich.ft == 1) ? 3 : 0;
+            for (; b < YSF_BLOCKS; b++)
+                ysf_queue(3, payload + 18 * b, 18);
         }
     }
     locked = 1;
@@ -1151,7 +1170,12 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
      * Drop the callsign soon after the last good frame so the
      * frequency comes back. Voice decode is not part of this path.
      */
-    if (status->dv_synced && meta_tick != 0
+    /*
+     * locked alone also times out: a frame that set it without text
+     * (C4FM with another DG-ID) kept the green LED and the receive
+     * state up after the carrier ended, until a key or a new call.
+     */
+    if ((status->dv_synced || locked) && meta_tick != 0
         && getTick() - meta_tick > 300) {
         status->dv_synced = 0;
         status->dv_rx[0] = '\0';
