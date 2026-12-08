@@ -742,3 +742,23 @@ hotspot).**
   bruit ; FM 1 kHz + CTCSS 88,5 joué. Build OK (FLASH 65 %, RAM 76 %).
 - Pas dans cette version : M17, dPMR (chaînes à 48 kHz), émission.
 - À tester : charge CPU réelle (quatre démodulateurs), niveau FM.
+
+**8/12 (12), NXDN 12,5 kHz (9600 bit/s, EHR) (rappel de Laurent).**
+- Réglage par canal : Éditer le canal (mode NXDN) → BW 6.25 / 12.5, ou
+  touche 4 du quick menu (elle ne faisait plus rien en NXDN). Bit 6 de
+  l'octet NXDN du canal (`nxdn_96`, libre côté DMR), sauvegardé par
+  canal et par VFO. Affichage « NXDN 12.5 R.. ».
+- Même trame de 192 symboles que le 6,25, à 4800 symboles/s (40 ms) :
+  modem C4FM (RRC 0,2, même codage des dibits), ±2400 Hz en symbole
+  extérieur (mot de déviation 0x1633 comme C4FM/DMR, pas de mode étroit).
+  Réception : `pull_nxdn` (gelé) appelé tel quel sur les dibits du
+  modem 4800 ; file vocale, vocodeur EHR et audio partagés.
+- Émission : préambule, 2 trames VCALL, puis en alternance une trame
+  voix (4 trames AMBE+2 = 80 ms) et une trame VCALL (l'EHR ne remplit
+  qu'une trame de 40 ms sur deux), puis TX_REL. L'alternance est une
+  hypothèse (dsd-fme indique des trames voix et données mélangées en
+  NXDN96) : à vérifier avec l'AnyTone et dsd-fme.
+- NXDN 6,25 inchangé (banc identique : 144/144 trames).
+- Banc boucle 12,5 : 148/148 trames sans bruit et jusqu'à σ 2000 ;
+  entrée en cours d'appel OK. Build OK (FLASH 65 %, RAM 76 %).
+- Pas encore dans le mode Auto.
