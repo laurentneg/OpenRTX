@@ -1439,7 +1439,7 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     else if (ch->mode == OPMODE_NXDN)
     {
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT, color_white,
-                  "  6.25k");
+                  (ch->nxdn_96 & 0x40u) ? "  12.5k" : "  6.25k");
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
                   "R%u", ch->nxdn_ran);
     }
@@ -1929,6 +1929,7 @@ static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
 #ifdef CONFIG_NXDN
     else if (ch->mode == OPMODE_NXDN)
     {
+        fields[n++] = CE_NXDN_BW;
         fields[n++] = CE_NXDN_RAN;
         fields[n++] = CE_NXDN_SRC;
         fields[n++] = CE_NXDN_DST;
@@ -1991,7 +1992,7 @@ uint8_t _ui_channelEditFieldCount(const channel_t *ch)
 #endif
 #ifdef CONFIG_NXDN
     else if (ch->mode == OPMODE_NXDN)
-        n += 3;
+        n += 4;
 #endif
 #ifdef CONFIG_DSTAR
     else if (ch->mode == OPMODE_DSTAR)
@@ -2099,6 +2100,9 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DMR_TS:
             sniprintf(buf, max_len, "TS");
+            break;
+        case CE_NXDN_BW:
+            sniprintf(buf, max_len, "BW");
             break;
         case CE_SAVE:
             sniprintf(buf, max_len, "%s", currentLanguage->save);
@@ -2263,6 +2267,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DMR_TS:
             sniprintf(buf, max_len, "%u", (((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u));
+            break;
+        case CE_NXDN_BW:
+            sniprintf(buf, max_len, "%s",
+                      (ch->nxdn_96 & 0x40u) ? "12.5" : "6.25");
             break;
         case CE_SAVE:
             buf[0] = '\0';
