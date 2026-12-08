@@ -24,6 +24,9 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | C4FM | Correctifs TX/RX du 8/12 (écrêtage, FICH, passe-haut RX, polarité) : à tester avec le FT5D | Essai TX et RX avec le FT5D, lignes `dv tx:` / `dv rx:` |
 | D-STAR | Refait le 8/12 (RX démod + resynchro, TX voix réelle) : banc PC OK, à tester avec le hotspot | Essai TX et RX avec le hotspot D-Star |
 | dPMR | Non testé | Premier test |
+| NXDN 12,5 | **Validé par Laurent (8/12), RX et TX, gelé** (`2d6c1781`) | Ne plus modifier sans demande expresse |
+| Auto | **Validé par Laurent (8/12), gelé** (`2d6c1781`) | Ne plus modifier sans demande expresse ; ajout du NXDN 12,5 à décider |
+| Tonalité 1750 Hz | Présente, réglage OK (8/12) | Essai d'ouverture d'un vrai relais (9/12) |
 
 ## AM
 
@@ -762,3 +765,8 @@ hotspot).**
 - Banc boucle 12,5 : 148/148 trames sans bruit et jusqu'à σ 2000 ;
   entrée en cours d'appel OK. Build OK (FLASH 65 %, RAM 76 %).
 - Pas encore dans le mode Auto.
+
+**8/12 (13), validations de Laurent.** NXDN 12,5 kHz (RX et TX) et mode
+Auto validés sur l'air : gelés, ne plus modifier sans demande expresse.
+Tonalité 1750 Hz présente et réglage OK ; ouverture d'un vrai relais à
+essayer le 9/12.
