@@ -20,7 +20,7 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | TETRA | OK, ne pas modifier | - |
 | AM | **Validé par Laurent (8/12)**, commit `e8b81498` | Gelé : ne plus modifier sans demande expresse |
 | USB/LSB | **Validé par Laurent (8/12)**, essai 2 | Gelé : ne plus modifier sans demande expresse |
-| NXDN | RX : correctif 8/12 (réception bloquée après le 1er appel), à tester ; TX inchangé | Tester 3 appels de suite depuis le relais de référence |
+| NXDN | **RX validé par Laurent (8/12)**, gelé ; TX parfait (`d4dc9676`), niveau voix +12 dB à tester | RX : ne plus modifier sans demande expresse. TX : vérifier le volume sur l'AnyTone |
 | C4FM | TX non reçu par le poste de test, audio RX problématique ; même correctif RX que NXDN | Capture d'un vrai émetteur C4FM + dsd-fme |
 | D-STAR | Non fonctionnel | À reprendre |
 | dPMR | Non testé | Premier test |
@@ -401,3 +401,20 @@ seconde (il faut 1 trame de 20 ms toutes les 20 ms).
 - À tester : réception NXDN en voix normale et forte ; lignes `dv rx:`
   attendues avec `decode max` bien sous 20 ms et `speaker gaps` ~0
   pendant l'appel.
+
+**8/12, réception NXDN validée par Laurent** après `24cda3fc` (« ça
+fonctionne »). **Réception C62 gelée** (démodulateur `nxdn_modem.c`,
+`pull_nxdn()`, décodeur AMBE et sortie audio) : aucune modification sans
+demande expresse de Laurent.
+
+**8/12, émission NXDN : voix trop faible.** Sur l'AnyTone 890, volume au
+maximum pour une écoute normale (le même signal reçu sur la C62 : mi-course).
+- Cause : `voice_bits()` (et le chemin C4FM V/D-2) divisait le micro par 4
+  avant l'encodeur (-12 dB), contre des trames « rejetées » qui venaient
+  en fait de l'encodeur en retard (corrigé par `d4dc9676`).
+- Correctif `dv_link.c` : `DV_MIC_DIV` = 1 (plus de division), +12 dB.
+  L'encodeur accepte la pleine échelle et l'écrêtage sans erreur (banc
+  PC). Réception, AM, BLU non touchés.
+- À tester : émission NXDN vers l'AnyTone, volume à mi-course ; voix
+  forte et normale. Si la voix sonne dure ou saturée : `DV_MIC_DIV` 2
+  (+6 dB seulement).
