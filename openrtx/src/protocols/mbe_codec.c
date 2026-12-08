@@ -50,6 +50,13 @@ int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms)
     return -1;
 }
 
+int mbe_decode_imbe_vw(const uint8_t *air, int16_t *pcm)
+{
+    (void) air;
+    (void) pcm;
+    return -1;
+}
+
 #else
 
 #include <mbelib/mbelib.h>
@@ -335,6 +342,37 @@ int mbe_decode_ambe49(const uint8_t *parms, int16_t *pcm)
     memset(text, 0, sizeof(text));
     mbe_processAmbe2450Dataf(out, &err, &err2, text, d,
                              &cur_p, &prev_p, &enh_p, 3);
+    pcm_from_float(out, pcm);
+    return 0;
+}
+
+/*
+ * YSF VW: the 144 air bits go to the IMBE frame through the YSF VW
+ * interleave (mbevocoder's layout); mbelib then does the FEC, the
+ * de-whitening and the synthesis. Same parameter state as AMBE: one
+ * mode runs at a time.
+ */
+int mbe_decode_imbe_vw(const uint8_t *air, int16_t *pcm)
+{
+    char bits[144];
+    char fr[8][23];
+    char d[88];
+    float out[MBE_PCM];
+    int err = 0;
+    int err2 = 0;
+    char text[64];
+    unsigned i;
+
+    if (air == NULL || pcm == NULL)
+        return -1;
+    parms_init();
+    for (i = 0; i < 144; i++)
+        bits[i] = bit_get(air, i) ? 1 : 0;
+    if (mbe_imbeFrameFromBits(MBE_LAYOUT_YSF_VW, bits, fr) != 0)
+        return -1;
+    memset(text, 0, sizeof(text));
+    mbe_processImbe7200x4400Framef(out, &err, &err2, text, fr, d,
+                                  &cur_p, &prev_p, &enh_p, 3);
     pcm_from_float(out, pcm);
     return 0;
 }

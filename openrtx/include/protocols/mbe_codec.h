@@ -67,6 +67,15 @@ int mbe_decode_ambe49(const uint8_t *parms, int16_t *pcm);
  */
 int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms);
 
+/**
+ * \brief Decode one YSF voice full rate (VW) frame: IMBE 7200x4400.
+ *
+ * @param air: 144 bits as received (18 bytes, MSB first).
+ * @param pcm: 160 output samples.
+ * @return 0 on success, -1 when no decoder is built in.
+ */
+int mbe_decode_imbe_vw(const uint8_t *air, int16_t *pcm);
+
 #ifdef __cplusplus
 }
 #endif

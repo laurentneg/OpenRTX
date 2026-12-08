@@ -200,13 +200,15 @@ static bool dvMode(enum opmode mode)
 
 /*
  * TX deviation word. C4FM runs +-2700 Hz outer symbols: with the M17
- * word its samples would clip, so dv_link scales them by 2/3 and the
- * word goes up by 3/2 (0x582 -> 0x843). The other modes keep 0x582.
+ * word its samples would clip, so dv_link scales them by 1410/1984
+ * and the word goes up as much (0x582 -> 0x7c0). With 0x843 (above 0x800)
+ * wide C4FM was not decoded by the FT5D (overflow suspected).
+ * The other modes keep 0x582.
  */
 static uint16_t dvDeviationWord(void)
 {
     if (radioMode == OPMODE_YSF)
-        return 0x1843u;
+        return 0x17c0u;
     return 0x1582u;
 }
 
