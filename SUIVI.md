@@ -590,3 +590,26 @@ hotspot).**
   compris) ; wide : DN OK, VW KO.
 - Bruit de fond micro en V/D1 et DN : même chaîne micro que NXDN,
   pas de gain propre au C4FM. À comparer avec le NXDN.
+
+**8/12 (5), cinquième série d'essais et correctifs.**
+- D-STAR : dsd-fme lit la C62 inversée en `+DSTAR` (son parfait) mais
+  le hotspot lui-même en `-DSTAR` : la C62 d'origine était dans le même
+  sens que le hotspot, l'inversion est retirée. Vraie cause trouvée :
+  RPT1/RPT2 de la C62 en `F4ALT B ` (module en 7e position), le hotspot
+  attend `F4ALT  B` (module en 8e). MMDVMHost rejette (« wrong
+  repeater »). Le module est maintenant replacé en 8e position à
+  l'émission (`dstar_fix_module`).
+- D-STAR réception : la réception du hotspot marche. Sons bizarres à
+  chaque fin : le motif de fin (55 55 55 55 c8 7a) n'était pas reconnu,
+  les trames suivantes puis le bruit étaient joués jusqu'à 3 synchros
+  ratées. Fin d'appel détectée (≤ 4 erreurs sur 48 bits), console
+  `D-STAR end of call after N frames`. Banc OK.
+- C4FM émission (0x633) : wide marche maintenant en V/D1 ; DN coupé /
+  perturbé en wide et narrow. Cause : `mbe_encode_ambe49` faisait un
+  décodage complet (synthèse vocale) pour extraire les 49 bits, coût
+  doublé, l'encodeur prenait du retard. Remplacé par FEC + désembrouillage
+  seuls (mbe_eccAmbe3600x2450C0 / demodulate / eccData).
+- Data FR : ne porte pas de voix (photos, GPS, texte) : déclenche sans
+  son, normal.
+- Reste : FT5D VW wide → C62 KO (logs FICH demandés), bruit de fond
+  micro (comparaison NXDN demandée), émission VW (encodeur IMBE).
