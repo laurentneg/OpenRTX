@@ -1080,6 +1080,16 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
     }
 }
 
+/*
+ * Microphone level into the AMBE encoder (NXDN, C4FM). It was divided
+ * by 4 because full-scale speech seemed to make frames the far radio
+ * rejected; that was the encoder running late (silence superframes),
+ * fixed since. At /4 the far radio needed its volume at maximum
+ * (8/12/2026). The encoder takes full-scale and clipped speech without
+ * error (host test up to 16x full scale), so no division: +12 dB.
+ */
+#define DV_MIC_DIV 1
+
 static void voice_bits(int mbe_kind, const int16_t *mic, uint8_t *bits,
                        size_t nbytes)
 {
@@ -1095,12 +1105,8 @@ static void voice_bits(int mbe_kind, const int16_t *mic, uint8_t *bits,
         memset(silence, 0, sizeof(silence));
         src = silence;
     } else {
-        /*
-         * The C62 mic is hot. Full-scale speech made harsh AMBE
-         * frames the far radio rejected after the header.
-         */
         for (i = 0; i < MBE_PCM; i++)
-            soft[i] = (int16_t) (src[i] / 4);
+            soft[i] = (int16_t) (src[i] / DV_MIC_DIV);
         src = soft;
     }
     mbe_encode(mbe_kind, src, bits);
@@ -1274,7 +1280,7 @@ static int ysf_prime_one(rtxStatus_t *status)
         unsigned i;
 
         for (i = 0; i < MBE_PCM; i++)
-            soft[i] = (int16_t) (pcm[i] / 4);
+            soft[i] = (int16_t) (pcm[i] / DV_MIC_DIV);
         if (mbe_encode_ambe49(soft, parms) == 0)
             ysf_vd2_pack(parms, block);
     } else {
