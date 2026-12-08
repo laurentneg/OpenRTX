@@ -13,7 +13,7 @@
 #include "protocols/TETRA/TetraStatus.h"
 #endif
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || \
-    defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+    defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
 #define DW_DV
 #include "rtx/dv_io.h"
 #endif
@@ -78,7 +78,8 @@ bool dual_watch_rx_active(void)
     if (state.channel.mode == OPMODE_DSTAR ||
         state.channel.mode == OPMODE_NXDN ||
         state.channel.mode == OPMODE_DPMR ||
-        state.channel.mode == OPMODE_YSF)
+        state.channel.mode == OPMODE_YSF ||
+        state.channel.mode == OPMODE_DMR)
         return dv_io_synced();
 #endif
 
