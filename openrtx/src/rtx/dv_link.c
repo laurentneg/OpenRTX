@@ -11,7 +11,12 @@
 #include "protocols/NXDN/nxdn_modem.h"
 #ifdef CONFIG_YSF
 #include "protocols/YSF/ysf.h"
+#endif
+#if defined(CONFIG_YSF) || defined(CONFIG_DMR)
 #include "protocols/YSF/ysf_modem.h"
+#endif
+#ifdef CONFIG_DMR
+#include "protocols/DMR/dmr.h"
 #endif
 #include "protocols/dv/fsk4.h"
 #include "protocols/dv/gmsk.h"
@@ -1157,6 +1162,447 @@ static int pull_ysf(rtxStatus_t *status)
 }
 #endif
 
+#ifdef CONFIG_DMR
+/*
+ * DMR: 4FSK at 4800 symbols/s, root-raised cosine 0.2, outer symbols
+ * at 1944 Hz. Same pulse, rate and dibit map as C4FM, so the C4FM
+ * modem carries it with a smaller gain. One slot is followed: its
+ * bursts come every 288 symbols (60 ms). The other slot is another
+ * call, the hotspot's filler, or no carrier at all (a radio in direct
+ * mode keys 30 ms out of 60), so the demodulator only adapts on the
+ * followed slot once it is found.
+ */
+static ysf_demod dmr_rxm;
+static ysf_mod dmr_txm;
+/*
+ * The C62 sends C4FM at deviation word 0x1633 (23000 counts = 2700
+ * Hz); radio_C62 uses the same word in DMR, so the outer symbol is
+ * 23000 * 1944 / 2700 counts.
+ */
+#define DMR_TX_GAIN ((23000 * 256 / 2700) * 1944 / 2700)
+/* Dibits kept in front of the burst, to find a sync one symbol early. */
+#define DMR_LEAD 2
+static uint8_t  dmr_db[720];
+static size_t   dmr_dn;
+static uint8_t  dmr_inv;      /* 2 when the received symbols are negated */
+static int      dmr_track;    /* following a slot: its burst at dmr_db[DMR_LEAD] */
+static int      dmr_seen;     /* that burst was handled */
+static int      dmr_sf;       /* voice burst A..F as 0..5, -1 outside voice */
+static unsigned dmr_miss;     /* bursts in a row without the sync expected */
+static uint32_t dmr_sym;      /* dibits taken from the demodulator */
+static dmr_emb_lc dmr_elc;
+static dmr_lc   dmr_rx_lc;
+static int      dmr_have_lc;
+static uint8_t  dmr_pend[12][9];
+static int      dmr_pend_n;
+static int      dmr_pend_r;
+static unsigned dmr_d_burst, dmr_d_voice, dmr_d_hdr, dmr_d_term;
+static unsigned dmr_d_lcbad, dmr_d_emb, dmr_d_resync;
+static uint8_t  dmr_d_cc;
+static int      dmr_d_sync;
+/* Transmit */
+static int16_t  dmr_mic[5][MBE_PCM];
+static int      dmr_mic_n;
+static uint8_t  dmr_hold[3][9];
+static int      dmr_hold_n;
+static int      dmr_voice_ready;
+static int      dmr_hdr_left;
+static int      dmr_hdr_done;
+static int      dmr_term_left;
+static int      dmr_closing;
+static int      dmr_done;
+static int      dmr_tx_n;     /* voice burst A..F of the next frame */
+static uint8_t  dmr_frag[4][32];
+static int dmr_prime_one(void);
+
+static void dmr_queue(const uint8_t ambe[3][9])
+{
+    unsigned f;
+
+    for (f = 0; f < 3; f++) {
+        if (dmr_pend_n >= 12) {
+            dmr_pend_r = (dmr_pend_r + 1) % 12;
+            dmr_pend_n--;
+            st_rx_drop++;
+        }
+        memcpy(dmr_pend[(dmr_pend_r + dmr_pend_n) % 12], ambe[f], 9);
+        dmr_pend_n++;
+    }
+}
+
+static void dmr_emit_one(void)
+{
+    if (dmr_pend_n <= 0 || pcm_n >= 4)
+        return;
+    take_voice(MBE_PLUS, dmr_pend[dmr_pend_r]);
+    dmr_pend_r = (dmr_pend_r + 1) % 12;
+    dmr_pend_n--;
+}
+
+static void dmr_show(rtxStatus_t *status)
+{
+    char text[32];
+
+    if (!dmr_have_lc) {
+        remember(status, "DMR");
+        return;
+    }
+    if (dmr_rx_lc.flco == DMR_FLCO_PRIVATE)
+        sniprintf(text, sizeof(text), "%lu > %lu",
+                  (unsigned long) dmr_rx_lc.src,
+                  (unsigned long) dmr_rx_lc.dst);
+    else
+        sniprintf(text, sizeof(text), "%lu > TG%lu",
+                  (unsigned long) dmr_rx_lc.src,
+                  (unsigned long) dmr_rx_lc.dst);
+    remember(status, text);
+}
+
+static void dmr_take_lc(const dmr_lc *lc)
+{
+    /* Talker alias and GPS LCs ride the same field: only calls. */
+    if (lc->flco != DMR_FLCO_GROUP && lc->flco != DMR_FLCO_PRIVATE)
+        return;
+    dmr_rx_lc = *lc;
+    dmr_have_lc = 1;
+}
+
+static void dmr_call_end(const char *why)
+{
+#if defined(PLATFORM_C62)
+    if (dmr_d_burst > 0)
+        printf("dv rx: DMR %s: bursts %u, voice %u, headers %u,"
+               " terminators %u, LC failed %u, EMB failed %u, resync %u,"
+               " CC %u, sync %d, last %lu > %lu\n", why, dmr_d_burst,
+               dmr_d_voice, dmr_d_hdr, dmr_d_term, dmr_d_lcbad,
+               dmr_d_emb, dmr_d_resync, dmr_d_cc, dmr_d_sync,
+               (unsigned long) dmr_rx_lc.src,
+               (unsigned long) dmr_rx_lc.dst);
+#else
+    (void) why;
+#endif
+    dmr_d_burst = dmr_d_voice = dmr_d_hdr = dmr_d_term = 0;
+    dmr_d_lcbad = dmr_d_emb = dmr_d_resync = 0;
+}
+
+static void dmr_lose(void)
+{
+    dmr_track = 0;
+    dmr_seen = 0;
+    dmr_sf = -1;
+    dmr_miss = 0;
+    dmr_have_lc = 0;
+    dmr_elc.state = 0;
+    dmr_rxm.gate_period = 0;
+    dmr_rxm.gate_hold = false;
+    dmr_rxm.gate_drift = 0;
+    dmr_rxm.onset_reacquire = true;
+}
+
+/*
+ * One burst of the followed slot. Returns 1 when it belonged to a call.
+ */
+static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
+{
+    uint8_t bits[DMR_BURST_BITS];
+    uint8_t cc;
+    uint8_t dt;
+
+    dmr_dibits_to_bits(d, DMR_BURST_DIBITS, bits);
+    if (sync != DMR_SYNC_NONE && !dmr_sync_is_voice(sync)) {
+        uint8_t info[12];
+        dmr_lc lc;
+
+        dmr_sf = -1;
+        if (dmr_slot_type_get(bits, &cc, &dt) < 0)
+            return 0;
+        dmr_d_cc = cc;
+        if (dt != DMR_DT_LC_HEADER && dt != DMR_DT_TERMINATOR)
+            return 0;
+        dmr_d_burst++;
+        (void) dmr_bptc_get(bits, info);
+        if (dmr_full_lc_get(info, (dt == DMR_DT_LC_HEADER)
+                                  ? DMR_MASK_LC_HEADER
+                                  : DMR_MASK_TERMINATOR, &lc) == 0)
+            dmr_take_lc(&lc);
+        else
+            dmr_d_lcbad++;
+        dmr_show(status);
+        if (dt == DMR_DT_TERMINATOR) {
+            dmr_d_term++;
+            dmr_call_end("end of call");
+            dmr_have_lc = 0;
+            return 2;
+        }
+        dmr_d_hdr++;
+        dmr_elc.state = 0;
+        return 1;
+    }
+    if (sync != DMR_SYNC_NONE) {
+        dmr_sf = 0;
+    } else if (dmr_sf >= 0) {
+        dmr_sf = (dmr_sf + 1) % 6;
+    } else {
+        return 0;
+    }
+    dmr_d_burst++;
+    dmr_d_voice++;
+    st_rx_sf++;
+    {
+        uint8_t ambe[3][9];
+
+        dmr_voice_get(bits, ambe);
+        dmr_queue(ambe);
+    }
+    if (dmr_sf > 0) {
+        uint8_t pi;
+        uint8_t lcss;
+        dmr_lc lc;
+
+        if (dmr_emb_get(bits, &cc, &pi, &lcss) >= 0) {
+            dmr_d_cc = cc;
+            if (dmr_emb_lc_add(&dmr_elc, bits, lcss, &lc))
+                dmr_take_lc(&lc);
+        } else {
+            dmr_d_emb++;
+            dmr_elc.state = 0;
+        }
+    }
+    dmr_show(status);
+    return 1;
+}
+
+/*
+ * Polarity. The data sync words are the voice ones with every symbol
+ * negated, so a sync alone cannot tell the polarity: a voice sync read
+ * upside down is a data sync. A data sync is only believed with a slot
+ * type that decodes, and the polarity only flips on a header or
+ * terminator whose LC passes its parity. The polarity found is kept
+ * for the next calls.
+ */
+static int dmr_data_ok(size_t at, int flip, int strict)
+{
+    uint8_t d[DMR_BURST_DIBITS];
+    uint8_t bits[DMR_BURST_BITS];
+    uint8_t info[12];
+    uint8_t cc;
+    uint8_t dt;
+    dmr_lc lc;
+    unsigned i;
+    int e;
+
+    for (i = 0; i < DMR_BURST_DIBITS; i++)
+        d[i] = (uint8_t) (dmr_db[at + i] ^ (flip ? 2u : 0u));
+    dmr_dibits_to_bits(d, DMR_BURST_DIBITS, bits);
+    e = dmr_slot_type_get(bits, &cc, &dt);
+    if (e < 0 || e > 2)
+        return 0;
+    if (!strict)
+        return 1;
+    if (dt != DMR_DT_LC_HEADER && dt != DMR_DT_TERMINATOR)
+        return 0;
+    (void) dmr_bptc_get(bits, info);
+    return dmr_full_lc_get(info, (dt == DMR_DT_LC_HEADER)
+                                 ? DMR_MASK_LC_HEADER
+                                 : DMR_MASK_TERMINATOR, &lc) == 0;
+}
+
+/*
+ * A sync at dmr_db[at] (burst at at - DMR_SYNC_AT) worth locking on,
+ * in the current polarity unless *flip is set on return.
+ */
+static int dmr_lock_sync(size_t at, int *flip)
+{
+    uint8_t neg[DMR_SYNC_DIBITS];
+    size_t burst = at - DMR_SYNC_AT;
+    unsigned i;
+    int s;
+
+    *flip = 0;
+    for (i = 0; i < DMR_SYNC_DIBITS; i++)
+        neg[i] = (uint8_t) (dmr_db[at + i] ^ 2u);
+    s = dmr_sync_match(neg, 4, NULL);
+    if (s != DMR_SYNC_NONE && !dmr_sync_is_voice(s) &&
+        dmr_data_ok(burst, 1, 1)) {
+        *flip = 1;
+        return s;
+    }
+    s = dmr_sync_match(dmr_db + at, 4, NULL);
+    if (s != DMR_SYNC_NONE) {
+        if (dmr_sync_is_voice(s) || dmr_data_ok(burst, 0, 0))
+            return s;
+    }
+    return DMR_SYNC_NONE;
+}
+
+static void dmr_drop(size_t n)
+{
+    if (n > dmr_dn)
+        n = dmr_dn;
+    memmove(dmr_db, dmr_db + n, dmr_dn - n);
+    dmr_dn -= n;
+}
+
+static void dmr_flip_all(void)
+{
+    size_t i;
+
+    for (i = 0; i < dmr_dn; i++)
+        dmr_db[i] ^= 2u;
+    dmr_inv ^= 2u;
+}
+
+/*
+ * Gate the demodulator on the followed slot. The first and last few
+ * symbols are left out: the matched filter there also spans the other
+ * slot, which may be noise, and noise in the timing loop's integral
+ * moved the symbol clock by a symbol within a few bursts.
+ */
+static void dmr_gate(void)
+{
+    uint32_t first = dmr_sym - (uint32_t) dmr_dn + DMR_LEAD;
+
+    if (dmr_rxm.gate_period == 0) {
+        /* Until the other slot is measured, take it for noise. */
+        dmr_rxm.gate_hold = true;
+        dmr_rxm.fit_other = dmr_rxm.outer;
+        dmr_rxm.gate_drift = 0;
+    }
+    dmr_rxm.gate_start = first + 4u;
+    dmr_rxm.gate_len = DMR_BURST_DIBITS - 8;
+    dmr_rxm.gate_period = DMR_FRAME_DIBITS;
+}
+
+/*
+ * Hold the levels outside the followed slot only when the other slot
+ * is noise (a radio keying 30 ms of 60). A hotspot or a repeater fills
+ * it with modulation, and the levels following every symbol track the
+ * receiver's high-pass better.
+ */
+static void dmr_gate_hold_update(void)
+{
+    int32_t noisy = dmr_rxm.fit_other * 8 > dmr_rxm.outer;
+
+    if (noisy != (int32_t) dmr_rxm.gate_hold)
+        dmr_rxm.gate_hold = noisy != 0;
+}
+
+static void pull_dmr(rtxStatus_t *status)
+{
+    for (;;) {
+        int sync = DMR_SYNC_NONE;
+        int inv = 0;
+
+        if (!dmr_track) {
+            size_t p;
+            size_t first = DMR_LEAD + DMR_SYNC_AT;
+
+            if (dmr_dn < DMR_LEAD + DMR_BURST_DIBITS)
+                return;
+            for (p = first; p + DMR_SYNC_DIBITS + (DMR_BURST_DIBITS
+                 - DMR_SYNC_AT - DMR_SYNC_DIBITS) <= dmr_dn; p++) {
+                sync = dmr_lock_sync(p, &inv);
+                if (sync != DMR_SYNC_NONE)
+                    break;
+            }
+            if (p + DMR_BURST_DIBITS - DMR_SYNC_AT > dmr_dn) {
+                /* Keep what a sync could still start in. */
+                size_t keep = DMR_LEAD + DMR_BURST_DIBITS;
+
+                if (dmr_dn > keep)
+                    dmr_drop(dmr_dn - keep);
+                return;
+            }
+            dmr_drop(p - first);
+            if (inv)
+                dmr_flip_all();
+            dmr_track = 1;
+            dmr_seen = 0;
+            dmr_miss = 0;
+            dmr_sf = -1;
+            dmr_d_sync = sync;
+            dmr_rxm.onset_reacquire = false;
+            dmr_gate();
+        }
+        if (!dmr_seen) {
+            int shift = 0;
+            int r;
+
+            if (dmr_dn < 2 * DMR_LEAD + DMR_BURST_DIBITS)
+                return;
+            /* A header read upside down: the polarity was wrong. */
+            sync = dmr_lock_sync(DMR_LEAD + DMR_SYNC_AT, &inv);
+            if (sync != DMR_SYNC_NONE && inv)
+                dmr_flip_all();
+            else
+                sync = dmr_sync_match(dmr_db + DMR_LEAD + DMR_SYNC_AT, 8,
+                                      NULL);
+            if (sync == DMR_SYNC_NONE) {
+                int s;
+
+                /* The symbol clock slipped by one. */
+                for (s = -1; s <= 1; s += 2) {
+                    int k = dmr_sync_match(dmr_db + DMR_LEAD + DMR_SYNC_AT
+                                           + s, 4, NULL);
+
+                    if (k != DMR_SYNC_NONE) {
+                        sync = k;
+                        shift = s;
+                        dmr_d_resync++;
+                        break;
+                    }
+                }
+                if (shift == 0)
+                    sync = DMR_SYNC_NONE;
+            }
+            if (shift > 0) {
+                dmr_drop((size_t) shift);
+            } else if (shift < 0) {
+                memmove(dmr_db + 1, dmr_db, dmr_dn);
+                dmr_dn++;
+            }
+            if (shift != 0)
+                dmr_gate();
+            {
+                /* Bursts B to F of a superframe carry no sync. */
+                int want = dmr_sf < 0 || dmr_sf == 5;
+
+                r = dmr_burst(status, dmr_db + DMR_LEAD, sync);
+                if (sync != DMR_SYNC_NONE)
+                    dmr_miss = 0;
+                else if (want)
+                    dmr_miss += (dmr_sf >= 0) ? 4 : 1;
+            }
+            if (r > 0) {
+                locked = 1;
+                dmr_rxm.onset_reacquire = false;
+            }
+            dmr_seen = 1;
+            dmr_gate_hold_update();
+            if (r == 2) {
+                dmr_lose();
+                dmr_drop(DMR_LEAD + DMR_BURST_DIBITS);
+                continue;
+            }
+            /*
+             * Three superframes without their sync (about a second), or
+             * twelve bursts without any outside a call: the call is gone.
+             */
+            if (dmr_miss >= 12) {
+                dmr_call_end("call lost");
+                dmr_lose();
+                dmr_drop(DMR_LEAD + DMR_BURST_DIBITS);
+                continue;
+            }
+        }
+        if (dmr_dn < DMR_FRAME_DIBITS + DMR_LEAD + DMR_BURST_DIBITS)
+            return;
+        dmr_drop(DMR_FRAME_DIBITS);
+        dmr_seen = 0;
+    }
+}
+#endif
+
 static int pull_dpmr(rtxStatus_t *status)
 {
     uint8_t sync[24];
@@ -1308,6 +1754,28 @@ void dv_link_reset(int new_kind, int rate)
     ysf_hdr_left = 0;
     ysf_who[0] = '\0';
 #endif
+#ifdef CONFIG_DMR
+    ysf_mod_init(&dmr_txm, DMR_TX_GAIN);
+    ysf_hpf_inverse_init(&dmr_txm.pre, 40, YSF_TX_LEAK);
+    ysf_demod_init(&dmr_rxm);
+    dmr_rxm.onset_reacquire = true;
+    dmr_rxm.onset_keep_grid = true;
+    dmr_dn = 0;
+    dmr_inv = 0;
+    dmr_sym = 0;
+    dmr_lose();
+    dmr_pend_n = 0;
+    dmr_pend_r = 0;
+    dmr_mic_n = 0;
+    dmr_hold_n = 0;
+    dmr_voice_ready = 0;
+    dmr_hdr_left = 0;
+    dmr_hdr_done = 0;
+    dmr_term_left = 0;
+    dmr_closing = 0;
+    dmr_done = 0;
+    dmr_tx_n = 0;
+#endif
     pthread_mutex_unlock(&enc_lock);
 }
 
@@ -1315,7 +1783,7 @@ int dv_link_sample_rate(int mode_kind)
 {
     if (mode_kind == DV_KIND_NXDN && sym_rate <= 2400)
         return 8000;
-    if (mode_kind == DV_KIND_YSF)
+    if (mode_kind == DV_KIND_YSF || mode_kind == DV_KIND_DMR)
         return 8000;
     if (mode_kind == DV_KIND_DSTAR)
         return 8000;
@@ -1348,6 +1816,12 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
         ds_fr = 0;
 #ifdef CONFIG_YSF
         ysf_who[0] = '\0';
+#endif
+#ifdef CONFIG_DMR
+        if (kind == DV_KIND_DMR && dmr_track) {
+            dmr_call_end("call lost");
+            dmr_lose();
+        }
 #endif
     }
 
@@ -1422,6 +1896,30 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
 #endif
             ysf_d_ok = ysf_d_fich = ysf_d_dgid = ysf_d_voice = 0;
         }
+        return;
+    }
+#endif
+
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR) {
+        uint8_t got[256];
+        size_t produced;
+        size_t i;
+
+        dmr_emit_one();
+        produced = ysf_demod_samples(&dmr_rxm, samples, n, got,
+                                     sizeof(got));
+        for (i = 0; i < produced; i++) {
+            if (dmr_dn >= sizeof(dmr_db)) {
+                /* Never while following: pull_dmr keeps it short. */
+                dmr_drop(DMR_FRAME_DIBITS);
+                if (dmr_track)
+                    dmr_lose();
+            }
+            dmr_db[dmr_dn++] = (uint8_t) (got[i] ^ dmr_inv);
+            dmr_sym++;
+        }
+        pull_dmr(status);
         return;
     }
 #endif
@@ -1538,6 +2036,18 @@ void dv_link_push_mic(const int16_t *mic)
         return;
     }
 #endif
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR) {
+        if (dmr_mic_n >= 5) {
+            memmove(dmr_mic[0], dmr_mic[1], 4 * sizeof(dmr_mic[0]));
+            dmr_mic_n = 4;
+        }
+        memcpy(dmr_mic[dmr_mic_n], mic, sizeof(dmr_mic[0]));
+        dmr_mic_n++;
+        pthread_mutex_unlock(&enc_lock);
+        return;
+    }
+#endif
     if (kind != DV_KIND_NXDN) {
         pthread_mutex_unlock(&enc_lock);
         return;
@@ -1581,6 +2091,10 @@ void dv_link_end(void)
     if (kind == DV_KIND_YSF && header_sent)
         ysf_closing = 1;
 #endif
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR && header_sent)
+        dmr_closing = 1;
+#endif
     pthread_mutex_unlock(&enc_lock);
 }
 
@@ -1606,6 +2120,10 @@ int dv_link_finished(void)
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF)
         return !header_sent || ysf_done;
+#endif
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR)
+        return !header_sent || dmr_done;
 #endif
     if (kind != DV_KIND_NXDN || !header_sent)
         return 1;
@@ -1946,6 +2464,10 @@ int dv_link_prime(rtxStatus_t *status)
     if (kind == DV_KIND_YSF)
         return ysf_prime_one(status);
 #endif
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR)
+        return dmr_prime_one();
+#endif
     return 0;
 }
 
@@ -1973,6 +2495,12 @@ int dv_link_work(rtxStatus_t *status)
         dstar_emit_one();
         return 1;
     }
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR && dmr_pend_n > 0 && pcm_n < 4) {
+        dmr_emit_one();
+        return 1;
+    }
+#endif
     return dv_link_prime(status);
 }
 
@@ -2024,12 +2552,194 @@ static void ysf_put_silence(uint8_t *packed, uint8_t dt)
 }
 #endif
 
+#ifdef CONFIG_DMR
+/*
+ * Per-channel DMR settings ride in the spare NXDN byte: colour code in
+ * bits 0..3, private call in bit 4, bit 7 set once the operator chose
+ * them. A channel that never did uses colour code 1 (the hotspot
+ * default), group call.
+ */
+static uint8_t dmr_cc_of(const rtxStatus_t *status)
+{
+    uint8_t f = status->dv.nxdn_96;
+
+    return (f & 0x80u) ? (uint8_t) (f & 15u) : 1u;
+}
+
+static void dmr_lc_of(const rtxStatus_t *status, dmr_lc *lc)
+{
+    uint8_t f = status->dv.nxdn_96;
+
+    memset(lc, 0, sizeof(*lc));
+    lc->flco = ((f & 0x80u) && (f & 0x10u)) ? DMR_FLCO_PRIVATE
+                                             : DMR_FLCO_GROUP;
+    lc->dst = status->dv.dpmr_called & 0xFFFFFFu;
+    lc->src = status->dv.dpmr_own & 0xFFFFFFu;
+}
+
+/*
+ * One AMBE frame from the microphone, outside enc_lock as for C4FM.
+ * Three of them fill the next voice burst.
+ */
+static int dmr_prime_one(void)
+{
+    int16_t pcm[MBE_PCM];
+    uint8_t frame[9];
+    unsigned gen;
+
+    pthread_mutex_lock(&enc_lock);
+    if (!dmr_hdr_done || dmr_closing || dmr_voice_ready ||
+        dmr_mic_n == 0) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    memcpy(pcm, dmr_mic[0], sizeof(pcm));
+    dmr_mic_n--;
+    if (dmr_mic_n > 0)
+        memmove(dmr_mic[0], dmr_mic[1],
+                (size_t) dmr_mic_n * sizeof(dmr_mic[0]));
+    gen = enc_gen;
+    pthread_mutex_unlock(&enc_lock);
+
+    voice_bits(MBE_PLUS, pcm, frame, sizeof(frame));
+
+    pthread_mutex_lock(&enc_lock);
+    if (gen == enc_gen && !dmr_voice_ready && dmr_hold_n < 3) {
+        memcpy(dmr_hold[dmr_hold_n], frame, 9);
+        dmr_hold_n++;
+        if (dmr_hold_n >= 3) {
+            dmr_hold_n = 0;
+            dmr_voice_ready = 1;
+        }
+    }
+    pthread_mutex_unlock(&enc_lock);
+    return 1;
+}
+
+/*
+ * What MMDVM_HS sends in the slot it does not use. Our burst goes in
+ * one slot, this in the other, with the carrier on throughout: the
+ * C62 cannot key the transmitter every 30 ms.
+ */
+static const uint8_t dmr_fill[39] = {
+    0x63, 0xEA, 0x00, 0x76, 0x6C, 0x76, 0xC4, 0x52, 0xC8, 0x78,
+    0x09, 0x2D, 0xB8, 0x79, 0x27, 0x57, 0x9B, 0x31, 0xBC, 0x3E,
+    0xEA, 0x45, 0xC3, 0x30, 0x49, 0x17, 0x93, 0xAE, 0x8B, 0x6D,
+    0xA4, 0xA5, 0xAD, 0xA2, 0xF1, 0x35, 0xB5, 0x3C, 0x1E
+};
+
+static size_t dmr_send(const uint8_t *burst, int16_t *out, size_t cap)
+{
+    uint8_t d[DMR_FRAME_DIBITS];
+    size_t w = 0;
+    unsigned i;
+
+    dmr_bits_to_dibits(burst, DMR_BURST_DIBITS, d);
+    for (i = 0; i < 156; i++)
+        d[DMR_BURST_DIBITS + i] =
+            (uint8_t) ((dmr_fill[i >> 2] >> (6 - 2 * (i & 3))) & 3u);
+    for (i = 0; i < DMR_FRAME_DIBITS && w + 4 <= cap; i++)
+        w += ysf_mod_dibit(&dmr_txm, d[i], out + w);
+    return w;
+}
+
+/*
+ * A call as a radio in direct mode sends it to a hotspot: mobile
+ * station syncs, three voice LC headers, voice superframes (sync in
+ * burst A, EMB and the embedded LC in B to E, null in F), and two
+ * terminators.
+ */
+static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
+{
+    uint8_t burst[DMR_BURST_BITS];
+    uint8_t info[12];
+    dmr_lc lc;
+    uint8_t cc = dmr_cc_of(status);
+
+    if (cap < 512)
+        return 0;
+    dmr_lc_of(status, &lc);
+    memset(burst, 0, sizeof(burst));
+    if (!header_sent) {
+        header_sent = 1;
+        dmr_hdr_left = 3;
+        dmr_term_left = 2;
+        dmr_tx_n = 0;
+        dmr_emb_lc_build(&lc, dmr_frag);
+    }
+    if (dmr_hdr_left > 0 || (dmr_closing && dmr_tx_n == 0)) {
+        int term = dmr_hdr_left == 0;
+
+        if (term) {
+            if (dmr_term_left <= 0) {
+                dmr_done = 1;
+                return 0;
+            }
+            dmr_term_left--;
+        } else {
+            dmr_hdr_left--;
+            if (dmr_hdr_left == 0) {
+                pthread_mutex_lock(&enc_lock);
+                dmr_hdr_done = 1;
+                pthread_mutex_unlock(&enc_lock);
+            }
+        }
+        dmr_full_lc_put(&lc, term ? DMR_MASK_TERMINATOR
+                                  : DMR_MASK_LC_HEADER, info);
+        dmr_bptc_put(burst, info);
+        dmr_slot_type_put(burst, cc, term ? DMR_DT_TERMINATOR
+                                          : DMR_DT_LC_HEADER);
+        dmr_sync_put(burst, DMR_SYNC_MS_DATA);
+        return dmr_send(burst, out, cap);
+    }
+    /*
+     * Voice. A superframe is finished before the terminator, so the
+     * hotspot never sees a burst A that does not come.
+     */
+    {
+        uint8_t ambe[3][9];
+        unsigned f;
+
+        pthread_mutex_lock(&enc_lock);
+        st_tx_sf++;
+        if (dmr_voice_ready) {
+            memcpy(ambe, dmr_hold, sizeof(ambe));
+            dmr_voice_ready = 0;
+            pthread_mutex_unlock(&enc_lock);
+        } else {
+            pthread_mutex_unlock(&enc_lock);
+            for (f = 0; f < 3; f++)
+                memcpy(ambe[f], nxdn_silence, 9);
+            st_tx_sil++;
+        }
+        dmr_voice_put(burst, ambe);
+    }
+    if (dmr_tx_n == 0) {
+        dmr_sync_put(burst, DMR_SYNC_MS_VOICE);
+    } else if (dmr_tx_n <= 4) {
+        static const uint8_t lcss[4] = { 1, 3, 3, 2 };
+
+        dmr_emb_put(burst, cc, 0, lcss[dmr_tx_n - 1]);
+        dmr_emb_frag_put(burst, dmr_frag[dmr_tx_n - 1]);
+    } else {
+        dmr_emb_put(burst, cc, 0, 0);
+        dmr_emb_frag_put(burst, NULL);
+    }
+    dmr_tx_n = (dmr_tx_n + 1) % 6;
+    return dmr_send(burst, out, cap);
+}
+#endif
+
 size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
                   rtxStatus_t *status)
 {
     if (out == NULL || status == NULL)
         return 0;
 
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR)
+        return dmr_tx(out, cap, status);
+#endif
     if (kind == DV_KIND_DSTAR) {
         if (!header_sent) {
             dstar_header_t hdr;
