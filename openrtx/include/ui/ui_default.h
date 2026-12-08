@@ -217,6 +217,7 @@ enum settingsRadioItems
     R_DW_HOLD,
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     R_EXTENDED_RX,
+    R_TONE_BURST,
 #endif
 };
 
