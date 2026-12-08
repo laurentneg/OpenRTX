@@ -437,6 +437,10 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                       last_state.settings.extendedRx ? currentLanguage->on :
                                                        currentLanguage->off);
             return 0;
+        case R_TONE_BURST:
+            sniprintf(buf, max_len, "%u Hz",
+                      tone_burst_freq(last_state.settings.tone_burst));
+            return 0;
 #endif
     }
 

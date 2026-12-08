@@ -195,6 +195,7 @@ const char *settings_radio_items[] =
     "DW Hold",
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     "Extended RX",
+    "Tone Burst",
 #endif
 };
 
@@ -2824,6 +2825,23 @@ void ui_updateFSM(bool *sync_rtx)
         _ui_setKbdLight(true);
         // If MONI is pressed, activate MACRO functions
         bool moniPressed = msg.keys & KEY_MONI;
+
+        /*
+         * PTT + MONI in FM: repeater tone burst (1750 Hz, or the
+         * frequency set in Radio > Tone Burst) while MONI is held.
+         * Releasing MONI is a key event without the HASH key, which
+         * turns the tone off below, as for the HASH tone.
+         */
+        if (moniPressed && txOngoing &&
+            dual_watch_focus_channel()->mode == OPMODE_FM)
+        {
+            if (!state.tone_enabled)
+            {
+                state.tone_enabled = true;
+                *sync_rtx = true;
+            }
+            return;
+        }
         if(moniPressed || macro_latched)
         {
             macro_menu = true;
@@ -3909,6 +3927,20 @@ void ui_updateFSM(bool *sync_rtx)
                                 || msg.keys & KNOB_RIGHT)
                                 state.settings.extendedRx =
                                     !state.settings.extendedRx;
+                            break;
+                        case R_TONE_BURST:
+                            if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                msg.keys & KNOB_RIGHT)
+                                state.settings.tone_burst =
+                                    (state.settings.tone_burst + 1) %
+                                    TONE_BURST_COUNT;
+                            else if (msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT ||
+                                     msg.keys & KNOB_LEFT)
+                                state.settings.tone_burst =
+                                    (state.settings.tone_burst +
+                                     TONE_BURST_COUNT - 1) %
+                                    TONE_BURST_COUNT;
                             break;
 #endif
                         default:
