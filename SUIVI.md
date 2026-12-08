@@ -22,7 +22,7 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | USB/LSB | **Validé par Laurent (8/12)**, essai 2 | Gelé : ne plus modifier sans demande expresse |
 | NXDN 6,25 | **Validé par Laurent (8/12), RX et TX, gelé** (`8d0a484b`) | Ne plus modifier sans demande expresse |
 | C4FM | Correctifs TX/RX du 8/12 (écrêtage, FICH, passe-haut RX, polarité) : à tester avec le FT5D | Essai TX et RX avec le FT5D, lignes `dv tx:` / `dv rx:` |
-| D-STAR | Non fonctionnel | À reprendre |
+| D-STAR | Refait le 8/12 (RX démod + resynchro, TX voix réelle) : banc PC OK, à tester avec le hotspot | Essai TX et RX avec le hotspot D-Star |
 | dPMR | Non testé | Premier test |
 
 ## AM
@@ -452,3 +452,37 @@ l'encodeur tournait (thread 23-25 ms, late 0-1/50).
 - Console : `dv tx:` / `dv rx:` comptent maintenant les trames C4FM
   (1 trame = 1 « superframe », silence = trame sans voix prête).
 - NXDN, AM, BLU, M17, TETRA non touchés.
+
+**8/12, D-STAR : reprise RX et TX (banc PC en boucle, à tester avec le
+hotspot).**
+- Banc PC : `dv_link.c` compilé sur PC, émission 48 kHz (`dv_link_tx`),
+  décimation 1/6 comme le codec de la C62, réception 8 kHz
+  (`dv_link_rx`), vocodeur remplacé par des trames repères.
+- RX, causes trouvées :
+  - démodulateur : somme de 3 échantillons (1,8 bit à 1,67 éch./bit) et
+    horloge entière : **7 % d'erreurs de bit sur signal propre**, l'en-tête
+    passait rarement. Refait : interpolation au centre du bit, passages
+    par zéro interpolés, suivi d'offset lent. Banc : 0 erreur, aussi
+    inversé, +-200 ppm et avec bruit ;
+  - la voix s'arrêtait 300 ms après l'en-tête (écran rafraîchi seulement
+    par une sync lue dans le mauvais ordre de bits) ;
+  - aucune resynchro : maintenant recalage +-2 bits sur la sync de données
+    (toutes les 21 trames), fin d'appel après 2 syncs manquées ;
+  - entrée tardive (sans en-tête) sur la sync de données exacte, deux
+    polarités ;
+  - slow data : octets LSB en premier, désembrouillés (70 4f 93), message
+    texte 4 blocs de 6 octets (0x40..0x43), affiché sans en-tête.
+- TX :
+  - voix réelle : le thread encodeur (comme NXDN/C4FM) encode en AMBE
+    3600x2400 ; l'encodeur D-STAR est créé à l'entrée dans le mode (en
+    réception), jamais pendant l'émission (cause du blocage d'origine),
+    jamais recréé après un échec (silence codé alors) ;
+  - silence AMBE D-STAR standard (9e 8d 32 ...) si la voix est en retard ;
+  - sync de données et remplissage dans le bon ordre de bits, message
+    texte `dstar_msg` dans la slow data ;
+  - fin de transmission (1010 x 32 + motif de fin) avant de couper la
+    porteuse.
+- Banc : 190 trames sur 190, en-tête et message décodés, 0 erreur.
+- Risque non vérifiable au banc : la polarité TX vue par le hotspot (MMDVM
+  ne la détecte pas toute seule). Si le hotspot ne voit rien, c'est le
+  premier suspect.

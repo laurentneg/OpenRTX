@@ -174,7 +174,8 @@ static void enc_start(rtxStatus_t *status, int mode_kind)
 {
     if (enc_running)
         return;
-    if (mode_kind != DV_KIND_NXDN && mode_kind != DV_KIND_YSF)
+    if (mode_kind != DV_KIND_NXDN && mode_kind != DV_KIND_YSF &&
+        mode_kind != DV_KIND_DSTAR)
         return;
     enc_status = status;
     enc_quit = 0;
@@ -617,6 +618,8 @@ void dv_io_begin(int new_kind)
     tx_closing = 0;
     spk_gap = 0;
     work_status = NULL;
+    if (kind == DV_KIND_DSTAR)
+        (void) mbe_can_encode(MBE_DSTAR);
 }
 
 void dv_io_end(void)
@@ -643,9 +646,10 @@ static int encode_kind(void)
 }
 
 /*
- * D-STAR voice uses a second encoder. Creating it while the PA is
- * already on does not return, and the radio stays keyed. The header
- * is sent without that encoder.
+ * D-STAR voice uses a second encoder (3600x2400). Creating it while
+ * the PA was already on never returned and the radio stayed keyed,
+ * so dv_io_begin creates it on entering the mode, receiving. If that
+ * failed, D-STAR still transmits, with coded silence.
  */
 static int tx_vocoder_ready(void)
 {
@@ -686,10 +690,10 @@ void dv_io_update(rtxStatus_t *status)
                 tx_closing = 1;
             }
             /*
-             * D-STAR used to stay keyed after the header. Drop the
-             * carrier as soon as PTT is up; do not wait on DMA.
+             * Every mode now ends with its own closing frame (D-STAR:
+             * the end pattern) and drops the carrier once it is out.
              */
-            if (kind == DV_KIND_DSTAR || tx_id < 0 ||
+            if (tx_id < 0 ||
                 (dv_link_finished() && tx_pos >= tx_len)) {
                 tx_closing = 0;
                 stop_stream(&tx_path, &tx_id);

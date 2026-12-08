@@ -229,11 +229,12 @@ static mbe_encoder *encoder_for(int kind)
 {
     static mbe_encoder *dstar;
     static mbe_encoder *plus;
-    mbe_encoder **slot;
     mbe_encoder_options opts;
+    static int dstar_failed;
+    mbe_encoder **slot;
 
     slot = (kind == MBE_DSTAR) ? &dstar : &plus;
-    if (*slot != NULL)
+    if (*slot != NULL || (kind == MBE_DSTAR && dstar_failed))
         return *slot;
 
     mbe_encoderDefaultOptions(&opts);
@@ -242,6 +243,12 @@ static mbe_encoder *encoder_for(int kind)
                               ? MBE_RATE_AMBE3600x2400
                               : MBE_RATE_AMBE3600x2450,
                               &opts);
+    /*
+     * D-STAR: never retry, a create while transmitting is what hung
+     * the radio. AMBE+2 (NXDN, C4FM) is unchanged.
+     */
+    if (*slot == NULL && kind == MBE_DSTAR)
+        dstar_failed = 1;
     return *slot;
 }
 

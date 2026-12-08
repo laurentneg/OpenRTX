@@ -68,7 +68,7 @@ static int      nxdn_pend_r;
 #define NX_MIC_RING 8
 static int16_t  nxdn_mic[NX_MIC_RING][160];
 static int      nxdn_mic_n;
-static uint8_t  slow[10][3];
+static uint8_t  slow[2][3];
 static unsigned slow_n;
 static unsigned dstar_n;
 static uint8_t  dstar_tx_bits[DSTAR_PRE_BITS + DSTAR_FS_BITS
@@ -91,8 +91,20 @@ static int      ds_pol;
 static unsigned ds_fr;
 static uint8_t  dstar_primed[96];
 static int      dstar_ready;
-static int16_t  dstar_mic[160];
-static int      dstar_mic_have;
+/*
+ * D-STAR voice: the encoder thread turns microphone frames into
+ * 72-bit AMBE frames (air order, MSB first in each byte); the 48 kHz
+ * transmit side takes one per 20 ms frame, or coded silence.
+ */
+#define DS_MIC_RING 3
+#define DS_TXQ      3
+static int16_t  dstar_mic[DS_MIC_RING][MBE_PCM];
+static int      dstar_mic_n;
+static uint8_t  dstar_txq[DS_TXQ][9];
+static int      dstar_txq_r;
+static int      dstar_txq_n;
+static int      dstar_closing;
+static int      dstar_done;
 /* Counters for the console report, see dv_link_stats(). */
 static unsigned st_rx_sf;
 static unsigned st_rx_drop;
@@ -243,20 +255,30 @@ static void ds_drop(size_t n)
     ds_bn -= n;
 }
 
-static int dstar8_sync_ok(const uint8_t raw[3])
+/*
+ * Voice frame alignment. Frame bits are read DS_LAG bits into ds_bits
+ * so the data sync can be looked for up to DS_LAG bits on either side
+ * of where it is expected: the bit clock slips a bit now and then.
+ */
+#define DS_LAG 2
+/* Data sync 55 2d 16, sent LSB first */
+static const uint8_t ds_dsync[24] = {
+    1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0, 0,
+    0, 1, 1, 0, 1, 0, 0, 0
+};
+static int      ds_off;      /* -DS_LAG..DS_LAG: current alignment */
+static unsigned ds_missed;   /* sync frames missed in a row */
+
+/* Bit errors between the data sync and the 24 bits at pos (polarity applied). */
+static int ds_dsync_err(size_t pos)
 {
-    static const uint8_t sync[3] = { 0x55, 0x2d, 0x16 };
     int err = 0;
-    int i;
+    unsigned i;
 
-    for (i = 0; i < 24; i++) {
-        int a = (raw[i >> 3] >> (7 - (i & 7))) & 1;
-        int b = (sync[i >> 3] >> (7 - (i & 7))) & 1;
-
-        if (a != b)
+    for (i = 0; i < 24; i++)
+        if (((ds_bits[pos + i] ? 1 : 0) ^ ds_pol) != ds_dsync[i])
             err++;
-    }
-    return err <= 6;
+    return err;
 }
 
 static size_t dstar8_tx(const uint8_t *bits, size_t nbits,
@@ -290,61 +312,114 @@ static size_t dstar8_tx(const uint8_t *bits, size_t nbits,
     return w;
 }
 
+/*
+ * D-STAR receive at 8 kHz: 1.67 samples per bit. Each bit is the
+ * signal interpolated at the bit centre (a 3-sample sum spanned 1.8
+ * bits and let the neighbours flip it: about 7 % bit errors on a clean
+ * loopback, enough to fail most headers). The clock follows the zero
+ * crossings, located between samples by interpolation too; the offset
+ * (the frequency error) is tracked slowly so runs of equal bits do not
+ * pull it.
+ */
 static void dstar8_push(const int16_t *in, size_t n)
 {
     size_t i;
 
     for (i = 0; i < n; i++) {
-        int32_t s = in[i];
+        int32_t s = (int32_t) in[i] << 4;
         int32_t ac;
 
-        ds_dc += (s - ds_dc) >> 5;
-        ac = s - ds_dc;
+        ds_dc += (s - ds_dc) >> 8;
+        ac = (s - ds_dc) >> 4;
         if (ac > 32767)
             ac = 32767;
         if (ac < -32767)
             ac = -32767;
         ds_ring[ds_samp & 63] = (int16_t) ac;
-        if (ds_have_prev && ((ac >= 0) != (ds_prev >= 0))) {
-            int64_t period = DS_SPS_Q16;
-            int64_t edge = (int64_t) ds_samp << 16;
-            int64_t err = edge + period / 2 - ds_clk;
+        if (ds_have_prev && ((ac >= 0) != (ds_prev >= 0)) && ac != ds_prev) {
+            /* Crossing time, Q16 samples: between samp-1 and samp. */
+            int64_t frac = ((int64_t) ds_prev << 16) / (ds_prev - ac);
+            int64_t tc = ((int64_t) (ds_samp - 1) << 16) + frac;
+            /* The bit boundary before the next centre is half a bit earlier. */
+            int64_t err = tc - (ds_clk - DS_SPS_Q16 / 2);
 
-            err %= period;
-            if (err > period / 2)
-                err -= period;
-            else if (err < -(period / 2))
-                err += period;
-            ds_adj += (int32_t) (err >> 4);
-            if (ds_adj > (int32_t) (period / 8))
-                ds_adj = (int32_t) (period / 8);
-            if (ds_adj < (int32_t) -(period / 8))
-                ds_adj = (int32_t) -(period / 8);
+            err %= DS_SPS_Q16;
+            if (err > DS_SPS_Q16 / 2)
+                err -= DS_SPS_Q16;
+            else if (err < -(DS_SPS_Q16 / 2))
+                err += DS_SPS_Q16;
+            ds_clk += err >> 3;
+            ds_adj += (int32_t) (err >> 8);
+            if (ds_adj > DS_SPS_Q16 / 64)
+                ds_adj = DS_SPS_Q16 / 64;
+            if (ds_adj < -(DS_SPS_Q16 / 64))
+                ds_adj = -(DS_SPS_Q16 / 64);
         }
         ds_prev = (int) ac;
         ds_have_prev = 1;
         ds_samp++;
         if (ds_bn + 8 >= sizeof(ds_bits))
             ds_drop(256);
+        /* Bits whose centre now has a sample on each side. */
         while (ds_bn < sizeof(ds_bits)) {
             uint32_t c = (uint32_t) (ds_clk >> 16);
-            int32_t sum;
-            int64_t step;
+            int32_t f = (int32_t) (ds_clk & 0xffff);
+            int32_t v;
 
-            if (ds_samp < 4 || c + 1 >= ds_samp)
+            if (ds_clk < 0 || c + 1 >= ds_samp) {
+                if (ds_clk < 0)
+                    ds_clk = (int64_t) ds_samp << 16;
                 break;
-            sum = ds_ring[(c - 1) & 63];
-            sum += ds_ring[c & 63];
-            sum += ds_ring[(c + 1) & 63];
-            ds_bits[ds_bn++] = (uint8_t) (sum >= 0);
-            step = (int64_t) DS_SPS_Q16 + ds_adj;
-            if (step < DS_SPS_Q16 / 2)
-                step = DS_SPS_Q16 / 2;
-            if (step > (int64_t) DS_SPS_Q16 + DS_SPS_Q16 / 2)
-                step = (int64_t) DS_SPS_Q16 + DS_SPS_Q16 / 2;
-            ds_clk += step;
-            ds_adj -= ds_adj >> 3;
+            }
+            if (ds_samp - c > 60) {
+                /* Fell behind the ring: restart the clock here. */
+                ds_clk = (int64_t) (ds_samp - 1) << 16;
+                continue;
+            }
+            v = (int32_t) (((int64_t) ds_ring[c & 63] * (65536 - f) +
+                            (int64_t) ds_ring[(c + 1) & 63] * f) >> 16);
+            ds_bits[ds_bn++] = (uint8_t) (v >= 0);
+            ds_clk += (int64_t) DS_SPS_Q16 + ds_adj;
         }
+    }
+}
+
+/* Slow data descrambler (first three bytes of the D-STAR scrambler) */
+static const uint8_t dstar_slow_scr[3] = { 0x70, 0x4f, 0x93 };
+static char     ds_msg[20];
+static uint8_t  ds_msg_have;
+
+/*
+ * One 6-byte slow data block (two frames). Type 0x40..0x43: text
+ * message, block n carries characters 5n..5n+4. The four blocks give
+ * the 20-character message, shown when no callsign is (late entry).
+ */
+static void dstar_slow_block(rtxStatus_t *status)
+{
+    uint8_t b[6];
+    unsigned n;
+
+    memcpy(b, slow[0], 3);
+    memcpy(b + 3, slow[1], 3);
+    if ((b[0] & 0xf0u) != 0x40u)
+        return;
+    n = b[0] & 0x0fu;
+    if (n > 3)
+        return;
+    memcpy(ds_msg + 5 * n, b + 1, 5);
+    ds_msg_have |= (uint8_t) (1u << n);
+    if (ds_msg_have == 0x0f) {
+        char show[21];
+        unsigned i;
+
+        for (i = 0; i < 20; i++)
+            show[i] = (ds_msg[i] >= 0x20 && ds_msg[i] < 0x7f) ? ds_msg[i] : ' ';
+        show[20] = '\0';
+        for (i = 20; i > 0 && show[i - 1] == ' '; i--)
+            show[i - 1] = '\0';
+        if (status->dv_rx[0] == '\0' && show[0] != '\0')
+            remember(status, show);
+        ds_msg_have = 0;
     }
 }
 
@@ -352,49 +427,72 @@ static void dstar8_frame(rtxStatus_t *status)
 {
     uint8_t voice[9];
     uint8_t slowb[3];
+    size_t base;
     unsigned i;
+
+    /*
+     * Every 21st frame carries the data sync: realign on it within
+     * +-DS_LAG bits. Two superframes without it end the call (no end
+     * pattern received, carrier lost, or another station's noise).
+     */
+    if ((ds_fr % 21u) == 0) {
+        int best = 25;
+        int best_d = 0;
+        int d;
+
+        for (d = -DS_LAG; d <= DS_LAG; d++) {
+            int e = ds_dsync_err((size_t) (DS_LAG + ds_off + d + 72));
+
+            if (e < best) {
+                best = e;
+                best_d = d;
+            }
+        }
+        if (best <= 3) {
+            ds_off += best_d;
+            ds_missed = 0;
+        } else if (++ds_missed >= 2) {
+            ds_in_voice = 0;
+            locked = 0;
+            return;
+        }
+    }
+    base = (size_t) (DS_LAG + ds_off);
 
     memset(voice, 0, sizeof(voice));
     memset(slowb, 0, sizeof(slowb));
     for (i = 0; i < 72; i++) {
-        if (ds_bit(i))
+        if (ds_bit(base + i))
             voice[i >> 3] = (uint8_t) (voice[i >> 3] |
                 (uint8_t) (0x80u >> (i & 7)));
     }
+    /* Slow data bytes are sent LSB first. */
     for (i = 0; i < 24; i++) {
-        if (ds_bit(72 + i))
+        if (ds_bit(base + 72 + i))
             slowb[i >> 3] = (uint8_t) (slowb[i >> 3] |
-                (uint8_t) (0x80u >> (i & 7)));
+                (uint8_t) (1u << (i & 7)));
     }
     take_voice(MBE_DSTAR, voice);
     /*
-     * The screen drops 1.5 s after the last good sync. A voice
-     * superframe carries that sync every 21 frames. Noise does not,
-     * so the callsign does not stay up after the carrier ends.
+     * Keep the call on screen while frames come in: the screen drops
+     * 300 ms after the last refresh, less than one superframe.
      */
-    if ((ds_fr % 21u) == 0 &&
-        (dstar8_sync_ok(slowb) || ds_fr == 0))
-        meta_tick = getTick();
-    ds_fr++;
-    ds_drop(96);
-    /* Slow data must not replace a callsign already on screen. */
-    if (slow_n < 10 && status->dv_rx[0] == '\0') {
-        memcpy(slow[slow_n], slowb, 3);
+    meta_tick = getTick();
+    if ((ds_fr % 21u) != 0) {
+        /* Text message: blocks of two frames after the sync frame. */
+        unsigned k = (ds_fr % 21u) - 1u;
+
+        for (i = 0; i < 3; i++)
+            slow[slow_n % 2u][i] = (uint8_t) (slowb[i] ^ dstar_slow_scr[i]);
         slow_n++;
-        if (slow_n == 10) {
-            char msg[20];
-
-            if (dstar_slow_decode((const uint8_t (*)[3]) slow,
-                                  msg) == 0) {
-                char show[21];
-
-                memcpy(show, msg, 20);
-                show[20] = '\0';
-                remember(status, show);
-            }
-            slow_n = 0;
-        }
+        if ((k & 1u) == 1u)
+            dstar_slow_block(status);
+    } else {
+        slow_n = 0;
     }
+    ds_fr++;
+    ds_drop((size_t) (96 + ds_off));
+    ds_off = 0;
 }
 
 static int ds_score(size_t pos, const uint8_t *sync, int inv)
@@ -413,6 +511,37 @@ static int ds_score(size_t pos, const uint8_t *sync, int inv)
     return hit;
 }
 
+/*
+ * Late entry: no header (missed, or the call started before the
+ * squelch opened). The data sync alone, exact, in either polarity,
+ * starts voice; no callsign until the slow data text comes.
+ */
+static int dstar8_late_entry(void)
+{
+    size_t p;
+    int pol;
+
+    if (ds_bn < 72 + 24 + DS_LAG)
+        return 0;
+    for (p = 72 + DS_LAG; p + 24 <= ds_bn; p++) {
+        for (pol = 0; pol < 2; pol++) {
+            ds_pol = pol;
+            if (ds_dsync_err(p) == 0) {
+                ds_drop(p - 72 - DS_LAG);
+                ds_in_voice = 1;
+                ds_fr = 0;
+                ds_off = 0;
+                ds_missed = 0;
+                slow_n = 0;
+                locked = 1;
+                return 1;
+            }
+        }
+    }
+    ds_pol = 0;
+    return 0;
+}
+
 static void dstar8_rx(rtxStatus_t *status)
 {
     uint8_t sync[DSTAR_SYNC_BITS];
@@ -423,7 +552,7 @@ static void dstar8_rx(rtxStatus_t *status)
     int best_inv = 0;
 
     if (ds_in_voice) {
-        if (ds_bn >= 96 && pcm_n < 4)
+        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG && pcm_n < 4)
             dstar8_frame(status);
         return;
     }
@@ -463,19 +592,27 @@ static void dstar8_rx(rtxStatus_t *status)
             return;
         }
         ds_pol = best_inv;
-        ds_drop(best_p + need);
+        /* Keep DS_LAG bits before the first voice frame. */
+        ds_drop(best_p + need - DS_LAG);
         call_text(text, sizeof(text), hdr.my, hdr.ur);
         remember(status, text);
         ds_in_voice = 1;
         ds_fr = 0;
+        ds_off = 0;
+        ds_missed = 0;
         slow_n = 0;
         locked = 1;
-        if (ds_bn >= 96 && pcm_n < 4)
+        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG && pcm_n < 4)
             dstar8_frame(status);
         return;
     }
     if (best >= 40) {
         ds_drop(best_p);
+        return;
+    }
+    if (dstar8_late_entry()) {
+        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG && pcm_n < 4)
+            dstar8_frame(status);
         return;
     }
     if (ds_bn > need + 64)
@@ -913,7 +1050,11 @@ void dv_link_reset(int new_kind, int rate)
     dstar_tx_n = 0;
     dstar_tx_i = 0;
     dstar_ready = 0;
-    dstar_mic_have = 0;
+    dstar_mic_n = 0;
+    dstar_txq_r = 0;
+    dstar_txq_n = 0;
+    dstar_closing = 0;
+    dstar_done = 0;
     ds_err = 0;
     ds_adj = 0;
     ds_clk = (int64_t) 2 << 16;
@@ -925,6 +1066,9 @@ void dv_link_reset(int new_kind, int rate)
     ds_in_voice = 0;
     ds_pol = 0;
     ds_fr = 0;
+    ds_off = 0;
+    ds_missed = 0;
+    ds_msg_have = 0;
     memset(ds_hist, 0, sizeof(ds_hist));
     memset(ds_ring, 0, sizeof(ds_ring));
     memset(ds_bits, 0, sizeof(ds_bits));
@@ -1175,8 +1319,13 @@ void dv_link_push_mic(const int16_t *mic)
         return;
     pthread_mutex_lock(&enc_lock);
     if (kind == DV_KIND_DSTAR) {
-        memcpy(dstar_mic, mic, sizeof(dstar_mic));
-        dstar_mic_have = 1;
+        if (dstar_mic_n >= DS_MIC_RING) {
+            memmove(dstar_mic[0], dstar_mic[1],
+                    (DS_MIC_RING - 1) * sizeof(dstar_mic[0]));
+            dstar_mic_n = DS_MIC_RING - 1;
+        }
+        memcpy(dstar_mic[dstar_mic_n], mic, sizeof(dstar_mic[0]));
+        dstar_mic_n++;
         pthread_mutex_unlock(&enc_lock);
         return;
     }
@@ -1229,6 +1378,8 @@ void dv_link_end(void)
     pthread_mutex_lock(&enc_lock);
     if (kind == DV_KIND_NXDN && header_sent)
         nxdn_closing = 1;
+    if (kind == DV_KIND_DSTAR && header_sent)
+        dstar_closing = 1;
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF && header_sent)
         ysf_closing = 1;
@@ -1253,6 +1404,8 @@ void dv_link_stats(unsigned *rx_sf, unsigned *rx_drop,
 
 int dv_link_finished(void)
 {
+    if (kind == DV_KIND_DSTAR)
+        return !header_sent || dstar_done;
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF)
         return !header_sent || ysf_done;
@@ -1358,27 +1511,123 @@ static int ysf_prime_one(rtxStatus_t *status)
 }
 #endif
 
-static void dstar_pack_voice(const int16_t *mic, uint8_t bits[96])
+/*
+ * D-STAR AMBE silence and slow data, as bytes sent LSB first (the
+ * D-STAR byte order on air). The slow data filler is 0x66 0x66 0x66
+ * scrambled with 0x70 0x4f 0x93; the data sync of every 21st frame
+ * is not scrambled.
+ */
+static const uint8_t dstar_null_ambe[9] = {
+    0x9e, 0x8d, 0x32, 0x88, 0x26, 0x1a, 0x3f, 0x61, 0xe8
+};
+static const uint8_t dstar_data_sync[3] = { 0x55, 0x2d, 0x16 };
+static const uint8_t dstar_slow_scramble[3] = { 0x70, 0x4f, 0x93 };
+
+/* One voice frame from the encoder thread; 0 when none is waiting. */
+static int dstar_prime_one(void)
 {
-    static const uint8_t sync_data[3] = { 0x55, 0x2d, 0x16 };
-    static const uint8_t idle_data[3] = { 0x66, 0x66, 0x66 };
-    const uint8_t *data;
+    int16_t pcm[MBE_PCM];
+    uint8_t v[9];
+    unsigned gen;
     unsigned i;
 
-    /*
-     * No vocoder here. Opening the D-STAR encoder while the PA is
-     * on never returns, so the radio stays in transmit. The header
-     * and the 24-bit sync still go out; voice bits stay at zero.
-     */
-    (void) mic;
-    memset(bits, 0, 96);
-    data = ((dstar_n % 21u) == 0) ? sync_data : idle_data;
-    dstar_n++;
-    for (i = 0; i < 24; i++) {
-        uint8_t mask = (uint8_t) (0x80u >> (i & 7));
-
-        bits[72 + i] = (data[i >> 3] & mask) ? 1 : 0;
+    pthread_mutex_lock(&enc_lock);
+    if (dstar_mic_n == 0 || dstar_txq_n >= DS_TXQ) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
     }
+    memcpy(pcm, dstar_mic[0], sizeof(pcm));
+    dstar_mic_n--;
+    if (dstar_mic_n > 0)
+        memmove(dstar_mic[0], dstar_mic[1],
+                (size_t) dstar_mic_n * sizeof(dstar_mic[0]));
+    gen = enc_gen;
+    pthread_mutex_unlock(&enc_lock);
+
+    for (i = 0; i < MBE_PCM; i++)
+        pcm[i] = (int16_t) (pcm[i] / DV_MIC_DIV);
+    if (mbe_encode(MBE_DSTAR, pcm, v) != 0)
+        return 1;
+
+    pthread_mutex_lock(&enc_lock);
+    if (gen == enc_gen && dstar_txq_n < DS_TXQ) {
+        memcpy(dstar_txq[(dstar_txq_r + dstar_txq_n) % DS_TXQ], v, 9);
+        dstar_txq_n++;
+    }
+    pthread_mutex_unlock(&enc_lock);
+    return 1;
+}
+
+/* Text message sent in the slow data, 20 characters; 0 = none. */
+static char ds_tx_msg[20];
+static int  ds_tx_msg_on;
+
+static void dstar_set_msg(const char msg[20])
+{
+    unsigned i;
+
+    ds_tx_msg_on = 0;
+    for (i = 0; i < 20; i++) {
+        char c = msg[i];
+
+        if (c == '\0') {
+            memset(ds_tx_msg + i, ' ', 20 - i);
+            break;
+        }
+        ds_tx_msg[i] = (c >= 0x20 && c < 0x7f) ? c : ' ';
+        if (c != ' ')
+            ds_tx_msg_on = 1;
+    }
+}
+
+static void dstar_pack_voice(uint8_t bits[96])
+{
+    uint8_t v[9];
+    uint8_t data[3];
+    int have = 0;
+    unsigned i;
+
+    pthread_mutex_lock(&enc_lock);
+    if (dstar_txq_n > 0) {
+        memcpy(v, dstar_txq[dstar_txq_r], 9);
+        dstar_txq_r = (dstar_txq_r + 1) % DS_TXQ;
+        dstar_txq_n--;
+        have = 1;
+    }
+    pthread_mutex_unlock(&enc_lock);
+
+    st_tx_sf++;
+    for (i = 0; i < 72; i++) {
+        if (have)
+            bits[i] = (uint8_t) ((v[i >> 3] >> (7 - (i & 7))) & 1u);
+        else
+            bits[i] = (uint8_t) ((dstar_null_ambe[i >> 3] >> (i & 7)) & 1u);
+    }
+    if (!have)
+        st_tx_sil++;
+
+    if ((dstar_n % 21u) == 0) {
+        memcpy(data, dstar_data_sync, 3);
+    } else {
+        /*
+         * Frames 1..8 after the sync: the message, four 6-byte blocks
+         * (type 0x40 + block, five characters). Then filler.
+         */
+        unsigned k = (dstar_n % 21u) - 1u;
+        uint8_t blk[6];
+
+        memset(blk, 0x66, sizeof(blk));
+        if (ds_tx_msg_on && k < 8) {
+            blk[0] = (uint8_t) (0x40u + k / 2u);
+            memcpy(blk + 1, ds_tx_msg + 5 * (k / 2u), 5);
+        }
+        for (i = 0; i < 3; i++)
+            data[i] = (uint8_t) (blk[3 * (k & 1u) + i] ^
+                                 dstar_slow_scramble[i]);
+    }
+    dstar_n++;
+    for (i = 0; i < 24; i++)
+        bits[72 + i] = (uint8_t) ((data[i >> 3] >> (i & 7)) & 1u);
 }
 
 static const uint8_t nxdn_silence[9] = {
@@ -1492,9 +1741,8 @@ int dv_link_prime(rtxStatus_t *status)
 {
     if (status == NULL)
         return 0;
-    /* D-STAR TX sends silence frames with no vocoder. */
     if (kind == DV_KIND_DSTAR)
-        return 0;
+        return dstar_prime_one();
     if (kind == DV_KIND_NXDN)
         return nxdn_one_slot(status);
 #ifdef CONFIG_YSF
@@ -1596,6 +1844,7 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             hdr.flags[0] = 0;
             hdr.flags[1] = 0;
             hdr.flags[2] = 0;
+            dstar_set_msg(status->dv.dstar_msg);
             gmsk_tx_reset();
             dstar_ready = 0;
             dstar_n = 0;
@@ -1639,9 +1888,28 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             }
             return w;
         }
+        if (dstar_closing) {
+            /*
+             * End of transmission: 32 bits of 1010 and the 15-bit end
+             * sync (bytes 55 55 55 55 c8 7a sent LSB first), so the
+             * far end closes at once instead of timing out.
+             */
+            static const uint8_t eot[6] = {
+                0x55, 0x55, 0x55, 0x55, 0xc8, 0x7a
+            };
+            uint8_t b[48];
+            unsigned i;
+
+            if (dstar_done)
+                return 0;
+            for (i = 0; i < 48; i++)
+                b[i] = (uint8_t) ((eot[i >> 3] >> (i & 7)) & 1u);
+            dstar_done = 1;
+            return gmsk_tx(b, 48, out, cap);
+        }
         {
             (void) mic;
-            dstar_pack_voice(NULL, dstar_primed);
+            dstar_pack_voice(dstar_primed);
             dstar_ready = 1;
             dstar_tx_i = 48;
             return gmsk_tx(dstar_primed, 48, out, cap);
