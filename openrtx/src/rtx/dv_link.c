@@ -3007,8 +3007,10 @@ static size_t dmr_send(const uint8_t *burst, int16_t *out, size_t cap)
 }
 
 /*
- * A call as a radio in direct mode sends it to a hotspot: mobile
- * station syncs, three voice LC headers, voice superframes (sync in
+ * A call as a radio in direct mode sends it: the direct-mode syncs of
+ * the channel's timeslot (an MMDVM hotspot takes the TS2 ones; mobile
+ * syncs carry no slot, and other radios showed them as TS2), three
+ * voice LC headers, voice superframes (sync in
  * burst A, EMB and the embedded LC in B to E, null in F), and two
  * terminators.
  */
@@ -3052,7 +3054,8 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_bptc_put(burst, info);
         dmr_slot_type_put(burst, cc, term ? DMR_DT_TERMINATOR
                                           : DMR_DT_LC_HEADER);
-        dmr_sync_put(burst, DMR_SYNC_MS_DATA);
+        dmr_sync_put(burst, dmr_ts_wanted(status) == 0 ? DMR_SYNC_TS1_DATA
+                                                      : DMR_SYNC_TS2_DATA);
         return dmr_send(burst, out, cap);
     }
     /*
@@ -3078,7 +3081,8 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_voice_put(burst, ambe);
     }
     if (dmr_tx_n == 0) {
-        dmr_sync_put(burst, DMR_SYNC_MS_VOICE);
+        dmr_sync_put(burst, dmr_ts_wanted(status) == 0 ? DMR_SYNC_TS1_VOICE
+                                                      : DMR_SYNC_TS2_VOICE);
     } else if (dmr_tx_n <= 4) {
         static const uint8_t lcss[4] = { 1, 3, 3, 2 };
 
