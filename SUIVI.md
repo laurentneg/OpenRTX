@@ -353,3 +353,28 @@ que Laurent parle fort, pas en chuchotant.
   mélange micro / bande de base dans le CSK6 ou son DSP.
 - Demandé à Laurent : lignes console `dv tx:` fort / chuchoté, et essai
   M17 en parlant fort.
+
+**8/12 après-midi, coupures en émission NXDN : l'encodeur est trop lent.**
+Logs de Laurent (émission NXDN) : `superframes 12-13, silence 4` par
+seconde, encodeur jusqu'à 34-40 ms par trame de 20 ms. Un tiers des
+supertrames émises sont du silence, faute de voix encodée à temps : les
+mini-coupures. M17 en écho : pas de coupure (micro saturé, à traiter à
+part).
+- Profil sur PC (gprof, mêmes options que le firmware) : 73 % du temps
+  dans `imbe_vocoder::autocorr()` (estimation du pitch : 341 décalages
+  x ~300 produits par trame, chacun 3 appels non inlinés `L_mult`,
+  `L_shr`, `L_add`), ~250 000 appels d'opérateurs ETSI par trame.
+- Correctif `platform/targets/c62/CMakeLists.txt` (patch du vocodeur
+  téléchargé, comme les patchs déjà présents) :
+  1. `autocorr()` : chemin rapide en 64 bits, retour à la boucle
+     d'origine si un terme ou une somme partielle saturerait (résultat
+     identique). Marqueur pour ne pas patcher deux fois.
+  2. `src/analysis/imbe_vocoder/*.cc` compilés en une seule unité
+     (`build_c62/mbe/imbe_unity.cc`) pour que les opérateurs soient
+     inlinés.
+- Vérifié sur PC : trames AMBE identiques au bit près (voix normale et
+  voix x20 écrêtée), 0,58 -> 0,21 ms/trame (x2,8). Sur la C62 le gain
+  devrait être plus grand (appels plus coûteux). Objet ARM : plus aucun
+  appel dans `autocorr`. Firmware compilé (FLASH 59,8 %).
+- À tester : émission NXDN, voix forte et chuchotée ; lignes `dv tx:`
+  attendues avec `silence 0` et `thread` bien sous 20 ms.

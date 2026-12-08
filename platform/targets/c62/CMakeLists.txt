@@ -318,6 +318,52 @@ if(C62_MBE)
       "${mbe_var}.inited = 0xC62A11;" mbe_txt "${mbe_txt}")
     file(WRITE ${mbe_src}/src/decoder/${mbe_fn} "${mbe_txt}")
   endforeach()
+  # The AMBE encoder spends most of its time in the pitch estimator's
+  # autocorrelation: 341 lags of up to 301 products per frame, each one
+  # three out-of-line saturating calls. Add an exact fast path that sums
+  # in 64 bits and falls back to the original loop if anything would
+  # saturate (the result is bit-identical, checked on a speech corpus).
+  # Patched once: the marker keeps a reconfigure from adding it twice.
+  file(READ ${mbe_src}/src/analysis/imbe_vocoder/pitch_est.cc mbe_txt)
+  string(FIND "${mbe_txt}" "OpenRTX C62 fast autocorr" mbe_have)
+  if(mbe_have EQUAL -1)
+    set(mbe_loop "\tfor(i = 0; i < PITCH_EST_FRAME - shift; i++)\n\t\tL_sum = L_add(L_sum, L_shr(L_mult(sigin[i], sigin[i + shift]), scale_shift) );")
+    string(FIND "${mbe_txt}" "${mbe_loop}" mbe_at)
+    if(mbe_at EQUAL -1)
+      message(WARNING "C62: vocoder autocorr loop not found, encoder left as is")
+    else()
+      string(REPLACE "${mbe_loop}"
+"\t/* OpenRTX C62 fast autocorr: no saturating calls while nothing saturates */
+\tif(scale_shift >= 0 && scale_shift < 31)
+\t{
+\t\tlong long acc = 0;
+\t\tint n = PITCH_EST_FRAME - shift, k;
+\t\tfor(k = 0; k < n; k++)
+\t\t{
+\t\t\tWord32 p = (Word32)sigin[k] * (Word32)sigin[k + shift];
+\t\t\tif(p == (Word32)0x40000000L) break;
+\t\t\tacc += (Word32)(p * 2) >> scale_shift;
+\t\t\tif(acc > MAX_32 || acc < MIN_32) break;
+\t\t}
+\t\tif(k == n) return (Word32)acc;
+\t}
+${mbe_loop}"
+        mbe_txt "${mbe_txt}")
+      file(WRITE ${mbe_src}/src/analysis/imbe_vocoder/pitch_est.cc "${mbe_txt}")
+    endif()
+  endif()
+  # One translation unit for the fixed-point analysis, so the ETSI basic
+  # operators (L_add, L_mult, ...) are inlined instead of called: about
+  # 250 000 calls per 20 ms frame before. Same object code semantics.
+  file(GLOB mbe_imbe ${mbe_src}/src/analysis/imbe_vocoder/*.cc)
+  list(REMOVE_ITEM mbe_keep ${mbe_imbe})
+  set(mbe_unity_txt "")
+  foreach(mbe_f ${mbe_imbe})
+    string(APPEND mbe_unity_txt "#include \"${mbe_f}\"\n")
+  endforeach()
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/mbe)
+  file(WRITE ${CMAKE_BINARY_DIR}/mbe/imbe_unity.cc "${mbe_unity_txt}")
+  list(APPEND mbe_keep ${CMAKE_BINARY_DIR}/mbe/imbe_unity.cc)
   set(mbe_gen ${CMAKE_BINARY_DIR}/mbe/include/mbevocoder)
   file(MAKE_DIRECTORY ${mbe_gen})
   file(WRITE ${mbe_gen}/version.h
