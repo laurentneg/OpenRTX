@@ -273,6 +273,8 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txToneEn = ch_snap.fm.txToneEn;
                 rtx_cfg.txTone   = ctcss_tone[ch_snap.fm.txTone];
                 rtx_cfg.toneEn   = tone_en;
+                rtx_cfg.toneHz   =
+                    tone_burst_freq(set_snap.tone_burst);
             }
             else
             {
