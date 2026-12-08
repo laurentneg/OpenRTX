@@ -151,17 +151,12 @@ static uint32_t nx_quiet;
 #ifdef CONFIG_YSF
 static ysf_mod ysf_txm;
 /*
- * 23000 counts = 2400 Hz on the C62 with the M17 deviation word
- * (0x582 = 1410). C4FM needs +-2700 Hz outer symbols, and the pulse
- * overshoot plus the high-pass pre-compensation put 8 % of the
- * samples past full scale at that gain. radio_C62 raises the
- * deviation word in C4FM to 0x7c0 (1984, kept below 0x800: with 0x843
- * wide C4FM was not decoded by the FT5D while narrow was, overflow
- * of the word suspected), and the
- * samples are scaled by 1410/1984: the same +-2700 Hz, about 0.3 % of
- * the samples clipped.
+ * 23000 counts = 2400 Hz on the C62 with the M17 deviation word 0x582.
+ * radio_C62 raises the word to 0x633 in C4FM, so 23000 counts = 2700
+ * Hz, the wide outer symbol (same sample peak as M17). Narrow halves
+ * the gain.
  */
-#define YSF_TX_GAIN ((23000 * 256 / 2400) * 1410 / 1984)
+#define YSF_TX_GAIN (23000 * 256 / 2700)
 static ysf_demod ysf_rxm;
 static uint32_t ysf_quiet;
 static uint8_t ysf_db[960];
@@ -297,6 +292,22 @@ static int ds_dsync_err(size_t pos)
         if (((ds_bits[pos + i] ? 1 : 0) ^ ds_pol) != ds_dsync[i])
             err++;
     return err;
+}
+
+/*
+ * D-STAR transmit, 48 kHz GMSK, sent with the sign flipped: dsd-fme
+ * (which shows an AnyTone NXDN as normal) decoded the C62 as "-DSTAR",
+ * inverted, and the hotspot's ADF7021 ignored it.
+ */
+static size_t ds_gmsk_tx(const uint8_t *bits, size_t nbits, int16_t *out,
+                         size_t cap)
+{
+    size_t w = gmsk_tx(bits, nbits, out, cap);
+    size_t i;
+
+    for (i = 0; i < w; i++)
+        out[i] = (int16_t) -out[i];
+    return w;
 }
 
 static size_t dstar8_tx(const uint8_t *bits, size_t nbits,
@@ -2001,7 +2012,7 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
 
             if (chunk > 48)
                 chunk = 48;
-            w = gmsk_tx(dstar_tx_bits + dstar_tx_i, chunk, out, cap);
+            w = ds_gmsk_tx(dstar_tx_bits + dstar_tx_i, chunk, out, cap);
             dstar_tx_i += chunk;
             if (dstar_tx_i >= dstar_tx_n)
                 dstar_tx_n = 0;
@@ -2012,7 +2023,7 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             size_t chunk = left > 48 ? 48 : left;
             size_t w;
 
-            w = gmsk_tx(dstar_primed + dstar_tx_i, chunk, out, cap);
+            w = ds_gmsk_tx(dstar_primed + dstar_tx_i, chunk, out, cap);
             dstar_tx_i += chunk;
             if (dstar_tx_i >= 96) {
                 dstar_ready = 0;
@@ -2037,14 +2048,14 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             for (i = 0; i < 48; i++)
                 b[i] = (uint8_t) ((eot[i >> 3] >> (i & 7)) & 1u);
             dstar_done = 1;
-            return gmsk_tx(b, 48, out, cap);
+            return ds_gmsk_tx(b, 48, out, cap);
         }
         {
             (void) mic;
             dstar_pack_voice(dstar_primed);
             dstar_ready = 1;
             dstar_tx_i = 48;
-            return gmsk_tx(dstar_primed, 48, out, cap);
+            return ds_gmsk_tx(dstar_primed, 48, out, cap);
         }
     }
 
@@ -2152,11 +2163,10 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         int narrow = status->dv.ysf_narrow ? 1 : 0;
 
         if (narrow != ysf_narrow_applied) {
-            /*
-             * Same samples in both widths: radio_C62 doubles the
-             * deviation word for wide (see dvDeviationWord).
-             */
-            int32_t g = YSF_TX_GAIN / 2;
+            int32_t g = YSF_TX_GAIN;
+
+            if (narrow)
+                g /= 2;
             ysf_mod_init(&ysf_txm, g);
             ysf_narrow_applied = narrow;
         }
