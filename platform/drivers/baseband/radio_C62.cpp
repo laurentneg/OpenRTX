@@ -198,6 +198,18 @@ static bool dvMode(enum opmode mode)
            (mode == OPMODE_DPMR) || (mode == OPMODE_YSF);
 }
 
+/*
+ * TX deviation word. C4FM runs +-2700 Hz outer symbols: with the M17
+ * word its samples would clip, so dv_link scales them by 2/3 and the
+ * word goes up by 3/2 (0x582 -> 0x843). The other modes keep 0x582.
+ */
+static uint16_t dvDeviationWord(void)
+{
+    if (radioMode == OPMODE_YSF)
+        return 0x1843u;
+    return 0x1582u;
+}
+
 static bool dvNarrow(void)
 {
     if (radioMode == OPMODE_DPMR || radioMode == OPMODE_NXDN)
@@ -250,7 +262,7 @@ static void applyM17Fields(bool transmit)
          */
         value = BK4819_readReg(&c62_bk4819, BK4819_REG_40);
         BK4819_writeReg(&c62_bk4819, BK4819_REG_40,
-                        (value & ~0x1fffu) | 0x1582u);
+                        (value & ~0x1fffu) | dvDeviationWord());
         if (dvNarrow()) {
             value = BK4819_readReg(&c62_bk4819, BK4819_REG_43);
             BK4819_writeReg(&c62_bk4819, BK4819_REG_43,

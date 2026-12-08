@@ -21,7 +21,7 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | AM | **Validé par Laurent (8/12)**, commit `e8b81498` | Gelé : ne plus modifier sans demande expresse |
 | USB/LSB | **Validé par Laurent (8/12)**, essai 2 | Gelé : ne plus modifier sans demande expresse |
 | NXDN 6,25 | **Validé par Laurent (8/12), RX et TX, gelé** (`8d0a484b`) | Ne plus modifier sans demande expresse |
-| C4FM | TX non reçu par le poste de test, audio RX problématique ; même correctif RX que NXDN | Capture d'un vrai émetteur C4FM + dsd-fme |
+| C4FM | Correctifs TX/RX du 8/12 (écrêtage, FICH, passe-haut RX, polarité) : à tester avec le FT5D | Essai TX et RX avec le FT5D, lignes `dv tx:` / `dv rx:` |
 | D-STAR | Non fonctionnel | À reprendre |
 | dPMR | Non testé | Premier test |
 
@@ -423,3 +423,32 @@ maximum pour une écoute normale (le même signal reçu sur la C62 : mi-course).
 « parfait »). Gelé : aucune modification du NXDN 6,25 (RX et TX) sans
 demande expresse. Suite demandée : NXDN 12,5 kHz, avis sur un mode
 « inverted », correction de YSF et D-STAR.
+
+**8/12, réponses de Laurent.** AnyTone en NXDN 9600 : dsd-fme décode
+« Group Call 9600bps/EHR (02) », RAN 01, polarité normale : même vocodeur
+EHR (AMBE+2 3600) que le 6,25, NXDN 12,5 faisable. Mode « inverted » jugé
+inutile (RX NXDN détecte déjà la polarité ; ajoutée en C4FM). Radios de
+test : Yaesu FT5D (C4FM), hotspot D-Star. Log TX C4FM : « superframes 0,
+silence 0 » parce que ces compteurs ne comptaient que le NXDN ;
+l'encodeur tournait (thread 23-25 ms, late 0-1/50).
+
+**8/12, C4FM : correctifs (à tester avec le FT5D).**
+- TX, écrêtage : à +-2700 Hz (gain 23000 = 2400 Hz), 8 % des
+  échantillons dépassaient la pleine échelle (dépassement de l'impulsion
+  RRC + pré-compensation du passe-haut, banc PC). Et -32768, inversé par
+  le chemin TX de la C62, repassait à -32768 : pic pleine échelle de
+  mauvais signe. Correctif : échantillons x2/3 (`YSF_TX_GAIN`), mot de
+  déviation BK4819 x3/2 en C4FM seulement (`0x1843` au lieu de `0x1582`,
+  `radio_C62.cpp`), limite symétrique +-32767 (`ysf_modem.c`) : même
+  +-2700 Hz, ~0,1 % d'échantillons écrêtés. Hypothèse : REG_40 linéaire.
+  Si le FT5D décode mal, essayer 0x1582 et gain x1 pour comparer.
+- TX, FICH : comme DMR2YSF (MMDVM_CM) vers les Yaesu : CS = 2, FT = 6,
+  FN 0..6 (avant : FT 0 et FN 0..7, numéros hors plage). V/D-1 : Dest +
+  Src seulement à FN 0. Couche trame vérifiée contre MMDVMHost : tables
+  d'entrelacement FICH/DCH/VD2 et blanchiment identiques.
+- RX : plus de passe-haut inverse 40 Hz (même cause que NXDN
+  `98d0b2a3`) ; polarité inversée détectée (sync inversée + CRC FICH) ;
+  une trame dont seule la DCH est en erreur garde sa voix.
+- Console : `dv tx:` / `dv rx:` comptent maintenant les trames C4FM
+  (1 trame = 1 « superframe », silence = trame sans voix prête).
+- NXDN, AM, BLU, M17, TETRA non touchés.
