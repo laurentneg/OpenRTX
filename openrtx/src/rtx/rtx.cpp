@@ -30,6 +30,9 @@
 #ifdef CONFIG_DMR
 #include "rtx/OpMode_DMR.hpp"
 #endif
+#ifdef CONFIG_DVAUTO
+#include "rtx/OpMode_AUTO.hpp"
+#endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
 static const rtxStatus_t *newCnf;       // Pointer for incoming config messages
@@ -74,6 +77,9 @@ static OpMode_YSF ysfMode;
 #endif
 #ifdef CONFIG_DMR
 static OpMode_DMR dmrMode;
+#endif
+#ifdef CONFIG_DVAUTO
+static OpMode_AUTO autoMode;
 #endif
 
 
@@ -254,6 +260,9 @@ void rtx_task()
 #endif
 #ifdef CONFIG_DMR
                 case OPMODE_DMR:   currMode = &dmrMode;   break;
+#endif
+#ifdef CONFIG_DVAUTO
+                case OPMODE_AUTO:  currMode = &autoMode;  break;
 #endif
                 default:   currMode = &noMode;
             }

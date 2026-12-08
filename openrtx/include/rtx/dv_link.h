@@ -21,7 +21,8 @@ enum dv_kind
     DV_KIND_NXDN,
     DV_KIND_DPMR,
     DV_KIND_YSF,
-    DV_KIND_DMR
+    DV_KIND_DMR,
+    DV_KIND_AUTO
 };
 
 /**

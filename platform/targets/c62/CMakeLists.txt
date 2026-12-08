@@ -229,6 +229,12 @@ if(C62_DMR)
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)
   target_compile_definitions(app PRIVATE CONFIG_DMR)
 endif()
+# Auto: FM and the 8 kHz digital receivers listened to at once.
+if(C62_DSTAR AND C62_NXDN AND C62_YSF AND C62_DMR)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_AUTO.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_DVAUTO)
+endif()
 
 if(C62_MBE)
   set(mbe_src "")
