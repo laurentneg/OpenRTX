@@ -914,6 +914,7 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 }
 
 static void _ui_textInputReset(char *buf, size_t bufSize);
+static void _ui_textInputResume(char *buf);
 static unsigned long _ui_parseU(const char *s, unsigned long maxv);
 int _ui_dvMenuCount(void);
 int _ui_dvMenuKind(uint8_t index);
@@ -1713,6 +1714,7 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
             else
                 sniprintf(ui_state.new_callsign,
                           sizeof(ui_state.new_callsign), "%.10s", src);
+            _ui_textInputResume(ui_state.new_callsign);
         }
     }
     else if (msg.keys & KEY_ESC)
@@ -2051,6 +2053,31 @@ static void _ui_textInputReset(char *buf, size_t bufSize)
     buf[0] = '_';
 }
 
+/*
+ * Edit an existing value: the cursor goes on its last character, as if
+ * it had just been typed. Delete then removes one character at a time
+ * and a new key appends. With the cursor left at 0, delete blanked the
+ * whole field and the old text came back with the next key.
+ */
+static void _ui_textInputResume(char *buf)
+{
+    size_t len = strlen(buf);
+
+    while (len > 0 && (buf[len - 1] == ' ' || buf[len - 1] == '_'))
+        buf[--len] = '\0';
+    if (len == 0)
+    {
+        buf[0] = '_';
+        ui_state.input_position = 0;
+        ui_state.last_keypress = 0;
+        return;
+    }
+    ui_state.input_position = (uint8_t) (len - 1);
+    ui_state.input_set = 0;
+    /* Long ago: the next key starts a new character. */
+    ui_state.last_keypress = 1;
+}
+
 static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
 {
     int v;
@@ -2218,10 +2245,7 @@ static void _ui_ceLoadText(channel_t *ch, uint8_t field)
         default:
             break;
     }
-    ui_state.input_position =
-        (uint8_t) strnlen(ui_state.new_callsign, 12);
-    if (ui_state.input_position > 0)
-        ui_state.input_position -= 1;
+    _ui_textInputResume(ui_state.new_callsign);
 }
 
 static void _ui_pad8(char *dst, const char *src)
