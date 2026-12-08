@@ -152,7 +152,8 @@ static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
 
 /**
  * Digital modes receive through the flat, wide M17 audio path: M17, and
- * TETRA (receive only).
+ * TETRA (receive only). Auto (receive only) listens there for every
+ * mode, FM included.
  */
 static bool flatMode(enum opmode mode)
 {
@@ -161,6 +162,9 @@ static bool flatMode(enum opmode mode)
         || (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN)
         || (mode == OPMODE_DPMR) || (mode == OPMODE_YSF)
         || (mode == OPMODE_DMR)
+#endif
+#ifdef CONFIG_DVAUTO
+        || (mode == OPMODE_AUTO)
 #endif
         ;
 }
