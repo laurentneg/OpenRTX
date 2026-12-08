@@ -340,3 +340,16 @@ présents depuis `b2224dc2`, rien à pousser depuis Windows.
   par le mode FM et héritée par les modes numériques depuis
   `68273360` ; passe-haut inverse RX en C4FM (`ysf_rxm.post`) ; le
   `ysf_burst000.wav` disponible ne contient pas de C4FM (0 sync).
+
+**8/12 midi, test NXDN de Laurent après `73f5aecd`.** Émission C62 vers
+AnyTone 890 : bonne dans l'ensemble, quelques mini-coupures ; réception
+C62 un peu meilleure. Informations affichées correctes. Le son coupe dès
+que Laurent parle fort, pas en chuchotant.
+- Banc PC (`enc_b.c`, vrai encodeur `mbe_codec.c` + mbevocoder) : voix
+  de 0,05x à 16x la pleine échelle (écrêtée puis /4 comme
+  `voice_bits()`), 0 échec d'encodage, décodage normal. Le vocodeur
+  n'explique pas les coupures.
+- Pistes : retard de l'encodeur sur la C62 (trames de silence), ou
+  mélange micro / bande de base dans le CSK6 ou son DSP.
+- Demandé à Laurent : lignes console `dv tx:` fort / chuchoté, et essai
+  M17 en parlant fort.
