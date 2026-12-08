@@ -708,3 +708,37 @@ hotspot).**
   complet des canaux et de VFO A/B).
 - Banc : décodage complet inchangé, aucun verrouillage sur 60 s de bruit,
   décodage du CACH vérifié pour TS1/TS2. Build OK (FLASH 65 %, RAM 76 %).
+
+**8/12 (11), mode Auto (demande de Laurent).**
+- Nouveau mode « Auto », réception seulement (PTT refusé avec un bip),
+  en fin du cycle des modes (après TETRA) et dans Éditer le canal.
+  Option `CONFIG_DVAUTO`, activée quand D-STAR, NXDN, C4FM et DMR sont
+  compilés (`-DC62_MBE=ON`).
+- Chemin plat à 8 kHz ; les récepteurs D-STAR, NXDN 6.25, C4FM et DMR
+  tournent tous sur les mêmes échantillons (code de réception inchangé,
+  seulement appelé tour à tour). Le premier qui a un appel confirmé
+  prend la main jusqu'à 300 ms après la fin de l'appel, puis tout est
+  réinitialisé et l'écoute de tous reprend.
+- Confirmation : NXDN et C4FM sur trame valide ; D-STAR sur en-tête, ou
+  après une entrée tardive sur la sync suivante (l'entrée tardive seule
+  verrouillait sur du bruit environ une fois en deux minutes) ; DMR sur
+  un LC d'appel (en-tête ou LC embarqué), car une sync voix DMR seule
+  (symboles extérieurs seulement) se retrouve dans le D-STAR ou la FM
+  à peu près chaque seconde. La voix décodée avant confirmation n'est
+  pas jouée.
+- Moniteur : RAN, DG-ID et slot DMR ignorés.
+- FM : porteuse au-dessus du squelch (RSSI, même hystérésis que le
+  mode FM) sans appel numérique pendant 300 ms : l'audio plat part au
+  haut-parleur après passe-haut 300 Hz (ordre 4, coupe le CTCSS),
+  désaccentuation 750 µs et passe-bas 2,8 kHz. Gain `AUTO_FM_GAIN` 1,5
+  à régler à l'oreille ; la console affiche « dv auto: FM peak in … out
+  … » chaque seconde. Un appel numérique reconnu coupe la FM.
+- Affichage : « Auto », puis « Auto DMR » / « Auto FM » … et
+  l'indicatif. Console : « dv auto: locked on N » (0 D-STAR, 1 NXDN,
+  3 C4FM, 4 DMR) et « dv auto: end of N ».
+- Banc (scratchpad auto/ab.c) : appels complets D-STAR 141/141 trames,
+  NXDN 144/144, DMR 144/144, C4FM identique au mode C4FM seul ; entrée
+  tardive dans les quatre ; aucun verrouillage ni son sur 120 s de
+  bruit ; FM 1 kHz + CTCSS 88,5 joué. Build OK (FLASH 65 %, RAM 76 %).
+- Pas dans cette version : M17, dPMR (chaînes à 48 kHz), émission.
+- À tester : charge CPU réelle (quatre démodulateurs), niveau FM.
