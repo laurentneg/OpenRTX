@@ -252,10 +252,12 @@ static DV_RAM int16_t spk_buf[2 * MIC_FRAME];
 
 static int rate_of(const rtxStatus_t *status)
 {
-    (void) status;
-    /* NXDN here is 6.25 kHz only: 2400 sym/s. */
+    /*
+     * NXDN: 6.25 kHz (2400 sym/s), or 12.5 kHz (4800 sym/s) when the
+     * channel sets bit 6 of its NXDN byte.
+     */
     if (kind == DV_KIND_NXDN)
-        return 2400;
+        return (status->dv.nxdn_96 & 0x40u) ? 4800 : 2400;
     if (kind == DV_KIND_DPMR)
         return 2400;
     if (kind == DV_KIND_YSF)
