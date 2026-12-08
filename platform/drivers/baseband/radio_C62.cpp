@@ -212,18 +212,28 @@ static bool dvMode(enum opmode mode)
  * 2700/2400 (0x633) and the samples keep the M17 peak (23000 counts at
  * 2700 Hz), narrow halves the samples. Words from 0x7c0 up gave
  * garbled or no audio on the FT5D (0x7c0, 0x843, 0xf80 tried).
- * DMR uses the C4FM word too, with samples scaled to 1944 Hz.
+ * DMR uses the C4FM word too, with samples scaled to 1944 Hz, and
+ * NXDN 12.5 kHz with samples scaled to 2400 Hz.
  * The other modes keep 0x582.
  */
+/* NXDN 12.5 kHz (4800 sym/s), from bit 6 of the channel's NXDN byte. */
+static bool dvNxdn96(void)
+{
+    return radioMode == OPMODE_NXDN && config != NULL &&
+           (config->dv.nxdn_96 & 0x40u) != 0;
+}
+
 static uint16_t dvDeviationWord(void)
 {
-    if (radioMode == OPMODE_YSF || radioMode == OPMODE_DMR)
+    if (radioMode == OPMODE_YSF || radioMode == OPMODE_DMR || dvNxdn96())
         return 0x1633u;
     return 0x1582u;
 }
 
 static bool dvNarrow(void)
 {
+    if (dvNxdn96())
+        return false;
     if (radioMode == OPMODE_DPMR || radioMode == OPMODE_NXDN)
         return true;
     return false;
