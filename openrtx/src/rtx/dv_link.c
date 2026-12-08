@@ -1264,22 +1264,70 @@ static void dmr_emit_one(void)
     dmr_pend_n--;
 }
 
+static uint8_t dmr_cc_of(const rtxStatus_t *status);
+static int      dmr_rej;      /* the call is on another colour code */
+
+/* Colour code filter, off with Moni CC and in Auto mode. */
+static int dmr_cc_ok(const rtxStatus_t *status, uint8_t cc)
+{
+    if (auto_on || (status->dmr_moni & 1u))
+        return 1;
+    return cc == dmr_cc_of(status);
+}
+
+/*
+ * Whether the call is heard: Moni TG takes every call; otherwise a
+ * group call must be for a talkgroup of the channel or of its RX list,
+ * and a private call for the radio ID. Voice waits for the LC.
+ */
+static int dmr_accept(const rtxStatus_t *status)
+{
+    uint8_t i;
+
+    if (auto_on)
+        return 1;
+    if (dmr_rej)
+        return 0;
+    if (status->dmr_moni & 2u)
+        return 1;
+    if (!dmr_have_lc)
+        return 0;
+    if (dmr_rx_lc.flco == DMR_FLCO_PRIVATE)
+        return dmr_rx_lc.dst == (status->dv.dpmr_own & 0xFFFFFFu);
+    for (i = 0; i < status->dmr_ntg && i < DMR_CONTACT_MAX; i++)
+        if (status->dmr_tg[i] == dmr_rx_lc.dst)
+            return 1;
+    return 0;
+}
+
 static void dmr_show(rtxStatus_t *status)
 {
     char text[32];
+    char src[12];
+    char dst[13];
+    const char *name;
+    int priv;
 
+    if (!dmr_accept(status))
+        return;
     if (!dmr_have_lc) {
         remember(status, "DMR");
         return;
     }
-    if (dmr_rx_lc.flco == DMR_FLCO_PRIVATE)
-        sniprintf(text, sizeof(text), "%lu > %lu",
-                  (unsigned long) dmr_rx_lc.src,
-                  (unsigned long) dmr_rx_lc.dst);
+    priv = dmr_rx_lc.flco == DMR_FLCO_PRIVATE;
+    name = dmr_contact_name(status->dmr_contacts, dmr_rx_lc.src, true);
+    if (name != NULL)
+        sniprintf(src, sizeof(src), "%.11s", name);
     else
-        sniprintf(text, sizeof(text), "%lu > TG%lu",
-                  (unsigned long) dmr_rx_lc.src,
+        sniprintf(src, sizeof(src), "%lu", (unsigned long) dmr_rx_lc.src);
+    name = dmr_contact_name(status->dmr_contacts, dmr_rx_lc.dst,
+                            priv != 0);
+    if (name != NULL)
+        sniprintf(dst, sizeof(dst), "%.11s", name);
+    else
+        sniprintf(dst, sizeof(dst), priv ? "%lu" : "TG%lu",
                   (unsigned long) dmr_rx_lc.dst);
+    sniprintf(text, sizeof(text), "%s > %s", src, dst);
     remember(status, text);
 }
 
@@ -1356,6 +1404,7 @@ static void dmr_lose(void)
     dmr_sf = -1;
     dmr_miss = 0;
     dmr_have_lc = 0;
+    dmr_rej = 0;
     dmr_elc.state = 0;
     dmr_rxm.gate_period = 0;
     dmr_rxm.gate_hold = false;
@@ -1381,6 +1430,11 @@ static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
         if (dmr_slot_type_get(bits, &cc, &dt) < 0)
             return 0;
         dmr_d_cc = cc;
+        if (!dmr_cc_ok(status, cc)) {
+            dmr_rej = 1;
+            return 0;
+        }
+        dmr_rej = 0;
         if (dt != DMR_DT_LC_HEADER && dt != DMR_DT_TERMINATOR)
             return 0;
         dmr_d_burst++;
@@ -1396,6 +1450,7 @@ static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
             dmr_d_term++;
             dmr_call_end("end of call");
             dmr_have_lc = 0;
+            dmr_rej = 0;
             return 2;
         }
         dmr_d_hdr++;
@@ -1412,12 +1467,6 @@ static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
     dmr_d_burst++;
     dmr_d_voice++;
     st_rx_sf++;
-    {
-        uint8_t ambe[3][9];
-
-        dmr_voice_get(bits, ambe);
-        dmr_queue(ambe);
-    }
     if (dmr_sf > 0) {
         uint8_t pi;
         uint8_t lcss;
@@ -1425,12 +1474,19 @@ static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
 
         if (dmr_emb_get(bits, &cc, &pi, &lcss) >= 0) {
             dmr_d_cc = cc;
+            dmr_rej = !dmr_cc_ok(status, cc);
             if (dmr_emb_lc_add(&dmr_elc, bits, lcss, &lc))
                 dmr_take_lc(&lc);
         } else {
             dmr_d_emb++;
             dmr_elc.state = 0;
         }
+    }
+    if (dmr_accept(status)) {
+        uint8_t ambe[3][9];
+
+        dmr_voice_get(bits, ambe);
+        dmr_queue(ambe);
     }
     dmr_show(status);
     return 1;
