@@ -2152,10 +2152,11 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         int narrow = status->dv.ysf_narrow ? 1 : 0;
 
         if (narrow != ysf_narrow_applied) {
-            int32_t g = YSF_TX_GAIN;
-
-            if (narrow)
-                g /= 2;
+            /*
+             * Same samples in both widths: radio_C62 doubles the
+             * deviation word for wide (see dvDeviationWord).
+             */
+            int32_t g = YSF_TX_GAIN / 2;
             ysf_mod_init(&ysf_txm, g);
             ysf_narrow_applied = narrow;
         }
