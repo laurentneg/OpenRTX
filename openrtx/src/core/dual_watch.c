@@ -12,6 +12,11 @@
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || \
+    defined(CONFIG_DPMR) || defined(CONFIG_YSF)
+#define DW_DV
+#include "rtx/dv_io.h"
+#endif
 
 static bool dw_was_ptt;
 
@@ -62,6 +67,19 @@ bool dual_watch_rx_active(void)
         /* Voice traffic only — cell sync must not pin the dwell. */
         return ts.voice;
     }
+#endif
+
+#ifdef DW_DV
+    /*
+     * D-STAR, NXDN, dPMR, C4FM: a decoded call (frame lock) holds the
+     * side, as TETRA voice does. They had no case here, so dual watch
+     * swapped away in the middle of a digital call.
+     */
+    if (state.channel.mode == OPMODE_DSTAR ||
+        state.channel.mode == OPMODE_NXDN ||
+        state.channel.mode == OPMODE_DPMR ||
+        state.channel.mode == OPMODE_YSF)
+        return dv_io_synced();
 #endif
 
     return false;
