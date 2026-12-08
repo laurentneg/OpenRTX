@@ -60,6 +60,8 @@ static enum opstatus radioStatus; // Current operating status
  */
 static volatile int32_t rxOffset;
 static enum opmode radioMode; // Current operating mode
+static bool toneBurstOn;          // FM tone burst being sent
+static freq_t lastTxFrequency;    // TX frequency set up last
 
 /* Manual AM gain index, kept for AM. Index 0 is the most sensitive step. */
 static uint8_t amGain = BK4819_AM_GAIN_STEPS / 2;
@@ -396,6 +398,10 @@ void radio_disableAfOutput()
 
 void radio_enableRx()
 {
+    if (toneBurstOn) {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
+        toneBurstOn = false;
+    }
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_TX_PA);
@@ -487,6 +493,44 @@ void radio_enableRx()
     radioStatus = RX;
 }
 
+/*
+ * FM tone burst (repeater opening, 1750 Hz by default). The BK4819
+ * tone generator 1 is summed into the TX modulation, as the Quansheng
+ * firmware does for its 1750 Hz key: REG_70 enables it with its gain,
+ * REG_71 = f x 10.32444 (26 MHz crystal, the factor the CTCSS word
+ * uses x2). The microphone ADC is off meanwhile, so only the tone is
+ * sent. REG_30 is changed in place: a full reset would retune the VCO
+ * and drop the carrier at the repeater.
+ */
+#define C62_TONE_BURST_GAIN 66u
+
+static void applyToneBurst(bool on, uint16_t hz)
+{
+    uint16_t reg30 = BK4819_readReg(&c62_bk4819, BK4819_REG_30);
+
+    if (on) {
+        uint32_t word = ((uint32_t) hz * 103244u + 5000u) / 10000u;
+
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_71, (uint16_t) word);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_70,
+                        BK4819_REG_70_ENABLE_TONE1 |
+                        (C62_TONE_BURST_GAIN
+                         << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_30,
+                        reg30 & ~BK4819_REG30_MIC_ADC_ENABLE);
+    } else {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_30,
+                        reg30 | BK4819_REG30_MIC_ADC_ENABLE);
+    }
+    toneBurstOn = on;
+}
+
+static bool toneBurstMode(void)
+{
+    return radioMode == OPMODE_FM;
+}
+
 void radio_enableTx()
 {
     if (config->txDisable == 1)
@@ -498,6 +542,19 @@ void radio_enableTx()
     if (!freq_mode_tx_allowed((uint8_t)radioMode) ||
         !freq_tx_permitted(config->txFrequency, envelopeMode(radioMode)))
         return;
+
+    /*
+     * Already transmitting on this frequency in FM: only the tone
+     * burst changed (PTT + MONI). Switch the tone, keep the carrier.
+     */
+    if (radioStatus == TX && toneBurstMode() &&
+        config->txFrequency == lastTxFrequency) {
+        bool want = config->toneEn;
+
+        if (want != toneBurstOn)
+            applyToneBurst(want, config->toneHz);
+        return;
+    }
 #ifndef CONFIG_MBE
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
     /* Voice frames need the optional vocoder. */
@@ -542,10 +599,17 @@ void radio_enableTx()
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;
+    lastTxFrequency = config->txFrequency;
+    toneBurstOn = false;
+    if (toneBurstMode() && config->toneEn)
+        applyToneBurst(true, config->toneHz);
 }
 
 void radio_disableRtx()
 {
+    if (toneBurstOn)
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
+    toneBurstOn = false;
     bk4819_disable_ctdcss(&c62_bk4819);
 
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
