@@ -693,3 +693,18 @@ hotspot).**
 - À tester : réception du hotspot (CC du hotspot = CC du canal),
   émission vers le hotspot avec son vrai ID DMR, réception d'une radio
   DMR en direct.
+
+**8/12 (10), DMR : time slot (demande de Laurent).**
+- Nouveau réglage TS (1 ou 2, 2 par défaut comme un hotspot MMDVM
+  simplex) dans Éditer le canal (mode DMR) et touche 4 du quick menu.
+  Bit 5 de l'octet de drapeaux DMR, sauvegardé avec le reste.
+- Réception : une salve de relais (sync BS) n'est suivie que si le TC
+  du CACH qui la précède désigne le slot choisi ; une sync directe
+  TS1/TS2 doit correspondre au slot choisi ; les syncs MS (hotspot,
+  radio simplex) n'ont pas de slot et restent acceptées.
+- Émission : inchangée (syncs MS, sans slot, comme MMDVM_HS en DMO).
+- Tous les réglages DMR (My ID, TG/ID, CC, TS, Call) sont déjà
+  sauvegardés par canal et dans le contexte de chaque VFO (bloc DV
+  complet des canaux et de VFO A/B).
+- Banc : décodage complet inchangé, aucun verrouillage sur 60 s de bruit,
+  décodage du CACH vérifié pour TS1/TS2. Build OK (FLASH 65 %, RAM 76 %).
