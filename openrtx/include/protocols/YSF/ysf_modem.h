@@ -98,6 +98,20 @@ typedef struct {
     uint32_t onsets;
     ysf_hpf_inverse post;  /* compensation of the receive audio path's high-pass */
     ysf_deemph_inverse deemph;  /* ... and of its de-emphasis */
+    /* Time-slotted signals (DMR). When gate_period is not 0, the followed
+     * slot is the gate_len symbols from gate_start (in sym_total), modulo
+     * gate_period: an integral term holds the timing across the rest, and
+     * fit_other says how well the other slot sits on the levels. With
+     * gate_hold, the levels, the timing and the onset check only move on
+     * the followed slot: the other one may be no carrier at all.
+     * gate_period 0 (the default) keeps YSF as it was. */
+    uint32_t sym_total;    /* symbols out since init, never reset */
+    uint32_t gate_start;
+    uint16_t gate_period, gate_len;
+    int32_t gate_drift;    /* mean timing correction per symbol, Q16 */
+    bool onset_keep_grid;  /* the onset check restarts the levels, not the symbol grid */
+    bool gate_hold;
+    int32_t fit_other;
 } ysf_demod;
 
 void ysf_demod_init(ysf_demod *d);

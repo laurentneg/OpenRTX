@@ -120,6 +120,8 @@ size_t ysf_mod_flush(ysf_mod *m, int16_t out[16])
  *   shift 10, error clamped to 1<<16): at 1.67 samples per symbol the
  *   saturated NXDN gains bang-bang the phase by up to 0.25 samples a
  *   symbol, which the matched filter cannot absorb. */
+/* Integral gain of the gated timing loop: holds +-200 ppm */
+#define GATE_KI 64
 enum { AMP_MIN = 64, ACQ_SYMBOLS = 32, TIMING_ACQ_SHIFT = 5, TIMING_TRACK_SHIFT = 10, ONSET_GUARD = ACQ_SYMBOLS };
 
 void ysf_demod_init(ysf_demod *d)
@@ -207,6 +209,20 @@ size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dib
             uint8_t sym = slice(d, on);
             dibits[w++] = sym;
             int32_t miss = on - (d->dc + lv[sym] * d->outer / 3);
+            bool outside = d->gate_period != 0 &&
+                           (d->sym_total - d->gate_start) % d->gate_period >= d->gate_len;
+            d->sym_total++;
+            if (outside) {
+                /* How well the other slot fits the levels: a carrier, or noise */
+                d->fit_other += ((miss < 0 ? -miss : miss) - d->fit_other) >> 4;
+                if (d->gate_hold) {
+                    /* Decide, but learn nothing. The timing keeps the
+                     * drift the loop was correcting */
+                    d->t_on += SPS_Q16 - d->gate_drift;
+                    d->prev_on = on;
+                    continue;
+                }
+            }
             if (d->symbols >= 4) {
                 if (d->symbols < ACQ_SYMBOLS) {
                     d->dc += miss >> shift;
@@ -233,7 +249,10 @@ size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dib
                 d->symbols = 0;
                 d->fit = 0;
                 d->prev_on = 0;
-                d->t_on = (int64_t) d->count << 16;
+                /* A slotted caller counts symbols to find the next
+                 * burst: the grid keeps running, one symbol per period */
+                if (!d->onset_keep_grid)
+                    d->t_on = (int64_t) d->count << 16;
                 d->onsets++;
             }
             /* Gardner, (y_k - y_k-1) * y_k-1/2 normalized by the level squared, on the symbol
@@ -247,7 +266,18 @@ size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dib
             if (norm > (1 << 16)) norm = 1 << 16;
             if (norm < -(1 << 16)) norm = -(1 << 16);
             d->last_error = (int32_t)norm;
-            d->t_on += SPS_Q16 - (norm >> (d->symbols < ACQ_SYMBOLS ? TIMING_ACQ_SHIFT : TIMING_TRACK_SHIFT));
+            int32_t corr = (int32_t)(norm >> (d->symbols < ACQ_SYMBOLS ? TIMING_ACQ_SHIFT : TIMING_TRACK_SHIFT));
+            d->t_on += SPS_Q16 - corr;
+            /* Gated, the loop sees half the symbols: an integral term
+             * holds the clock offset between the two radios, applied
+             * on every symbol */
+            if (d->gate_period != 0) {
+                d->t_on -= d->gate_drift;
+                if (d->symbols >= ACQ_SYMBOLS)
+                    d->gate_drift += corr / GATE_KI;
+                if (d->gate_drift > SPS_Q16 / 256) d->gate_drift = SPS_Q16 / 256;
+                if (d->gate_drift < -SPS_Q16 / 256) d->gate_drift = -SPS_Q16 / 256;
+            }
             d->prev_on = on;
             d->symbols++;
         }
