@@ -19,7 +19,7 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | M17 | OK, ne pas modifier | - |
 | TETRA | OK, ne pas modifier | - |
 | AM | **Validé par Laurent (8/12)**, commit `e8b81498` | Gelé : ne plus modifier sans demande expresse |
-| USB/LSB | Fonctionne, AFC modifiée par l'autre fil | Vérifier après fusion |
+| USB/LSB | **Validé par Laurent (8/12)**, essai 2 | Gelé : ne plus modifier sans demande expresse |
 | NXDN | Régression : TX = bruit sur le poste de référence, RX muet | Pousser les fichiers manquants, puis isoler |
 | C4FM | TX non reçu par le poste de test, audio RX problématique | À reprendre |
 | D-STAR | Non fonctionnel | À reprendre |
@@ -81,6 +81,85 @@ REG_49 plus bas (par ex. 40/24).
 **AM gelé** : aucune modification du code AM (AGC BK4819, passe-bas
 `am_lowpass`, chemin AM de `radio_C62.cpp`) sans demande expresse de
 Laurent.
+
+## USB/LSB
+
+### Demandé
+
+LSB et USB ne décodent rien (8/12/2026).
+
+### Cause trouvée
+
+En USB/LSB, le BK4819 tenait un gain fixe, index 6 de l'échelle manuelle
+(0x013B sur REG_13..REG_10, AGC bloquée). Décodé comme le firmware
+UV-K1/K5 (LNA court -24, LNA -19, mixeur 0, PGA -15), cela fait -58 dB :
+le plus faible pas de la table d'origine. Seul un émetteur tout proche en
+sortait, et comme le RSSI baisse avec le gain, il restait sous le squelch,
+donc l'audio ne s'ouvrait pas. Le firmware UV-K1/K5 de référence laisse
+tourner l'AGC normale (table FM) en USB.
+
+Le chemin audio (BASEBAND2, IF à 0, décalage LO de -3 kHz et mélange à
+3 kHz pour la LSB, AFC coupée) est inchangé et conforme à cette référence.
+
+### Correctif (8/12/2026, non commité)
+
+- `platform/drivers/baseband/BK4819.c/.h` : nouvelle fonction
+  `bk4819_set_ssb_agc()` : AGC de la puce active (index 3), table et seuils
+  FM (ceux que `bk4819_set_am()` a sauvés : REG_13..REG_10, REG_14,
+  REG_49). Elle efface aussi la table AM (REG_14 = 0, REG_49 50/32) quand
+  on passe d'AM à USB.
+- `platform/drivers/baseband/radio_C62.cpp` : USB/LSB appellent
+  `bk4819_set_ssb_agc()` au lieu du gain manuel fixe.
+- **AM non modifiée** : `bk4819_set_am()`, `bk4819_set_am_agc()`, le filtre
+  AM du codec et la branche AM de `radio_enableRx()` sont identiques.
+
+Compilé le 8/12 (`-DC62_MBE=ON -DC62_BASEBAND_DUMP=OFF`).
+
+### Tests à faire
+
+1. Squelch à 0 ou bas (la BLU n'a pas de porteuse, le RSSI ne monte que
+   sur la voix). USB sur une station BLU connue (144,300 MHz ou balise),
+   faible puis forte : la voix doit être compréhensible.
+2. LSB sur un signal LSB (ou générateur) : voix compréhensible, pas
+   inversée.
+3. Signal fort : pas d'écrêtage ni de pompage gênant.
+4. Passage FM -> AM -> USB -> LSB -> FM : chaque mode reçoit normalement,
+   **l'AM reste comme validée**.
+
+Si la BLU sature sur signal fort : baisser les seuils AGC REG_49 pour la
+seule BLU, ou atténuer davantage dans `shape_voice()` (codec). Si le son
+est étouffé ou coupé au-dessus de 1,5 kHz : élargir le filtre RF (REG_43)
+pour la seule BLU, par exemple 0x3448 comme le firmware UV-K5 en 12,5 kHz.
+
+### Essai 2 (8/12/2026)
+
+Retour de l'essai 1 : tout est saturé au maximum, inintelligible. Avec les
+seuils AGC FM (84/56), la puce garde un niveau FI élevé : c'est fait pour
+le limiteur FM, pas pour un détecteur linéaire. Le firmware UV-K5 sort le
+son directement de la puce ; sur le C62 il passe par l'ADC du codec, qui
+écrête.
+
+- `bk4819_set_ssb_agc()` applique maintenant la table et les seuils AGC
+  de l'AM (50/32, FI environ 34 dB plus basse), en appelant
+  `bk4819_set_am_agc()` sans la modifier. Ce réglage est validé en AM, sur
+  les mêmes gains AF.
+- `radio_C62.cpp` : en USB/LSB seulement, REG_48 gain AF RX-1 à -6 dB
+  (le détecteur produit est plus chaud que l'AM). La valeur d'avant est
+  sauvée en entrant en USB/LSB et remise en sortant, donc l'AM et les
+  autres modes gardent leurs gains AF.
+- Code AM toujours inchangé.
+
+Si c'est encore saturé : passer `C62_SSB_REG48_GAIN1` à 0x0800 (-12 dB)
+ou 0x0C00 (-18 dB). Si c'est trop faible : 0x0000 (0 dB). Si le niveau
+est bon mais la voix reste inintelligible : capture du signal BLU avec
+`c62_bbdump.py` pour voir la bande passante et la fréquence.
+
+### Résultats
+
+| Date | Test | Résultat |
+|------|------|----------|
+| 8/12/2026 | Essai 1, AGC table FM | Tout saturé au maximum, inintelligible |
+| 8/12/2026 | Essai 2, AGC table AM, AF -6 dB | OK, LSB et USB validés par Laurent. Code BLU gelé |
 
 ## Modes numériques (autre fil : « Corriger les modes numériques C4FM et NXDN »)
 
