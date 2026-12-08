@@ -18,7 +18,7 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | FM | OK | - |
 | M17 | OK, ne pas modifier | - |
 | TETRA | OK, ne pas modifier | - |
-| AM | Correctif saturation + souffle compilé (7/12) | Test radio, voir ci-dessous |
+| AM | **Validé par Laurent (8/12)**, commit `e8b81498` | Gelé : ne plus modifier sans demande expresse |
 | USB/LSB | Fonctionne, AFC modifiée par l'autre fil | Vérifier après fusion |
 | NXDN | Régression : TX = bruit sur le poste de référence, RX muet | Pousser les fichiers manquants, puis isoler |
 | C4FM | TX non reçu par le poste de test, audio RX problématique | À reprendre |
@@ -76,7 +76,11 @@ REG_49 plus bas (par ex. 40/24).
 
 | Date | Test | Résultat |
 |------|------|----------|
-| | | |
+| 8/12/2026 | Signaux forts et faibles | OK, fonctionne comme attendu (validé par Laurent) |
+
+**AM gelé** : aucune modification du code AM (AGC BK4819, passe-bas
+`am_lowpass`, chemin AM de `radio_C62.cpp`) sans demande expresse de
+Laurent.
 
 ## Modes numériques (autre fil : « Corriger les modes numériques C4FM et NXDN »)
 
