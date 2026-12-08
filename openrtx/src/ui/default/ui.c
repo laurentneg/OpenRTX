@@ -1807,11 +1807,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
 #endif
 #ifdef CONFIG_YSF
+            /* C4FM: next data type (V/D1, Data, DN, VW). */
             if (mch->mode == OPMODE_YSF)
             {
-                mch->ysf_tx_dgid =
-                    (uint8_t) ((mch->ysf_tx_dgid + 1) & 127);
-                mch->ysf_rx_dgid = mch->ysf_tx_dgid;
+                mch->ysf_dt = (uint8_t) ((mch->ysf_dt + 1) & 3);
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -1849,6 +1848,17 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                 break;
             }
 #endif
+#ifdef CONFIG_YSF
+            /* C4FM: DG-ID down, receive and transmit together. */
+            if (mch->mode == OPMODE_YSF)
+            {
+                mch->ysf_tx_dgid =
+                    (uint8_t) ((mch->ysf_tx_dgid + 127) & 127);
+                mch->ysf_rx_dgid = mch->ysf_tx_dgid;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
             if (mch->mode == OPMODE_FM)
             {
                 if (mch->fm.txTone == 0)
@@ -1872,6 +1882,17 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             break;
 
         case 3:
+#ifdef CONFIG_YSF
+            /* C4FM: DG-ID up, receive and transmit together. */
+            if (mch->mode == OPMODE_YSF)
+            {
+                mch->ysf_tx_dgid =
+                    (uint8_t) ((mch->ysf_tx_dgid + 1) & 127);
+                mch->ysf_rx_dgid = mch->ysf_tx_dgid;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
             if(mch->mode == OPMODE_FM)
             {
                 mch->fm.txTone++;
