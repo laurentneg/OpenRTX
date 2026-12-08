@@ -64,6 +64,10 @@ typedef struct
     bool     tetra_promiscuous;        /**< Listen to all TETRA calls  */
 
     dvConfig_t dv;                     /**< D-STAR, NXDN and dPMR IDs  */
+    uint32_t dmr_tg[DMR_CONTACT_MAX];  /**< DMR talkgroups received    */
+    uint8_t  dmr_ntg;                  /**< Entries used in dmr_tg     */
+    uint8_t  dmr_moni;                 /**< Bit 0 any CC, bit 1 any TG */
+    const dmrEntry_t *dmr_contacts;  /**< Names shown on receive     */
     char     dv_rx[21];                /**< Last decoded peer text     */
     uint8_t  dv_synced;                /**< Header or frame locked     */
 }

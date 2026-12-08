@@ -214,6 +214,11 @@ void *ui_threadFunc(void *arg)
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
             dvConfig_t dv_snap;
 #endif
+#ifdef CONFIG_DMR
+            uint32_t dmr_tg[DMR_CONTACT_MAX];
+            uint8_t dmr_ntg;
+            uint8_t dmr_moni;
+#endif
             bool tone_en;
             bool tx_disable;
             pthread_mutex_lock(&state_mutex);
@@ -244,6 +249,33 @@ void *ui_threadFunc(void *arg)
             memcpy(dv_snap.dstar_rpt2, ch_snap.dstar_rpt2, 8);
             dv_snap.dpmr_own = ch_snap.dpmr_own;
             dv_snap.dpmr_called = ch_snap.dpmr_called;
+#ifdef CONFIG_DMR
+            /* DMR calls from the radio ID, not from the channel. */
+            if (ch_snap.mode == OPMODE_DMR)
+                dv_snap.dpmr_own = state.dmr.my_id;
+            dmr_ntg = 0;
+            dmr_moni = (uint8_t) ((state.dmr.moni_cc ? 1u : 0u) |
+                                  (state.dmr.moni_tg ? 2u : 0u));
+            /* Channel TG first, then the talkgroups of its RX list. */
+            if ((ch_snap.nxdn_96 & 0x90u) != 0x90u &&
+                ch_snap.dpmr_called != 0)
+                dmr_tg[dmr_ntg++] = ch_snap.dpmr_called & DMR_ID_MAX;
+            if (ch_snap.nxdn_ran >= 1 && ch_snap.nxdn_ran <= DMR_LIST_MAX)
+            {
+                uint32_t mask = state.dmr.lists[ch_snap.nxdn_ran - 1].mask;
+
+                for (uint8_t i = 0; i < DMR_CONTACT_MAX; i++)
+                {
+                    uint32_t id = state.dmr.contacts[i].id;
+
+                    if ((mask & (1ul << i)) == 0 || id == 0 ||
+                        (id & DMR_CONTACT_PRIVATE) != 0)
+                        continue;
+                    if (dmr_ntg < DMR_CONTACT_MAX)
+                        dmr_tg[dmr_ntg++] = id & DMR_ID_MAX;
+                }
+            }
+#endif
             memset(dv_snap.dstar_my, ' ', 8);
             memcpy(dv_snap.dstar_my, set_snap.callsign, 8);
             memset(dv_snap.ysf_src, ' ', 10);
@@ -296,6 +328,12 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.canRxEn = set_snap.m17_can_rx;
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
             rtx_cfg.dv = dv_snap;
+#endif
+#ifdef CONFIG_DMR
+            memcpy(rtx_cfg.dmr_tg, dmr_tg, sizeof(dmr_tg));
+            rtx_cfg.dmr_ntg = dmr_ntg;
+            rtx_cfg.dmr_moni = dmr_moni;
+            rtx_cfg.dmr_contacts = state.dmr.contacts;
 #endif
             strncpy(rtx_cfg.source_address, set_snap.callsign, 10);
             memset(rtx_cfg.destination_address, 0,
