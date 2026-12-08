@@ -508,13 +508,27 @@ static void dstar8_frame(rtxStatus_t *status)
     {
         static const uint8_t eot[6] = { 0x55, 0x55, 0x55, 0x55,
                                         0xc8, 0x7a };
-        int e = 0;
+        unsigned o;
+        int found = 0;
 
-        for (i = 0; i < 48 && e <= 4; i++)
-            if (ds_bit((size_t) (DS_LAG + ds_off) + i) !=
-                (int) ((eot[i >> 3] >> (i & 7)) & 1u))
-                e++;
-        if (e <= 4) {
+        /*
+         * At the frame start (up to 4 errors), or anywhere inside the
+         * frame (up to 2): a call can end off the frame grid, and
+         * that frame, half pattern, played as a burst of noise.
+         */
+        for (o = 0; o < 96 && !found; o++) {
+            int lim = o == 0 ? 4 : 2;
+            int e = 0;
+
+            if ((size_t) (DS_LAG + ds_off) + o + 48 > ds_bn)
+                break;
+            for (i = 0; i < 48 && e <= lim; i++)
+                if (ds_bit((size_t) (DS_LAG + ds_off) + o + i) !=
+                    (int) ((eot[i >> 3] >> (i & 7)) & 1u))
+                    e++;
+            found = e <= lim;
+        }
+        if (found) {
 #if defined(PLATFORM_C62)
             printf("dv rx: D-STAR end of call after %u frames\n", ds_fr);
 #endif
