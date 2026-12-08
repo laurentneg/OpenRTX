@@ -64,6 +64,7 @@ typedef struct {
     tetraGroup_t tetra_groups[TETRA_GROUP_MAX];
     tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
     dvConfig_t dv;          /* D-STAR, NXDN and dPMR addresses */
+    dmrConfig_t dmr;        /* DMR ID, contacts, receive lists */
 } state_t;
 
 extern const uint32_t freq_steps[];
