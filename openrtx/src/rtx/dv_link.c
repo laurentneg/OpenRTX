@@ -87,6 +87,18 @@ static int16_t  ds_ring[64];
 static uint8_t  ds_bits[1280];
 static size_t   ds_bn;
 static int      ds_in_voice;
+/*
+ * Received D-STAR voice frames waiting for the decoder. The frames
+ * are cut from the bit stream as soon as they arrive; decoding one
+ * takes about a frame's time, so it runs one at a time from
+ * dv_link_work (and once per received block), as for NXDN. Decoding
+ * them inline let the bits pile up behind the decoder until the
+ * buffer dropped 256 of them: a cut about every half second.
+ */
+#define DS_RX_RING 12
+static uint8_t  ds_pend[DS_RX_RING][9];
+static int      ds_pend_n;
+static int      ds_pend_r;
 static int      ds_pol;
 static unsigned ds_fr;
 static uint8_t  dstar_primed[96];
@@ -426,6 +438,15 @@ static void dstar_slow_block(rtxStatus_t *status)
     }
 }
 
+static void dstar_emit_one(void)
+{
+    if (ds_pend_n <= 0 || pcm_n >= 4)
+        return;
+    take_voice(MBE_DSTAR, ds_pend[ds_pend_r]);
+    ds_pend_r = (ds_pend_r + 1) % DS_RX_RING;
+    ds_pend_n--;
+}
+
 static void dstar8_frame(rtxStatus_t *status)
 {
     uint8_t voice[9];
@@ -475,7 +496,15 @@ static void dstar8_frame(rtxStatus_t *status)
             slowb[i >> 3] = (uint8_t) (slowb[i >> 3] |
                 (uint8_t) (1u << (i & 7)));
     }
-    take_voice(MBE_DSTAR, voice);
+    if (ds_pend_n >= DS_RX_RING) {
+        ds_pend_r = (ds_pend_r + 1) % DS_RX_RING;
+        ds_pend_n--;
+        st_rx_drop++;
+    }
+    memcpy(ds_pend[(ds_pend_r + ds_pend_n) % DS_RX_RING], voice, 9);
+    ds_pend_n++;
+    if ((ds_fr % 21u) == 0)
+        st_rx_sf++;
     /*
      * Keep the call on screen while frames come in: the screen drops
      * 300 ms after the last refresh, less than one superframe.
@@ -555,7 +584,7 @@ static void dstar8_rx(rtxStatus_t *status)
     int best_inv = 0;
 
     if (ds_in_voice) {
-        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG && pcm_n < 4)
+        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG)
             dstar8_frame(status);
         return;
     }
@@ -595,6 +624,11 @@ static void dstar8_rx(rtxStatus_t *status)
             return;
         }
         ds_pol = best_inv;
+#if defined(PLATFORM_C62)
+        /* Which way the other station's GMSK arrives (TX polarity check). */
+        printf("dv rx: D-STAR header, polarity %s\n",
+               best_inv ? "inverted" : "normal");
+#endif
         /* Keep DS_LAG bits before the first voice frame. */
         ds_drop(best_p + need - DS_LAG);
         call_text(text, sizeof(text), hdr.my, hdr.ur);
@@ -605,7 +639,7 @@ static void dstar8_rx(rtxStatus_t *status)
         ds_missed = 0;
         slow_n = 0;
         locked = 1;
-        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG && pcm_n < 4)
+        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG)
             dstar8_frame(status);
         return;
     }
@@ -614,7 +648,7 @@ static void dstar8_rx(rtxStatus_t *status)
         return;
     }
     if (dstar8_late_entry()) {
-        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG && pcm_n < 4)
+        while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG)
             dstar8_frame(status);
         return;
     }
@@ -1088,6 +1122,8 @@ void dv_link_reset(int new_kind, int rate)
     ds_off = 0;
     ds_missed = 0;
     ds_msg_have = 0;
+    ds_pend_n = 0;
+    ds_pend_r = 0;
     memset(ds_hist, 0, sizeof(ds_hist));
     memset(ds_ring, 0, sizeof(ds_ring));
     memset(ds_bits, 0, sizeof(ds_bits));
@@ -1260,6 +1296,7 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
      * the header CRC, so the radio showed no reception.
      */
     if (kind == DV_KIND_DSTAR) {
+        dstar_emit_one();
         dstar8_push(samples, n);
         dstar8_rx(status);
         return;
@@ -1796,6 +1833,10 @@ int dv_link_work(rtxStatus_t *status)
         return 1;
     }
 #endif
+    if (kind == DV_KIND_DSTAR && ds_pend_n > 0 && pcm_n < 4) {
+        dstar_emit_one();
+        return 1;
+    }
     return dv_link_prime(status);
 }
 

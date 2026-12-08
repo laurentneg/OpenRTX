@@ -21,6 +21,8 @@
 #endif
 
 #define BB_HALF 480
+/* D-STAR transmits at 48 kHz: a 20 ms half is 960 samples (96 bits). */
+#define TX_HALF_MAX 960
 #define MIC_FRAME 160
 
 /*
@@ -230,7 +232,7 @@ static DV_RAM int16_t bb_buf[2 * BB_HALF];
 
 static pathId tx_path = -1;
 static streamId tx_id = -1;
-static DV_RAM int16_t tx_ring[2 * BB_HALF];
+static DV_RAM int16_t tx_ring[2 * TX_HALF_MAX];
 /* One NXDN/YSF frame is under 1 KB of samples; keep a little headroom. */
 static DV_RAM int16_t tx_chunk[2048];
 static size_t tx_len;
@@ -374,15 +376,18 @@ static void open_tx(rtxStatus_t *status)
         return;
     memset(tx_ring, 0, sizeof(tx_ring));
     /*
-     * 20 ms halves for NXDN/C4FM. D-STAR TX is 48 kHz: a 10 ms half
-     * fits the ring and matches 48 GMSK bits.
+     * 20 ms halves in every mode, D-STAR included (960 samples at
+     * 48 kHz, one voice frame). Each half also waits for the next
+     * 20 ms microphone frame: with 10 ms D-STAR halves that wait made
+     * every other half late, the codec replayed the old one and the
+     * GMSK stream was garbage from the header on.
      */
     sr = tx_rate_hz();
-    stream_half = (size_t) sr / 100u;
+    stream_half = (size_t) sr / 50u;
     if (kind != DV_KIND_DSTAR)
         stream_half = half_for_rate();
-    if (stream_half > BB_HALF)
-        stream_half = BB_HALF;
+    if (stream_half > TX_HALF_MAX)
+        stream_half = TX_HALF_MAX;
     if (stream_half < 80)
         stream_half = 80;
     tx_id = audioStream_start(tx_path, tx_ring, 2 * stream_half, sr,
