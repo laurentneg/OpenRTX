@@ -629,3 +629,13 @@ hotspot).**
   caractères d'un champ de 8 (débordait sur RPT2 : « BF4 »). Copie du
   texte seul complété d'espaces, rechargement sur 8 (zéro lu comme
   espace). RPT2 était épargné car suivi d'octets nuls.
+
+**8/12 (7), D-STAR validé par Laurent (émission + réception hotspot).**
+- Reste signalé : quelques ms d'artefacts en fin de transmission. Le
+  motif de fin est maintenant cherché aussi à l'intérieur de la trame
+  (≤ 2 erreurs hors début de trame) : une fin hors grille faisait jouer
+  une trame à moitié motif. Banc : pas de fausse fin.
+- Dual watch : le balayage ne s'arrêtait pas sur un VFO en réception
+  numérique (seuls FM/AM/BLU, M17 et TETRA étaient pris en compte).
+  D-STAR, NXDN, dPMR et C4FM tiennent maintenant le côté tant que des
+  trames sont décodées (`dv_io_synced`).
