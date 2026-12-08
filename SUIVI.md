@@ -770,3 +770,33 @@ hotspot).**
 Auto validés sur l'air : gelés, ne plus modifier sans demande expresse.
 Tonalité 1750 Hz présente et réglage OK ; ouverture d'un vrai relais à
 essayer le 9/12.
+
+**8/12 (14), DMR : retours de Laurent (TS, TG, ID, contacts, Moni).**
+- TS en émission : la C62 émettait avec les syncs « mobile » (MS), qui
+  ne portent pas de créneau ; l'AnyTone affichait donc toujours TS2.
+  Elle émet maintenant avec les syncs direct-mode TS1 ou TS2 du canal.
+  Banc : 144/144 trames en DMR seul et en Auto.
+- DMR ID global : Paramètres → Digital → DMR → DMR ID. C'est la source
+  de tous les appels DMR (avant : le champ « My ID » du canal, partagé
+  avec le dPMR). « My ID » disparaît de l'éditeur de canal DMR.
+- Menu DMR (sur le modèle du TETRA) : DMR ID, Moni CC, Moni TG,
+  Contacts (32 : ID, Groupe/Privé, Nom, Supprimer), RX lists (8 : nom
+  + talkgroups cochés, Supprimer en bas de la liste).
+- Éditeur de canal DMR : TG/ID (haut/bas = contacts, le type d'appel
+  suit ; chiffres = saisie directe), Call, CC, TS, RX list (stockée dans
+  l'octet RAN du canal, inutilisé en DMR). Les IDs dPMR se saisissent
+  aussi chiffre par chiffre, sans multi-tap.
+- Filtre en réception (hors mode Auto, qui reste gelé et prend tout) :
+  sans Moni CC, une autre colour code est ignorée (slot type et EMB) ;
+  sans Moni TG, un appel de groupe n'est entendu que pour le TG du canal
+  ou un TG de sa liste, un appel privé que pour le DMR ID ; la voix
+  attend le LC (≈ 240 ms de plus en entrée tardive). Par défaut :
+  Moni CC off, Moni TG on (comportement d'avant pour les TG).
+- Affichage : noms des contacts (« F4ABC > France »), sinon les numéros.
+- Stockage C62 version 7 (v4 à v6 migrées, réglages DMR par défaut),
+  la place des deux copies en flash ne bouge pas.
+- Banc : Moni TG 144/144 ; TG du canal 144/144, autre TG 0 ; CC 2 contre
+  1 : 0 ; privé pour un autre ID : 0 ; NXDN, C4FM, D-STAR, Auto
+  inchangés. Build OK (FLASH 65,7 %, RAM 77,6 %).
+- Reste : artefacts audio en réception DMR sur la C62 (attente des
+  lignes console « dv rx: DMR end of call … »).
