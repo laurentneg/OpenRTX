@@ -25,7 +25,7 @@ int16_t ysf_hpf_inverse_step(ysf_hpf_inverse *h, int16_t y)
     h->x_q4 = h->x_q4 - (h->x_q4 >> h->leak_shift) + ((gain - h->y_prev) * 16);
     h->y_prev = y;
     int32_t x = h->x_q4 >> 4;
-    return (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x);
+    return (int16_t)(x > 32767 ? 32767 : x < -32767 ? -32767 : x);
 }
 
 void ysf_deemph_inverse_init(ysf_deemph_inverse *e, uint16_t tau_us)
@@ -74,7 +74,10 @@ static size_t emit(ysf_mod *m, int16_t *out)
         }
         /* acc: levels (units of 900 Hz) x Q14; out = acc * 900 Hz * gain / 2^14 / 2^8 */
         int64_t v = (int64_t)acc * YSF_INNER_HZ * m->gain_q8 >> 22;
-        out[w++] = ysf_hpf_inverse_step(&m->pre, (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v));
+        /* Symmetric limit: the C62 transmit path negates the samples,
+         * and -(-32768) wraps to -32768, a full-scale spike of the
+         * wrong sign. */
+        out[w++] = ysf_hpf_inverse_step(&m->pre, (int16_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : v));
         m->samples++;
     }
     return w;

@@ -126,9 +126,19 @@ static int nx_soft;
 static uint32_t nx_quiet;
 #ifdef CONFIG_YSF
 static ysf_mod ysf_txm;
+/*
+ * 23000 counts = 2400 Hz on the C62 with the M17 deviation word
+ * (0x582). C4FM needs +-2700 Hz outer symbols, and the pulse
+ * overshoot plus the high-pass pre-compensation put 8 % of the
+ * samples past full scale at that gain. radio_C62 raises the
+ * deviation word by 3/2 in C4FM, so the samples are scaled by 2/3:
+ * the same +-2700 Hz, about 0.1 % of the samples clipped.
+ */
+#define YSF_TX_GAIN ((23000 * 256 * 2) / (2400 * 3))
 static ysf_demod ysf_rxm;
 static uint32_t ysf_quiet;
 static uint8_t ysf_db[960];
+static uint8_t ysf_inv;  /* 2 when the received symbols are negated */
 static size_t ysf_dn;
 static uint8_t ysf_slot[8][13];
 static uint8_t ysf_slot_kind[8];
@@ -706,6 +716,34 @@ static int ysf_keep_who(const uint8_t *src)
     return 1;
 }
 
+/*
+ * Receive polarity. A transmitter (or a receive path) with the other
+ * FM sense sends the same frames with every symbol negated: dibit
+ * XOR 2. When no sync is found, look for an inverted sync whose
+ * frame decodes; then flip the buffer and every dibit that follows.
+ * Only a frame that passes its FICH CRC switches the polarity.
+ */
+static int ysf_try_inverted(void)
+{
+    static uint8_t inv[sizeof(ysf_db)];
+    uint8_t packed[YSF_FRAME_BYTES];
+    ysf_fich fich;
+    size_t at;
+    size_t i;
+
+    for (i = 0; i < ysf_dn; i++)
+        inv[i] = (uint8_t) (ysf_db[i] ^ 2u);
+    at = ysf_find_sync(inv, ysf_dn, YSF_SYNC_MAX_ERRORS);
+    if (at == (size_t) -1 || at + YSF_FRAME_DIBITS > ysf_dn)
+        return 0;
+    ysf_dibits_to_bytes(inv + at, YSF_FRAME_DIBITS, packed);
+    if (!ysf_fich_decode(packed + YSF_SYNC_BYTES, &fich))
+        return 0;
+    memcpy(ysf_db, inv, ysf_dn);
+    ysf_inv ^= 2u;
+    return 1;
+}
+
 static int pull_ysf(rtxStatus_t *status)
 {
     size_t at;
@@ -719,6 +757,8 @@ static int pull_ysf(rtxStatus_t *status)
     if (ysf_dn < YSF_FRAME_DIBITS)
         return 0;
     at = ysf_find_sync(ysf_db, ysf_dn, YSF_SYNC_MAX_ERRORS);
+    if (at == (size_t) -1 && ysf_try_inverted())
+        at = ysf_find_sync(ysf_db, ysf_dn, YSF_SYNC_MAX_ERRORS);
     if (at == (size_t) -1) {
         if (ysf_dn > 40) {
             memmove(ysf_db, ysf_db + ysf_dn - 40, 40);
@@ -736,9 +776,18 @@ static int pull_ysf(rtxStatus_t *status)
     ysf_dibits_to_bytes(ysf_db + at, YSF_FRAME_DIBITS, packed);
     memset(dch, 0, sizeof(dch));
     if (!ysf_frame_decode(packed, &fich, dch, NULL, NULL)) {
-        memmove(ysf_db, ysf_db + at + 1, ysf_dn - at - 1);
-        ysf_dn -= at + 1;
-        return 0;
+        /*
+         * The voice does not depend on the DCH: a frame whose FICH
+         * checks out is kept even when a fade broke the DCH CRC,
+         * instead of dropping five voice blocks for a callsign.
+         */
+        if (!ysf_fich_decode(packed + YSF_SYNC_BYTES, &fich) ||
+            fich.fi != YSF_FI_COMMUNICATION) {
+            memmove(ysf_db, ysf_db + at + 1, ysf_dn - at - 1);
+            ysf_dn -= at + 1;
+            return 0;
+        }
+        memset(dch, 0, sizeof(dch));
     }
     memmove(ysf_db, ysf_db + at + YSF_FRAME_DIBITS,
             ysf_dn - at - YSF_FRAME_DIBITS);
@@ -767,6 +816,10 @@ static int pull_ysf(rtxStatus_t *status)
         remember(status, text);
 
     if (fich.fi == YSF_FI_COMMUNICATION) {
+        /* Console stats: one C4FM frame counts as a superframe. */
+        st_rx_sf++;
+        if (ysf_slot_n >= 4)
+            st_rx_drop += (unsigned) ysf_slot_n - 3u;
         payload = packed + YSF_SYNC_BYTES + YSF_FICH_BYTES;
         if (fich.dt == YSF_DT_VD_MODE1) {
             for (b = 0; b < YSF_BLOCKS; b++)
@@ -904,12 +957,16 @@ void dv_link_reset(int new_kind, int rate)
     nx_dn = 0;
     nx_soft = (new_kind == DV_KIND_NXDN && rate <= 2400);
 #ifdef CONFIG_YSF
-    /* 23000 counts = 2400 Hz on the C62, as for M17 and NXDN. */
-    ysf_mod_init(&ysf_txm, (23000 * 256) / 2400);
+    ysf_mod_init(&ysf_txm, YSF_TX_GAIN);
     ysf_hpf_inverse_init(&ysf_txm.pre, 40, YSF_TX_LEAK);
     ysf_demod_init(&ysf_rxm);
-    ysf_hpf_inverse_init(&ysf_rxm.post, 40, YSF_RX_LEAK);
+    /*
+     * No RX high-pass inverse, as for NXDN (98d0b2a3): on the flat
+     * receive path it lifts the squelch noise below 40 Hz and the
+     * offset it leaves keeps the level tracker from locking.
+     */
     ysf_rxm.onset_reacquire = true;
+    ysf_inv = 0;
     ysf_quiet = 0;
     ysf_dn = 0;
     ysf_slot_n = 0;
@@ -1017,7 +1074,7 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
                 memmove(ysf_db, ysf_db + 240, ysf_dn - 240);
                 ysf_dn -= 240;
             }
-            ysf_db[ysf_dn++] = got[i];
+            ysf_db[ysf_dn++] = (uint8_t) (got[i] ^ ysf_inv);
         }
         ysf_quiet += (uint32_t) produced;
         while (pull_ysf(status))
@@ -1695,7 +1752,7 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         int narrow = status->dv.ysf_narrow ? 1 : 0;
 
         if (narrow != ysf_narrow_applied) {
-            int32_t g = (23000 * 256) / 2400;
+            int32_t g = YSF_TX_GAIN;
 
             if (narrow)
                 g /= 2;
@@ -1711,8 +1768,13 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         fich.dt = (uint8_t) (status->dv.ysf_dt & 3);
         fich.dev = narrow ? 1 : 0;
         fich.sc = (uint8_t) (status->dv.ysf_tx_dgid & 0x7f);
-        /* MMDVM and DM32 leave FT/BN/BT at 0 on transmit. */
-        fich.ft = 0;
+        /*
+         * As DMR2YSF (MMDVM_CM) sends to Yaesu radios: CS 2, frame
+         * total 6, and communication frames numbered 0..6. With FT 0
+         * every frame number past 0 was out of range.
+         */
+        fich.cs = 2;
+        fich.ft = 6;
         fich.bn = 0;
         fich.bt = 0;
         if (ysf_closing) {
@@ -1744,10 +1806,10 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             return ysf_send(packed, out, cap);
         }
         fich.fi = YSF_FI_COMMUNICATION;
-        fich.fn = (uint8_t) (ysf_fn & 7);
+        fich.fn = (uint8_t) (ysf_fn % 7u);
         if (fich.dt == YSF_DT_VD_MODE2) {
             uint8_t unit[10];
-            unsigned fn = (unsigned) (ysf_fn & 7);
+            unsigned fn = (unsigned) (ysf_fn % 7u);
 
             /* DN DCH rotation: Dest, Src, then spaces (MMDVM). */
             memset(unit, ' ', sizeof(unit));
@@ -1756,8 +1818,12 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             else if (fn == 1)
                 memcpy(unit, status->dv.ysf_src, 10);
             memcpy(dch, unit, 10);
+        } else if (ysf_fn != 0) {
+            /* V/D-1: Dest + Src at FN 0 only (CSD1); CSD2 and CSD3
+             * after it carry repeater fields, blank here. */
+            memset(dch, ' ', sizeof(dch));
         }
-        ysf_fn++;
+        ysf_fn = (uint8_t) ((ysf_fn + 1u) % 7u);
         ysf_frame_build(&fich, dch, NULL, packed);
         /*
          * Voice was encoded while the previous frame played.
@@ -1765,6 +1831,8 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
          * the other radio stays in the call.
          */
         pthread_mutex_lock(&enc_lock);
+        /* Console stats: one C4FM frame counts as a superframe. */
+        st_tx_sf++;
         if (ysf_voice_ready) {
             ysf_apply(packed, fich.dt);
             ysf_voice_ready = 0;
@@ -1772,6 +1840,7 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         } else {
             pthread_mutex_unlock(&enc_lock);
             ysf_put_silence(packed, fich.dt);
+            st_tx_sil++;
         }
         return ysf_send(packed, out, cap);
     }
