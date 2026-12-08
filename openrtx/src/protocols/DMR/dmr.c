@@ -68,6 +68,27 @@ void dmr_sync_put(uint8_t *burst, int type)
         burst[108 + i] = (uint8_t) ((sync_words[type] >> (47 - i)) & 1u);
 }
 
+int dmr_cach_slot(const uint8_t *d)
+{
+    uint8_t b[24];
+    unsigned at, tc, ls1, ls0;
+    unsigned i;
+
+    for (i = 0; i < 12; i++) {
+        b[2 * i] = (uint8_t) ((d[i] >> 1) & 1u);
+        b[2 * i + 1] = (uint8_t) (d[i] & 1u);
+    }
+    /* TACT: AT, TC, LCSS and Hamming(7,4) parity, spread in the CACH */
+    at = b[0];
+    tc = b[4];
+    ls1 = b[8];
+    ls0 = b[12];
+    if (b[14] != (at ^ tc ^ ls1) || b[18] != (tc ^ ls1 ^ ls0) ||
+        b[22] != (at ^ tc ^ ls0))
+        return -1;
+    return (int) tc;
+}
+
 void dmr_dibits_to_bits(const uint8_t *d, size_t ndibits, uint8_t *bits)
 {
     size_t i;
