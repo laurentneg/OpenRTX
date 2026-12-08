@@ -462,6 +462,26 @@ static void dstar8_frame(rtxStatus_t *status)
      * +-DS_LAG bits. Three superframes without it end the call (no end
      * pattern received, carrier lost, or another station's noise).
      */
+    /*
+     * A sync where none was expected: frames went missing (a lost
+     * receive half is exactly one frame), so the count is off. Take
+     * it as the superframe start; one bit error at most, so voice
+     * data does not pass for it.
+     */
+    if ((ds_fr % 21u) != 0) {
+        int d;
+
+        for (d = -DS_LAG; d <= DS_LAG; d++) {
+            if (ds_dsync_err((size_t) (DS_LAG + ds_off + d + 72)) <= 1) {
+#if defined(PLATFORM_C62)
+                printf("dv rx: D-STAR sync at frame %u, expected at 21\n",
+                       ds_fr % 21u);
+#endif
+                ds_fr = 0;
+                break;
+            }
+        }
+    }
     if ((ds_fr % 21u) == 0) {
         int best = 25;
         int best_d = 0;
@@ -979,6 +999,11 @@ static int pull_ysf(rtxStatus_t *status)
         if (!ysf_fich_decode(packed + YSF_SYNC_BYTES, &fich) ||
             fich.fi != YSF_FI_COMMUNICATION) {
             ysf_d_fich++;
+#if defined(PLATFORM_C62)
+            if (ysf_d_fich <= 5)
+                printf("dv rx: C4FM FICH failed after %u frames (sync"
+                       " errors %u)\n", ysf_d_ok, ysf_sync_errors(packed));
+#endif
             memmove(ysf_db, ysf_db + at + 1, ysf_dn - at - 1);
             ysf_dn -= at + 1;
             return 0;
@@ -1940,7 +1965,15 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             memcpy(hdr.rpt1, status->dv.dstar_rpt1, 8);
             memcpy(hdr.rpt2, status->dv.dstar_rpt2, 8);
             memcpy(hdr.sfx, status->dv.dstar_sfx, 4);
-            hdr.flags[0] = 0;
+            /*
+             * Through a repeater or hotspot (RPT1 set, not DIRECT)
+             * the header must carry the repeater flag: MMDVMHost
+             * drops a header without it ("non repeater RF header").
+             */
+            hdr.flags[0] = (hdr.rpt1[0] > ' ' &&
+                            memcmp(hdr.rpt1, "DIRECT", 6) != 0)
+                               ? 0x40u
+                               : 0u;
             hdr.flags[1] = 0;
             hdr.flags[2] = 0;
             dstar_set_msg(status->dv.dstar_msg);

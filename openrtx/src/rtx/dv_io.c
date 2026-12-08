@@ -101,6 +101,8 @@ static volatile long long tm_thr_max;
 static long long rx_rep_tick;
 static unsigned rx_rep_gaps;
 static long long rx_dec_max;
+static unsigned rx_in_late;
+static long long rx_in_tick;
 
 static void rx_report(void)
 {
@@ -113,9 +115,10 @@ static void rx_report(void)
     dv_link_stats(&rx_sf, &rx_drop, &tx_sf, &tx_sil);
     if (rx_sf != 0 || rx_drop != 0 || rx_rep_gaps != 0)
         printf("dv rx: superframes %u, slots dropped %u, speaker gaps %u, "
-               "decode max %lld ms\n",
-               rx_sf, rx_drop, rx_rep_gaps, rx_dec_max);
+               "decode max %lld ms, input late %u\n",
+               rx_sf, rx_drop, rx_rep_gaps, rx_dec_max, rx_in_late);
     rx_rep_gaps = 0;
+    rx_in_late = 0;
     rx_dec_max = 0;
 }
 #endif
@@ -794,6 +797,19 @@ void dv_io_update(rtxStatus_t *status)
         rx_report();
 #endif
         block = inputStream_getData(bb_id);
+#if defined(DV_TX_TIMING)
+        /*
+         * Halves are 20 ms: a longer wait means this loop came after
+         * a half had ended, and the driver skipped to the next one.
+         */
+        {
+            long long now = getTick();
+
+            if (rx_in_tick != 0 && now - rx_in_tick > 30)
+                rx_in_late++;
+            rx_in_tick = now;
+        }
+#endif
         if (block.data == NULL)
             sleepFor(0, 10);
         else
