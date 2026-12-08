@@ -396,9 +396,19 @@ int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms)
         tx_ready = 1;
     }
     bits_to_fr(MBE_PLUS, air, fr);
-    memset(text, 0, sizeof(text));
-    mbe_processAmbe3600x2450Frame(dump, &err, &err2, text, fr, data,
-                                  &tx_cur, &tx_prev, &tx_enh, 3);
+    /*
+     * Only the 49 parameter bits are needed: FEC and descrambling,
+     * without the speech synthesis. The full decode doubled the cost
+     * of a DN block and the encoder fell behind (DN audio cut on the
+     * FT5D while V/D1 was clean).
+     */
+    (void) dump;
+    (void) err2;
+    (void) text;
+    err = mbe_eccAmbe3600x2450C0(fr);
+    mbe_demodulateAmbe3600x2450Data(fr);
+    err += mbe_eccAmbe3600x2450Data(fr, data);
+    (void) err;
     pack49(data, parms);
     return 0;
 }
