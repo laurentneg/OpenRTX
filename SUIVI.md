@@ -378,3 +378,26 @@ part).
   appel dans `autocorr`. Firmware compilé (FLASH 59,8 %).
 - À tester : émission NXDN, voix forte et chuchotée ; lignes `dv tx:`
   attendues avec `silence 0` et `thread` bien sous 20 ms.
+
+**8/12, test de Laurent après `d4dc9676`.** Émission NXDN depuis la C62 :
+**parfaite**. Réception : OK quand l'autre poste chuchote, coupe en voix
+normale.
+
+**Réception NXDN qui coupe en voix normale : le décodeur est trop lent.**
+Log RX précédent : `decode max 27-30 ms` et 11-19 `speaker gaps` par
+seconde (il faut 1 trame de 20 ms toutes les 20 ms).
+- Cause : `mbe_render_voiced_interpolated()` (mbelib.c du vocodeur)
+  calcule la synthèse des harmoniques voisées par une récurrence en
+  `double`, échantillon par échantillon, pour toutes les harmoniques
+  (jusqu'à 56, `MBEVOCODER_CHIP_MEASURED`). Le Cortex-M33 n'a pas de FPU
+  double : tout passe par l'émulation logicielle. La voix normale est
+  voisée (lente), le chuchotement est non voisé (pas concerné) :
+  exactement le symptôme.
+- Correctif `platform/targets/c62/CMakeLists.txt` : la même récurrence
+  en `float`. Sur PC, 81 dB de SNR contre la version double, 3 LSB
+  d'écart au plus : inaudible. Objet ARM : plus d'appel `__aeabi_d*` ni
+  `cos`/`sin`/`pow` double dans `mbe_synthesizeSpeechCore`. Firmware
+  compilé (FLASH 59,4 %).
+- À tester : réception NXDN en voix normale et forte ; lignes `dv rx:`
+  attendues avec `decode max` bien sous 20 ms et `speaker gaps` ~0
+  pendant l'appel.
