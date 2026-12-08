@@ -1361,6 +1361,27 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     }
 #endif
 
+#ifdef CONFIG_YSF
+    /* C4FM: 1 data type, 2 / 3 DG-ID down / up (RX and TX together). */
+    if (ch->mode == OPMODE_YSF)
+    {
+        static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  yellow_fab413, "1");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
+                  color_white, "  %s", dt[ch->ysf_dt & 3]);
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  yellow_fab413, "2");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  color_white, "       DG-");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
+                  yellow_fab413, "3        ");
+        gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_RIGHT,
+                  color_white, " DG+");
+    }
+#endif
+
     // Second row
     // Calculate symmetric second row position, line2_pos is asymmetric like main screen
     point_t pos_2 = {layout.line1_pos.x, layout.line1_pos.y +
