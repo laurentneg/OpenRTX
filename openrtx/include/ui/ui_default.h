@@ -69,6 +69,13 @@ enum uiScreen
 #ifdef CONFIG_TETRA
     SETTINGS_TETRA_LIST_DELETE,
 #endif
+#ifdef CONFIG_DMR
+    SETTINGS_DMR,
+    SETTINGS_DMR_CONTACTS,
+    SETTINGS_DMR_CONTACT_EDIT,
+    SETTINGS_DMR_LISTS,
+    SETTINGS_DMR_LIST_EDIT,
+#endif
     LOW_BAT,
     MAIN_SPECTRUM
 };
@@ -104,6 +111,8 @@ enum channelEditItems
     CE_DMR_CALL,
     CE_DMR_TS,
     CE_NXDN_BW,
+    CE_DMR_TG,
+    CE_DMR_LIST,
     CE_SAVE,
     CE_NUM
 };
@@ -166,6 +175,9 @@ enum settingsTetraItems
 #endif
     T_NUM
 };
+
+/* Settings > Digital > DMR */
+#define DMR_S_NUM 5
 
 enum settingsTetraListsItems
 {
@@ -233,7 +245,8 @@ enum dvMenuKind
     DV_KIND_NXDN,
     DV_KIND_DPMR,
     DV_KIND_YSF,
-    DV_KIND_TETRA
+    DV_KIND_TETRA,
+    DV_KIND_DMR
 };
 
 enum settingsM17Items
