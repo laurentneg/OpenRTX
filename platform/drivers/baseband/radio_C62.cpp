@@ -61,7 +61,7 @@ static enum opstatus radioStatus; // Current operating status
 static volatile int32_t rxOffset;
 static enum opmode radioMode; // Current operating mode
 
-/* Manual USB/LSB gain. Index 0 is the most sensitive step. */
+/* Manual AM gain index, kept for AM. Index 0 is the most sensitive step. */
 static uint8_t amGain = BK4819_AM_GAIN_STEPS / 2;
 
 #define C62_LNA_SPLIT_HZ 280000000u
@@ -171,6 +171,22 @@ static bool envelopeMode(enum opmode mode)
 {
     return mode == OPMODE_AM || mode == OPMODE_USB || mode == OPMODE_LSB;
 }
+
+static bool sidebandMode(enum opmode mode)
+{
+    return mode == OPMODE_USB || mode == OPMODE_LSB;
+}
+
+/*
+ * USB/LSB: REG_48 AF RX gain-1 (bits 11:10) at -6 dB, on top of the AM
+ * AGC: the product detector is hotter than the AM one. The value before
+ * is saved on entering USB/LSB and restored on leaving, so AM and every
+ * other mode keep their AF gains.
+ */
+#define C62_SSB_REG48_GAIN1_MASK 0x0c00u
+#define C62_SSB_REG48_GAIN1 0x0400u
+static uint16_t ssbSavedReg48;
+static bool ssbReg48Saved;
 
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF)
 #define C62_DV_REG43_125 0x7808
@@ -315,6 +331,11 @@ void radio_setOpmode(const enum opmode mode)
         bk4819_setFlatAudio(&c62_bk4819, false);
     }
 
+    if (sidebandMode(radioMode) && !sidebandMode(mode) && ssbReg48Saved) {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_48, ssbSavedReg48);
+        ssbReg48Saved = false;
+    }
+
     if (envelopeMode(radioMode) && !envelopeMode(mode)) {
         bk4819_set_am(&c62_bk4819, false);
         bk4819_set_sideband(&c62_bk4819, 0);
@@ -403,9 +424,18 @@ void radio_enableRx()
         amGain = BK4819_AM_GAIN_STEPS / 2;
         bk4819_set_am(&c62_bk4819, true);
         if (radioMode == OPMODE_USB || radioMode == OPMODE_LSB) {
-            /* Baseband audio is much hotter than AM. Hold a low gain. */
-            amGain = BK4819_AM_GAIN_STEPS - 2;
-            bk4819_set_manual_gain(&c62_bk4819, amGain);
+            /*
+             * Chip AGC, AM table: the fixed -58 dB gain held before left
+             * nothing audible, the FM table saturated the codec.
+             */
+            bk4819_set_ssb_agc(&c62_bk4819);
+            if (!ssbReg48Saved) {
+                ssbSavedReg48 = BK4819_readReg(&c62_bk4819, BK4819_REG_48);
+                ssbReg48Saved = true;
+            }
+            BK4819_writeReg(&c62_bk4819, BK4819_REG_48,
+                            (ssbSavedReg48 & ~C62_SSB_REG48_GAIN1_MASK)
+                            | C62_SSB_REG48_GAIN1);
             bk4819_set_sideband(&c62_bk4819, 1);
         } else {
             bk4819_set_sideband(&c62_bk4819, 0);

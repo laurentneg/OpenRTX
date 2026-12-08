@@ -472,6 +472,15 @@ void bk4819_set_manual_gain(const struct BK4819 *dev, uint8_t index);
 void bk4819_set_am_agc(const struct BK4819 *dev);
 
 /**
+ * \brief Let the chip AGC run in USB/LSB, with the AM gain table and
+ * thresholds. Call after bk4819_set_am(dev, true); bk4819_set_am(dev,
+ * false) restores the FM values.
+ *
+ * @param dev: BK4819 device.
+ */
+void bk4819_set_ssb_agc(const struct BK4819 *dev);
+
+/**
  * @brief Get microphone input level.
  *
  * @param dev: pointer to device data.

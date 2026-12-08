@@ -490,6 +490,21 @@ void bk4819_set_am_agc(const struct BK4819 *dev)
     BK4819_writeReg(dev, BK4819_REG_7E, value);
 }
 
+/*
+ * USB/LSB: the chip AGC with the AM gain table and thresholds.
+ * The fixed SSB gain held before, 0x013B on every step, is -58 dB (LNA
+ * short -24, LNA -19, mixer 0, PGA -15): nothing came out of it. The FM
+ * table and thresholds (84/56), as the UV-K1/K5 firmware uses for USB,
+ * drove the product detector to the codec rails (tested 8/12/2026): that
+ * firmware feeds its speaker straight from the chip, the C62 goes through
+ * the codec ADC. The AM thresholds (50/32) keep the IF 34 dB lower, and the
+ * AM detector output at that level fits the codec on the same AF gains.
+ */
+void bk4819_set_ssb_agc(const struct BK4819 *dev)
+{
+    bk4819_set_am_agc(dev);
+}
+
 uint16_t bk4819_get_mic_level(const struct BK4819 *dev)
 {
     /* bits 6:0 of AF TX/RX Input Amplitude */
