@@ -20,7 +20,8 @@ enum dv_kind
     DV_KIND_DSTAR = 0,
     DV_KIND_NXDN,
     DV_KIND_DPMR,
-    DV_KIND_YSF
+    DV_KIND_YSF,
+    DV_KIND_DMR
 };
 
 /**

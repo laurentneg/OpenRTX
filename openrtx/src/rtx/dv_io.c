@@ -180,7 +180,7 @@ static void enc_start(rtxStatus_t *status, int mode_kind)
     if (enc_running)
         return;
     if (mode_kind != DV_KIND_NXDN && mode_kind != DV_KIND_YSF &&
-        mode_kind != DV_KIND_DSTAR)
+        mode_kind != DV_KIND_DSTAR && mode_kind != DV_KIND_DMR)
         return;
     enc_status = status;
     enc_quit = 0;
