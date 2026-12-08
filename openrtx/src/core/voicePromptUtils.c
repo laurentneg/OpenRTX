@@ -161,6 +161,10 @@ void vp_announceRadioMode(const uint8_t mode, const enum vpQueueFlags flags)
         case OPMODE_TETRA:
             vp_queueString("TETRA", (enum vpFlags)0);
             break;
+
+        case OPMODE_AUTO:
+            vp_queueString("Auto", (enum vpFlags)0);
+            break;
     }
 
     playIfNeeded(flags);

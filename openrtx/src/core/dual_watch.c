@@ -82,6 +82,11 @@ bool dual_watch_rx_active(void)
         state.channel.mode == OPMODE_DMR)
         return dv_io_synced();
 #endif
+#ifdef CONFIG_DVAUTO
+    /* Auto: a digital call or FM audio holds the side. */
+    if (state.channel.mode == OPMODE_AUTO)
+        return dv_io_synced();
+#endif
 
     return false;
 }
