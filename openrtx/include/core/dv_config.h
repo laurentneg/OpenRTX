@@ -29,7 +29,7 @@ typedef struct
     uint16_t nxdn_src;
     uint16_t nxdn_dst;
     uint8_t  nxdn_ran;
-    uint8_t  nxdn_96;     /* kept for layout, always 0 */
+    uint8_t  nxdn_96;     /* NXDN bit 6: 12.5 kHz; DMR flags */
     uint8_t  _pad[2];
     uint32_t dpmr_own;    /* 24 bits used */
     uint32_t dpmr_called;
