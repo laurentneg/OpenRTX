@@ -20,8 +20,8 @@ Règle : **ne pas toucher aux modes M17 et TETRA**, qui fonctionnent.
 | TETRA | OK, ne pas modifier | - |
 | AM | **Validé par Laurent (8/12)**, commit `e8b81498` | Gelé : ne plus modifier sans demande expresse |
 | USB/LSB | **Validé par Laurent (8/12)**, essai 2 | Gelé : ne plus modifier sans demande expresse |
-| NXDN | Régression : TX = bruit sur le poste de référence, RX muet | Pousser les fichiers manquants, puis isoler |
-| C4FM | TX non reçu par le poste de test, audio RX problématique | À reprendre |
+| NXDN | RX : correctif 8/12 (réception bloquée après le 1er appel), à tester ; TX inchangé | Tester 3 appels de suite depuis le relais de référence |
+| C4FM | TX non reçu par le poste de test, audio RX problématique ; même correctif RX que NXDN | Capture d'un vrai émetteur C4FM + dsd-fme |
 | D-STAR | Non fonctionnel | À reprendre |
 | dPMR | Non testé | Premier test |
 
@@ -312,3 +312,31 @@ Banc étendu au décodage voix (vocodeur compilé sur PC) :
   décimation : 3 7 0 5 7 5 -> 8 8 9 8 8 8 (dsd-fme : 8).
 - Correctif : `nxdn_modem.c`, `ONSET_GUARD = 96`. Firmware compile.
 - `ysf_modem.c` a le même test d'onset : même faiblesse probable en C4FM.
+
+**8/12, NXDN RX : plus rien après le premier appel.** Comparaison avec
+`f068c474` (dernier état d'avant les travaux, chemin `fsk4` à 48 kHz,
+métadonnées seulement) : tout le RX NXDN actuel (`nxdn_modem.c` à 8 kHz,
+voix) vient du commit Windows `68273360`. Fichiers manquants : tous
+présents depuis `b2224dc2`, rien à pousser depuis Windows.
+- Cause : `pull_nxdn()` coupe le test d'onset du démodulateur
+  (`nx_rxm.onset_reacquire = false`) au premier bon trame, et plus rien
+  ne le remet (seul `dv_link_reset()`, donc un changement de mode ou une
+  émission, le remettait). Après le premier appel, le suivi de niveau se
+  cale sur le bruit de squelch ouvert (~7x le signal), toutes les
+  trames suivantes sont lues en niveaux intérieurs : plus de sync.
+- Banc PC (`nxdn_seq.c`, scratchpad) : `nxdn_burst001.wav` joué trois
+  fois avec 3 s de bruit entre les appels. Avant : 8 0 0 trames
+  décodées (pour les 6 phases de décimation). Après : 8-9 / 9 / 8-9.
+- Correctif `dv_link.c` : compteur de symboles depuis la dernière bonne
+  trame ; au-delà de 300 ms (720 symboles NXDN, 1440 C4FM) le test
+  d'onset est réactivé. Même chose en C4FM (`ysf_rxm`, même schéma).
+- Non modifiés : AM, USB/LSB, M17, TETRA, TX NXDN.
+- Firmware compilé (`-DC62_MBE=ON -DC62_BASEBAND_DUMP=OFF`, FLASH 59 %,
+  RAM 74 %).
+- À tester : 3 appels ou plus de suite depuis le relais de référence,
+  sans toucher à la radio entre eux. Relever sur la console les lignes
+  `dv rx: superframes …, decode max … ms`.
+- Restent suspects, non prouvés : AFC (REG_73 bit 4) remise en marche
+  par le mode FM et héritée par les modes numériques depuis
+  `68273360` ; passe-haut inverse RX en C4FM (`ysf_rxm.post`) ; le
+  `ysf_burst000.wav` disponible ne contient pas de C4FM (0 sync).
