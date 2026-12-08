@@ -127,6 +127,11 @@ extern uint8_t _ui_channelEditFieldCount(const channel_t *ch);
 extern uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index);
 #ifdef CONFIG_TETRA
 extern void _ui_drawSettingsTetraListDelete(ui_state_t* ui_state);
+extern void _ui_drawSettingsDmr(ui_state_t* ui_state);
+extern void _ui_drawSettingsDmrContacts(ui_state_t* ui_state);
+extern void _ui_drawSettingsDmrContactEdit(ui_state_t* ui_state);
+extern void _ui_drawSettingsDmrLists(ui_state_t* ui_state);
+extern void _ui_drawSettingsDmrListEdit(ui_state_t* ui_state);
 #endif
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
@@ -952,6 +957,7 @@ int _ui_dvMenuIndex(int kind);
 static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
                                 bool callsign);
 static void _ui_textInputDel(char *buf);
+static void _ui_numInputDigit(char *buf, uint8_t maxlen, uint8_t digit);
 static void _ui_menuUp(uint8_t menu_entries);
 static void _ui_menuDown(uint8_t menu_entries);
 static void _ui_textInputConfirm(char *buf);
@@ -2120,7 +2126,8 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_YSF_RX || field == CE_YSF_TX ||
            field == CE_YSF_DEV || field == CE_YSF_DT ||
            field == CE_DMR_CC || field == CE_DMR_CALL ||
-           field == CE_DMR_TS || field == CE_NXDN_BW;
+           field == CE_DMR_TS || field == CE_NXDN_BW ||
+           field == CE_DMR_TG || field == CE_DMR_LIST;
 }
 
 
@@ -2311,6 +2318,52 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             break;
         case CE_NXDN_BW:
             ch->nxdn_96 = (uint8_t) (ch->nxdn_96 ^ 0x40u);
+            break;
+        case CE_DMR_TG:
+        {
+            /* Step through the contacts; the call type follows. */
+            bool priv = (ch->nxdn_96 & 0x90u) == 0x90u;
+            uint32_t cur = (ch->dpmr_called & DMR_ID_MAX) |
+                           (priv ? DMR_CONTACT_PRIVATE : 0u);
+            int at = -1;
+            int i;
+
+            for (i = 0; i < DMR_CONTACT_MAX; i++)
+            {
+                if (state.dmr.contacts[i].id != 0 &&
+                    state.dmr.contacts[i].id == cur)
+                {
+                    at = i;
+                    break;
+                }
+            }
+            for (i = 0; i < DMR_CONTACT_MAX; i++)
+            {
+                if (at < 0)
+                    at = dir > 0 ? 0 : DMR_CONTACT_MAX - 1;
+                else
+                    at = (at + (dir > 0 ? 1 : DMR_CONTACT_MAX - 1)) %
+                         DMR_CONTACT_MAX;
+                if (state.dmr.contacts[at].id != 0)
+                {
+                    uint32_t id = state.dmr.contacts[at].id;
+                    uint8_t f = _ui_dmrFlags(ch) & (uint8_t) ~0x10u;
+
+                    if (id & DMR_CONTACT_PRIVATE)
+                        f |= 0x10u;
+                    ch->nxdn_96 = f;
+                    ch->dpmr_called = id & DMR_ID_MAX;
+                    break;
+                }
+            }
+            break;
+        }
+        case CE_DMR_LIST:
+            v = (int) ch->nxdn_ran;
+            if (v > DMR_LIST_MAX)
+                v = 0;
+            v += dir > 0 ? 1 : DMR_LIST_MAX;
+            ch->nxdn_ran = (uint8_t) (v % (DMR_LIST_MAX + 1));
             break;
         default:
             break;
@@ -2506,6 +2559,34 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
     // Update reference values
     ui_state.input_number = num_key;
     ui_state.last_keypress = now;
+}
+
+#ifdef CONFIG_DMR
+/* One more digit of a 24-bit DMR ID typed in new_offset. */
+static void _ui_dmrIdDigit(kbd_msg_t msg)
+{
+    uint32_t v = (uint32_t) ui_state.new_offset * 10u +
+                 input_getPressedNumber(msg);
+
+    if (v <= DMR_ID_MAX)
+        ui_state.new_offset = v;
+}
+#endif
+
+/* Numeric IDs: a digit key types that digit, no multi-tap. */
+static void _ui_numInputDigit(char *buf, uint8_t maxlen, uint8_t digit)
+{
+    size_t len = strlen(buf);
+
+    if (len == 1 && buf[0] == '_')
+        len = 0;
+    if (len >= maxlen)
+        return;
+    buf[len] = (char) ('0' + digit);
+    buf[len + 1] = '\0';
+    ui_state.input_position = (uint8_t) len;
+    ui_state.input_set = 0;
+    ui_state.last_keypress = 1;
 }
 
 static void _ui_textInputConfirm(char *buf)
@@ -4327,6 +4408,14 @@ void ui_updateFSM(bool *sync_rtx)
                         ui_state.edit_mode = false;
                         state.ui_screen = SETTINGS_TETRA;
                     }
+#ifdef CONFIG_DMR
+                    else if (kind == DV_KIND_DMR)
+                    {
+                        ui_state.menu_selected = 0;
+                        ui_state.edit_mode = false;
+                        state.ui_screen = SETTINGS_DMR;
+                    }
+#endif
                     else
                     {
                         ui_state.dv_page = 1;
@@ -4675,6 +4764,290 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             }
 #endif
+#ifdef CONFIG_DMR
+            case SETTINGS_DMR:
+                if (ui_state.edit_mode && ui_state.menu_selected == 0)
+                {
+                    if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        ui_state.new_offset /= 10;
+                    else if (msg.keys & KEY_ENTER)
+                    {
+                        if (ui_state.new_offset != 0)
+                        {
+                            state.dmr.my_id = ui_state.new_offset;
+                            nvm_writeDmrConfig(&state.dmr);
+                            *sync_rtx = true;
+                        }
+                        ui_state.edit_mode = false;
+                    }
+                    else if (input_isNumberPressed(msg))
+                        _ui_dmrIdDigit(msg);
+                }
+                else if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(DMR_S_NUM);
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(DMR_S_NUM);
+                else if (msg.keys & KEY_ENTER)
+                {
+                    switch (ui_state.menu_selected)
+                    {
+                        case 0:
+                            ui_state.edit_mode = true;
+                            ui_state.new_offset = 0;
+                            break;
+                        case 1:
+                            state.dmr.moni_cc = !state.dmr.moni_cc;
+                            nvm_writeDmrConfig(&state.dmr);
+                            *sync_rtx = true;
+                            break;
+                        case 2:
+                            state.dmr.moni_tg = !state.dmr.moni_tg;
+                            nvm_writeDmrConfig(&state.dmr);
+                            *sync_rtx = true;
+                            break;
+                        case 3:
+                            ui_state.menu_selected = 0;
+                            state.ui_screen = SETTINGS_DMR_CONTACTS;
+                            break;
+                        case 4:
+                            ui_state.menu_selected = 0;
+                            state.ui_screen = SETTINGS_DMR_LISTS;
+                            break;
+                    }
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected =
+                        (uint8_t) _ui_dvMenuIndex(DV_KIND_DMR);
+                    state.ui_screen = SETTINGS_DIGITAL;
+                }
+                break;
+            case SETTINGS_DMR_CONTACTS:
+                if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(DMR_CONTACT_MAX);
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(DMR_CONTACT_MAX);
+                else if (msg.keys & KEY_ENTER)
+                {
+                    ui_state.edit_list_index = ui_state.menu_selected;
+                    ui_state.menu_selected = 0;
+                    ui_state.edit_mode = false;
+                    state.ui_screen = SETTINGS_DMR_CONTACT_EDIT;
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected = 3;
+                    state.ui_screen = SETTINGS_DMR;
+                }
+                break;
+            case SETTINGS_DMR_CONTACT_EDIT:
+            {
+                dmrEntry_t *c = &state.dmr.contacts[ui_state.edit_list_index];
+
+                if (ui_state.edit_mode && ui_state.menu_selected == 0)
+                {
+                    if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        ui_state.new_offset /= 10;
+                    else if (msg.keys & KEY_ENTER)
+                    {
+                        if (ui_state.new_offset == 0)
+                            memset(c, 0, sizeof(*c));
+                        else
+                        {
+                            bool priv = (c->id & DMR_CONTACT_PRIVATE) != 0;
+
+                            c->id = ui_state.new_offset |
+                                    (priv ? DMR_CONTACT_PRIVATE : 0u);
+                            if (c->name[0] == '\0')
+                                sniprintf(c->name, DMR_NAME_SIZE,
+                                          priv ? "ID%lu" : "TG%lu",
+                                          (unsigned long) ui_state.new_offset);
+                        }
+                        nvm_writeDmrConfig(&state.dmr);
+                        ui_state.edit_mode = false;
+                        *sync_rtx = true;
+                    }
+                    else if (input_isNumberPressed(msg))
+                        _ui_dmrIdDigit(msg);
+                }
+                else if (ui_state.edit_mode && ui_state.menu_selected == 2)
+                {
+                    if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_textInputConfirm(ui_state.new_channel_name);
+                        memset(c->name, 0, DMR_NAME_SIZE);
+                        if (ui_state.new_channel_name[0] != '_')
+                            strncpy(c->name, ui_state.new_channel_name,
+                                    DMR_NAME_SIZE - 1);
+                        nvm_writeDmrConfig(&state.dmr);
+                        ui_state.edit_mode = false;
+                        *sync_rtx = true;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        _ui_textInputDel(ui_state.new_channel_name);
+                    else if (input_isCharPressed(msg))
+                        _ui_textInputKeypad(ui_state.new_channel_name,
+                                            DMR_NAME_SIZE - 1, msg, false);
+                }
+                else if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(4);
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(4);
+                else if (msg.keys & KEY_ENTER)
+                {
+                    switch (ui_state.menu_selected)
+                    {
+                        case 0:
+                            ui_state.edit_mode = true;
+                            ui_state.new_offset = 0;
+                            break;
+                        case 1:
+                            /* Group / private, once the ID is set */
+                            if ((c->id & DMR_ID_MAX) != 0)
+                            {
+                                c->id ^= DMR_CONTACT_PRIVATE;
+                                nvm_writeDmrConfig(&state.dmr);
+                                *sync_rtx = true;
+                            }
+                            break;
+                        case 2:
+                            if (c->id == 0)
+                                break;
+                            ui_state.edit_mode = true;
+                            _ui_textInputReset(ui_state.new_channel_name,
+                                               sizeof(ui_state.new_channel_name));
+                            if (c->name[0] != '\0')
+                            {
+                                strncpy(ui_state.new_channel_name, c->name,
+                                        DMR_NAME_SIZE - 1);
+                                _ui_textInputResume(ui_state.new_channel_name);
+                            }
+                            break;
+                        case 3:
+                        {
+                            uint8_t ci = ui_state.edit_list_index;
+
+                            memset(c, 0, sizeof(*c));
+                            for (uint8_t i = 0; i < DMR_LIST_MAX; i++)
+                                state.dmr.lists[i].mask &= ~(1ul << ci);
+                            nvm_writeDmrConfig(&state.dmr);
+                            *sync_rtx = true;
+                            ui_state.menu_selected = ci;
+                            state.ui_screen = SETTINGS_DMR_CONTACTS;
+                            break;
+                        }
+                    }
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected = ui_state.edit_list_index;
+                    state.ui_screen = SETTINGS_DMR_CONTACTS;
+                }
+                break;
+            }
+            case SETTINGS_DMR_LISTS:
+                if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(DMR_LIST_MAX);
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(DMR_LIST_MAX);
+                else if (msg.keys & KEY_ENTER)
+                {
+                    dmrRxList_t *l = &state.dmr.lists[ui_state.menu_selected];
+
+                    ui_state.edit_list_index = ui_state.menu_selected;
+                    if (l->name[0] == '\0')
+                    {
+                        sniprintf(l->name, DMR_NAME_SIZE, "List %u",
+                                  ui_state.edit_list_index + 1);
+                        nvm_writeDmrConfig(&state.dmr);
+                    }
+                    ui_state.menu_selected = 0;
+                    ui_state.edit_mode = false;
+                    state.ui_screen = SETTINGS_DMR_LIST_EDIT;
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected = 4;
+                    state.ui_screen = SETTINGS_DMR;
+                }
+                break;
+            case SETTINGS_DMR_LIST_EDIT:
+            {
+                /* Name, the 32 contacts, then Delete. */
+                const uint8_t n_items = DMR_CONTACT_MAX + 2;
+                dmrRxList_t *l = &state.dmr.lists[ui_state.edit_list_index];
+
+                if (ui_state.edit_mode && ui_state.menu_selected == 0)
+                {
+                    if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_textInputConfirm(ui_state.new_list_name);
+                        memset(l->name, 0, DMR_NAME_SIZE);
+                        if (ui_state.new_list_name[0] != '_')
+                            strncpy(l->name, ui_state.new_list_name,
+                                    DMR_NAME_SIZE - 1);
+                        nvm_writeDmrConfig(&state.dmr);
+                        ui_state.edit_mode = false;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                    else if (msg.keys & KEY_F2)
+                        _ui_textInputDel(ui_state.new_list_name);
+                    else if (input_isCharPressed(msg))
+                        _ui_textInputKeypad(ui_state.new_list_name,
+                                            DMR_NAME_SIZE - 1, msg, false);
+                }
+                else if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(n_items);
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(n_items);
+                else if (msg.keys & KEY_ENTER)
+                {
+                    if (ui_state.menu_selected == 0)
+                    {
+                        ui_state.edit_mode = true;
+                        _ui_textInputReset(ui_state.new_list_name,
+                                           sizeof(ui_state.new_list_name));
+                        strncpy(ui_state.new_list_name, l->name,
+                                DMR_NAME_SIZE - 1);
+                        _ui_textInputResume(ui_state.new_list_name);
+                    }
+                    else if (ui_state.menu_selected == n_items - 1)
+                    {
+                        memset(l, 0, sizeof(*l));
+                        nvm_writeDmrConfig(&state.dmr);
+                        *sync_rtx = true;
+                        ui_state.menu_selected = ui_state.edit_list_index;
+                        state.ui_screen = SETTINGS_DMR_LISTS;
+                    }
+                    else
+                    {
+                        uint8_t ci = ui_state.menu_selected - 1;
+                        uint32_t id = state.dmr.contacts[ci].id;
+
+                        /* Only talkgroups go in a receive list. */
+                        if (id != 0 && (id & DMR_CONTACT_PRIVATE) == 0)
+                        {
+                            l->mask ^= 1ul << ci;
+                            nvm_writeDmrConfig(&state.dmr);
+                            *sync_rtx = true;
+                        }
+                    }
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected = ui_state.edit_list_index;
+                    state.ui_screen = SETTINGS_DMR_LISTS;
+                }
+                break;
+            }
+#endif
             case MENU_CHANNEL_EDIT:
             {
                 channel_t *ech = &ui_state.edit_channel;
@@ -4739,14 +5112,19 @@ void ui_updateFSM(bool *sync_rtx)
                         (field == CE_NXDN_SRC || field == CE_NXDN_DST))
                         step = 100;
                     if ((field == CE_NXDN_RAN || field == CE_NXDN_SRC ||
-                         field == CE_NXDN_DST) &&
+                         field == CE_NXDN_DST || field == CE_DMR_TG) &&
                         input_isNumberPressed(msg))
                     {
                         unsigned digit = input_getPressedNumber(msg);
                         unsigned long cur = ech->nxdn_ran;
                         unsigned long max = 63;
 
-                        if (field == CE_NXDN_SRC)
+                        if (field == CE_DMR_TG)
+                        {
+                            cur = ech->dpmr_called;
+                            max = DMR_ID_MAX;
+                        }
+                        else if (field == CE_NXDN_SRC)
                         {
                             cur = ech->nxdn_src;
                             max = 65519;
@@ -4765,7 +5143,9 @@ void ui_updateFSM(bool *sync_rtx)
                                 cur = digit;
                         }
                         ui_state.input_position = 1;
-                        if (field == CE_NXDN_RAN)
+                        if (field == CE_DMR_TG)
+                            ech->dpmr_called = (uint32_t) cur;
+                        else if (field == CE_NXDN_RAN)
                             ech->nxdn_ran = (uint8_t) cur;
                         else if (field == CE_NXDN_SRC)
                             ech->nxdn_src = (uint16_t) cur;
@@ -4815,6 +5195,11 @@ void ui_updateFSM(bool *sync_rtx)
                         ui_state.edit_mode = false;
                     else if (msg.keys & KEY_F2)
                         _ui_textInputDel(ui_state.new_callsign);
+                    else if ((field == CE_DPMR_OWN ||
+                              field == CE_DPMR_CALLED) &&
+                             input_isNumberPressed(msg))
+                        _ui_numInputDigit(ui_state.new_callsign, maxlen,
+                                          input_getPressedNumber(msg));
                     else if (input_isCharPressed(msg))
                         _ui_textInputKeypad(ui_state.new_callsign, maxlen,
                                             msg, true);
@@ -4969,7 +5354,8 @@ void ui_updateFSM(bool *sync_rtx)
                                 if (ui_state.edit_mode &&
                                     (field == CE_NXDN_RAN ||
                                      field == CE_NXDN_SRC ||
-                                     field == CE_NXDN_DST))
+                                     field == CE_NXDN_DST ||
+                                     field == CE_DMR_TG))
                                     ui_state.input_position = 0;
                             }
                             break;
@@ -5358,6 +5744,23 @@ bool ui_updateGUI()
             break;
         case SETTINGS_TETRA_LIST_DELETE:
             _ui_drawSettingsTetraListDelete(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_DMR
+        case SETTINGS_DMR:
+            _ui_drawSettingsDmr(&ui_state);
+            break;
+        case SETTINGS_DMR_CONTACTS:
+            _ui_drawSettingsDmrContacts(&ui_state);
+            break;
+        case SETTINGS_DMR_CONTACT_EDIT:
+            _ui_drawSettingsDmrContactEdit(&ui_state);
+            break;
+        case SETTINGS_DMR_LISTS:
+            _ui_drawSettingsDmrLists(&ui_state);
+            break;
+        case SETTINGS_DMR_LIST_EDIT:
+            _ui_drawSettingsDmrListEdit(&ui_state);
             break;
 #endif
         case MENU_CHANNEL_SAVE:

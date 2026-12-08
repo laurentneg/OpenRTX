@@ -1882,6 +1882,250 @@ void _ui_drawSettingsTetraListEdit(ui_state_t *ui_state)
 }
 #endif
 
+#ifdef CONFIG_DMR
+static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    static const char *const names[DMR_S_NUM] =
+    {
+        "DMR ID", "Moni CC", "Moni TG", "Contacts", "RX lists"
+    };
+
+    if (index >= DMR_S_NUM)
+        return -1;
+    sniprintf(buf, max_len, "%s", names[index]);
+    return 0;
+}
+
+static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= DMR_S_NUM)
+        return -1;
+    switch (index)
+    {
+        case 0:
+            sniprintf(buf, max_len, "%lu",
+                      (unsigned long) last_state.dmr.my_id);
+            break;
+        case 1:
+            sniprintf(buf, max_len, "%s",
+                      last_state.dmr.moni_cc ? currentLanguage->on
+                                             : currentLanguage->off);
+            break;
+        case 2:
+            sniprintf(buf, max_len, "%s",
+                      last_state.dmr.moni_tg ? currentLanguage->on
+                                             : currentLanguage->off);
+            break;
+        default:
+            buf[0] = '\0';
+            break;
+    }
+    return 0;
+}
+
+/* "TG 9 Local", "ID 2080001 Bob" or "-" for an empty slot. */
+static void _ui_dmrContactText(char *buf, uint8_t max_len,
+                               const dmrEntry_t *c)
+{
+    if (c->id == 0)
+        sniprintf(buf, max_len, "-");
+    else
+        sniprintf(buf, max_len, "%s%lu %.11s",
+                  (c->id & DMR_CONTACT_PRIVATE) ? "ID" : "TG",
+                  (unsigned long) (c->id & DMR_ID_MAX), c->name);
+}
+
+static int _ui_getDmrContactName(char *buf, uint8_t max_len, uint8_t index)
+{
+    char text[MAX_ENTRY_LEN];
+
+    if (index >= DMR_CONTACT_MAX)
+        return -1;
+    _ui_dmrContactText(text, sizeof(text), &last_state.dmr.contacts[index]);
+    sniprintf(buf, max_len, "%u %s", index + 1, text);
+    return 0;
+}
+
+static uint8_t _ui_dmr_slot;
+
+static int _ui_getDmrContactEditName(char *buf, uint8_t max_len,
+                                     uint8_t index)
+{
+    static const char *const names[4] = { "ID", "Type", "Name", "Delete" };
+
+    if (index >= 4)
+        return -1;
+    sniprintf(buf, max_len, "%s", names[index]);
+    return 0;
+}
+
+static int _ui_getDmrContactEditValue(char *buf, uint8_t max_len,
+                                      uint8_t index)
+{
+    const dmrEntry_t *c = &last_state.dmr.contacts[_ui_dmr_slot];
+
+    if (index >= 4)
+        return -1;
+    buf[0] = '\0';
+    if (c->id == 0 && index < 3)
+    {
+        if (index == 0)
+            sniprintf(buf, max_len, "-");
+        return 0;
+    }
+    if (index == 0)
+        sniprintf(buf, max_len, "%lu", (unsigned long) (c->id & DMR_ID_MAX));
+    else if (index == 1)
+        sniprintf(buf, max_len, "%s",
+                  (c->id & DMR_CONTACT_PRIVATE) ? "Private" : "Group");
+    else if (index == 2)
+        sniprintf(buf, max_len, "%.11s", c->name);
+    return 0;
+}
+
+static int _ui_getDmrListName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const dmrRxList_t *l;
+
+    if (index >= DMR_LIST_MAX)
+        return -1;
+    l = &last_state.dmr.lists[index];
+    if (l->name[0] != '\0')
+        sniprintf(buf, max_len, "%u %.11s", index + 1, l->name);
+    else
+        sniprintf(buf, max_len, "%u %s", index + 1,
+                  currentLanguage->emptySlot);
+    return 0;
+}
+
+static int _ui_getDmrListValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    uint32_t mask;
+    uint8_t n = 0;
+
+    if (index >= DMR_LIST_MAX)
+        return -1;
+    mask = last_state.dmr.lists[index].mask;
+    for (uint8_t i = 0; i < DMR_CONTACT_MAX; i++)
+        if (mask & (1ul << i))
+            n++;
+    sniprintf(buf, max_len, "%u", n);
+    return 0;
+}
+
+static int _ui_getDmrListEditName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const dmrRxList_t *l = &last_state.dmr.lists[_ui_dmr_slot];
+    char text[MAX_ENTRY_LEN];
+    uint8_t ci;
+
+    if (index == 0)
+    {
+        sniprintf(buf, max_len, "Name");
+        return 0;
+    }
+    if (index == DMR_CONTACT_MAX + 1)
+    {
+        sniprintf(buf, max_len, "Delete");
+        return 0;
+    }
+    if (index > DMR_CONTACT_MAX + 1)
+        return -1;
+    ci = index - 1;
+    _ui_dmrContactText(text, sizeof(text), &last_state.dmr.contacts[ci]);
+    sniprintf(buf, max_len, "%s%s", (l->mask & (1ul << ci)) ? "*" : " ",
+              text);
+    return 0;
+}
+
+static int _ui_getDmrListEditValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index > DMR_CONTACT_MAX + 1)
+        return -1;
+    if (index == 0)
+        sniprintf(buf, max_len, "%.11s",
+                  last_state.dmr.lists[_ui_dmr_slot].name);
+    else
+        buf[0] = '\0';
+    return 0;
+}
+
+static void _ui_dmrTitle(const char *title)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", title);
+}
+
+static void _ui_dmrInput(const char *label, const char *text)
+{
+    gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", label);
+    gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", text);
+}
+
+static void _ui_dmrNumber(const char *label, uint32_t v)
+{
+    char text[12];
+
+    sniprintf(text, sizeof(text), "%lu", (unsigned long) v);
+    _ui_dmrInput(label, text);
+}
+
+void _ui_drawSettingsDmr(ui_state_t *ui_state)
+{
+    _ui_dmrTitle("DMR");
+    if (ui_state->edit_mode && ui_state->menu_selected == 0)
+        _ui_dmrNumber("DMR ID", ui_state->new_offset);
+    else
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getDmrEntryName, _ui_getDmrValueName);
+}
+
+void _ui_drawSettingsDmrContacts(ui_state_t *ui_state)
+{
+    _ui_dmrTitle("Contacts");
+    _ui_drawMenuList(ui_state->menu_selected, _ui_getDmrContactName);
+}
+
+void _ui_drawSettingsDmrContactEdit(ui_state_t *ui_state)
+{
+    char title[16];
+
+    _ui_dmr_slot = ui_state->edit_list_index;
+    sniprintf(title, sizeof(title), "Contact %u", _ui_dmr_slot + 1);
+    _ui_dmrTitle(title);
+    if (ui_state->edit_mode && ui_state->menu_selected == 0)
+        _ui_dmrNumber("ID", ui_state->new_offset);
+    else if (ui_state->edit_mode && ui_state->menu_selected == 2)
+        _ui_dmrInput("Name", ui_state->new_channel_name);
+    else
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getDmrContactEditName,
+                              _ui_getDmrContactEditValue);
+}
+
+void _ui_drawSettingsDmrLists(ui_state_t *ui_state)
+{
+    _ui_dmrTitle("RX lists");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getDmrListName, _ui_getDmrListValue);
+}
+
+void _ui_drawSettingsDmrListEdit(ui_state_t *ui_state)
+{
+    _ui_dmr_slot = ui_state->edit_list_index;
+    _ui_dmrTitle("RX list");
+    if (ui_state->edit_mode && ui_state->menu_selected == 0)
+        _ui_dmrInput("Name", ui_state->new_list_name);
+    else
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getDmrListEditName,
+                              _ui_getDmrListEditValue);
+}
+#endif
+
 void _ui_drawChannelDelete(ui_state_t *ui_state)
 {
     gfx_clearScreen();
@@ -1961,11 +2205,12 @@ static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
     /* DMR keeps its IDs in the dPMR fields, 24 bits as well. */
     else if (ch->mode == OPMODE_DMR)
     {
-        fields[n++] = CE_DPMR_OWN;
-        fields[n++] = CE_DPMR_CALLED;
+        /* The own ID is the radio's, in Settings > Digital > DMR. */
+        fields[n++] = CE_DMR_TG;
+        fields[n++] = CE_DMR_CALL;
         fields[n++] = CE_DMR_CC;
         fields[n++] = CE_DMR_TS;
-        fields[n++] = CE_DMR_CALL;
+        fields[n++] = CE_DMR_LIST;
     }
 #endif
     fields[n++] = CE_SAVE;
@@ -2097,6 +2342,12 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DMR_TS:
             sniprintf(buf, max_len, "TS");
+            break;
+        case CE_DMR_TG:
+            sniprintf(buf, max_len, "TG/ID");
+            break;
+        case CE_DMR_LIST:
+            sniprintf(buf, max_len, "RX list");
             break;
         case CE_NXDN_BW:
             sniprintf(buf, max_len, "BW");
@@ -2269,6 +2520,29 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       (ch->nxdn_96 & 0x40u) ? "12.5" : "6.25");
             break;
+        case CE_DMR_TG:
+        {
+            bool priv = (ch->nxdn_96 & 0x90u) == 0x90u;
+            const char *name = dmr_contact_name(last_state.dmr.contacts,
+                                                ch->dpmr_called & DMR_ID_MAX,
+                                                priv);
+
+            if (name != NULL)
+                sniprintf(buf, max_len, "%.11s", name);
+            else
+                sniprintf(buf, max_len, "%lu",
+                          (unsigned long) ch->dpmr_called);
+            break;
+        }
+        case CE_DMR_LIST:
+            if (ch->nxdn_ran == 0 || ch->nxdn_ran > DMR_LIST_MAX)
+                sniprintf(buf, max_len, "None");
+            else if (last_state.dmr.lists[ch->nxdn_ran - 1].name[0] != '\0')
+                sniprintf(buf, max_len, "%.11s",
+                          last_state.dmr.lists[ch->nxdn_ran - 1].name);
+            else
+                sniprintf(buf, max_len, "List %u", ch->nxdn_ran);
+            break;
         case CE_SAVE:
             buf[0] = '\0';
             break;
@@ -2369,6 +2643,9 @@ int _ui_dvMenuCount(void)
 #ifdef CONFIG_DPMR
         + 1
 #endif
+#ifdef CONFIG_DMR
+        + 1
+#endif
 #ifdef CONFIG_YSF
         + 1
 #endif
@@ -2399,6 +2676,10 @@ int _ui_dvMenuKind(uint8_t index)
 #ifdef CONFIG_DPMR
     if (index == n++)
         return DV_KIND_DPMR;
+#endif
+#ifdef CONFIG_DMR
+    if (index == n++)
+        return DV_KIND_DMR;
 #endif
 #ifdef CONFIG_YSF
     if (index == n++)
@@ -2450,6 +2731,9 @@ int _ui_getDvEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case DV_KIND_TETRA:
             sniprintf(buf, max_len, "TETRA");
+            break;
+        case DV_KIND_DMR:
+            sniprintf(buf, max_len, "DMR");
             break;
         default:
             buf[0] = '\0';
