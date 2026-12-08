@@ -724,7 +724,8 @@ void dv_io_update(rtxStatus_t *status)
 
     if (platform_getPttStatus() && status->txDisable == 0 &&
         status->opStatus != OFF) {
-        int allowed = tx_vocoder_ready();
+        /* Auto mode only listens. */
+        int allowed = kind != DV_KIND_AUTO && tx_vocoder_ready();
 
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
         if (allowed && !freq_tx_permitted(status->txFrequency, false))

@@ -94,7 +94,8 @@ enum opmode
     OPMODE_DPMR  = 8,       /**< dPMR direct mode   */
     OPMODE_YSF   = 11,      /**< C4FM / YSF         */
     OPMODE_USB   = 9,       /**< SSB USB, RX only   */
-    OPMODE_LSB   = 10       /**< SSB LSB, RX only   */
+    OPMODE_LSB   = 10,      /**< SSB LSB, RX only   */
+    OPMODE_AUTO  = 12       /**< FM or digital, detected, RX only */
 };
 
 /**
