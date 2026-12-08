@@ -116,9 +116,18 @@ static nxdn_demod nx_rxm;
 static uint8_t nx_db[640];
 static size_t nx_dn;
 static int nx_soft;
+/*
+ * Symbols since the last good frame. The demodulators stop their onset
+ * check once a frame decodes; past this much silence they get it back,
+ * so the next call is acquired again (300 ms of symbols).
+ */
+#define NX_REACQ_SYMBOLS  720
+#define YSF_REACQ_SYMBOLS 1440
+static uint32_t nx_quiet;
 #ifdef CONFIG_YSF
 static ysf_mod ysf_txm;
 static ysf_demod ysf_rxm;
+static uint32_t ysf_quiet;
 static uint8_t ysf_db[960];
 static size_t ysf_dn;
 static uint8_t ysf_slot[8][13];
@@ -602,6 +611,7 @@ static int pull_nxdn(rtxStatus_t *status)
     remember(status, text);
     /* Stop restarting the clock on every noisy symbol. */
     nx_rxm.onset_reacquire = false;
+    nx_quiet = 0;
     /*
      * Option 3 is four voice slots. Anything else has stolen FACCH
      * where a vocoder frame would be.
@@ -772,6 +782,7 @@ static int pull_ysf(rtxStatus_t *status)
     }
     locked = 1;
     ysf_rxm.onset_reacquire = false;
+    ysf_quiet = 0;
     return 1;
 }
 #endif
@@ -889,6 +900,7 @@ void dv_link_reset(int new_kind, int rate)
      * symbol of the carrier is sliced as an inner level.
      */
     nx_rxm.onset_reacquire = true;
+    nx_quiet = 0;
     nx_dn = 0;
     nx_soft = (new_kind == DV_KIND_NXDN && rate <= 2400);
 #ifdef CONFIG_YSF
@@ -898,6 +910,7 @@ void dv_link_reset(int new_kind, int rate)
     ysf_demod_init(&ysf_rxm);
     ysf_hpf_inverse_init(&ysf_rxm.post, 40, YSF_RX_LEAK);
     ysf_rxm.onset_reacquire = true;
+    ysf_quiet = 0;
     ysf_dn = 0;
     ysf_slot_n = 0;
     ysf_slot_r = 0;
@@ -975,8 +988,19 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
             }
             nx_db[nx_dn++] = got[i];
         }
+        nx_quiet += (uint32_t) produced;
         while (pull_nxdn(status))
             ;
+        /*
+         * The first good frame turns the onset check off and nothing
+         * turned it back on: after the first call the level tracker
+         * settled on the open-squelch noise (about 7x the signal) and
+         * every later call was sliced as inner levels, so nothing more
+         * was received until the mode was reset. On a real capture
+         * played as three calls: 8 0 0 frames before, 8 9 8 after.
+         */
+        if (!nx_rxm.onset_reacquire && nx_quiet > NX_REACQ_SYMBOLS)
+            nx_rxm.onset_reacquire = true;
         return;
     }
 
@@ -995,8 +1019,12 @@ void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
             }
             ysf_db[ysf_dn++] = got[i];
         }
+        ysf_quiet += (uint32_t) produced;
         while (pull_ysf(status))
             ;
+        /* As for NXDN: acquire the next call again. */
+        if (!ysf_rxm.onset_reacquire && ysf_quiet > YSF_REACQ_SYMBOLS)
+            ysf_rxm.onset_reacquire = true;
         return;
     }
 #endif
