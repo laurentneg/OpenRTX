@@ -639,3 +639,16 @@ hotspot).**
   numérique (seuls FM/AM/BLU, M17 et TETRA étaient pris en compte).
   D-STAR, NXDN, dPMR et C4FM tiennent maintenant le côté tant que des
   trames sont décodées (`dv_io_synced`).
+
+**8/12 (8), tone burst FM (demande de Laurent).**
+- PTT + MONI (la touche du quick menu) en FM : envoie la tonalité
+  d'ouverture de relais tant que MONI est tenue. Générateur de tonalité
+  1 du BK4819 (REG_70 gain 66, REG_71 = f x 10.32444), micro coupé
+  pendant la tonalité, porteuse gardée (REG_30 modifié sans reset).
+- Le BK4819 génère n'importe quelle fréquence : réglage Radio > Tone
+  Burst : 1750 (défaut), 2100, 1000, 1450 Hz. Stocké dans les 4 bits
+  libres de l'octet `kbd_timer` des réglages : taille et disposition de
+  la sauvegarde inchangées (valeur 0 = 1750 Hz pour les sauvegardes
+  existantes).
+- À vérifier à l'essai : ouverture du relais, fréquence exacte (facteur
+  10.32444 repris du firmware Quansheng) et niveau de déviation.
