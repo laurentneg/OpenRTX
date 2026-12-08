@@ -295,19 +295,45 @@ static int ds_dsync_err(size_t pos)
 }
 
 /*
- * D-STAR transmit, 48 kHz GMSK, sent with the sign flipped: dsd-fme
- * (which shows an AnyTone NXDN as normal) decoded the C62 as "-DSTAR",
- * inverted, and the hotspot's ADF7021 ignored it.
+ * D-STAR transmit, 48 kHz GMSK. Not inverted: dsd-fme shows the
+ * hotspot's own transmission as "-DSTAR", the same sense the C62
+ * sends (an inverted test made dsd-fme read "+DSTAR" and the hotspot
+ * still ignored it; the cause was the RPT1 padding).
  */
 static size_t ds_gmsk_tx(const uint8_t *bits, size_t nbits, int16_t *out,
                          size_t cap)
 {
-    size_t w = gmsk_tx(bits, nbits, out, cap);
-    size_t i;
+    return gmsk_tx(bits, nbits, out, cap);
+}
 
-    for (i = 0; i < w; i++)
-        out[i] = (int16_t) -out[i];
-    return w;
+/*
+ * Repeater callsigns: the module letter goes in the 8th position
+ * ("F4ALT  B"). Typed as "F4ALT B" it landed 7th and MMDVMHost
+ * dropped the header as "for wrong repeater".
+ */
+static void dstar_fix_module(char f[8])
+{
+    char call[8];
+    char mod = 0;
+    int n = 0;
+    int i = 0;
+
+    while (i < 8 && f[i] > ' ' && n < 7)
+        call[n++] = f[i++];
+    while (i < 8 && (f[i] == ' ' || f[i] == '\0'))
+        i++;
+    if (i < 8 && f[i] > ' ') {
+        mod = f[i++];
+        while (i < 8 && (f[i] == ' ' || f[i] == '\0'))
+            i++;
+        if (i < 8)
+            return;     /* something else: leave it as typed */
+    }
+    if (n == 0 || mod == 0 || memcmp(f, "DIRECT", 6) == 0)
+        return;
+    memset(f, ' ', 8);
+    memcpy(f, call, (size_t) n);
+    f[7] = mod;
 }
 
 static size_t dstar8_tx(const uint8_t *bits, size_t nbits,
@@ -473,6 +499,32 @@ static void dstar8_frame(rtxStatus_t *status)
      * +-DS_LAG bits. Three superframes without it end the call (no end
      * pattern received, carrier lost, or another station's noise).
      */
+    /*
+     * End of transmission (55 55 55 55 c8 7a, LSB first) where the
+     * next frame would start. Without this the frames after it, then
+     * the noise once the carrier drops, were played as voice until
+     * three syncs were missed: the odd sounds at each call end.
+     */
+    {
+        static const uint8_t eot[6] = { 0x55, 0x55, 0x55, 0x55,
+                                        0xc8, 0x7a };
+        int e = 0;
+
+        for (i = 0; i < 48 && e <= 4; i++)
+            if (ds_bit((size_t) (DS_LAG + ds_off) + i) !=
+                (int) ((eot[i >> 3] >> (i & 7)) & 1u))
+                e++;
+        if (e <= 4) {
+#if defined(PLATFORM_C62)
+            printf("dv rx: D-STAR end of call after %u frames\n", ds_fr);
+#endif
+            ds_in_voice = 0;
+            locked = 0;
+            ds_drop((size_t) (DS_LAG + ds_off) + 48);
+            ds_off = 0;
+            return;
+        }
+    }
     /*
      * A sync where none was expected: frames went missing (a lost
      * receive half is exactly one frame), so the count is off. Take
@@ -1981,6 +2033,8 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
              * the header must carry the repeater flag: MMDVMHost
              * drops a header without it ("non repeater RF header").
              */
+            dstar_fix_module(hdr.rpt1);
+            dstar_fix_module(hdr.rpt2);
             hdr.flags[0] = (hdr.rpt1[0] > ' ' &&
                             memcmp(hdr.rpt1, "DIRECT", 6) != 0)
                                ? 0x40u
