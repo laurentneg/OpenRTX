@@ -613,3 +613,12 @@ hotspot).**
   son, normal.
 - Reste : FT5D VW wide → C62 KO (logs FICH demandés), bruit de fond
   micro (comparaison NXDN demandée), émission VW (encodeur IMBE).
+
+**8/12 (6), édition des champs DV (demande de Laurent).**
+- En modifiant un indicatif existant (réglages DV), « supprimer »
+  vidait tout le champ et l'ancien texte revenait à la frappe suivante :
+  le curseur restait en position 0. Maintenant le curseur se place sur
+  le dernier caractère (espaces de fin retirés) : supprimer efface un
+  caractère à la fois, une touche ajoute à la fin. Même chose dans
+  l'éditeur de canal. Corrige aussi Entrée sans modification, qui ne
+  gardait que le premier caractère dans les réglages DV.
