@@ -24,6 +24,9 @@
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
+#ifdef CONFIG_DVAUTO
+#include "rtx/dv_auto.h"
+#endif
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "pmu.h"
@@ -206,6 +209,20 @@ void *ui_threadFunc(void *arg)
         }
 #endif
 
+#ifdef CONFIG_DVAUTO
+        /* Auto mode switches to the mode heard for the time of a PTT. */
+        {
+            static bool auto_was_ptt;
+            bool ptt = platform_getPttStatus();
+
+            if (ptt != auto_was_ptt &&
+                (state.channel.mode == OPMODE_AUTO ||
+                 state.dw_channel.mode == OPMODE_AUTO))
+                sync_rtx = true;
+            auto_was_ptt = ptt;
+        }
+#endif
+
         // If synchronization needed take mutex and update RTX configuration
         if(sync_rtx)
         {
@@ -231,6 +248,15 @@ void *ui_threadFunc(void *arg)
                 ch_snap = state.dw_channel;
             else
                 ch_snap = state.channel;
+#ifdef CONFIG_DVAUTO
+            /*
+             * Auto mode answers in the mode it heard, with what it
+             * heard (slot, talkgroup, repeaters...). Nothing heard on
+             * this frequency: no transmission.
+             */
+            if (ch_snap.mode == OPMODE_AUTO && platform_getPttStatus())
+                dv_link_auto_apply(&ch_snap);
+#endif
             set_snap = state.settings;
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
             dv_snap = state.dv;
@@ -285,6 +311,10 @@ void *ui_threadFunc(void *arg)
             tone_en  = state.tone_enabled;
             tx_disable = ch_snap.rx_only || state.txDisable ||
                          !freq_mode_tx_allowed(ch_snap.mode);
+#ifdef CONFIG_DVAUTO
+            if (ch_snap.mode == OPMODE_AUTO)
+                tx_disable = true;
+#endif
 #ifdef CONFIG_TETRA
             memcpy(ui_grp_snap, state.tetra_groups, sizeof(ui_grp_snap));
             memcpy(ui_list_snap, state.tetra_lists, sizeof(ui_list_snap));
