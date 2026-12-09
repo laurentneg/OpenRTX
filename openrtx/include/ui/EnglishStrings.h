@@ -134,5 +134,8 @@ const stringsTable_t englishStrings =
     .digital           = "Digital",
     .spectrumCols      = "Spectrum Cols",
     .spectrumJump      = "Spectrum Jump",
+    .header            = "Header",
+    .headerFull        = "Full",
+    .headerCompact     = "Compact",
 };
 #endif  // ENGLISHSTRINGS_H

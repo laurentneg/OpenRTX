@@ -252,6 +252,8 @@ int _ui_getDisplayEntryName(char *buf, uint8_t max_len, uint8_t index)
     if(index >= display_num) return -1;
     if(index == D_KBD)
         sniprintf(buf, max_len, "%s", currentLanguage->keypad);
+    else if(index == D_HEADER)
+        sniprintf(buf, max_len, "%s", currentLanguage->header);
     else
         sniprintf(buf, max_len, "%s", display_items[index]);
     return 0;
@@ -301,6 +303,12 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
                               currentLanguage->labelAndFreq);
                     break;
             }
+            return 0;
+        case D_HEADER:
+            sniprintf(buf, max_len, "%s",
+                      (last_state.settings.header_style == HEADER_COMPACT)
+                          ? currentLanguage->headerCompact
+                          : currentLanguage->headerFull);
             return 0;
     }
     sniprintf(buf, max_len, "%d", value);

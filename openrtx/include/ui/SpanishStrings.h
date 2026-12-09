@@ -134,5 +134,8 @@ const stringsTable_t spanishStrings =
     .digital           = "Digital",
     .spectrumCols      = "Columnas esp.",
     .spectrumJump      = "Salto espectro",
+    .header            = "Cabecera",
+    .headerFull        = "Completa",
+    .headerCompact     = "Compacta",
 };
 #endif  // SPANISHSTRINGS_H

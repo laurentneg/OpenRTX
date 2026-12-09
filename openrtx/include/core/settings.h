@@ -44,6 +44,17 @@ typedef enum
 ch_display_t;
 
 /**
+ * Main-screen header. Compact puts the mode, a small S-meter and the
+ * battery on one line and drops the S-meter at the bottom.
+ */
+typedef enum
+{
+    HEADER_FULL    = 0,
+    HEADER_COMPACT = 1
+}
+header_style_t;
+
+/**
  * Dual-watch dwell time while the inactive side is quiet.
  */
 typedef enum
@@ -85,6 +96,7 @@ typedef struct
             _reserved2      : 1;  // (bits of the old kbd_timer byte)
     uint8_t spectrum_bins;        // Spectrum columns, see spectrum_bins_valid
     uint8_t spectrum_jump;        // Spectrum P1/P2 long-press jump, in steps
+    uint8_t header_style;         // header_style_t
 }
 __attribute__((packed)) settings_t;
 
@@ -133,6 +145,7 @@ static const settings_t default_settings =
     0,                            // not used
     SPECTRUM_BINS_DEFAULT,        // Spectrum columns
     SPECTRUM_JUMP_DEFAULT,        // Spectrum long-press jump, in steps
+    HEADER_FULL,                  // Full header and bottom S-meter
 };
 
 /*

@@ -309,8 +309,264 @@ void _ui_drawMainBackground()
     gfx_drawHLine(CONFIG_SCREEN_HEIGHT - layout.bottom_h - 1, layout.hline_h, color_grey);
 }
 
+/* Height of the compact header bar, divider excluded. */
+#define COMPACT_TOP_H 11
+
+/*
+ * The compact header replaces the top bar and the bottom S-meter on the
+ * VFO and memory screens only. Menus, the spectrum and the macro menu
+ * keep the full layout.
+ */
+static bool _ui_headerCompact(void)
+{
+    uint8_t scr = last_state.ui_screen;
+
+    if (last_state.settings.header_style != HEADER_COMPACT)
+        return false;
+    return scr == MAIN_VFO || scr == MAIN_MEM || scr == MAIN_VFO_INPUT;
+}
+
+/* First free row under the header of a main screen. */
+static uint16_t _ui_mainAreaTop(void)
+{
+    return _ui_headerCompact() ? (uint16_t)(COMPACT_TOP_H + 1)
+                               : layout.top_h;
+}
+
+/* Row under the last one free above the bottom S-meter. */
+static uint16_t _ui_mainAreaBottom(void)
+{
+    if (_ui_headerCompact())
+        return CONFIG_SCREEN_HEIGHT;
+    return (uint16_t)(CONFIG_SCREEN_HEIGHT - layout.bottom_h -
+                      layout.bottom_pad);
+}
+
+/* Short mode name for the compact header badge. */
+static const char *_ui_modeBadge(const channel_t *ch)
+{
+    switch (ch->mode)
+    {
+        case OPMODE_FM:
+            return (ch->bandwidth == BW_12_5) ? "NFM" : "FM";
+        case OPMODE_AM:
+            return "AM";
+        case OPMODE_USB:
+            return "USB";
+        case OPMODE_LSB:
+            return "LSB";
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+            return "M17";
+#endif
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+            return "TETRA";
+#endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+            return "DSTR";
+#endif
+#ifdef CONFIG_NXDN
+        case OPMODE_NXDN:
+            return "NXDN";
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+            return "C4FM";
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            return "dPMR";
+#endif
+#ifdef CONFIG_DMR
+        case OPMODE_DMR:
+            return "DMR";
+#endif
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+            return "AUTO";
+#endif
+        default:
+            return "---";
+    }
+}
+
+/* "S0".."S9", then "S9+10", "S9+20"... in 10 dB steps. */
+static void _ui_formatSlevel(char *buf, size_t len, rssi_t rssi)
+{
+    uint8_t s = rssiToSlevel(rssi);
+
+    if (s >= 10 && rssi >= -63)
+        sniprintf(buf, len, "S9+%d", (int)(((rssi + 73) / 10) * 10));
+    else if (s > 9)
+        sniprintf(buf, len, "S9");
+    else
+        sniprintf(buf, len, "S%u", (unsigned)s);
+}
+
+/*
+ * Compact S-meter: eight rising bars, white up to S9 and red above,
+ * then the S value. In FM-type modes a yellow line under the bars
+ * shows the squelch level, as the bar of the full meter does.
+ *
+ * @return x after the meter text.
+ */
+static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
+                                   bool show_sql)
+{
+    /* S-level that lights each bar. */
+    static const uint8_t lit_at[8] = { 1, 3, 5, 7, 8, 9, 10, 11 };
+    const uint16_t bar_w = 3;
+    const uint16_t gap = 1;
+    const uint16_t bars_h = (uint16_t)(h - 2);
+    uint8_t s = rssiToSlevel(rssi);
+    char txt[8];
+
+    for (uint8_t i = 0; i < 8; i++)
+    {
+        uint16_t bh = (uint16_t)(2 + (bars_h - 2) * i / 7);
+        point_t o = { (int16_t)(x + i * (bar_w + gap)),
+                      (int16_t)(1 + bars_h - bh) };
+        color_t col = color_dim;
+
+        if (s >= lit_at[i])
+            col = (lit_at[i] > 9) ? color_red : color_white;
+        gfx_drawRect(o, bar_w, bh, col, true);
+    }
+
+    if (show_sql)
+    {
+        uint16_t meter_w = (uint16_t)(8 * (bar_w + gap) - gap);
+        uint16_t sql_w = (uint16_t)(meter_w * last_state.settings.sqlLevel /
+                                    15);
+
+        if (sql_w > 0)
+            gfx_drawRect((point_t){ (int16_t)x, (int16_t)(h - 1) },
+                         sql_w, 1, yellow_fab413, true);
+    }
+
+    x = (uint16_t)(x + 8 * (bar_w + gap) + 2);
+    _ui_formatSlevel(txt, sizeof(txt), rssi);
+    gfx_print((point_t){ (int16_t)x,
+                         (int16_t)(1 + gfx_getFontAscent(FONT_SIZE_6PT)) },
+              FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+              (s > 9) ? color_red : color_white, "%s", txt);
+    return (uint16_t)(x + gfx_getTextWidth(FONT_SIZE_6PT, txt));
+}
+
+/*
+ * One line on top: mode badge, small S-meter, lock, battery. The
+ * badge follows the VFO being edited; in dual watch it takes the colour
+ * of that side.
+ */
+static void _ui_drawCompactTop(ui_state_t *ui_state)
+{
+    const uint16_t h = COMPACT_TOP_H;
+    const uint16_t pad = 2;
+    const fontSize_t fs = FONT_SIZE_6PT;
+    uint16_t base = (uint16_t)(1 + gfx_getFontAscent(fs));
+    const channel_t *fch = &last_state.channel;
+    color_t badge_col = color_blue;
+    const char *badge;
+    uint16_t x = pad;
+    uint16_t right = (uint16_t)(CONFIG_SCREEN_WIDTH - pad);
+    bool fm_like;
+
+    if (last_state.settings.dual_watch)
+    {
+        if (last_state.dw_focus_b != last_state.dw_side_b)
+            fch = &last_state.dw_channel;
+        if (last_state.dw_focus_b)
+            badge_col = color_orange;
+    }
+
+    /* Mode badge */
+    badge = _ui_modeBadge(fch);
+    {
+        uint16_t tw = gfx_getTextWidth(fs, badge);
+
+        gfx_drawRect((point_t){ (int16_t)x, 0 }, (uint16_t)(tw + 6), h,
+                     badge_col, true);
+        gfx_print((point_t){ (int16_t)(x + 3), (int16_t)base }, fs,
+                  TEXT_ALIGN_LEFT, color_white, "%s", badge);
+        x = (uint16_t)(x + tw + 6 + 4);
+    }
+
+    /* Battery on the right */
+#ifdef CONFIG_BAT_NONE
+    {
+        char v[8];
+        uint16_t vw;
+
+        sniprintf(v, sizeof(v), "%u.%uV", last_state.v_bat / 1000,
+                  (last_state.v_bat % 1000) / 100);
+        vw = gfx_getTextWidth(fs, v);
+        right = (uint16_t)(right - vw);
+        gfx_print((point_t){ (int16_t)right, (int16_t)base }, fs,
+                  TEXT_ALIGN_LEFT, color_white, "%s", v);
+    }
+#else
+    if (last_state.settings.showBatteryIcon)
+    {
+        uint16_t bw = 16;
+        uint16_t bh = (uint16_t)(h - 3);
+
+        right = (uint16_t)(right - bw);
+        gfx_drawBattery((point_t){ (int16_t)right, 2 }, bw, bh,
+                        last_state.charge);
+    }
+    else
+    {
+        char pct[6];
+        uint16_t pw;
+
+        sniprintf(pct, sizeof(pct), "%d%%", last_state.charge);
+        pw = gfx_getTextWidth(fs, pct);
+        right = (uint16_t)(right - pw);
+        gfx_print((point_t){ (int16_t)right, (int16_t)base }, fs,
+                  TEXT_ALIGN_LEFT, color_white, "%s", pct);
+    }
+#endif
+
+    /* Keypad lock, left of the battery */
+    if (ui_state->input_locked)
+    {
+        right = (uint16_t)(right - 10);
+        gfx_drawSymbol((point_t){ (int16_t)right, (int16_t)base },
+                       SYMBOLS_SIZE_6PT, TEXT_ALIGN_LEFT, color_white,
+                       SYMBOL_LOCK);
+    }
+
+    /* S-meter in what is left between the badge and the icons */
+    switch (last_state.channel.mode)
+    {
+        case OPMODE_DMR:
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+#endif
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+#endif
+            fm_like = false;
+            break;
+        default:
+            fm_like = true;
+            break;
+    }
+    if (right > x + 60)
+        _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like);
+
+    gfx_drawHLine(h, 1, color_grey);
+}
+
 void _ui_drawMainTop(ui_state_t * ui_state)
 {
+    if (_ui_headerCompact())
+    {
+        _ui_drawCompactTop(ui_state);
+        return;
+    }
 #ifdef CONFIG_RTC
     // Print clock on top bar
     datetime_t local_time = utcToLocalTime(last_state.time,
@@ -1448,9 +1704,8 @@ static void _ui_drawDualWatch(const ui_state_t *ui)
     uint16_t idx_b;
     bool ptt = platform_getPttStatus();
     bool receiving = !ptt && dual_watch_rx_active();
-    uint16_t top = layout.top_h + 1;
-    uint16_t bottom = CONFIG_SCREEN_HEIGHT - layout.bottom_h -
-                      layout.bottom_pad;
+    uint16_t top = (uint16_t)(_ui_mainAreaTop() + 1);
+    uint16_t bottom = _ui_mainAreaBottom();
     uint16_t usable = (bottom > top + 1) ? (uint16_t)(bottom - top - 1) : 0;
     uint16_t panel_h = usable / 2;
     uint16_t mid_y = (uint16_t)(top + panel_h);
@@ -1497,7 +1752,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
 {
     const channel_t *ch = &last_state.channel;
     const uint16_t pad = 4;
-    uint16_t y = (uint16_t)(layout.top_h + 3);
+    uint16_t y = (uint16_t)(_ui_mainAreaTop() + 3);
     char mode_tag[20] = { 0 };
     char mark[8];
     bool ptt = platform_getPttStatus();
@@ -1544,8 +1799,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
      */
     {
         uint16_t info_y = (uint16_t)(y + 16);
-        uint16_t info_bot = (uint16_t)(CONFIG_SCREEN_HEIGHT - layout.bottom_h -
-                                       layout.bottom_pad);
+        uint16_t info_bot = _ui_mainAreaBottom();
         uint16_t info_h = (info_bot > info_y) ? (uint16_t)(info_bot - info_y)
                                               : 0;
         _ui_drawChannelInfo(info_y, info_h, ch, mem_mode, ptt);
@@ -1593,7 +1847,9 @@ void _ui_drawMainVFO(ui_state_t* ui_state)
         _ui_drawSingleVfoBody(false, ui_state);
     }
 
-    _ui_drawMainBottom();
+    /* The compact header carries the S-meter. */
+    if (!_ui_headerCompact())
+        _ui_drawMainBottom();
 }
 
 void _ui_drawMainVFOInput(ui_state_t* ui_state)
@@ -1601,7 +1857,9 @@ void _ui_drawMainVFOInput(ui_state_t* ui_state)
     gfx_clearScreen();
     _ui_drawMainTop(ui_state);
     _ui_drawVFOMiddleInput(ui_state);
-    _ui_drawMainBottom();
+    /* The compact header carries the S-meter. */
+    if (!_ui_headerCompact())
+        _ui_drawMainBottom();
 }
 
 void _ui_drawMainMEM(ui_state_t* ui_state)
@@ -1631,7 +1889,9 @@ void _ui_drawMainMEM(ui_state_t* ui_state)
         _ui_drawSingleVfoBody(true, ui_state);
     }
 
-    _ui_drawMainBottom();
+    /* The compact header carries the S-meter. */
+    if (!_ui_headerCompact())
+        _ui_drawMainBottom();
 }
 
 static uint16_t _ui_rssi_px(int16_t dbm, uint16_t height)

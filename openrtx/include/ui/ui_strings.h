@@ -139,6 +139,9 @@ typedef struct
     const char *digital;
     const char *spectrumCols;
     const char *spectrumJump;
+    const char *header;
+    const char *headerFull;
+    const char *headerCompact;
 }
 stringsTable_t;
 

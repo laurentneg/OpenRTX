@@ -44,9 +44,14 @@ __attribute__((packed)) c62_channel_prefix_t;
  * Bytes of settings_t stored in place, as in v7 and before. Fields added
  * to settings_t later start at spectrum_bins and are stored at the end
  * of the image, so older images keep their layout.
+ *
+ * The tail area has a fixed size: a field appended to settings_t takes
+ * spare bytes without changing the image. Spare bytes are stored as 0,
+ * so a new field must use 0 as its default, or be sanitised at boot.
  */
-#define C62_SETTINGS_PREFIX (offsetof(settings_t, spectrum_bins))
-#define C62_SETTINGS_TAIL   (sizeof(settings_t) - C62_SETTINGS_PREFIX)
+#define C62_SETTINGS_PREFIX     (offsetof(settings_t, spectrum_bins))
+#define C62_SETTINGS_TAIL       (sizeof(settings_t) - C62_SETTINGS_PREFIX)
+#define C62_SETTINGS_TAIL_SPACE 32u
 
 typedef struct
 {
@@ -56,9 +61,12 @@ __attribute__((packed)) c62_settings_prefix_t;
 
 typedef struct
 {
-    uint8_t raw[C62_SETTINGS_TAIL];
+    uint8_t raw[C62_SETTINGS_TAIL_SPACE];
 }
 __attribute__((packed)) c62_settings_tail_t;
+
+_Static_assert(C62_SETTINGS_TAIL <= C62_SETTINGS_TAIL_SPACE,
+               "settings_t outgrew the C62 settings tail");
 
 /**
  * On-flash / RAM image for C62 settings, VFOs, channels and TETRA data.
@@ -99,6 +107,7 @@ static inline void c62_settings_store(c62_storage_t *s,
                                       const settings_t *src)
 {
     memcpy(s->settings.raw, src, C62_SETTINGS_PREFIX);
+    memset(s->settings_tail.raw, 0, sizeof(s->settings_tail.raw));
     memcpy(s->settings_tail.raw, (const uint8_t *)src + C62_SETTINGS_PREFIX,
            C62_SETTINGS_TAIL);
 }
