@@ -78,6 +78,13 @@ void state_init()
     if (nvm_readDmrConfig(&state.dmr) < 0 || state.dmr.my_id == 0)
         dmr_config_defaults(&state.dmr);
 
+    /* First start with identities: the global values become "Default". */
+    if (nvm_readIdentities(&state.identities) < 0)
+        memset(&state.identities, 0, sizeof(state.identities));
+    if (identity_migrate(&state.identities, state.settings.callsign,
+                         &state.dv, state.dmr.my_id))
+        nvm_writeIdentities(&state.identities);
+
     /*
      * Initialise remaining fields
      */
@@ -300,6 +307,10 @@ void state_resetSettingsAndVfo()
     memset(state.tetra_lists, 0, sizeof(state.tetra_lists));
     dv_config_defaults(&state.dv, state.settings.callsign);
     dmr_config_defaults(&state.dmr);
+    memset(&state.identities, 0, sizeof(state.identities));
+    identity_migrate(&state.identities, state.settings.callsign, &state.dv,
+                     state.dmr.my_id);
+    nvm_writeIdentities(&state.identities);
     state.dw_side_b = false;
     state.dw_focus_b = false;
     state.settings.dual_watch = 0;

@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include "core/cps.h"
 #include "core/dv_config.h"
+#include "core/identity.h"
 #include "core/gps.h"
 
 #ifdef __cplusplus
@@ -65,6 +66,7 @@ typedef struct {
     tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
     dvConfig_t dv;          /* D-STAR, NXDN and dPMR addresses */
     dmrConfig_t dmr;        /* DMR ID, contacts, receive lists */
+    identityTable_t identities; /* named identities, see core/identity.h */
 } state_t;
 
 extern const uint32_t freq_steps[];
