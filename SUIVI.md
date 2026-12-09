@@ -800,3 +800,31 @@ essayer le 9/12.
   inchangés. Build OK (FLASH 65,7 %, RAM 77,6 %).
 - Reste : artefacts audio en réception DMR sur la C62 (attente des
   lignes console « dv rx: DMR end of call … »).
+
+**9/12 (1), demandes de Laurent avant les tests.**
+- Label du canal : le curseur se place après le dernier caractère, une
+  touche ajoute au lieu de remplacer.
+- Fréquences dans l'éditeur de canal : Entrée valide les chiffres déjà
+  tapés, les zéros manquants sont ajoutés (comme sur le VFO).
+- Mode Auto (dégelé pour ces demandes) :
+  - FM muette tant que ce n'est pas de la FM : il faut 500 ms de
+    porteuse sans aucune sync numérique (D-STAR, NXDN, C4FM, DMR) avant
+    d'ouvrir l'audio. Banc : 0 trame FM entendue avant le verrouillage
+    en D-STAR, NXDN et DMR, en début d'appel et en entrée tardive
+    (C4FM : le signal de banc a des trous, pas représentatif) ; FM voix
+    ouverte à 0,5 s, aucune fausse détection numérique sur 20 s de voix.
+  - Dernier mode entendu sur la fréquence gardé : il s'ouvre dès sa
+    première sync, sans attendre la confirmation (LC DMR, en-tête
+    D-STAR…), FM en 100 ms ; la détection des autres modes continue.
+    Banc : après un appel numérique, 10 s de voix FM puis 30 s de bruit
+    porteuse ouverte : aucun faux verrouillage.
+  - Réglages détectés gardés jusqu'à un autre mode ou un changement de
+    fréquence : D-STAR RPT1/RPT2 de l'en-tête (inversés s'ils viennent
+    de la sortie d'un relais, passerelle G en RPT1) et UR CQCQCQ ; NXDN
+    RAN et groupe ; C4FM DG-ID (RX et TX) ; DMR CC, TS (sync directe ou
+    CACH) et TG, ou l'appelant pour un appel privé.
+  - PTT en Auto : la radio émet dans le mode détecté avec ces réglages
+    (bascule de mode le temps du PTT). Rien de détecté : pas d'émission.
+  - Enregistrer le VFO Auto dans un canal : le canal prend le mode
+    détecté et ses réglages.
+- Build OK (FLASH 65,8 %, RAM 77,6 %). Non flashé.
