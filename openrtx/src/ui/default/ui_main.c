@@ -2873,10 +2873,30 @@ static void _ui_drawTetraMark(bool mem_mode)
 {
     char mark[8];
 
+    uint16_t x = layout.horizontal_pad;
+    uint16_t y = (uint16_t)(layout.top_h + 1);
+    const channel_t *ch = &last_state.channel;
+
     _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
-    _ui_drawChip(layout.horizontal_pad, (uint16_t)(layout.top_h + 1),
-                 mem_mode ? ui_theme()->mark_mem : ui_theme()->mark_vfo,
-                 mark);
+    x = (uint16_t)(x + _ui_drawChip(x, y,
+                                    mem_mode ? ui_theme()->mark_mem
+                                             : ui_theme()->mark_vfo,
+                                    mark) + 4);
+
+    /* The channel label next to the chip, as Ch Display asks. */
+    if (mem_mode && ch->name[0] != '\0' &&
+        last_state.settings.ch_display != CH_DISPLAY_FREQ &&
+        x + 8 < CONFIG_SCREEN_WIDTH)
+    {
+        const fontSize_t fs = FONT_SIZE_8PT;
+        char fit[CPS_STR_SIZE];
+
+        _ui_truncateToWidth(fit, sizeof(fit), fs, ch->name,
+                            (uint16_t)(CONFIG_SCREEN_WIDTH - x - 2));
+        gfx_print((point_t){ (int16_t)x,
+                             (int16_t)(y + 1 + gfx_getFontAscent(fs)) },
+                  fs, TEXT_ALIGN_LEFT, color_white, "%s", fit);
+    }
 }
 #endif
 
