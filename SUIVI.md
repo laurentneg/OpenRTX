@@ -1028,3 +1028,23 @@ Essais sur le poste à venir.
   par la largeur, à vérifier à l'écoute).
 Build C62 OK (FLASH 68,4 %, RAM 82,7 %). Captures dans
 `captures/retours/`.
+
+**9/12 (16), scan mémoire / VFO en single watch (non flashé).**
+Conception : `/home/laurent/c62/scan-conception.md`. Réglages par défaut
+dans des constantes de `openrtx/include/core/scan.h` (reprise 5 s, arrêt
+sur signal valide, ±1 MHz au pas du VFO, fenêtres de confirmation
+150/300/600 ms).
+- Liste mémoire partagée spectre/scan (839adacd).
+- Moteur de scan (ab15f5d9) : lots de 16 fréquences sondés par RSSI
+  (balayage table du spectre), candidat chargé comme vrai canal et
+  confirmé comme l'activité du dual watch (squelch+tonalité, synchro
+  numérique, LSF M17) ; décodeurs non modifiés. TETRA exclu. Pendant le
+  scan, le canal sauvegardé reste celui de départ. Test Catch2
+  « Scan Test » (8 cas).
+- Interface (f8c8ece9) : appui long * lance/arrête, Esc retour au
+  départ, OK garde le canal, ▲▼/molette suivant, P2 ignore le canal
+  jusqu'à la fin du scan ; puce SCAN (orange balayage, verte signal,
+  grise confirmation ou décompte). PTT pendant le défilement : retour
+  au canal de départ, émission dessus, reprise 5 s après.
+Pas encore en dual watch ni dans le menu. Build C62 OK (FLASH 68,7 %,
+RAM 82,9 %). Captures `captures/retours/E_scan_*.png`.
