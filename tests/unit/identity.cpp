@@ -159,3 +159,38 @@ TEST_CASE("A damaged table is repaired", "[identity]")
     REQUIRE(identity_count(&empty) == 1);
     REQUIRE(empty.ids[empty.def].used == 1);
 }
+
+TEST_CASE("DMR sends the identity's DMR ID, dPMR its dPMR ID", "[identity]")
+{
+    identityTable_t t = migrated();
+    identity_t id;
+
+    /* Distinct DMR ID and dPMR ID in the channel's identity. */
+    identity_t *b = &t.ids[2];
+    memcpy(b->label, "Both", 4);
+    b->dmr_id = 2085555;
+    b->dpmr_own = 1112223;
+    b->used = 1;
+    identity_resolve(&t, 3, &id);
+
+    /*
+     * DMR: dv_link.c takes the LC source (and the private call match)
+     * from dv.dpmr_own, which threads.c fills with the radio DMR ID.
+     */
+    dvConfig_t dv = channelDv(0, 0, 2081234, true);
+    identity_applyDv(&dv, &id, true);
+    REQUIRE(dv.dpmr_own == 2085555);
+    REQUIRE(dv.dpmr_own != 1112223);
+
+    /* dPMR: the dPMR ID, not the DMR ID. */
+    dv = channelDv(0, 0, 0, false);
+    identity_applyDv(&dv, &id, false);
+    REQUIRE(dv.dpmr_own == 1112223);
+
+    /* DMR identity without a DMR ID: the default identity's. */
+    b->dmr_id = 0;
+    identity_resolve(&t, 3, &id);
+    dv = channelDv(0, 0, 2081234, true);
+    identity_applyDv(&dv, &id, true);
+    REQUIRE(dv.dpmr_own == 2081234);
+}
