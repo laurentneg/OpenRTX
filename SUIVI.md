@@ -904,3 +904,15 @@ importés 0x2C4000 (560 Kio, soit 13 032 contacts avec l'index des
 indicatifs). Pas de xmodem sur le C62 (backup.c est pour les W25Qx) :
 l'import passe par cskburn, comme le codeplug CHIRP. Attention :
 `c62_chirp.py import` sans `--from` efface aussi les contacts.
+
+**9/12 (9), base de contacts : format et outil (étape 5b).**
+`scripts/c62_contacts.py build contacts.csv contacts.bin` lit le CSV
+AnyTone « Digital Contact List » (colonne `Mode` en option : DMR par
+défaut, NXDN, dPMR, YSF, DSTAR, M17, TETRA) et écrit l'image à flasher à
+0x2C0000 (journal vidé puis image). Fiches de 42 octets triées par
+(mode, ID) : ID 4, mode 1, drapeaux 1 (groupe, alerte), indicatif 8, nom
+16, ville 12 ; puis un index des indicatifs (2 octets par fiche) ; en-tête
+32 octets avec CRC-32. Taille : 10 000 contacts = 440 032 octets ;
+50 000 = 2 200 032 octets, trop pour le C62 (13 032 au plus).
+`export` relit un dump et applique les modifications du poste. Tests :
+`python3 scripts/test_c62_contacts.py`, 10 tests OK. Rien envoyé au poste.

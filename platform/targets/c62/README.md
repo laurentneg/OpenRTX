@@ -132,3 +132,35 @@ partition. The settings use less than 40 KiB of their 64 KiB.
 An `import` without `--from` erases the whole partition, contacts
 included. Read the partition first and pass it with `--from`, or write
 the contacts again afterwards.
+
+## Contacts
+
+The radio looks up names for DMR, NXDN, dPMR, C4FM and D-STAR calls in a
+contacts database. Its source is an AnyTone "Digital Contact List" CSV
+(`Radio ID`, `Callsign`, `Name`, `City`, `Call Type`, `Call Alert`, ...).
+An optional `Mode` column (`DMR`, `NXDN`, `dPMR`, `YSF`, `DSTAR`, `M17`,
+`TETRA`) adds contacts of other modes; rows without it are DMR. Names
+lose their accents, callsigns keep 8 characters, names 16 and cities 12.
+The radio holds up to 13,032 contacts (13,652 with `--no-index`, which
+turns off callsign search).
+
+```bash
+python3 scripts/c62_contacts.py build contacts.csv contacts.bin
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v 0x2c0000 contacts.bin
+```
+
+This replaces the contacts and drops the edits made on the radio. To
+keep them, export first: `export` reads a flash dump, the storage
+partition or a built image and applies the radio's edits.
+
+```bash
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
+    --read 0x2b0000:0xa0000:c62-storage.bin
+python3 scripts/c62_contacts.py export c62-storage.bin contacts.csv
+```
+
+`build --keep-journal` writes only the image, at `0x2c4000`, and the
+radio's edits stay on top of it. In the simulator, copy the image to
+`contacts.bin` in `$XDG_STATE_HOME/OpenRTX/` (by default
+`~/.local/state/OpenRTX/`). Run the tests with
+`python3 scripts/test_c62_contacts.py`.
