@@ -194,7 +194,8 @@ const char *display_items[] =
     "Timer",
     "Keypad",
     "Battery Icon",
-    "Ch Display"
+    "Ch Display",
+    "Header"
 };
 
 #ifdef CONFIG_GPS
@@ -3976,6 +3977,12 @@ void ui_updateFSM(bool *sync_rtx)
                             else
                                 state.settings.ch_display -= 1;
                             break;
+                        case D_HEADER:
+                            state.settings.header_style =
+                                (state.settings.header_style == HEADER_FULL)
+                                    ? HEADER_COMPACT
+                                    : HEADER_FULL;
+                            break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
                     }
@@ -4013,6 +4020,12 @@ void ui_updateFSM(bool *sync_rtx)
                         case D_CH_DISPLAY:
                             state.settings.ch_display =
                                 (state.settings.ch_display + 1) % 3;
+                            break;
+                        case D_HEADER:
+                            state.settings.header_style =
+                                (state.settings.header_style == HEADER_FULL)
+                                    ? HEADER_COMPACT
+                                    : HEADER_FULL;
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;

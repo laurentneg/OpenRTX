@@ -851,3 +851,17 @@ ligne du bas affiche x19…x159 entre le pas et SCAN/HOLD. Stockage C62
 v8 : les deux réglages sont ajoutés en fin d'image, une image v7 est
 reprise telle quelle avec ces valeurs par défaut. Build OK (FLASH 66,0 %,
 RAM 79,2 %). Émulateur OK. Non flashé.
+
+**9/12 (5), header compact (branche ui-refonte, étape 2).** Réglages >
+Affichage > « Header » : Complet (défaut, rien ne change) ou Compact.
+En Compact, sur les écrans VFO et mémoire : une barre de 11 px en haut
+avec le mode (FM, NFM, AM, USB, LSB, DMR, NXDN, C4FM, DSTR, dPMR, M17,
+TETRA, AUTO ; en bleu ou orange selon le VFO édité en dual watch), un
+S-mètre de 8 barres (blanc jusqu'à S9, rouge au-delà), la valeur (S0…S9,
+S9+10…), le squelch en trait jaune sous les barres (FM, AM, SSB, D-STAR,
+NXDN, C4FM, dPMR, Auto), le verrou et la batterie. Le S-mètre du bas
+disparaît ; la place revient au VFO (dual watch : panneaux de 41 à 57
+px). Menus, spectre et menu macro gardent l'affichage complet. Stockage
+C62 v8 : la fin des réglages a maintenant une taille fixe de 32 octets
+(pas de nouvelle version pour les réglages suivants). Build OK (FLASH
+66,1 %, RAM 79,2 %). Émulateur OK. Non flashé.

@@ -218,9 +218,12 @@ static bool c62_load_at(const struct flash_area *fa, off_t off,
         dmr_config_defaults(&snap.dmr);
     /* Images before v8 have no settings tail: take it from the defaults. */
     if (hdr.version < C62_STORAGE_VERSION)
+    {
+        memset(snap.settings_tail.raw, 0, sizeof(snap.settings_tail.raw));
         memcpy(snap.settings_tail.raw,
                (const uint8_t *)&default_settings + C62_SETTINGS_PREFIX,
                C62_SETTINGS_TAIL);
+    }
 
     *seq = hdr.sequence;
     return true;

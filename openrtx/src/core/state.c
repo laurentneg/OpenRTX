@@ -49,6 +49,8 @@ void state_init()
     if (state.settings.spectrum_jump < SPECTRUM_JUMP_MIN ||
         state.settings.spectrum_jump > SPECTRUM_JUMP_MAX)
         state.settings.spectrum_jump = SPECTRUM_JUMP_DEFAULT;
+    if (state.settings.header_style > HEADER_COMPACT)
+        state.settings.header_style = HEADER_FULL;
 
     /*
      * Try loading VFO configuration from nonvolatile memory and default to sane
