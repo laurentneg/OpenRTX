@@ -29,6 +29,7 @@ static uint8_t scan_index;
 static int16_t live_dbm[SPECTRUM_BINS_MAX];
 static int16_t peak_dbm[SPECTRUM_BINS_MAX];
 static bool list_mode;
+static uint32_t sweeps;
 static freq_t list_freq[SPECTRUM_BINS_MAX];
 
 static void ensure_lock(void)
@@ -287,6 +288,17 @@ void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift)
     pthread_mutex_unlock(&lock);
 }
 
+uint32_t spectrum_sweeps(void)
+{
+    uint32_t n;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    n = sweeps;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
 bool spectrum_is_list(void)
 {
     bool on;
@@ -489,6 +501,8 @@ static void write_sample(uint32_t seen, uint8_t index, rssi_t sample)
         if (live_dbm[index] > peak_dbm[index])
             peak_dbm[index] = live_dbm[index];
         scan_index = (uint8_t)((index + 1) % count);
+        if (scan_index == 0)
+            sweeps++;
     }
     pthread_mutex_unlock(&lock);
 }

@@ -129,6 +129,14 @@ void spectrum_start_list(const freq_t *freqs, uint8_t n);
  */
 void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift);
 
+/**
+ * Number of complete sweeps since boot: it changes once every column has
+ * been measured again.
+ *
+ * @return the sweep count.
+ */
+uint32_t spectrum_sweeps(void);
+
 /** @return true while the columns come from a table (memory scan). */
 bool spectrum_is_list(void);
 

@@ -1,0 +1,314 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "core/scan.h"
+#include "core/dual_watch.h"
+#include "core/mem_list.h"
+#include "core/spectrum.h"
+#include "core/state.h"
+#include "interfaces/delays.h"
+#include "interfaces/platform.h"
+#include "rtx/rtx.h"
+#include <string.h>
+
+/*
+ * The scan probes a batch of SCAN_BATCH entries with the spectrum's
+ * table sweep (RSSI only, in the RTX thread), then decides with
+ * scan_fsm. A candidate is loaded as a real channel and must show a
+ * valid signal, read the same way dual watch reads activity.
+ */
+
+static scanFsm_t fsm;
+static bool      on;
+static bool      mem_src;
+static bool      (*valid_ch)(const channel_t *ch);
+
+static channel_t home;
+static bool      home_is_mem;
+static uint16_t  home_index;
+
+static freq_t    vfo_lo;
+static freq_t    vfo_step;
+
+static freq_t    batch_freq[SCAN_BATCH];
+static uint16_t  batch_first;
+static uint16_t  batch_len;
+static uint32_t  batch_sweeps;
+
+static uint16_t  name_pos = 0xffff;
+static char      name_buf[CPS_STR_SIZE];
+
+static uint16_t wrap(uint32_t entry)
+{
+    return (uint16_t)(fsm.total ? entry % fsm.total : 0);
+}
+
+static freq_t entry_freq(uint16_t e)
+{
+    if (mem_src)
+        return mem_list.freq[e];
+    return vfo_lo + (freq_t)e * vfo_step;
+}
+
+static bool keep_for_scan(const channel_t *ch)
+{
+#ifdef CONFIG_TETRA
+    /* The TETRA control channel never goes quiet: not scanned yet. */
+    if (ch->mode == OPMODE_TETRA)
+        return false;
+#endif
+    return (valid_ch == NULL) || valid_ch(ch);
+}
+
+/* Squelch level as a threshold in dBm, the formula of OpMode_FM. */
+static int16_t threshold(void)
+{
+    return (int16_t)(-127 + (state.settings.sqlLevel * 66) / 15 + 1);
+}
+
+static uint32_t confirm_ms(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_FM:
+        case OPMODE_AM:
+        case OPMODE_USB:
+        case OPMODE_LSB:
+            return SCAN_CONFIRM_ANALOG_MS;
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+            return SCAN_CONFIRM_M17_MS;
+#endif
+        default:
+            return SCAN_CONFIRM_DV_MS;
+    }
+}
+
+static void go_home(void)
+{
+    state.channel = home;
+    state.channel_is_mem = home_is_mem;
+    state.channel_index = home_index;
+}
+
+static void start_batch(void)
+{
+    uint16_t n = (fsm.total < SCAN_BATCH) ? fsm.total : SCAN_BATCH;
+
+    for (uint16_t i = 0; i < n; i++)
+    {
+        uint16_t e = wrap((uint32_t)fsm.next + i);
+
+        batch_freq[i] = scan_fsm_skipped(&fsm, e) ? 0 : entry_freq(e);
+    }
+    batch_first = fsm.next;
+    batch_len = n;
+    batch_sweeps = spectrum_sweeps();
+    spectrum_start_list(batch_freq, (uint8_t)n);
+}
+
+static void listen(void)
+{
+    channel_t ch;
+
+    spectrum_stop();
+    if (mem_src)
+    {
+        if (mem_list_read(&mem_list, fsm.cur, &ch) != 0)
+            ch = home;
+        state.channel = ch;
+        state.channel_is_mem = true;
+        state.channel_index = mem_list.sel[fsm.cur];
+    }
+    else
+    {
+        freq_t f = entry_freq(fsm.cur);
+
+        ch = home;
+        ch.rx_frequency = f;
+        ch.tx_frequency = (freq_t)((int64_t)f + (int64_t)home.tx_frequency -
+                                   (int64_t)home.rx_frequency);
+        state.channel = ch;
+    }
+    fsm.confirm_ms = confirm_ms(state.channel.mode);
+}
+
+static void act(scanAction_t a, bool *sync_rtx)
+{
+    switch (a)
+    {
+        case SCAN_ACT_SWEEP:
+            go_home();
+            start_batch();
+            break;
+        case SCAN_ACT_LISTEN:
+            listen();
+            *sync_rtx = true;
+            break;
+        case SCAN_ACT_HOME:
+            spectrum_stop();
+            go_home();
+            *sync_rtx = true;
+            break;
+        default:
+            break;
+    }
+}
+
+bool scan_start(bool (*valid)(const channel_t *ch))
+{
+    uint16_t total;
+    uint16_t first;
+
+    if (on)
+        return true;
+    if (state.settings.dual_watch || spectrum_is_active())
+        return false;
+#ifdef CONFIG_TETRA
+    if (!state.channel_is_mem && state.channel.mode == OPMODE_TETRA)
+        return false;
+#endif
+
+    valid_ch = valid;
+    home = state.channel;
+    home_is_mem = state.channel_is_mem;
+    home_index = state.channel_index;
+    mem_src = home_is_mem;
+
+    if (mem_src)
+    {
+        uint16_t pos = 0;
+
+        total = mem_list_build(&mem_list, state.bank_enabled, state.bank,
+                               home_index, &pos, keep_for_scan);
+        first = (uint16_t)(pos + 1);
+    }
+    else
+    {
+        uint32_t half;
+
+        vfo_step = freq_steps[state.step_index];
+        if (vfo_step == 0)
+            vfo_step = 12500;
+        half = SCAN_VFO_SPAN_HZ / vfo_step;
+        if (2 * half + 1 > SCAN_LIST_MAX)
+            half = (SCAN_LIST_MAX - 1) / 2;
+        if (home.rx_frequency < half * vfo_step)
+            half = home.rx_frequency / vfo_step;
+        vfo_lo = home.rx_frequency - half * vfo_step;
+        total = (uint16_t)(2 * half + 1);
+        first = (uint16_t)(half + 1);
+    }
+
+    if (scan_fsm_start(&fsm, total, first, SCAN_RESUME_MS,
+                       SCAN_CARRIER_ONLY, getTick()) != SCAN_ACT_SWEEP)
+        return false;
+    on = true;
+    name_pos = 0xffff;
+    start_batch();
+    return true;
+}
+
+void scan_stop(bool keep, bool *sync_rtx)
+{
+    if (!on)
+        return;
+    spectrum_stop();
+    if (keep && (fsm.phase == SCAN_HOLD || fsm.phase == SCAN_CONFIRM))
+    {
+        /* The VFO snapshot stays the VFO the scan started from. */
+        if (state.channel_is_mem && !home_is_mem)
+            state.vfo_channel = home;
+        else if (!state.channel_is_mem)
+            state.vfo_channel = state.channel;
+    }
+    else
+        go_home();
+    on = false;
+    fsm.phase = SCAN_OFF;
+    *sync_rtx = true;
+}
+
+bool scan_is_on(void)
+{
+    return on;
+}
+
+void scan_next(bool exclude)
+{
+    bool unused = false;
+
+    if (!on)
+        return;
+    act(scan_fsm_next(&fsm, exclude), &unused);
+}
+
+void scan_task(bool *sync_rtx)
+{
+    scanInput_t in;
+    static int16_t live[SCAN_BATCH];
+
+    if (!on)
+        return;
+
+    memset(&in, 0, sizeof(in));
+    in.now = getTick();
+    in.ptt = platform_getPttStatus();
+    in.hit = -1;
+    if (fsm.phase == SCAN_CONFIRM || fsm.phase == SCAN_HOLD)
+        in.active = dual_watch_rx_active();
+    if (fsm.phase == SCAN_SWEEP && spectrum_sweeps() != batch_sweeps)
+    {
+        spectrum_copy(live, NULL, (uint8_t)batch_len);
+        in.batch_done = true;
+        in.batch_len = batch_len;
+        in.hit = scan_fsm_pick(&fsm, live, batch_len, batch_first,
+                               threshold());
+    }
+    act(scan_fsm_step(&fsm, &in), sync_rtx);
+}
+
+void scan_view(scanView_t *view)
+{
+    uint16_t e;
+
+    memset(view, 0, sizeof(*view));
+    if (!on)
+        return;
+    view->phase = fsm.phase;
+    view->mem = mem_src;
+    view->total = fsm.total;
+    if (fsm.phase == SCAN_SWEEP)
+        e = wrap((uint32_t)batch_first + spectrum_scan_pos());
+    else
+        e = fsm.cur;
+    view->pos = e;
+    view->freq = entry_freq(e);
+    if (mem_src)
+    {
+        if (e != name_pos)
+        {
+            channel_t ch;
+
+            name_buf[0] = '\0';
+            if (mem_list_read(&mem_list, e, &ch) == 0)
+                memcpy(name_buf, ch.name, sizeof(name_buf));
+            name_buf[sizeof(name_buf) - 1] = '\0';
+            name_pos = e;
+        }
+        memcpy(view->name, name_buf, sizeof(view->name));
+    }
+}
+
+bool scan_home(const channel_t **ch, bool *is_mem, uint16_t *index)
+{
+    if (!on)
+        return false;
+    *ch = &home;
+    *is_mem = home_is_mem;
+    *index = home_index;
+    return true;
+}
