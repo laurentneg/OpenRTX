@@ -77,6 +77,26 @@ typedef enum
 }
 dw_hold_t;
 
+/**
+ * Scan settings (Menu > Scan). Zero is the default, so settings saved
+ * before they existed read as the defaults.
+ */
+typedef enum
+{
+    SCAN_RESUME_5S    = 0,
+    SCAN_RESUME_2S    = 1,
+    SCAN_RESUME_NEVER = 2
+}
+scan_resume_t;
+
+typedef enum
+{
+    SCAN_RANGE_1MHZ = 0,   /* VFO +-1 MHz                     */
+    SCAN_RANGE_5MHZ = 1,   /* VFO +-5 MHz                     */
+    SCAN_RANGE_BAND = 2    /* the amateur band around the VFO */
+}
+scan_range_t;
+
 typedef struct
 {
     uint8_t brightness;           // Display brightness
@@ -111,7 +131,9 @@ typedef struct
     uint8_t header_style;         // header_style_t
     uint8_t ui_style        : 2,  // ui_style_t, 0 = classic
             header_set      : 1,  // header_style chosen in the menu
-            _reserved3      : 5;
+            scan_carrier    : 1,  // Scan stops on a carrier, not a signal
+            scan_resume     : 2,  // scan_resume_t
+            scan_range      : 2;  // scan_range_t
 }
 __attribute__((packed)) settings_t;
 
@@ -163,7 +185,9 @@ static const settings_t default_settings =
     HEADER_FULL,                  // Full header and bottom S-meter
     0,                            // Classic style
     0,                            // Header follows the style
-    0,                            // not used
+    0,                            // Scan stops on a valid signal
+    SCAN_RESUME_5S,               // Scan goes on after 5 s of silence
+    SCAN_RANGE_1MHZ,              // VFO scan +-1 MHz
 };
 
 /*

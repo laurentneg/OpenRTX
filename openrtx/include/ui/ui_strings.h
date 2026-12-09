@@ -145,6 +145,15 @@ typedef struct
     const char *bandwidth;
     const char *bwNarrow;
     const char *bwWide;
+    const char *scan;
+    const char *scanStart;
+    const char *scanStopOn;
+    const char *scanValid;
+    const char *scanCarrier;
+    const char *scanResume;
+    const char *scanNever;
+    const char *scanVfoRange;
+    const char *scanBand;
 }
 stringsTable_t;
 

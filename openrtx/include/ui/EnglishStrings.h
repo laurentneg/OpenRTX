@@ -140,5 +140,14 @@ const stringsTable_t englishStrings =
     .bandwidth         = "Bandwidth",
     .bwNarrow          = "Narrow",
     .bwWide            = "Wide",
+    .scan              = "Scan",
+    .scanStart         = "Start scan",
+    .scanStopOn        = "Stop on",
+    .scanValid         = "Signal",
+    .scanCarrier       = "Carrier",
+    .scanResume        = "Resume",
+    .scanNever         = "Never",
+    .scanVfoRange      = "VFO range",
+    .scanBand          = "Band",
 };
 #endif  // ENGLISHSTRINGS_H

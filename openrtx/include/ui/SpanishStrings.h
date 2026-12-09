@@ -140,5 +140,14 @@ const stringsTable_t spanishStrings =
     .bandwidth         = "Ancho banda",
     .bwNarrow          = "Estrecha",
     .bwWide            = "Ancha",
+    .scan              = "Escaneo",
+    .scanStart         = "Iniciar escaneo",
+    .scanStopOn        = "Parar en",
+    .scanValid         = "Señal",
+    .scanCarrier       = "Portadora",
+    .scanResume        = "Reanudar",
+    .scanNever         = "Nunca",
+    .scanVfoRange      = "Rango VFO",
+    .scanBand          = "Banda",
 };
 #endif  // SPANISHSTRINGS_H
