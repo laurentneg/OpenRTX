@@ -71,6 +71,7 @@
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
 #include "ui/ui_theme.h"
+#include "core/mem_list.h"
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -2936,58 +2937,15 @@ static freq_t  spec_orig_tx;
 static freq_t  spec_orig_step;
 static uint8_t spec_orig_bins;
 
-/*
- * Spectrum of the memory channels: the valid channels of the current
- * bank, or all of them, in order. spec_mem_sel is what
- * _ui_fsm_loadChannel takes (bank position or channel number).
- */
-#define SPEC_MEM_MAX SPECTRUM_BINS_MAX
-static uint16_t spec_mem_sel[SPEC_MEM_MAX];
-static freq_t   spec_mem_freq[SPEC_MEM_MAX];
+/* Spectrum of the memory channels: the list is mem_list (mem_list.c). */
 static uint16_t spec_orig_pos;
 
 static const uint8_t spec_ranges[] = { 80, 60, 40, 20 };
 
-static uint16_t _ui_specMemBuild(uint16_t current, uint16_t *pos)
+static bool _ui_channelValidConst(const channel_t *ch)
 {
-    channel_t ch;
-    uint16_t n = 0;
-
-    *pos = 0;
-    if (state.bank_enabled)
-    {
-        bankHdr_t bank = { 0 };
-
-        if (cps_readBankHeader(&bank, state.bank) == -1)
-            return 0;
-        for (uint16_t i = 0; i < bank.ch_count && n < SPEC_MEM_MAX; i++)
-        {
-            int idx = cps_readBankData(state.bank, i);
-
-            if (idx < 0 || cps_readChannel(&ch, (uint16_t)idx) == -1 ||
-                !_ui_channel_valid(&ch))
-                continue;
-            if (i == current)
-                *pos = n;
-            spec_mem_sel[n] = i;
-            spec_mem_freq[n] = ch.rx_frequency;
-            n++;
-        }
-        return n;
-    }
-    for (uint16_t i = 0; i < 1024 && n < SPEC_MEM_MAX; i++)
-    {
-        if (cps_readChannel(&ch, i) == -1)
-            break;
-        if (!_ui_channel_valid(&ch))
-            continue;
-        if (i == current)
-            *pos = n;
-        spec_mem_sel[n] = i;
-        spec_mem_freq[n] = ch.rx_frequency;
-        n++;
-    }
-    return n;
+    return _ui_freq_check_limits(ch->rx_frequency) &&
+           _ui_freq_check_limits(ch->tx_frequency);
 }
 
 /*
@@ -3018,7 +2976,7 @@ static uint8_t _ui_specMemColumns(freq_t *cols)
         at = ((int)ui_state.spec_mem_pos + off) % (int)total;
         if (at < 0)
             at += total;
-        cols[i] = spec_mem_freq[at];
+        cols[i] = mem_list.freq[at];
     }
     return n;
 }
@@ -3026,12 +2984,9 @@ static uint8_t _ui_specMemColumns(freq_t *cols)
 static void _ui_specMemName(void)
 {
     channel_t ch;
-    int idx = spec_mem_sel[ui_state.spec_mem_pos];
 
     ui_state.spec_mem_name[0] = '\0';
-    if (state.bank_enabled)
-        idx = cps_readBankData(state.bank, (uint16_t)idx);
-    if (idx >= 0 && cps_readChannel(&ch, (uint16_t)idx) != -1)
+    if (mem_list_read(&mem_list, ui_state.spec_mem_pos, &ch) == 0)
         sniprintf(ui_state.spec_mem_name, sizeof(ui_state.spec_mem_name),
                   "%s", ch.name);
 }
@@ -3086,7 +3041,9 @@ static void _ui_enterSpectrum(void)
     if (_ui_focusIsMem())
     {
         uint16_t pos;
-        uint16_t n = _ui_specMemBuild(_ui_focusMemIndex(), &pos);
+        uint16_t n = mem_list_build(&mem_list, state.bank_enabled,
+                                    state.bank, _ui_focusMemIndex(), &pos,
+                                    _ui_channelValidConst);
 
         if (n > 0)
         {
@@ -3253,7 +3210,7 @@ static void _ui_leaveSpectrum(bool *sync_rtx, bool keep)
     if (ui_state.spec_mem)
     {
         if (keep)
-            _ui_fsm_loadChannel((int16_t)spec_mem_sel[ui_state.spec_mem_pos],
+            _ui_fsm_loadChannel((int16_t)mem_list.sel[ui_state.spec_mem_pos],
                                 sync_rtx);
         ui_state.spec_mem = false;
     }
