@@ -38,6 +38,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/spectrum.c',
+               'openrtx/src/core/contacts.c',
                'openrtx/src/core/freq_limits.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
@@ -398,9 +399,11 @@ linux_mod17_def = linux_def + {'CONFIG_SCREEN_WIDTH': '128', 'CONFIG_SCREEN_HEIG
 # menus, without the GPS and clock entries the hardware does not have.
 # TETRA audio stays out of this target; see tetra_status_stub.c.
 #
-linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_status_stub.c']
+linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_status_stub.c',
+                                     'platform/drivers/NVM/contacts_linux.c']
 linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
-                             'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': ''}
+                             'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': '',
+                             'CONFIG_CONTACTS_DB': ''}
 
 linux_c_args   = ['-ffunction-sections', '-fdata-sections', '-std=gnu17']
 linux_cpp_args = ['-ffunction-sections', '-fdata-sections', '-std=c++14']
@@ -1317,6 +1320,14 @@ spectrum_test = executable('spectrum_test',
                            sources : unit_test_src + ['tests/unit/spectrum.cpp'],
                            kwargs  : unit_test_opts)
 
+# The contacts database alone, with its storage in RAM (tests/unit/contacts.cpp)
+contacts_test = executable('contacts_test',
+                           sources : ['openrtx/src/core/contacts.c',
+                                      'openrtx/src/core/crc.c',
+                                      'tests/unit/contacts.cpp'],
+                           kwargs  : unit_test_opts + {'c_args' : linux_c_args + ['-DCONFIG_CONTACTS_DB'],
+                                                       'dependencies' : [catch2_dep]})
+
 freq_limits_test = executable('freq_limits_test',
                               sources : unit_test_src + ['tests/unit/freq_limits.cpp'],
                               kwargs  : unit_test_opts)
@@ -1363,4 +1374,5 @@ test('DSP Oversampling Test', dsp_oversampling_test)
 test('GFX Text Test',        gfx_text_test)
 test('Spectrum Bin Test',    spectrum_test)
 test('Frequency Limits Test', freq_limits_test)
+test('Contacts Test',        contacts_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

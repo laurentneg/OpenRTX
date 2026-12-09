@@ -100,6 +100,7 @@ target_sources(app
     openrtx/src/core/threads.c
     openrtx/src/core/dual_watch.c
     openrtx/src/core/spectrum.c
+    openrtx/src/core/contacts.c
     openrtx/src/core/freq_limits.c
     openrtx/src/core/battery.c
     openrtx/src/core/graphics.c

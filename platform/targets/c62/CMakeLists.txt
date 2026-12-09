@@ -9,6 +9,9 @@ cmake_minimum_required(VERSION 3.20.0)
 
 zephyr_compile_definitions(PSRAM_CHIP_SIZE=4) # 4MBytes PSRAM!
 
+# Contacts database in storage_partition (openrtx/include/core/contacts.h)
+zephyr_compile_definitions(CONFIG_CONTACTS_DB)
+
 target_sources(app
   PRIVATE
     ${OPENRTX_ROOT}/platform/mcu/CSK6011B/drivers/delays.c
@@ -24,6 +27,7 @@ target_sources(app
 
     ${OPENRTX_ROOT}/platform/drivers/NVM/c62_storage.c
     ${OPENRTX_ROOT}/platform/drivers/NVM/nvmem_c62.c
+    ${OPENRTX_ROOT}/platform/drivers/NVM/contacts_c62.c
     ${OPENRTX_ROOT}/platform/drivers/CPS/cps_io_c62.c
 
     ${OPENRTX_ROOT}/platform/drivers/display/display_c62.c
