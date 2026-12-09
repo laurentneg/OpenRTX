@@ -10,6 +10,7 @@
 #include <inttypes.h>
 #include "core/utils.h"
 #include "ui/ui_default.h"
+#include "ui/ui_theme.h"
 #include "interfaces/nvmem.h"
 #include "interfaces/cps_io.h"
 #include "interfaces/platform.h"
@@ -165,10 +166,9 @@ void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_
             text_color = color_white;
             if(item + scroll == selected)
             {
-                text_color = color_black;
-                // Draw rectangle under selected item, compensating for text height
-                point_t rect_pos = {0, pos.y - layout.menu_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white, true);
+                // Selected row, compensating for text height
+                text_color = ui_drawSelection(pos.y - layout.menu_h + 3,
+                                              layout.menu_h, false);
                 announceMenuItemIfNeeded(entry_buf, NULL, false);
             }
             gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
@@ -204,15 +204,9 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
             {
                 // Draw rectangle under selected item, compensating for text height
                 // If we are in edit mode, draw a hollow rectangle
-                text_color = color_black;
-                bool full_rect = true;
-                if(ui_state->edit_mode)
-                {
-                    text_color = color_white;
-                    full_rect = false;
-                }
-                point_t rect_pos = {0, pos.y - layout.menu_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white, full_rect);
+                text_color = ui_drawSelection(pos.y - layout.menu_h + 3,
+                                              layout.menu_h,
+                                              ui_state->edit_mode);
                 bool editModeChanged = priorEditMode != ui_state->edit_mode;
                 priorEditMode = ui_state->edit_mode;
                 // force the menu item to be spoken  when the edit mode changes.
@@ -306,9 +300,13 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
             return 0;
         case D_HEADER:
             sniprintf(buf, max_len, "%s",
-                      (last_state.settings.header_style == HEADER_COMPACT)
+                      ui_headerCompactWanted()
                           ? currentLanguage->headerCompact
                           : currentLanguage->headerFull);
+            return 0;
+        case D_STYLE:
+            sniprintf(buf, max_len, "%s",
+                      ui_styleModern() ? "Modern" : "Classic");
             return 0;
     }
     sniprintf(buf, max_len, "%d", value);

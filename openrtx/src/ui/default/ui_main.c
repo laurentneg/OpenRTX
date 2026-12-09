@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "ui/ui_theme.h"
 #include "interfaces/platform.h"
 #include "interfaces/cps_io.h"
 #include "interfaces/delays.h"
@@ -319,9 +320,10 @@ static bool _ui_callShown(void)
 void _ui_drawMainBackground()
 {
     // Print top bar line of hline_h pixel height
-    gfx_drawHLine(layout.top_h, layout.hline_h, color_grey);
+    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
     // Print bottom bar line of 1 pixel height
-    gfx_drawHLine(CONFIG_SCREEN_HEIGHT - layout.bottom_h - 1, layout.hline_h, color_grey);
+    gfx_drawHLine(CONFIG_SCREEN_HEIGHT - layout.bottom_h - 1, layout.hline_h,
+                  ui_theme()->divider);
 }
 
 /* Height of the compact header bar, divider excluded. */
@@ -336,7 +338,7 @@ static bool _ui_headerCompact(void)
 {
     uint8_t scr = last_state.ui_screen;
 
-    if (last_state.settings.header_style != HEADER_COMPACT)
+    if (!ui_headerCompactWanted())
         return false;
     return scr == MAIN_VFO || scr == MAIN_MEM || scr == MAIN_VFO_INPUT;
 }
@@ -443,10 +445,10 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
         uint16_t bh = (uint16_t)(2 + (bars_h - 2) * i / 7);
         point_t o = { (int16_t)(x + i * (bar_w + gap)),
                       (int16_t)(1 + bars_h - bh) };
-        color_t col = color_dim;
+        color_t col = ui_theme()->fill_dim;
 
         if (s >= lit_at[i])
-            col = (lit_at[i] > 9) ? color_red : color_white;
+            col = (lit_at[i] > 9) ? ui_theme()->meter_hot : color_white;
         gfx_drawRect(o, bar_w, bh, col, true);
     }
 
@@ -466,7 +468,7 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
     gfx_print((point_t){ (int16_t)x,
                          (int16_t)(1 + gfx_getFontAscent(FONT_SIZE_6PT)) },
               FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-              (s > 9) ? color_red : color_white, "%s", txt);
+              (s > 9) ? ui_theme()->meter_hot : color_white, "%s", txt);
     return (uint16_t)(x + gfx_getTextWidth(FONT_SIZE_6PT, txt));
 }
 
@@ -482,7 +484,9 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
     const fontSize_t fs = FONT_SIZE_6PT;
     uint16_t base = (uint16_t)(1 + gfx_getFontAscent(fs));
     const channel_t *fch = &last_state.channel;
-    color_t badge_col = color_blue;
+    const ui_theme_t *th = ui_theme();
+    color_t badge_col = th->badge;
+    color_t badge_fg = color_white;
     const char *badge;
     uint16_t x = pad;
     uint16_t right = (uint16_t)(CONFIG_SCREEN_WIDTH - pad);
@@ -492,15 +496,20 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
         last_state.dw_focus_b != last_state.dw_side_b)
         fch = &last_state.dw_channel;
 
-    /* Mode badge */
+    /* Mode badge, in the colour of the mode with the Modern style */
     badge = _ui_modeBadge(fch);
+    if (th->mode_badges)
+    {
+        badge_col = ui_modeColour(fch->mode);
+        badge_fg = th->badge_text;
+    }
     {
         uint16_t tw = gfx_getTextWidth(fs, badge);
 
         gfx_drawRect((point_t){ (int16_t)x, 0 }, (uint16_t)(tw + 6), h,
                      badge_col, true);
         gfx_print((point_t){ (int16_t)(x + 3), (int16_t)base }, fs,
-                  TEXT_ALIGN_LEFT, color_white, "%s", badge);
+                  TEXT_ALIGN_LEFT, badge_fg, "%s", badge);
         x = (uint16_t)(x + tw + 6 + 4);
     }
 
@@ -516,7 +525,7 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
 
         x = (uint16_t)(x - 2);
         gfx_drawRect((point_t){ (int16_t)x, 0 }, sw, h,
-                     rx ? color_green : color_dim, true);
+                     rx ? th->rx : th->fill_dim, true);
         gfx_print((point_t){ (int16_t)(x + 2), (int16_t)base }, fs,
                   TEXT_ALIGN_LEFT, color_white, "%s", side);
         x = (uint16_t)(x + sw + 4);
@@ -586,7 +595,7 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
     if (right > x + 60)
         _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like);
 
-    gfx_drawHLine(h, 1, color_grey);
+    gfx_drawHLine(h, 1, th->divider);
 }
 
 void _ui_drawMainTop(ui_state_t * ui_state)
@@ -1053,8 +1062,8 @@ static void _ui_truncateToWidth(char *dst, size_t dst_len, fontSize_t fs,
  * Text is cut so it cannot wrap onto the next screen line.
  * @return width of the drawn chip (for layout chaining).
  */
-static uint16_t _ui_drawChip(uint16_t x, uint16_t y, color_t bg,
-                             const char *text)
+static uint16_t _ui_drawChipFg(uint16_t x, uint16_t y, color_t bg,
+                               color_t fg, const char *text)
 {
     const fontSize_t fs = FONT_SIZE_6PT;
     const uint16_t pad_x = 5;
@@ -1085,8 +1094,26 @@ static uint16_t _ui_drawChip(uint16_t x, uint16_t y, color_t bg,
      */
     point_t tp = { (uint16_t)(x + pad_x),
                    (uint16_t)(y + pad_y + fh) };
-    gfx_print(tp, fs, TEXT_ALIGN_LEFT, color_white, "%s", shown);
+    gfx_print(tp, fs, TEXT_ALIGN_LEFT, fg, "%s", shown);
     return w;
+}
+
+static uint16_t _ui_drawChip(uint16_t x, uint16_t y, color_t bg,
+                             const char *text)
+{
+    return _ui_drawChipFg(x, y, bg, color_white, text);
+}
+
+/* Mode chip: the mode colour with the Modern style. */
+static uint16_t _ui_drawModeChip(uint16_t x, uint16_t y, uint8_t mode,
+                                 const char *text)
+{
+    const ui_theme_t *th = ui_theme();
+
+    if (th->mode_badges)
+        return _ui_drawChipFg(x, y, ui_modeColour(mode), th->badge_text,
+                              text);
+    return _ui_drawChip(x, y, th->badge, text);
 }
 
 /**
@@ -1668,27 +1695,7 @@ static bool      lh_visible;    /* drawn on the last main screen */
 
 static color_t _ui_modeColour(uint8_t mode)
 {
-    switch (mode)
-    {
-        case OPMODE_DMR:
-            return (color_t){ 170, 100, 255, 255 };   /* violet */
-        case OPMODE_NXDN:
-            return (color_t){ 60, 205, 95, 255 };     /* green */
-        case OPMODE_YSF:
-            return (color_t){ 40, 205, 235, 255 };    /* cyan */
-        case OPMODE_DSTAR:
-            return (color_t){ 245, 205, 40, 255 };    /* yellow */
-        case OPMODE_M17:
-            return (color_t){ 245, 110, 190, 255 };   /* pink */
-        case OPMODE_DPMR:
-            return (color_t){ 70, 140, 255, 255 };    /* blue */
-#ifdef CONFIG_TETRA
-        case OPMODE_TETRA:
-            return (color_t){ 205, 90, 60, 255 };     /* brick */
-#endif
-        default:
-            return color_white;
-    }
+    return ui_modeColour(mode);
 }
 
 static const char *_ui_modeShortName(uint8_t mode)
@@ -2257,7 +2264,7 @@ static void _ui_drawChipsRow(uint16_t x, uint16_t x_end, uint16_t y,
                              const callCard_t *c, color_t col)
 {
     const fontSize_t fs = FONT_SIZE_6PT;
-    const color_t chip_bg = { 38, 38, 48, 255 };
+    const color_t chip_bg = ui_theme()->chip;
     uint8_t asc = gfx_getFontAscent(fs);
     uint8_t desc = gfx_getFontDescent(fs);
     uint16_t ch_h = (uint16_t)(asc + desc + 2);
@@ -2291,7 +2298,7 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
         FONT_SIZE_8PT, FONT_SIZE_6PT
     };
     color_t col = _ui_modeColour(c->mode);
-    const color_t grey = { 175, 175, 180, 255 };
+    const color_t grey = ui_theme()->text_soft;
     uint16_t x0 = (uint16_t)(x + 6);
     uint16_t x1 = (uint16_t)(x + w - 4);
     uint16_t top = (uint16_t)(y + 2);
@@ -2454,10 +2461,10 @@ static bool _ui_drawLastHeard(uint16_t base)
     _ui_truncateToWidth(fit, sizeof(fit), fs, lh_text,
                         (uint16_t)(CONFIG_SCREEN_WIDTH - x - aw - 8));
     gfx_print((point_t){ (int16_t)x, (int16_t)base }, fs, TEXT_ALIGN_LEFT,
-              color_dim, "%s", fit);
+              ui_theme()->text_dim, "%s", fit);
     gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 3 - aw),
-                         (int16_t)base }, fs, TEXT_ALIGN_LEFT, color_dim,
-              "%s", age);
+                         (int16_t)base }, fs, TEXT_ALIGN_LEFT,
+              ui_theme()->text_dim, "%s", age);
     call_drawn_sec = getTick() / 1000;
     return true;
 }
@@ -2543,13 +2550,13 @@ static void _ui_drawPanelStatus(uint16_t y, const channel_t *ch,
     {
         uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
-                     (uint16_t)(y + 1), color_red, "TX");
+                     (uint16_t)(y + 1), ui_theme()->tx, "TX");
     }
     else if (!ptt && rx_here)
     {
         uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "RX") + 10;
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
-                     (uint16_t)(y + 1), color_green, "RX");
+                     (uint16_t)(y + 1), ui_theme()->rx, "RX");
     }
 }
 
@@ -2598,7 +2605,8 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
               is_a ? "A" : "B");
     x = (uint16_t)(x + gfx_getTextWidth(fs, is_a ? "A" : "B") + 5);
     gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs, TEXT_ALIGN_LEFT,
-              color_white, "%s", mode);
+              ui_theme()->mode_badges ? ui_modeColour(ch->mode) : color_white,
+              "%s", mode);
     x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
     if ((ptt && focused) || (!ptt && rx_here))
         right = (uint16_t)(right - gfx_getTextWidth(fs, "RX") - 14);
@@ -2684,8 +2692,10 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
                   side_col, "%s", mark);
         side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
         gfx_print((point_t){ (uint16_t)(pad + side_w + 4), by },
-                  FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white, "%s",
-                  mode_tag);
+                  FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  ui_theme()->mode_badges ? ui_modeColour(ch->mode)
+                                          : color_white,
+                  "%s", mode_tag);
 #ifdef CONFIG_TETRA
         if (ch->mode == OPMODE_TETRA)
         {
@@ -2767,7 +2777,7 @@ static void _ui_drawDualWatch(const ui_state_t *ui, const callCard_t *card)
     else
         _ui_drawVfoPanel(top, panel_h, ch_a, true, focus_a,
                          rx_a, ptt, mem_a, idx_a, ui);
-    gfx_drawHLine(mid_y, 1, color_blue);
+    gfx_drawHLine(mid_y, 1, ui_theme()->dw_divider);
     if (card != NULL && last_state.dw_side_b)
         _ui_drawCallCard(0, (uint16_t)(mid_y + 1), CONFIG_SCREEN_WIDTH,
                          panel_h, card);
@@ -2796,10 +2806,12 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
 
     if (mem_mode)
-        x = (uint16_t)(pad + _ui_drawChip(pad, y, color_orange, mark) + 4);
+        x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_mem,
+                                          mark) + 4);
     else
-        x = (uint16_t)(pad + _ui_drawChip(pad, y, color_blue, mark) + 4);
-    x = (uint16_t)(x + _ui_drawChip(x, y, color_blue, mode_tag) + 4);
+        x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_vfo,
+                                          mark) + 4);
+    x = (uint16_t)(x + _ui_drawModeChip(x, y, ch->mode, mode_tag) + 4);
 #ifdef CONFIG_TETRA
     if (ch->mode == OPMODE_TETRA)
     {
@@ -2816,14 +2828,14 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     if (ptt && freq_mode_tx_allowed(ch->mode))
     {
         uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
-        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y, color_red,
-                     "TX");
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y,
+                     ui_theme()->tx, "TX");
     }
     else if (receiving)
     {
         uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, "RX") + 10;
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y,
-                     color_green, "RX");
+                     ui_theme()->rx, "RX");
     }
 
     /*
@@ -2855,7 +2867,8 @@ static void _ui_drawTetraMark(bool mem_mode)
 
     _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
     _ui_drawChip(layout.horizontal_pad, (uint16_t)(layout.top_h + 1),
-                 mem_mode ? color_orange : color_blue, mark);
+                 mem_mode ? ui_theme()->mark_mem : ui_theme()->mark_vfo,
+                 mark);
 }
 #endif
 

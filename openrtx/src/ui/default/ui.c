@@ -70,6 +70,7 @@
 #include "core/freq_limits.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
+#include "ui/ui_theme.h"
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -188,7 +189,8 @@ const char *display_items[] =
     "Keypad",
     "Battery Icon",
     "Ch Display",
-    "Header"
+    "Header",
+    "Style"
 };
 
 #ifdef CONFIG_GPS
@@ -379,6 +381,50 @@ static uint8_t evQueue_rdPos;
 static uint8_t evQueue_wrPos;
 static event_t evQueue[MAX_NUM_EVENTS];
 
+
+static layout_t layout_full;
+static layout_t layout_slim;
+
+/* Menu layout of the Modern style: 11 px title bar, 6 pt title. */
+static void _ui_slimLayout(layout_t *slim, const layout_t *full)
+{
+    int16_t up;
+
+    *slim = *full;
+    if (full->top_h <= 11)
+        return;
+    up = (int16_t)(full->top_h - 11);
+    slim->top_h = 11;
+    slim->top_font = FONT_SIZE_6PT;
+    slim->top_symbol_size = SYMBOLS_SIZE_6PT;
+    slim->top_pos.y = (int16_t)(1 + gfx_getFontAscent(FONT_SIZE_6PT));
+    slim->line1_pos.y = (int16_t)(slim->line1_pos.y - up);
+    slim->line2_pos.y = (int16_t)(slim->line2_pos.y - up);
+    slim->line3_pos.y = (int16_t)(slim->line3_pos.y - up);
+    slim->line3_large_pos.y = (int16_t)(slim->line3_large_pos.y - up);
+    slim->line4_pos.y = (int16_t)(slim->line4_pos.y - up);
+}
+
+/*
+ * Screens drawn with the slim title bar: the menus. The main screens,
+ * the spectrum and the low battery screen keep their layout.
+ */
+static bool _ui_slimScreen(uint8_t scr)
+{
+    switch (scr)
+    {
+        case MAIN_VFO:
+        case MAIN_VFO_INPUT:
+        case MAIN_MEM:
+        case MODE_VFO:
+        case MODE_MEM:
+        case MAIN_SPECTRUM:
+        case LOW_BAT:
+            return false;
+        default:
+            return true;
+    }
+}
 
 static void _ui_calculateLayout(layout_t *layout)
 {
@@ -2746,7 +2792,9 @@ void ui_init()
 {
     last_event_tick = getTick();
     redraw_needed = true;
-    _ui_calculateLayout(&layout);
+    _ui_calculateLayout(&layout_full);
+    _ui_slimLayout(&layout_slim, &layout_full);
+    layout = layout_full;
     layout_ready = true;
     // Initialize struct ui_state to all zeroes
     // This syntax is called compound literal
@@ -3024,6 +3072,24 @@ static void _ui_leaveSpectrum(bool *sync_rtx)
     state.ui_screen = back;
     state.txDisable = false;
     *sync_rtx = true;
+}
+
+/*
+ * Header from the menu: the opposite of what is shown, and from now on
+ * the setting wins over the style.
+ */
+static void _ui_toggleHeader(void)
+{
+    state.settings.header_style = ui_headerCompactWanted() ? HEADER_FULL
+                                                           : HEADER_COMPACT;
+    state.settings.header_set = 1;
+}
+
+static void _ui_toggleStyle(void)
+{
+    state.settings.ui_style = (state.settings.ui_style == UI_STYLE_MODERN)
+                                  ? UI_STYLE_CLASSIC
+                                  : UI_STYLE_MODERN;
 }
 
 /* The callsign of the settings is the default identity's callsign. */
@@ -4788,10 +4854,10 @@ void ui_updateFSM(bool *sync_rtx)
                                 state.settings.ch_display -= 1;
                             break;
                         case D_HEADER:
-                            state.settings.header_style =
-                                (state.settings.header_style == HEADER_FULL)
-                                    ? HEADER_COMPACT
-                                    : HEADER_FULL;
+                            _ui_toggleHeader();
+                            break;
+                        case D_STYLE:
+                            _ui_toggleStyle();
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
@@ -4832,10 +4898,10 @@ void ui_updateFSM(bool *sync_rtx)
                                 (state.settings.ch_display + 1) % 3;
                             break;
                         case D_HEADER:
-                            state.settings.header_style =
-                                (state.settings.header_style == HEADER_FULL)
-                                    ? HEADER_COMPACT
-                                    : HEADER_FULL;
+                            _ui_toggleHeader();
+                            break;
+                        case D_STYLE:
+                            _ui_toggleStyle();
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
@@ -6642,9 +6708,14 @@ bool ui_updateGUI()
 
     if(!layout_ready)
     {
-        _ui_calculateLayout(&layout);
+        _ui_calculateLayout(&layout_full);
+        _ui_slimLayout(&layout_slim, &layout_full);
         layout_ready = true;
     }
+    /* Modern menus: the title in an 11 px bar, the rows moved up. */
+    bool slim = ui_theme()->slim_titles &&
+                _ui_slimScreen(last_state.ui_screen);
+    layout = slim ? layout_slim : layout_full;
     // Draw current GUI page
     switch(last_state.ui_screen)
     {
@@ -6832,6 +6903,10 @@ bool ui_updateGUI()
             _ui_drawSpectrum(&ui_state);
             break;
     }
+
+    /* Divider under the slim title bar, as under the compact header. */
+    if (slim)
+        gfx_drawHLine(layout.top_h, 1, ui_theme()->divider);
 
     // If MACRO menu is active draw it
     if(macro_menu)
