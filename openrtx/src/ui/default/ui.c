@@ -5318,11 +5318,8 @@ void ui_updateFSM(bool *sync_rtx)
                                                sizeof(ui_state.new_channel_name));
                             strncpy(ui_state.new_channel_name, ech->name,
                                     CH_LABEL_MAX);
-                            ui_state.input_position =
-                                (uint8_t)strnlen(ui_state.new_channel_name,
-                                                 CH_LABEL_MAX);
-                            if (ui_state.input_position > 0)
-                                ui_state.input_position -= 1;
+                            /* Cursor after the last character: keys add. */
+                            _ui_textInputResume(ui_state.new_channel_name);
                             break;
                         case CE_RX_FREQ:
                         case CE_TX_FREQ:
