@@ -143,6 +143,15 @@ An `import` without `--from` erases the whole partition, contacts
 included. Read the partition first and pass it with `--from`, or write
 the contacts again afterwards.
 
+## Display style
+
+Settings > Display > Style picks Classic (the default look) or Modern.
+Modern uses the compact header unless Header was set in the menu,
+colours badges and edges by mode (DMR violet, NXDN green, C4FM cyan,
+D-STAR yellow, M17 pink, dPMR blue, TETRA brick, analog grey), and
+marks the selected menu row with an orange stripe. All colours are in
+`openrtx/src/ui/default/ui_theme.c`.
+
 ## Identities
 
 An identity is what the radio sends as its own address: a label, the

@@ -979,3 +979,19 @@ d'un dump du firmware actuel échouait), `--from` garde le reste du dump
 (Catch2, 4 cas, résolution et migration), `test_c62_chirp.py` 8 tests.
 Build C62 OK (FLASH 68,1 %, RAM 81,8 %). Captures dans
 `captures/identites/`. Non flashé, rien écrit sur le poste.
+
+**9/12 (13), style Moderne (étape 7).** Réglages > Affichage > Style :
+Classique (par défaut) ou Moderne, gardé dans la queue des réglages
+(0 = Classique sur une ancienne image). Toutes les couleurs de l'IHM
+viennent d'une seule table par style (`ui_theme.c`). Classique est
+identique au pixel près à l'avant-étape (comparé à l'émulateur sur
+accueil, carte appelant, menu, réglages, contacts, identités, dual
+watch). Moderne : header compact sauf si Header a été choisi dans le
+menu ; badges et liserés à la couleur du mode (DMR violet, NXDN vert,
+C4FM cyan, D-STAR jaune, M17 rose, dPMR bleu, TETRA brique, FM gris) ;
+orange pour le côté PTT et le focus, rouge pour TX ; menus avec titre
+dans une barre de 11 px et ligne choisie marquée d'un liseré orange de
+3 px sur fond sombre teinté ; aucun gris de texte sous #9A9A9A.
+Écrans TETRA, M17 et spectre : couleurs seulement. Build C62 OK
+(FLASH 68,2 %, RAM 81,8 %). Planche : `captures/moderne/planche.png`.
+Non flashé.
