@@ -5,6 +5,7 @@
  */
 
 #include "../NVM/c62_storage.h"
+#include "../NVM/identities_c62.h"
 #include "interfaces/cps_io.h"
 #include <string.h>
 
@@ -58,6 +59,7 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
 
     c62_channel_load(channel, &s->channels[pos], &s->ch_dv[pos]);
     c62_storage_unlock();
+    channel->identity = c62_identityChannel(pos);
     return 0;
 }
 
@@ -128,6 +130,7 @@ int cps_writeChannel(channel_t channel, uint16_t pos)
     s->channel_used[pos] = 1;
     c62_storage_mark_dirty_held();
     c62_storage_unlock();
+    c62_identitySetChannel(pos, channel.identity);
     return 0;
 }
 
@@ -194,6 +197,7 @@ int cps_deleteChannel(channel_t channel, uint16_t pos)
     memset(&s->ch_dv[pos], 0, sizeof(s->ch_dv[pos]));
     c62_storage_mark_dirty_held();
     c62_storage_unlock();
+    c62_identitySetChannel(pos, 0);
     return 0;
 }
 

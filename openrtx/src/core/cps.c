@@ -54,7 +54,8 @@ channel_t cps_getDefaultChannel()
     channel.tetra.list_index = 0;
     channel.nxdn_ran = 0;
     channel.nxdn_96 = 0;
-    channel.nxdn_src = 1;
+    /* 0: the source comes from the channel's identity */
+    channel.nxdn_src = 0;
     channel.nxdn_dst = 1;
     channel.ysf_rx_dgid = 0;
     channel.ysf_tx_dgid = 0;
@@ -68,7 +69,8 @@ channel_t cps_getDefaultChannel()
     memcpy(channel.dstar_rpt1, "DIRECT  ", 8);
     memset(channel.dstar_rpt2, ' ', sizeof(channel.dstar_rpt2));
     memcpy(channel.dstar_rpt2, "DIRECT  ", 8);
-    channel.dpmr_own = 1;
+    channel.dpmr_own = 0;
+    channel.identity = 0;
     channel.dpmr_called = 1;
     return channel;
 }

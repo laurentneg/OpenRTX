@@ -53,9 +53,12 @@ _Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 16384u,
 /* Slot 1 sits one span after slot 0: a longer span would lose it. */
 _Static_assert(sizeof(c62_slot_hdr_t) + sizeof(c62_storage_t) <= 12288u,
                "C62 slot span grew; older images in slot 1 would be lost");
+/* The channel identity, last, lives in the identity area (identities_c62) */
 _Static_assert(sizeof(dvChan_t) ==
-               sizeof(channel_t) - offsetof(channel_t, nxdn_ran),
+               offsetof(channel_t, identity) - offsetof(channel_t, nxdn_ran),
                "dvChan_t does not match the channel tail");
+_Static_assert(offsetof(channel_t, identity) + 1 == sizeof(channel_t),
+               "channel identity is the last channel field");
 
 static void c62_storage_defaults(void)
 {
