@@ -8,6 +8,7 @@
 #include "interfaces/cps_io.h"
 #include "interfaces/delays.h"
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include "ui/ui_default.h"
 #include <string.h>
@@ -18,6 +19,9 @@
 #include "core/freq_limits.h"
 #include "rtx/rtx.h"
 #include "ui/utils.h"
+#ifdef PLATFORM_LINUX
+#include "emulator_call.h"
+#endif
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 
@@ -269,6 +273,15 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
  */
 static bool _ui_callShown(void)
 {
+#ifdef PLATFORM_LINUX
+    {
+        uint8_t mode;
+        char text[4];
+
+        if (emulator_fakeCall(&mode, text, sizeof(text)))
+            return true;
+    }
+#endif
 #ifdef CONFIG_M17
     rtxStatus_t status = rtx_getCurrentStatus();
     if ((status.opMode == OPMODE_M17) && status.lsfOk)
@@ -1621,6 +1634,652 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     }
 }
 
+/*
+ * Caller card, drawn while a digital call is received in D-STAR, NXDN,
+ * C4FM, dPMR, DMR or Auto. It only reads what the receiver publishes:
+ * the peer text of rtxStatus_t (dv_rx), the channel and, in Auto, what
+ * the detector found. M17 and TETRA keep their own call screens.
+ */
+#define CALL_CHIPS 5
+
+typedef struct
+{
+    uint8_t mode;               /* OPMODE_* heard, Auto resolved */
+    char    caller[22];
+    char    name[22];
+    char    dest[26];
+    char    chips[CALL_CHIPS][18];
+    uint8_t nchips;
+}
+callCard_t;
+
+/* Call timing and the last call heard: a few bytes, no list. */
+static bool      call_on;
+static long long call_start;
+static long long call_drawn_sec = -1;
+static char      lh_text[21];
+static uint8_t   lh_mode;
+static long long lh_end;
+
+#define LAST_HEARD_MAX_MS (60LL * 60LL * 1000LL)
+
+static color_t _ui_modeColour(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_DMR:
+            return (color_t){ 170, 100, 255, 255 };   /* violet */
+        case OPMODE_NXDN:
+            return (color_t){ 60, 205, 95, 255 };     /* green */
+        case OPMODE_YSF:
+            return (color_t){ 40, 205, 235, 255 };    /* cyan */
+        case OPMODE_DSTAR:
+            return (color_t){ 245, 205, 40, 255 };    /* yellow */
+        case OPMODE_M17:
+            return (color_t){ 245, 110, 190, 255 };   /* pink */
+        case OPMODE_DPMR:
+            return (color_t){ 70, 140, 255, 255 };    /* blue */
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+            return (color_t){ 205, 90, 60, 255 };     /* brick */
+#endif
+        default:
+            return color_white;
+    }
+}
+
+static const char *_ui_modeShortName(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_DMR:
+            return "DMR";
+        case OPMODE_NXDN:
+            return "NXDN";
+        case OPMODE_YSF:
+            return "C4FM";
+        case OPMODE_DSTAR:
+            return "D-STAR";
+        case OPMODE_DPMR:
+            return "dPMR";
+        default:
+            return "";
+    }
+}
+
+/*
+ * Peer text of the call being received, and its mode. Auto resolves
+ * to the mode heard.
+ */
+static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
+{
+#ifdef PLATFORM_LINUX
+    if (emulator_fakeCall(mode, text, len))
+        return true;
+#endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
+    {
+        uint8_t m = last_state.channel.mode;
+        rtxStatus_t st;
+
+        if (m != OPMODE_DSTAR && m != OPMODE_NXDN && m != OPMODE_DPMR &&
+            m != OPMODE_YSF && m != OPMODE_DMR
+#ifdef CONFIG_DVAUTO
+            && m != OPMODE_AUTO
+#endif
+            )
+            return false;
+
+        st = rtx_getCurrentStatus();
+        if (!st.dv_synced || st.dv_rx[0] == '\0')
+            return false;
+#ifdef CONFIG_DVAUTO
+        if (m == OPMODE_AUTO)
+        {
+            switch (dv_link_auto_heard())
+            {
+                case DV_HEARD_DSTAR:
+                    m = OPMODE_DSTAR;
+                    break;
+                case DV_HEARD_NXDN:
+                    m = OPMODE_NXDN;
+                    break;
+                case DV_HEARD_YSF:
+                    m = OPMODE_YSF;
+                    break;
+                case DV_HEARD_DMR:
+                    m = OPMODE_DMR;
+                    break;
+                default:
+                    return false;
+            }
+        }
+#endif
+        *mode = m;
+        sniprintf(text, len, "%s", st.dv_rx);
+        return true;
+    }
+#else
+    (void)mode;
+    (void)text;
+    (void)len;
+    return false;
+#endif
+}
+
+/* Copy at most len-1 bytes of [from, to), trimmed of spaces. */
+static void _ui_copyTrim(char *dst, size_t len, const char *from,
+                         const char *to)
+{
+    size_t n = 0;
+
+    while (from < to && *from == ' ')
+        from++;
+    while (to > from && to[-1] == ' ')
+        to--;
+    while (from < to && n + 1 < len)
+        dst[n++] = *from++;
+    dst[n] = '\0';
+}
+
+static bool _ui_allDigits(const char *s)
+{
+    if (*s == '\0')
+        return false;
+    for (; *s != '\0'; s++)
+    {
+        if (*s < '0' || *s > '9')
+            return false;
+    }
+    return true;
+}
+
+static void _ui_addChip(callCard_t *c, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+
+static void _ui_addChip(callCard_t *c, const char *fmt, ...)
+{
+    va_list ap;
+
+    if (c->nchips >= CALL_CHIPS)
+        return;
+    va_start(ap, fmt);
+    vsniprintf(c->chips[c->nchips], sizeof(c->chips[0]), fmt, ap);
+    va_end(ap);
+    if (c->chips[c->nchips][0] != '\0')
+        c->nchips++;
+}
+
+/* "F4ALT  B" -> "F4ALT B" */
+static void _ui_squeeze(char *dst, size_t len, const char *src, size_t max)
+{
+    size_t n = 0;
+    bool space = false;
+
+    for (size_t i = 0; i < max && src[i] != '\0' && n + 1 < len; i++)
+    {
+        if (src[i] == ' ')
+        {
+            space = (n > 0);
+            continue;
+        }
+        if (space && n + 2 < len)
+            dst[n++] = ' ';
+        space = false;
+        dst[n++] = src[i];
+    }
+    dst[n] = '\0';
+}
+
+/* Fill the card from the decoder text, the channel and Auto. */
+static bool _ui_callCard(callCard_t *c)
+{
+    char text[24];
+    char src[22] = { 0 };
+    char dst[22] = { 0 };
+    char extra[22] = { 0 };
+    const char *gt;
+    const channel_t *ch = &last_state.channel;
+    uint8_t mode;
+
+    if (!_ui_callSource(&mode, text, sizeof(text)))
+        return false;
+
+    memset(c, 0, sizeof(*c));
+    c->mode = mode;
+
+    /* "SRC > DST extra" or "SRC extra" */
+    gt = strchr(text, '>');
+    if (gt != NULL)
+    {
+        const char *rest = gt + 1;
+        const char *sp;
+
+        _ui_copyTrim(src, sizeof(src), text, gt);
+        while (*rest == ' ')
+            rest++;
+        sp = strchr(rest, ' ');
+        if (sp == NULL || mode == OPMODE_DMR || mode == OPMODE_DSTAR)
+            sp = rest + strlen(rest);
+        _ui_copyTrim(dst, sizeof(dst), rest, sp);
+        _ui_copyTrim(extra, sizeof(extra), sp, sp + strlen(sp));
+    }
+    else
+    {
+        const char *sp = strchr(text, ' ');
+
+        if (sp == NULL)
+            sp = text + strlen(text);
+        _ui_copyTrim(src, sizeof(src), text, sp);
+        _ui_copyTrim(extra, sizeof(extra), sp, sp + strlen(sp));
+    }
+
+    _ui_addChip(c, "%s", _ui_modeShortName(mode));
+
+    switch (mode)
+    {
+        case OPMODE_DMR:
+        {
+            uint8_t flags = ch->nxdn_96;
+            const char *sp = strchr(src, ' ');
+
+#ifdef CONFIG_DVAUTO
+            if (ch->mode == OPMODE_AUTO)
+            {
+                dvAutoDet_t det;
+
+                if (dv_link_auto_detected(&det) == 0)
+                    flags = det.dmr_flags;
+            }
+#endif
+            if (gt == NULL && strcmp(src, "DMR") == 0)
+                sniprintf(src, sizeof(src), "---");
+
+            /* A contact name "CALL Name": callsign big, name below. */
+            if (sp != NULL)
+            {
+                _ui_copyTrim(c->caller, sizeof(c->caller), src, sp);
+                _ui_copyTrim(c->name, sizeof(c->name), sp,
+                             src + strlen(src));
+            }
+            else
+            {
+                sniprintf(c->caller, sizeof(c->caller), "%s", src);
+            }
+
+            if (strncmp(dst, "TG", 2) == 0 && _ui_allDigits(dst + 2))
+                sniprintf(c->dest, sizeof(c->dest), "TG %s", dst + 2);
+            else if (_ui_allDigits(dst))
+                sniprintf(c->dest, sizeof(c->dest), "ID %s", dst);
+            else
+                sniprintf(c->dest, sizeof(c->dest), "%s", dst);
+
+            _ui_addChip(c, "TS%u", ((flags & 0xA0u) == 0xA0u) ? 1u : 2u);
+            _ui_addChip(c, "CC%u", (flags & 0x80u) ? (unsigned)(flags & 15u)
+                                                    : 1u);
+            if (_ui_allDigits(src))
+            {
+                _ui_addChip(c, "ID %s", src);
+            }
+            else
+            {
+                /* The decoder showed a contact: give its ID too. */
+                for (int i = 0; i < DMR_CONTACT_MAX; i++)
+                {
+                    const dmrEntry_t *e = &last_state.dmr.contacts[i];
+
+                    size_t sl = strlen(src);
+
+                    /* The decoder cuts names to 11 characters. */
+                    if (e->id != 0 && sl <= sizeof(e->name) &&
+                        strncmp(e->name, src, sl) == 0 &&
+                        (sl >= 11 || sl == sizeof(e->name) ||
+                         e->name[sl] == '\0'))
+                    {
+                        _ui_addChip(c, "ID %lu", (unsigned long)e->id);
+                        break;
+                    }
+                }
+            }
+            if (_ui_allDigits(dst))
+                _ui_addChip(c, "Private");
+            break;
+        }
+
+        case OPMODE_NXDN:
+        {
+            bool nx96 = (ch->nxdn_96 & 0x40u) != 0;
+
+#ifdef CONFIG_DVAUTO
+            if (ch->mode == OPMODE_AUTO)
+                nx96 = false;
+#endif
+            sniprintf(c->caller, sizeof(c->caller), "%s",
+                      (gt != NULL) ? src : "---");
+            if (dst[0] != '\0')
+                sniprintf(c->dest, sizeof(c->dest), "TG %s", dst);
+            if (extra[0] == 'r' && _ui_allDigits(extra + 1))
+                _ui_addChip(c, "RAN %s", extra + 1);
+            else if (gt == NULL && src[0] == 'r' && _ui_allDigits(src + 1))
+                _ui_addChip(c, "RAN %s", src + 1);
+            _ui_addChip(c, "%s", nx96 ? "96" : "48");
+            if (gt != NULL)
+                _ui_addChip(c, "SRC %s", src);
+            break;
+        }
+
+        case OPMODE_YSF:
+        {
+            const char *dg = NULL;
+
+            if (strncmp(src, "dg", 2) == 0 && _ui_allDigits(src + 2))
+            {
+                dg = src + 2;
+                sniprintf(c->caller, sizeof(c->caller), "---");
+            }
+            else
+            {
+                sniprintf(c->caller, sizeof(c->caller), "%s", src);
+                if (strncmp(extra, "dg", 2) == 0 && _ui_allDigits(extra + 2))
+                    dg = extra + 2;
+            }
+            if (dg != NULL)
+                _ui_addChip(c, "DG-ID %s", dg);
+            break;
+        }
+
+        case OPMODE_DSTAR:
+        {
+            const char *r1 = last_state.dv.dstar_rpt1;
+            const char *r2 = last_state.dv.dstar_rpt2;
+            char rpt[12];
+
+#ifdef CONFIG_DVAUTO
+            dvAutoDet_t det;
+
+            if (ch->mode == OPMODE_AUTO && dv_link_auto_detected(&det) == 0 &&
+                det.heard == DV_HEARD_DSTAR)
+            {
+                r1 = det.dstar_rpt1;
+                r2 = det.dstar_rpt2;
+            }
+#endif
+            sniprintf(c->caller, sizeof(c->caller), "%s", src);
+            if (dst[0] != '\0')
+            {
+                sniprintf(c->dest, sizeof(c->dest), "%s", dst);
+                _ui_addChip(c, "UR %s", dst);
+            }
+            _ui_squeeze(rpt, sizeof(rpt), r1, 8);
+            if (rpt[0] != '\0')
+                _ui_addChip(c, "R1 %s", rpt);
+            _ui_squeeze(rpt, sizeof(rpt), r2, 8);
+            if (rpt[0] != '\0')
+                _ui_addChip(c, "R2 %s", rpt);
+            break;
+        }
+
+        default:
+            /* dPMR: own and called IDs */
+            sniprintf(c->caller, sizeof(c->caller), "%s", src);
+            if (dst[0] != '\0')
+            {
+                sniprintf(c->dest, sizeof(c->dest), "ID %s", dst);
+                _ui_addChip(c, "CALLED %s", dst);
+            }
+            break;
+    }
+
+    if (c->caller[0] == '\0')
+        sniprintf(c->caller, sizeof(c->caller), "---");
+    return true;
+}
+
+/*
+ * Follow calls for the duration and the last-heard line. Called from
+ * every main-screen draw with the call shown, or NULL.
+ */
+static void _ui_callTrack(const callCard_t *c)
+{
+    long long now = getTick();
+
+    if (c != NULL)
+    {
+        uint8_t mode;
+        char text[21];
+
+        if (!call_on)
+            call_start = now;
+        if (_ui_callSource(&mode, text, sizeof(text)))
+        {
+            sniprintf(lh_text, sizeof(lh_text), "%s", text);
+            lh_mode = mode;
+        }
+        lh_end = now;
+    }
+    call_on = (c != NULL);
+}
+
+bool _ui_callCardDue(void)
+{
+    long long sec = getTick() / 1000;
+
+    if (!call_on && lh_end == 0)
+        return false;
+    /* Once a second in a call, once a minute for the last-heard age. */
+    if (!call_on && (sec % 60) != 0)
+        return false;
+    return sec != call_drawn_sec;
+}
+
+static void _ui_drawChipsRow(uint16_t x, uint16_t x_end, uint16_t y,
+                             const callCard_t *c, color_t col)
+{
+    const fontSize_t fs = FONT_SIZE_6PT;
+    const color_t chip_bg = { 38, 38, 48, 255 };
+    uint8_t asc = gfx_getFontAscent(fs);
+    uint8_t desc = gfx_getFontDescent(fs);
+    uint16_t ch_h = (uint16_t)(asc + desc + 2);
+
+    for (uint8_t i = 0; i < c->nchips; i++)
+    {
+        uint16_t tw = gfx_getTextWidth(fs, c->chips[i]);
+        uint16_t cw = (uint16_t)(tw + 4);
+
+        if (x + cw > x_end)
+            break;
+        gfx_drawRect((point_t){ (int16_t)x, (int16_t)y }, cw, ch_h,
+                     (i == 0) ? col : chip_bg, true);
+        gfx_print((point_t){ (int16_t)(x + 2), (int16_t)(y + 1 + asc) }, fs,
+                  TEXT_ALIGN_LEFT, (i == 0) ? color_black : color_white,
+                  "%s", c->chips[i]);
+        x = (uint16_t)(x + cw + 3);
+    }
+}
+
+/*
+ * The card: callsign as large as fits with the call time on its right,
+ * the name, the destination, then the mode chips at the bottom. Lines
+ * are dropped from a short card, the chips last but one.
+ */
+static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
+                             const callCard_t *c)
+{
+    static const fontSize_t big_fonts[] = {
+        FONT_SIZE_16PT, FONT_SIZE_12PT, FONT_SIZE_10PT, FONT_SIZE_9PT,
+        FONT_SIZE_8PT, FONT_SIZE_6PT
+    };
+    color_t col = _ui_modeColour(c->mode);
+    const color_t grey = { 175, 175, 180, 255 };
+    uint16_t x0 = (uint16_t)(x + 6);
+    uint16_t x1 = (uint16_t)(x + w - 4);
+    uint16_t top = (uint16_t)(y + 2);
+    uint16_t bot = (uint16_t)(y + h - 2);
+    uint16_t avail = (bot > top) ? (uint16_t)(bot - top) : 0;
+    fontSize_t text_fs = (h >= 80) ? FONT_SIZE_8PT : FONT_SIZE_6PT;
+    uint16_t r_text = (uint16_t)(gfx_getFontAscent(text_fs) +
+                                 gfx_getFontDescent(text_fs) + 2);
+    uint16_t r_chip = (uint16_t)(gfx_getFontAscent(FONT_SIZE_6PT) +
+                                 gfx_getFontDescent(FONT_SIZE_6PT) + 4);
+    uint16_t r_big_min = (uint16_t)(gfx_getFontAscent(FONT_SIZE_8PT) +
+                                    gfx_getFontDescent(FONT_SIZE_8PT) + 2);
+    bool with_dest = false;
+    bool with_chips = false;
+    bool with_name = false;
+    uint16_t used = r_big_min;
+    fontSize_t big = FONT_SIZE_6PT;
+    char dur[8];
+    char fit[28];
+    uint16_t dur_w;
+    uint16_t cursor;
+    long long secs = (getTick() - call_start) / 1000;
+
+    if (w < 40 || h < 14)
+        return;
+
+    /* Frame: outline and a 3 px bar in the mode colour. */
+    gfx_drawRect((point_t){ (int16_t)x, (int16_t)y }, w, h, col, false);
+    gfx_drawRect((point_t){ (int16_t)x, (int16_t)y }, 3, h, col, true);
+
+    if (c->dest[0] != '\0' && used + r_text <= avail)
+    {
+        with_dest = true;
+        used = (uint16_t)(used + r_text);
+    }
+    if (c->nchips > 0 && used + r_chip <= avail)
+    {
+        with_chips = true;
+        used = (uint16_t)(used + r_chip);
+    }
+    if (c->name[0] != '\0' && used + r_text <= avail)
+    {
+        with_name = true;
+        used = (uint16_t)(used + r_text);
+    }
+
+    if (secs < 0)
+        secs = 0;
+    if (secs > 5999)
+        secs = 5999;
+    sniprintf(dur, sizeof(dur), "%u:%02u", (unsigned)(secs / 60),
+              (unsigned)(secs % 60));
+    dur_w = gfx_getTextWidth(FONT_SIZE_6PT, dur);
+
+    /* Largest callsign font that fits the width and the height left. */
+    for (size_t i = 0; i < sizeof(big_fonts) / sizeof(big_fonts[0]); i++)
+    {
+        fontSize_t f = big_fonts[i];
+        uint16_t fh = (uint16_t)(gfx_getFontAscent(f) +
+                                 gfx_getFontDescent(f) + 2);
+        uint16_t room = (uint16_t)(avail - used + r_big_min);
+
+        if (fh <= room &&
+            gfx_getTextWidth(f, c->caller) + dur_w + 6 <= (uint16_t)(x1 - x0))
+        {
+            big = f;
+            break;
+        }
+    }
+
+    /* Spread what is left between the lines. */
+    {
+        uint16_t big_h = (uint16_t)(gfx_getFontAscent(big) +
+                                    gfx_getFontDescent(big) + 2);
+        uint16_t total = (uint16_t)(used - r_big_min + big_h);
+        uint16_t lines = (uint16_t)(1 + with_dest + with_name);
+        uint16_t gap = 0;
+
+        if (avail > total)
+            gap = (uint16_t)((avail - total) / (lines + (with_chips ? 1 : 0)));
+        if (gap > 6)
+            gap = 6;
+        cursor = (uint16_t)(top + gap / 2);
+
+        /* 1. Callsign and call time */
+        {
+            uint16_t base = (uint16_t)(cursor + gfx_getFontAscent(big));
+
+            _ui_truncateToWidth(fit, sizeof(fit), big, c->caller,
+                                (uint16_t)(x1 - x0 - dur_w - 6));
+            gfx_print((point_t){ (int16_t)x0, (int16_t)base }, big,
+                      TEXT_ALIGN_LEFT, color_white, "%s", fit);
+            gfx_print((point_t){ (int16_t)(x1 - dur_w), (int16_t)base },
+                      FONT_SIZE_6PT, TEXT_ALIGN_LEFT, col, "%s", dur);
+            cursor = (uint16_t)(cursor + big_h + gap);
+        }
+
+        /* 2. Name */
+        if (with_name)
+        {
+            uint16_t base = (uint16_t)(cursor + gfx_getFontAscent(text_fs));
+
+            _ui_truncateToWidth(fit, sizeof(fit), text_fs, c->name,
+                                (uint16_t)(x1 - x0));
+            gfx_print((point_t){ (int16_t)x0, (int16_t)base }, text_fs,
+                      TEXT_ALIGN_LEFT, grey, "%s", fit);
+            cursor = (uint16_t)(cursor + r_text + gap);
+        }
+
+        /* 3. Destination */
+        if (with_dest)
+        {
+            uint16_t base = (uint16_t)(cursor + gfx_getFontAscent(text_fs));
+            uint16_t aw = gfx_getTextWidth(text_fs, "> ");
+
+            gfx_print((point_t){ (int16_t)x0, (int16_t)base }, text_fs,
+                      TEXT_ALIGN_LEFT, col, ">");
+            _ui_truncateToWidth(fit, sizeof(fit), text_fs, c->dest,
+                                (uint16_t)(x1 - x0 - aw));
+            gfx_print((point_t){ (int16_t)(x0 + aw), (int16_t)base },
+                      text_fs, TEXT_ALIGN_LEFT, color_white, "%s", fit);
+        }
+
+        /* 4. Mode chips, on the bottom edge */
+        if (with_chips)
+            _ui_drawChipsRow(x0, x1, (uint16_t)(bot - r_chip + 2), c, col);
+    }
+
+    call_drawn_sec = getTick() / 1000;
+}
+
+/*
+ * Last call heard, one line under the frequency of a single VFO:
+ * a mark in the mode colour, the decoder text and its age.
+ * @return true when drawn.
+ */
+static bool _ui_drawLastHeard(uint16_t base)
+{
+    const fontSize_t fs = FONT_SIZE_6PT;
+    long long age_ms = getTick() - lh_end;
+    char age[8];
+    char fit[24];
+    uint16_t aw;
+    uint16_t x = 6;
+    uint8_t asc = gfx_getFontAscent(fs);
+
+    if (call_on || lh_end == 0 || lh_text[0] == '\0' ||
+        age_ms > LAST_HEARD_MAX_MS)
+        return false;
+
+    if (age_ms < 60000)
+        sniprintf(age, sizeof(age), "<1m");
+    else
+        sniprintf(age, sizeof(age), "%um", (unsigned)(age_ms / 60000));
+    aw = gfx_getTextWidth(fs, age);
+
+    gfx_drawRect((point_t){ 2, (int16_t)(base - asc + 1) }, 2,
+                 (uint16_t)(asc - 1), _ui_modeColour(lh_mode), true);
+    _ui_truncateToWidth(fit, sizeof(fit), fs, lh_text,
+                        (uint16_t)(CONFIG_SCREEN_WIDTH - x - aw - 8));
+    gfx_print((point_t){ (int16_t)x, (int16_t)base }, fs, TEXT_ALIGN_LEFT,
+              color_dim, "%s", fit);
+    gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 3 - aw),
+                         (int16_t)base }, fs, TEXT_ALIGN_LEFT, color_dim,
+              "%s", age);
+    call_drawn_sec = getTick() / 1000;
+    return true;
+}
+
 /* Dual-watch colours: PTT side and the side being received. */
 static const color_t dw_rx_tint = { 14, 46, 26, 255 };
 static const color_t dw_idle_letter = { 170, 170, 175, 255 };
@@ -1876,7 +2535,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 /**
  * Dual-watch: two stacked panels with a blue divider (mockup).
  */
-static void _ui_drawDualWatch(const ui_state_t *ui)
+static void _ui_drawDualWatch(const ui_state_t *ui, const callCard_t *card)
 {
     const channel_t *ch_a;
     const channel_t *ch_b;
@@ -1920,11 +2579,19 @@ static void _ui_drawDualWatch(const ui_state_t *ui)
     bool rx_a = receiving && !last_state.dw_side_b;
     bool rx_b = receiving && last_state.dw_side_b;
 
-    _ui_drawVfoPanel(top, panel_h, ch_a, true, focus_a,
-                     rx_a, ptt, mem_a, idx_a, ui);
+    /* A call is received on the side the receiver is on. */
+    if (card != NULL && !last_state.dw_side_b)
+        _ui_drawCallCard(0, top, CONFIG_SCREEN_WIDTH, panel_h, card);
+    else
+        _ui_drawVfoPanel(top, panel_h, ch_a, true, focus_a,
+                         rx_a, ptt, mem_a, idx_a, ui);
     gfx_drawHLine(mid_y, 1, color_blue);
-    _ui_drawVfoPanel((uint16_t)(mid_y + 1), panel_h, ch_b, false, focus_b,
-                     rx_b, ptt, mem_b, idx_b, ui);
+    if (card != NULL && last_state.dw_side_b)
+        _ui_drawCallCard(0, (uint16_t)(mid_y + 1), CONFIG_SCREEN_WIDTH,
+                         panel_h, card);
+    else
+        _ui_drawVfoPanel((uint16_t)(mid_y + 1), panel_h, ch_b, false,
+                         focus_b, rx_b, ptt, mem_b, idx_b, ui);
 }
 
 /**
@@ -1932,6 +2599,8 @@ static void _ui_drawDualWatch(const ui_state_t *ui)
  */
 static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
 {
+    _ui_callTrack(NULL);
+
     const channel_t *ch = &last_state.channel;
     const uint16_t pad = 4;
     uint16_t y = (uint16_t)(_ui_mainAreaTop() + 3);
@@ -1984,6 +2653,14 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
         uint16_t info_bot = _ui_mainAreaBottom();
         uint16_t info_h = (info_bot > info_y) ? (uint16_t)(info_bot - info_y)
                                               : 0;
+        uint16_t lh_h = (uint16_t)(gfx_getFontAscent(FONT_SIZE_6PT) +
+                                   gfx_getFontDescent(FONT_SIZE_6PT) + 3);
+
+        /* Last call heard under the frequency, while there is room. */
+        if (info_h >= (uint16_t)(lh_h + 44) &&
+            _ui_drawLastHeard((uint16_t)(info_bot - 2 -
+                              gfx_getFontDescent(FONT_SIZE_6PT))))
+            info_h = (uint16_t)(info_h - lh_h);
         _ui_drawChannelInfo(info_y, info_h, ch, mem_mode, ptt);
     }
 }
@@ -2000,6 +2677,33 @@ static void _ui_drawTetraMark(bool mem_mode)
 }
 #endif
 
+/*
+ * A digital call: the caller card where one fits, else the call screen
+ * of the mode (M17, TETRA). The card covers the area between the header
+ * and the bottom, or, with the compact header in dual watch, the panel
+ * of the side being received.
+ */
+static void _ui_drawCall(ui_state_t *ui_state)
+{
+    callCard_t card;
+    uint16_t top = (uint16_t)(_ui_mainAreaTop() + 1);
+    uint16_t bot = _ui_mainAreaBottom();
+
+    if (!_ui_callCard(&card))
+    {
+        _ui_callTrack(NULL);
+        _ui_drawModeInfo(ui_state);
+        return;
+    }
+    _ui_callTrack(&card);
+
+    if (last_state.settings.dual_watch && _ui_headerCompact())
+        _ui_drawDualWatch(ui_state, &card);
+    else if (bot > top + 2)
+        _ui_drawCallCard(0, top, CONFIG_SCREEN_WIDTH,
+                         (uint16_t)(bot - top - 1), &card);
+}
+
 void _ui_drawMainVFO(ui_state_t* ui_state)
 {
     gfx_clearScreen();
@@ -2007,12 +2711,12 @@ void _ui_drawMainVFO(ui_state_t* ui_state)
 
     if (_ui_callShown())
     {
-        /* Digital RX takes the whole screen, including in dual watch. */
-        _ui_drawModeInfo(ui_state);
+        _ui_drawCall(ui_state);
     }
     else if (last_state.settings.dual_watch)
     {
-        _ui_drawDualWatch(ui_state);
+        _ui_callTrack(NULL);
+        _ui_drawDualWatch(ui_state, NULL);
     }
 #ifdef CONFIG_TETRA
     else if (last_state.channel.mode == OPMODE_TETRA)
@@ -2051,11 +2755,12 @@ void _ui_drawMainMEM(ui_state_t* ui_state)
 
     if (_ui_callShown())
     {
-        _ui_drawModeInfo(ui_state);
+        _ui_drawCall(ui_state);
     }
     else if (last_state.settings.dual_watch)
     {
-        _ui_drawDualWatch(ui_state);
+        _ui_callTrack(NULL);
+        _ui_drawDualWatch(ui_state, NULL);
     }
 #ifdef CONFIG_TETRA
     else if (last_state.channel.mode == OPMODE_TETRA)
