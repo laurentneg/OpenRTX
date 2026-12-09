@@ -6,6 +6,7 @@
 
 #include "core/scan.h"
 #include "core/dual_watch.h"
+#include "core/freq_limits.h"
 #include "core/mem_list.h"
 #include "core/spectrum.h"
 #include "core/state.h"
@@ -106,8 +107,8 @@ static void start_batch(void)
     }
     batch_first = fsm.next;
     batch_len = n;
-    batch_sweeps = spectrum_sweeps();
     spectrum_start_list(batch_freq, (uint8_t)n);
+    batch_sweeps = spectrum_sweeps();
 }
 
 static void listen(void)
@@ -229,6 +230,7 @@ void scan_stop(bool keep, bool *sync_rtx)
         go_home();
     on = false;
     fsm.phase = SCAN_OFF;
+    state.txDisable = !freq_mode_tx_allowed(state.channel.mode);
     *sync_rtx = true;
 }
 
@@ -269,6 +271,21 @@ void scan_task(bool *sync_rtx)
                                threshold());
     }
     act(scan_fsm_step(&fsm, &in), sync_rtx);
+
+    /*
+     * No TX on a candidate that is not confirmed yet: PTT first brings
+     * the radio back home. The RTX sweep already blocks TX.
+     */
+    {
+        bool block = (fsm.phase == SCAN_CONFIRM);
+        bool want = block || !freq_mode_tx_allowed(state.channel.mode);
+
+        if (state.txDisable != want)
+        {
+            state.txDisable = want;
+            *sync_rtx = true;
+        }
+    }
 }
 
 void scan_view(scanView_t *view)
@@ -287,6 +304,15 @@ void scan_view(scanView_t *view)
         e = fsm.cur;
     view->pos = e;
     view->freq = entry_freq(e);
+    if ((fsm.phase == SCAN_HOLD || fsm.phase == SCAN_PAUSE) &&
+        fsm.resume_ms != 0)
+    {
+        long long left = (long long)fsm.resume_ms -
+                         (getTick() - fsm.quiet_since);
+
+        if (left > 0)
+            view->resume_s = (uint8_t)((left + 999) / 1000);
+    }
     if (mem_src)
     {
         if (e != name_pos)
