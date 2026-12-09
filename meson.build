@@ -84,6 +84,7 @@ openrtx_inc = ['openrtx/include', 'platform']
 ui_src_default = ['openrtx/src/ui/default/ui.c',
                   'openrtx/src/ui/default/ui_main.c',
                   'openrtx/src/ui/default/ui_contacts.c',
+                  'openrtx/src/ui/default/ui_identities.c',
                   'openrtx/src/ui/default/ui_menu.c',
                   'openrtx/src/ui/default/ui_strings.c']
 
@@ -406,7 +407,7 @@ linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_stat
                                      'platform/drivers/NVM/identities_linux.c']
 linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
                              'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': '',
-                             'CONFIG_CONTACTS_DB': ''}
+                             'CONFIG_CONTACTS_DB': '', 'CONFIG_IDENTITIES': ''}
 
 linux_c_args   = ['-ffunction-sections', '-fdata-sections', '-std=gnu17']
 linux_cpp_args = ['-ffunction-sections', '-fdata-sections', '-std=c++14']

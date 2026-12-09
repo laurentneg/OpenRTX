@@ -69,6 +69,7 @@
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
 #include "ui/ui_contacts.h"
+#include "ui/ui_identities.h"
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -147,6 +148,9 @@ const char *menu_items[] =
     "Banks",
     "Channels",
     "Contacts",
+#ifdef CONFIG_IDENTITIES
+    "Identities",
+#endif
 #ifdef CONFIG_GPS
     "GPS",
 #endif
@@ -2160,7 +2164,8 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_YSF_DEV || field == CE_YSF_DT ||
            field == CE_DMR_CC || field == CE_DMR_CALL ||
            field == CE_DMR_TS || field == CE_NXDN_BW ||
-           field == CE_DMR_TG || field == CE_DMR_LIST;
+           field == CE_DMR_TG || field == CE_DMR_LIST ||
+           field == CE_IDENTITY;
 }
 
 
@@ -2397,6 +2402,17 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
                 v = 0;
             v += dir > 0 ? 1 : DMR_LIST_MAX;
             ch->nxdn_ran = (uint8_t) (v % (DMR_LIST_MAX + 1));
+            break;
+        case CE_IDENTITY:
+            /* Default, then each identity in use. */
+            v = (ch->identity <= IDENTITY_MAX) ? ch->identity : 0;
+            for (int i = 0; i <= IDENTITY_MAX; i++)
+            {
+                v = (v + (dir > 0 ? 1 : IDENTITY_MAX)) % (IDENTITY_MAX + 1);
+                if (v == 0 || state.identities.ids[v - 1].used)
+                    break;
+            }
+            ch->identity = (uint8_t) v;
             break;
         default:
             break;
@@ -3391,6 +3407,383 @@ static void _ui_contactEditEvent(kbd_msg_t msg, bool *f1Handled)
 }
 #endif /* CONFIG_CONTACTS_DB */
 
+#ifdef CONFIG_IDENTITIES
+/*
+ * Menu > Identities. The default identity is also the radio's own
+ * values: the callsign of the settings (M17, start screen), the DMR ID of
+ * Settings > DMR. Both stay in step whichever side is edited.
+ */
+static void _ui_identityMirrorDefault(void)
+{
+    const identity_t *id = &state.identities.ids[state.identities.def];
+
+    if (id->callsign[0] != '\0' && id->callsign[0] != ' ')
+    {
+        /* Same size, NUL padded like the settings editor leaves it. */
+        size_t len = strnlen(id->callsign, IDENTITY_CALL_LEN);
+
+        while (len > 0 && id->callsign[len - 1] == ' ')
+            len--;
+        memset(state.settings.callsign, 0, sizeof(state.settings.callsign));
+        memcpy(state.settings.callsign, id->callsign, len);
+        memset(state.dv.dstar_my, ' ', 8);
+        memcpy(state.dv.dstar_my, state.settings.callsign,
+               strnlen(state.settings.callsign, 8));
+        memset(state.dv.ysf_src, ' ', 10);
+        memcpy(state.dv.ysf_src, state.settings.callsign,
+               strnlen(state.settings.callsign, 10));
+    }
+    if (id->dmr_id != 0 && id->dmr_id != state.dmr.my_id)
+    {
+        state.dmr.my_id = id->dmr_id;
+        nvm_writeDmrConfig(&state.dmr);
+    }
+    if (id->dstar_sfx[0] != '\0')
+        memcpy(state.dv.dstar_sfx, id->dstar_sfx, IDENTITY_SFX_LEN);
+    nvm_writeDvConfig(&state.dv);
+}
+
+/* Memory channels that transmit with identity slot + 1. */
+static uint16_t _ui_identityUsers(uint8_t slot)
+{
+    uint16_t n = 0;
+    channel_t ch;
+
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    const uint16_t slots = 64;
+#else
+    const uint16_t slots = 1024;
+#endif
+
+    for (uint16_t i = 0; i < slots; i++)
+    {
+        if (cps_readChannel(&ch, i) == 0 && ch.identity == slot + 1)
+            n++;
+    }
+    return n;
+}
+
+static void _ui_identitiesOpen(void)
+{
+    uint8_t count = identity_count(&state.identities);
+
+    ui_ids.confirm_delete = false;
+    ui_ids.typing = false;
+    ui_ids.notice = NULL;
+    if (ui_ids.pos >= count)
+        ui_ids.pos = count ? (uint8_t) (count - 1) : 0;
+    state.ui_screen = MENU_IDENTITIES;
+}
+
+static void _ui_identityEditStart(uint8_t slot, bool is_new)
+{
+    ui_ids.slot = slot;
+    ui_ids.cur = state.identities.ids[slot];
+    ui_ids.is_new = is_new;
+    ui_ids.row = is_new ? IDE_LABEL : IDE_CALL;
+    ui_ids.typing = false;
+    ui_ids.confirm_delete = false;
+    state.ui_screen = MENU_IDENTITY_EDIT;
+}
+
+static void _ui_identityNew(void)
+{
+    identity_t *id;
+    uint8_t slot;
+
+    for (slot = 0; slot < IDENTITY_MAX; slot++)
+        if (!state.identities.ids[slot].used)
+            break;
+    if (slot >= IDENTITY_MAX)
+    {
+        ui_identitiesNotice("8 identities at most");
+        return;
+    }
+
+    /* Not used until saved: the editor works on a copy. */
+    _ui_identityEditStart(slot, true);
+    id = &ui_ids.cur;
+    memset(id, 0, sizeof(*id));
+    sniprintf(id->label, IDENTITY_LABEL_LEN, "Identity %u", slot + 1);
+    memset(id->dstar_sfx, ' ', IDENTITY_SFX_LEN);
+}
+
+static void _ui_identityDelete(uint8_t slot, bool *sync_rtx)
+{
+    channel_t *chs[4] = { &state.channel, &state.vfo_channel,
+                          &state.dw_channel, &state.dw_vfo_channel };
+
+    memset(&state.identities.ids[slot], 0, sizeof(identity_t));
+    /* A VFO that used it goes back to the default. */
+    for (int i = 0; i < 4; i++)
+        if (chs[i]->identity == slot + 1)
+            chs[i]->identity = 0;
+    nvm_writeIdentities(&state.identities);
+    if (ui_ids.pos > 0 && ui_ids.pos >= identity_count(&state.identities))
+        ui_ids.pos--;
+    ui_identitiesNotice("Deleted");
+    *sync_rtx = true;
+}
+
+static void _ui_identitiesListEvent(kbd_msg_t msg, bool *f1Handled,
+                                    bool *sync_rtx)
+{
+    identityTable_t *t = &state.identities;
+    uint8_t count = identity_count(t);
+    uint8_t slot = ui_identitySlotAt(t, ui_ids.pos);
+
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_ids.confirm_delete)
+    {
+        if ((msg.keys & KEY_ENTER) && slot < IDENTITY_MAX)
+            _ui_identityDelete(slot, sync_rtx);
+        if (msg.keys & (KEY_ENTER | KEY_ESC))
+            ui_ids.confirm_delete = false;
+        return;
+    }
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_ids.pos = (ui_ids.pos > 0) ? ui_ids.pos - 1
+                                      : (uint8_t) (count - 1);
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_ids.pos = (uint8_t) ((ui_ids.pos + 1) % (count ? count : 1));
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (slot < IDENTITY_MAX)
+            _ui_identityEditStart(slot, false);
+    }
+    else if (msg.keys & KEY_HASH)
+    {
+        if (slot < IDENTITY_MAX && slot != t->def)
+        {
+            t->def = slot;
+            nvm_writeIdentities(t);
+            _ui_identityMirrorDefault();
+            ui_identitiesNotice("Default identity");
+            *sync_rtx = true;
+        }
+    }
+    else if (msg.keys & KEY_F1)
+    {
+        *f1Handled = true;
+        _ui_identityNew();
+    }
+    else if (msg.keys & KEY_F2)
+    {
+        uint16_t users;
+
+        if (slot >= IDENTITY_MAX)
+            return;
+        if (slot == t->def)
+        {
+            ui_identitiesNotice("Default: cannot delete");
+            return;
+        }
+        users = _ui_identityUsers(slot);
+        if (users > 0)
+        {
+            sniprintf(ui_ids.notice_buf, sizeof(ui_ids.notice_buf),
+                      "In use by %u channel%s", users,
+                      users > 1 ? "s" : "");
+            ui_identitiesNotice(ui_ids.notice_buf);
+            return;
+        }
+        ui_ids.confirm_delete = true;
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        state.ui_screen = MENU_TOP;
+        ui_state.menu_selected = M_IDENTITIES;
+    }
+}
+
+static void _ui_identityTypeStart(void)
+{
+    char *b = ui_state.new_channel_name;
+    const identity_t *c = &ui_ids.cur;
+    size_t sz = sizeof(ui_state.new_channel_name);
+
+    _ui_textInputReset(b, sz);
+    switch (ui_ids.row)
+    {
+        case IDE_LABEL:
+            identity_label(c, b, sz);
+            break;
+        case IDE_CALL:
+            sniprintf(b, sz, "%.*s", IDENTITY_CALL_LEN, c->callsign);
+            break;
+        case IDE_SFX:
+            sniprintf(b, sz, "%.*s", IDENTITY_SFX_LEN, c->dstar_sfx);
+            break;
+        case IDE_DMR:
+            if (c->dmr_id)
+                sniprintf(b, sz, "%lu", (unsigned long) c->dmr_id);
+            break;
+        case IDE_NXDN:
+            if (c->nxdn_src)
+                sniprintf(b, sz, "%u", c->nxdn_src);
+            break;
+        case IDE_DPMR:
+            if (c->dpmr_own)
+                sniprintf(b, sz, "%lu", (unsigned long) c->dpmr_own);
+            break;
+        case IDE_ISSI:
+            if (c->tetra_issi)
+                sniprintf(b, sz, "%lu", (unsigned long) c->tetra_issi);
+            break;
+        default:
+            return;
+    }
+    if (b[0] == '\0')
+        _ui_textInputReset(b, sz);
+    else
+        _ui_textInputResume(b);
+    ui_ids.typing = true;
+}
+
+static uint8_t _ui_identityRowLen(uint8_t row)
+{
+    switch (row)
+    {
+        case IDE_LABEL:
+            return IDENTITY_LABEL_LEN;
+        case IDE_CALL:
+            return IDENTITY_CALL_LEN;
+        case IDE_SFX:
+            return IDENTITY_SFX_LEN;
+        case IDE_NXDN:
+            return 5;
+        default:
+            return 8;
+    }
+}
+
+static bool _ui_identityRowNumeric(uint8_t row)
+{
+    return row == IDE_DMR || row == IDE_NXDN || row == IDE_DPMR ||
+           row == IDE_ISSI;
+}
+
+static void _ui_identityTypeDone(void)
+{
+    char *b = ui_state.new_channel_name;
+    identity_t *c = &ui_ids.cur;
+    const char *v;
+    unsigned long n;
+
+    _ui_textInputConfirm(b);
+    v = (b[0] == '_') ? "" : b;
+    n = _ui_parseU(v, 0xFFFFFFul);
+    switch (ui_ids.row)
+    {
+        case IDE_LABEL:
+            memset(c->label, 0, IDENTITY_LABEL_LEN);
+            memcpy(c->label, v, strnlen(v, IDENTITY_LABEL_LEN));
+            break;
+        case IDE_CALL:
+            memset(c->callsign, 0, IDENTITY_CALL_LEN);
+            memcpy(c->callsign, v, strnlen(v, IDENTITY_CALL_LEN));
+            break;
+        case IDE_SFX:
+            memset(c->dstar_sfx, ' ', IDENTITY_SFX_LEN);
+            memcpy(c->dstar_sfx, v, strnlen(v, IDENTITY_SFX_LEN));
+            break;
+        case IDE_DMR:
+            c->dmr_id = (uint32_t) (n & DMR_ID_MAX);
+            break;
+        case IDE_NXDN:
+            c->nxdn_src = (uint16_t) ((n > 65519u) ? 65519u : n);
+            break;
+        case IDE_DPMR:
+            c->dpmr_own = (uint32_t) n;
+            break;
+        case IDE_ISSI:
+            c->tetra_issi = (uint32_t) n;
+            break;
+        default:
+            break;
+    }
+    ui_ids.typing = false;
+}
+
+static void _ui_identitySave(bool *sync_rtx)
+{
+    identityTable_t *t = &state.identities;
+    identity_t *c = &ui_ids.cur;
+
+    if (c->label[0] == '\0' || c->label[0] == ' ')
+    {
+        ui_identitiesNotice("A label is needed");
+        return;
+    }
+    /* The default fills the others: it must have a callsign. */
+    if (ui_ids.slot == t->def &&
+        (c->callsign[0] == '\0' || c->callsign[0] == ' '))
+    {
+        ui_identitiesNotice("The default needs a callsign");
+        return;
+    }
+
+    c->used = 1;
+    t->ids[ui_ids.slot] = *c;
+    nvm_writeIdentities(t);
+    if (ui_ids.slot == t->def)
+        _ui_identityMirrorDefault();
+    ui_ids.pos = ui_identityRowOf(t, ui_ids.slot);
+    ui_ids.is_new = false;
+    ui_identitiesNotice("Saved");
+    *sync_rtx = true;
+    state.ui_screen = MENU_IDENTITIES;
+}
+
+static void _ui_identityEditEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    char *b = ui_state.new_channel_name;
+
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_ids.typing)
+    {
+        if (msg.keys & KEY_ENTER)
+            _ui_identityTypeDone();
+        else if (msg.keys & KEY_ESC)
+            ui_ids.typing = false;
+        else if (msg.keys & KEY_F2)
+            _ui_textInputDel(b);
+        else if (_ui_identityRowNumeric(ui_ids.row))
+        {
+            if (input_isNumberPressed(msg))
+                _ui_numInputDigit(b, _ui_identityRowLen(ui_ids.row),
+                                  input_getPressedNumber(msg));
+        }
+        else if (input_isCharPressed(msg))
+            _ui_textInputKeypad(b, _ui_identityRowLen(ui_ids.row), msg,
+                                ui_ids.row != IDE_LABEL);
+        return;
+    }
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_ids.row = (ui_ids.row > 0) ? ui_ids.row - 1 : IDE_ROWS - 1;
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_ids.row = (uint8_t) ((ui_ids.row + 1) % IDE_ROWS);
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (ui_ids.row == IDE_SAVE)
+            _ui_identitySave(sync_rtx);
+        else
+            _ui_identityTypeStart();
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        ui_ids.typing = false;
+        state.ui_screen = MENU_IDENTITIES;
+    }
+}
+#endif /* CONFIG_IDENTITIES */
+
 void ui_updateFSM(bool *sync_rtx)
 {
     // Check for events
@@ -4028,6 +4421,11 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = MENU_GPS;
                             break;
 #endif
+#ifdef CONFIG_IDENTITIES
+                        case M_IDENTITIES:
+                            _ui_identitiesOpen();
+                            break;
+#endif
                         case M_SETTINGS:
                             state.ui_screen = MENU_SETTINGS;
                             break;
@@ -4056,6 +4454,14 @@ void ui_updateFSM(bool *sync_rtx)
                 break;
             case MENU_CONTACT_EDIT:
                 _ui_contactEditEvent(msg, &f1Handled);
+                break;
+#endif
+#ifdef CONFIG_IDENTITIES
+            case MENU_IDENTITIES:
+                _ui_identitiesListEvent(msg, &f1Handled, sync_rtx);
+                break;
+            case MENU_IDENTITY_EDIT:
+                _ui_identityEditEvent(msg, sync_rtx);
                 break;
 #endif
             // Zone menu screen
@@ -6282,6 +6688,15 @@ bool ui_updateGUI()
         case MENU_CONTACT_EDIT:
             ui_drawContactEdit(ui_contacts.typing ? ui_state.new_channel_name
                                                   : NULL);
+            break;
+#endif
+#ifdef CONFIG_IDENTITIES
+        case MENU_IDENTITIES:
+            ui_drawIdentitiesList();
+            break;
+        case MENU_IDENTITY_EDIT:
+            ui_drawIdentityEdit(ui_ids.typing ? ui_state.new_channel_name
+                                              : NULL);
             break;
 #endif
 #ifdef CONFIG_GPS

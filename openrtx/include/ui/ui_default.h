@@ -81,6 +81,10 @@ enum uiScreen
     MENU_CONTACT_CARD,
     MENU_CONTACT_EDIT,
 #endif
+#ifdef CONFIG_IDENTITIES
+    MENU_IDENTITIES,
+    MENU_IDENTITY_EDIT,
+#endif
 };
 
 /**
@@ -116,6 +120,7 @@ enum channelEditItems
     CE_NXDN_BW,
     CE_DMR_TG,
     CE_DMR_LIST,
+    CE_IDENTITY,
     CE_SAVE,
     CE_NUM
 };
@@ -133,6 +138,9 @@ enum menuItems
     M_BANK = 0,
     M_CHANNEL,
     M_CONTACTS,
+#ifdef CONFIG_IDENTITIES
+    M_IDENTITIES,
+#endif
 #ifdef CONFIG_GPS
     M_GPS,
 #endif

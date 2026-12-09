@@ -11,6 +11,7 @@ zephyr_compile_definitions(PSRAM_CHIP_SIZE=4) # 4MBytes PSRAM!
 
 # Contacts database in storage_partition (openrtx/include/core/contacts.h)
 zephyr_compile_definitions(CONFIG_CONTACTS_DB)
+zephyr_compile_definitions(CONFIG_IDENTITIES)
 
 target_sources(app
   PRIVATE

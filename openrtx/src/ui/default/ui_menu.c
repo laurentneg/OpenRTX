@@ -2168,12 +2168,42 @@ void _ui_drawChannelDelete(ui_state_t *ui_state)
               color_white, "%s", currentLanguage->confirmDelete);
 }
 
+#ifdef CONFIG_IDENTITIES
+/* Modes whose own address comes from the identity (not M17, TETRA). */
+static bool _ui_ceUsesIdentity(uint8_t mode)
+{
+    switch (mode)
+    {
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+#endif
+#ifdef CONFIG_NXDN
+        case OPMODE_NXDN:
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+#endif
+#ifdef CONFIG_DMR
+        case OPMODE_DMR:
+#endif
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+#endif
+            return true;
+        default:
+            return false;
+    }
+}
+#endif
+
 /**
  * Map a visible row index to a channel-edit field id for the working channel.
  */
-static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
+static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
 {
-    uint8_t fields[CE_NUM];
     uint8_t n = 0;
 
     fields[n++] = CE_LABEL;
@@ -2244,42 +2274,31 @@ static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
         fields[n++] = CE_DMR_LIST;
     }
 #endif
+#ifdef CONFIG_IDENTITIES
+    /* Digital modes that send an own address: the identity to use. */
+    if (_ui_ceUsesIdentity(ch->mode))
+        fields[n++] = CE_IDENTITY;
+#endif
     fields[n++] = CE_SAVE;
+    return n;
+}
+
+static uint8_t _ui_ceFieldAt(const channel_t *ch, uint8_t index)
+{
+    uint8_t fields[CE_NUM];
+    uint8_t n = _ui_ceFields(ch, fields);
+
     if (index >= n)
         return CE_SAVE;
     return fields[index];
 }
 
+/* Counted from the field list, so the two cannot disagree. */
 uint8_t _ui_channelEditFieldCount(const channel_t *ch)
 {
-    uint8_t n = 5; /* label, rx, tx, mode, save */
-    if (ch->mode == OPMODE_FM)
-        n += 2;
-#ifdef CONFIG_M17
-    else if (ch->mode == OPMODE_M17)
-        n += 2;
-#endif
-#ifdef CONFIG_TETRA
-    else if (ch->mode == OPMODE_TETRA)
-        n += 1;
-#endif
-#ifdef CONFIG_NXDN
-    else if (ch->mode == OPMODE_NXDN)
-        n += 4;
-#endif
-#ifdef CONFIG_DSTAR
-    else if (ch->mode == OPMODE_DSTAR)
-        n += 3;
-#endif
-#ifdef CONFIG_YSF
-    else if (ch->mode == OPMODE_YSF)
-        n += 5;
-#endif
-#ifdef CONFIG_DPMR
-    else if (ch->mode == OPMODE_DPMR)
-        n += 2;
-#endif
-    return n;
+    uint8_t fields[CE_NUM];
+
+    return _ui_ceFields(ch, fields);
 }
 
 uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index)
@@ -2382,6 +2401,9 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_NXDN_BW:
             sniprintf(buf, max_len, "BW");
+            break;
+        case CE_IDENTITY:
+            sniprintf(buf, max_len, "Identity");
             break;
         case CE_SAVE:
             sniprintf(buf, max_len, "%s", currentLanguage->save);
@@ -2496,7 +2518,11 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%u", ch->nxdn_ran);
             break;
         case CE_NXDN_SRC:
-            sniprintf(buf, max_len, "%u", ch->nxdn_src);
+            /* 0: the identity's source */
+            if (ch->nxdn_src == 0)
+                sniprintf(buf, max_len, "Ident.");
+            else
+                sniprintf(buf, max_len, "%u", ch->nxdn_src);
             break;
         case CE_NXDN_DST:
             sniprintf(buf, max_len, "%u", ch->nxdn_dst);
@@ -2529,7 +2555,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         }
         case CE_DPMR_OWN:
-            sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_own);
+            if (ch->dpmr_own == 0)
+                sniprintf(buf, max_len, "Ident.");
+            else
+                sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_own);
             break;
         case CE_DPMR_CALLED:
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
@@ -2573,6 +2602,15 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
                           last_state.dmr.lists[ch->nxdn_ran - 1].name);
             else
                 sniprintf(buf, max_len, "List %u", ch->nxdn_ran);
+            break;
+        case CE_IDENTITY:
+            if (ch->identity >= 1 && ch->identity <= IDENTITY_MAX &&
+                last_state.identities.ids[ch->identity - 1].used)
+                identity_label(&last_state.identities.ids[ch->identity - 1],
+                               buf, max_len);
+            else
+                /* 0: whichever identity is the default at the time */
+                sniprintf(buf, max_len, "(default)");
             break;
         case CE_SAVE:
             buf[0] = '\0';
