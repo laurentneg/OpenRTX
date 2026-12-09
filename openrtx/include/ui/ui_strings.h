@@ -142,6 +142,9 @@ typedef struct
     const char *header;
     const char *headerFull;
     const char *headerCompact;
+    const char *bandwidth;
+    const char *bwNarrow;
+    const char *bwWide;
 }
 stringsTable_t;
 

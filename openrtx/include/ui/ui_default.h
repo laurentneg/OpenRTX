@@ -98,6 +98,7 @@ enum channelEditItems
     CE_MODE,
     CE_FM_CTCSS,
     CE_FM_CTCSS_EN,
+    CE_FM_BW,
     CE_M17_CAN,
     CE_M17_DEST,
     CE_TETRA_LIST,
@@ -271,7 +272,8 @@ enum settingsM17Items
 enum settingsFMItems
 {
     CTCSS_Tone,
-    CTCSS_Enabled
+    CTCSS_Enabled,
+    FM_Bandwidth
 };
 
 /**

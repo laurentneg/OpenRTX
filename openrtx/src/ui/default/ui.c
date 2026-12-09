@@ -236,7 +236,8 @@ const char *settings_tetra_items[] =
 const char* settings_fm_items[] =
 {
     "CTCSS Tone",
-    "CTCSS En."
+    "CTCSS En.",
+    "Bandwidth"
 };
 
 const char * settings_accessibility_items[] =
@@ -2210,6 +2211,7 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_YSF_DEV || field == CE_YSF_DT ||
            field == CE_DMR_CC || field == CE_DMR_CALL ||
            field == CE_DMR_TS || field == CE_NXDN_BW ||
+           field == CE_FM_BW ||
            field == CE_DMR_TG || field == CE_DMR_LIST ||
            field == CE_IDENTITY;
 }
@@ -2402,6 +2404,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             break;
         case CE_NXDN_BW:
             ch->nxdn_96 = (uint8_t) (ch->nxdn_96 ^ 0x40u);
+            break;
+        case CE_FM_BW:
+            ch->bandwidth = (ch->bandwidth == BW_25) ? BW_12_5 : BW_25;
             break;
         case CE_DMR_TG:
         {
@@ -5602,6 +5607,21 @@ void ui_updateFSM(bool *sync_rtx)
                             }
 
                             _ui_focusChannelChanged(fch, sync_rtx);
+                            break;
+                        case FM_Bandwidth:
+                            /* Narrow (12.5 kHz) or wide (25 kHz). */
+                            if (msg.keys & (KEY_UP | KEY_DOWN |
+                                            KNOB_LEFT | KNOB_RIGHT))
+                            {
+                                fch->bandwidth = (fch->bandwidth == BW_25)
+                                                     ? BW_12_5
+                                                     : BW_25;
+                                _ui_focusChannelChanged(fch, sync_rtx);
+                                vp_announceBandwidth(fch->bandwidth,
+                                                     queueFlags);
+                            }
+                            else if (msg.keys & KEY_ENTER)
+                                ui_state.edit_mode = false;
                             break;
                     }
                 }

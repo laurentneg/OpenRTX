@@ -137,5 +137,8 @@ const stringsTable_t spanishStrings =
     .header            = "Cabecera",
     .headerFull        = "Completa",
     .headerCompact     = "Compacta",
+    .bandwidth         = "Ancho banda",
+    .bwNarrow          = "Estrecha",
+    .bwWide            = "Ancha",
 };
 #endif  // SPANISHSTRINGS_H

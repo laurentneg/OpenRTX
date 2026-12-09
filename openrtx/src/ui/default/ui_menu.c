@@ -582,7 +582,10 @@ int _ui_getFMEntryName(char* buf, uint8_t max_len, uint8_t index)
     if (index >= settings_fm_num)
         return -1;
 
-    sniprintf(buf, max_len, "%s", settings_fm_items[index]);
+    if (index == FM_Bandwidth)
+        sniprintf(buf, max_len, "%s", currentLanguage->bandwidth);
+    else
+        sniprintf(buf, max_len, "%s", settings_fm_items[index]);
     return 0;
 }
 
@@ -606,6 +609,15 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
                     _ui_getToneEnabledString(fch->fm.txToneEn,
                                              fch->fm.rxToneEn,
                                              false));
+            break;
+        }
+
+        case FM_Bandwidth:
+        {
+            const channel_t *fch = _ui_focusChannel();
+            sniprintf(buf, max_len, "%s",
+                      (fch->bandwidth == BW_25) ? currentLanguage->bwWide
+                                                : currentLanguage->bwNarrow);
             break;
         }
     }
@@ -2212,6 +2224,7 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     {
         fields[n++] = CE_FM_CTCSS;
         fields[n++] = CE_FM_CTCSS_EN;
+        fields[n++] = CE_FM_BW;
     }
 #ifdef CONFIG_M17
     else if (ch->mode == OPMODE_M17)
@@ -2400,6 +2413,9 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
         case CE_NXDN_BW:
             sniprintf(buf, max_len, "BW");
             break;
+        case CE_FM_BW:
+            sniprintf(buf, max_len, "%s", currentLanguage->bandwidth);
+            break;
         case CE_IDENTITY:
             sniprintf(buf, max_len, "Identity");
             break;
@@ -2577,6 +2593,11 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
         case CE_NXDN_BW:
             sniprintf(buf, max_len, "%s",
                       (ch->nxdn_96 & 0x40u) ? "12.5" : "6.25");
+            break;
+        case CE_FM_BW:
+            sniprintf(buf, max_len, "%s",
+                      (ch->bandwidth == BW_25) ? currentLanguage->bwWide
+                                               : currentLanguage->bwNarrow);
             break;
         case CE_DMR_TG:
         {
