@@ -828,3 +828,9 @@ essayer le 9/12.
   - Enregistrer le VFO Auto dans un canal : le canal prend le mode
     détecté et ses réglages.
 - Build OK (FLASH 65,8 %, RAM 77,6 %). Non flashé.
+
+**9/12 (2), labels de canal longs (demande de Laurent).** Un label trop
+large pour l'écran était coupé. Il passe d'abord en police plus petite
+(jusqu'à 8 pt) ; s'il ne tient toujours pas, il défile d'un caractère
+toutes les 350 ms, avec une pause à chaque bout (écran principal et
+panneaux du dual watch). Build OK (FLASH 65,8 %, RAM 77,6 %). Non flashé.
