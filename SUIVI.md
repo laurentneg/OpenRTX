@@ -878,3 +878,18 @@ fréquence en grand ; décalage (+7.6 MHz) et tonalité en analogique, ou
 TS/CC/TG, RAN, DG-ID, CAN en numérique (ligne vide si rien). En Full,
 le rendu est gardé, avec le liseré et le fond RX en plus. Build OK
 (FLASH 66,2 %, RAM 79,2 %). Émulateur OK. Non flashé.
+
+**9/12 (7), carte « appelant » (branche ui-refonte, étape 4).** Affichage
+seulement : les décodeurs et dv_link.c ne changent pas. Pendant un appel
+D-STAR, NXDN, C4FM, dPMR, DMR (et Auto), l'ancien écran de texte est
+remplacé par une carte au liseré de la couleur du mode (DMR violet, NXDN
+vert, C4FM cyan, D-STAR jaune, dPMR bleu) : indicatif ou ID en grand avec
+la durée de l'appel, nom (nom de contact DMR « INDICATIF Nom »),
+destination (« > TG 208 », « > ID 5678 », « > CQCQCQ »), puis une ligne
+de puces (DMR TS/CC/ID/Private, NXDN RAN/48-96/SRC, C4FM DG-ID, D-STAR
+UR/R1/R2, dPMR appelé). Full et Compact : carte entre le header et le
+bas ; Compact en dual watch : carte dans le panneau du côté reçu. M17 et
+TETRA gardent leur écran d'appel. Après l'appel, en VFO seul, une ligne
+« dernier entendu » (texte du décodeur et âge) reste une heure sous la
+fréquence. Émulateur : commande `call DMR F4ALT > TG208` / `call off`.
+Build OK (FLASH 66,6 %, RAM 79,3 %). Non flashé, pas testé sur l'air.
