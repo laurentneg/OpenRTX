@@ -17,11 +17,13 @@ extern "C" {
 #endif
 
 /*
- * Defaults, to be moved to the settings (Menu > Scan) later.
+ * Values of the Menu > Scan settings (state.settings.scan_*): silence
+ * before going on, and the span of a VFO scan around the VFO.
  */
-#define SCAN_RESUME_MS        5000      /* silence before going on       */
-#define SCAN_CARRIER_ONLY     false     /* stop on a valid signal only   */
-#define SCAN_VFO_SPAN_HZ      1000000u  /* VFO scan: +-1 MHz around VFO  */
+#define SCAN_RESUME_SHORT_MS  2000
+#define SCAN_RESUME_LONG_MS   5000
+#define SCAN_SPAN_SMALL_HZ    1000000u
+#define SCAN_SPAN_LARGE_HZ    5000000u
 #define SCAN_BATCH            16        /* RSSI probes between decisions */
 
 /* Confirmation windows: how long a candidate may take to show a valid

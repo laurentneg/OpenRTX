@@ -118,6 +118,58 @@ static uint32_t watch_ms(uint8_t mode)
     }
 }
 
+/*
+ * Amateur bands a VFO scan can cover whole (IARU region 1). Outside
+ * them the band setting falls back to +-5 MHz.
+ */
+static const struct { freq_t lo; freq_t hi; } ham_bands[] =
+{
+    {   28000000u,   29700000u },
+    {   50000000u,   52000000u },
+    {  144000000u,  146000000u },
+    {  430000000u,  440000000u },
+    { 1240000000u, 1300000000u },
+};
+
+static uint32_t resume_ms(void)
+{
+    switch (state.settings.scan_resume)
+    {
+        case SCAN_RESUME_2S:
+            return SCAN_RESUME_SHORT_MS;
+        case SCAN_RESUME_NEVER:
+            return 0;
+        default:
+            return SCAN_RESUME_LONG_MS;
+    }
+}
+
+/* Lowest and highest frequency of a VFO scan around f. */
+static void vfo_bounds(freq_t f, freq_t *lo, freq_t *hi)
+{
+    uint32_t span = SCAN_SPAN_SMALL_HZ;
+
+    if (state.settings.scan_range == SCAN_RANGE_BAND)
+    {
+        for (size_t i = 0; i < sizeof(ham_bands) / sizeof(ham_bands[0]);
+             i++)
+        {
+            if (f >= ham_bands[i].lo && f <= ham_bands[i].hi)
+            {
+                *lo = ham_bands[i].lo;
+                *hi = ham_bands[i].hi;
+                return;
+            }
+        }
+        span = SCAN_SPAN_LARGE_HZ;
+    }
+    else if (state.settings.scan_range == SCAN_RANGE_5MHZ)
+        span = SCAN_SPAN_LARGE_HZ;
+
+    *lo = (f > span) ? f - span : 0;
+    *hi = (f < 0xffffffffu - span) ? f + span : 0xffffffffu;
+}
+
 static void go_home(void)
 {
     state.channel = home;
@@ -248,23 +300,39 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
     }
     else
     {
-        uint32_t half;
+        freq_t lo, hi, f = home.rx_frequency;
+        uint32_t below, above;
+        bool ext = state.settings.extendedRx;
 
         vfo_step = freq_steps[state.step_index];
         if (vfo_step == 0)
             vfo_step = 12500;
-        half = SCAN_VFO_SPAN_HZ / vfo_step;
-        if (2 * half + 1 > SCAN_LIST_MAX)
-            half = (SCAN_LIST_MAX - 1) / 2;
-        if (home.rx_frequency < half * vfo_step)
-            half = home.rx_frequency / vfo_step;
-        vfo_lo = home.rx_frequency - half * vfo_step;
-        total = (uint16_t)(2 * half + 1);
-        first = (uint16_t)(half + 1);
+        vfo_bounds(f, &lo, &hi);
+
+        /* Steps on each side, on the VFO grid, inside what RX allows. */
+        below = (f - lo) / vfo_step;
+        above = (hi - f) / vfo_step;
+        while (below > 0 && !freq_rx_allowed(f - below * vfo_step, ext))
+            below--;
+        while (above > 0 && !freq_rx_allowed(f + above * vfo_step, ext))
+            above--;
+
+        /* A list too long keeps the part around the VFO. */
+        while (below + above + 1 > SCAN_LIST_MAX)
+        {
+            if (below > above)
+                below--;
+            else
+                above--;
+        }
+        vfo_lo = f - below * vfo_step;
+        total = (uint16_t)(below + above + 1);
+        first = (uint16_t)(below + 1);
     }
 
-    if (scan_fsm_start(&fsm, total, first, SCAN_RESUME_MS,
-                       SCAN_CARRIER_ONLY, getTick()) != SCAN_ACT_SWEEP)
+    if (scan_fsm_start(&fsm, total, first, resume_ms(),
+                       state.settings.scan_carrier != 0,
+                       getTick()) != SCAN_ACT_SWEEP)
         return false;
     if (dual)
         scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),

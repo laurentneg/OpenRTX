@@ -85,6 +85,7 @@ enum uiScreen
     MENU_IDENTITIES,
     MENU_IDENTITY_EDIT,
 #endif
+    MENU_SCAN,
 };
 
 /**
@@ -148,7 +149,8 @@ enum menuItems
     M_SETTINGS,
     M_INFO,
     M_ABOUT,
-    M_SPECTRUM
+    M_SPECTRUM,
+    M_SCAN
 };
 
 enum settingsItems
@@ -274,6 +276,16 @@ enum settingsFMItems
     CTCSS_Tone,
     CTCSS_Enabled,
     FM_Bandwidth
+};
+
+/** Menu > Scan. */
+enum scanMenuItems
+{
+    SC_START = 0,
+    SC_STOP_ON,
+    SC_RESUME,
+    SC_RANGE,
+    SC_COUNT
 };
 
 /**

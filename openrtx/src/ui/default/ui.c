@@ -114,6 +114,7 @@ extern void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state);
 extern void _ui_drawSettingsDisplay(ui_state_t* ui_state);
 extern void _ui_drawSettingsM17(ui_state_t* ui_state);
 extern void _ui_drawSettingsFM(ui_state_t* ui_state);
+extern void _ui_drawMenuScan(ui_state_t* ui_state);
 extern void _ui_drawSettingsDigital(ui_state_t* ui_state);
 extern void _ui_drawSettingsDvPage(ui_state_t* ui_state);
 #if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
@@ -160,7 +161,8 @@ const char *menu_items[] =
     "Settings",
     "Info",
     "About",
-    "Spectrum"
+    "Spectrum",
+    "Scan"
 };
 
 const char *settings_items[] =
@@ -3037,6 +3039,66 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
     return false;
 }
 
+/*
+ * Menu > Scan: start, and the settings. Up/Down/knob change the value
+ * while editing (OK), as in the other settings pages.
+ */
+static void _ui_menuScanEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    bool up = (msg.keys & (KEY_UP | KNOB_LEFT)) != 0;
+    bool down = (msg.keys & (KEY_DOWN | KNOB_RIGHT)) != 0;
+
+    if (ui_state.edit_mode)
+    {
+        if (msg.keys & (KEY_ENTER | KEY_ESC))
+        {
+            ui_state.edit_mode = false;
+            return;
+        }
+        if (!up && !down)
+            return;
+        switch (ui_state.menu_selected)
+        {
+            case SC_STOP_ON:
+                state.settings.scan_carrier = !state.settings.scan_carrier;
+                break;
+            case SC_RESUME:
+                state.settings.scan_resume = (uint8_t)
+                    ((state.settings.scan_resume + (up ? 2 : 1)) % 3);
+                break;
+            case SC_RANGE:
+                state.settings.scan_range = (uint8_t)
+                    ((state.settings.scan_range + (up ? 2 : 1)) % 3);
+                break;
+            default:
+                break;
+        }
+        return;
+    }
+
+    if (up)
+        _ui_menuUp(SC_COUNT);
+    else if (down)
+        _ui_menuDown(SC_COUNT);
+    else if (msg.keys & KEY_ESC)
+        _ui_menuBack(MENU_TOP);
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (ui_state.menu_selected != SC_START)
+        {
+            ui_state.edit_mode = true;
+            return;
+        }
+        /* Back to the main screen, scanning from its channel. */
+        ui_state.menu_selected = 0;
+        state.ui_screen = ui_state.last_main_state;
+        if (state.ui_screen != MAIN_VFO && state.ui_screen != MAIN_MEM)
+            state.ui_screen = state.channel_is_mem ? MAIN_MEM : MAIN_VFO;
+        if (scan_start(_ui_channelValidConst, sync_rtx))
+            state.txDisable = false;
+    }
+}
+
 /* What the spectrum started from, for Esc and 5. */
 static freq_t  spec_orig_rx;
 static freq_t  spec_orig_tx;
@@ -4798,6 +4860,9 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_SPECTRUM:
                             _ui_enterSpectrum();
                             break;
+                        case M_SCAN:
+                            state.ui_screen = MENU_SCAN;
+                            break;
                     }
                     // Reset menu selection
                     ui_state.menu_selected = 0;
@@ -5610,6 +5675,10 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 #endif
+            case MENU_SCAN:
+                _ui_menuScanEvent(msg, sync_rtx);
+                break;
+
             case SETTINGS_FM:
                 if (ui_state.edit_mode)
                 {
@@ -7161,6 +7230,9 @@ bool ui_updateGUI()
             break;
 #endif
         // FM settings screen
+        case MENU_SCAN:
+            _ui_drawMenuScan(&ui_state);
+            break;
         case SETTINGS_FM:
             _ui_drawSettingsFM(&ui_state);
             break;

@@ -230,8 +230,78 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
 int _ui_getMenuTopEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= menu_num) return -1;
-    sniprintf(buf, max_len, "%s", menu_items[index]);
+    if(index == M_SCAN)
+        sniprintf(buf, max_len, "%s", currentLanguage->scan);
+    else
+        sniprintf(buf, max_len, "%s", menu_items[index]);
     return 0;
+}
+
+static int _ui_getScanEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    switch (index)
+    {
+        case SC_START:
+            sniprintf(buf, max_len, "%s", currentLanguage->scanStart);
+            break;
+        case SC_STOP_ON:
+            sniprintf(buf, max_len, "%s", currentLanguage->scanStopOn);
+            break;
+        case SC_RESUME:
+            sniprintf(buf, max_len, "%s", currentLanguage->scanResume);
+            break;
+        case SC_RANGE:
+            sniprintf(buf, max_len, "%s", currentLanguage->scanVfoRange);
+            break;
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+static int _ui_getScanValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const settings_t *s = &last_state.settings;
+
+    switch (index)
+    {
+        case SC_START:
+            buf[0] = '\0';
+            break;
+        case SC_STOP_ON:
+            sniprintf(buf, max_len, "%s",
+                      s->scan_carrier ? currentLanguage->scanCarrier
+                                      : currentLanguage->scanValid);
+            break;
+        case SC_RESUME:
+            if (s->scan_resume == SCAN_RESUME_2S)
+                sniprintf(buf, max_len, "2 s");
+            else if (s->scan_resume == SCAN_RESUME_NEVER)
+                sniprintf(buf, max_len, "%s", currentLanguage->scanNever);
+            else
+                sniprintf(buf, max_len, "5 s");
+            break;
+        case SC_RANGE:
+            if (s->scan_range == SCAN_RANGE_5MHZ)
+                sniprintf(buf, max_len, "+-5 MHz");
+            else if (s->scan_range == SCAN_RANGE_BAND)
+                sniprintf(buf, max_len, "%s", currentLanguage->scanBand);
+            else
+                sniprintf(buf, max_len, "+-1 MHz");
+            break;
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+void _ui_drawMenuScan(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              currentLanguage->scan);
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getScanEntryName, _ui_getScanValueName);
 }
 
 int _ui_getSettingsEntryName(char *buf, uint8_t max_len, uint8_t index)
