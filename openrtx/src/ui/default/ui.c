@@ -68,6 +68,9 @@
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
+#ifdef CONFIG_DVAUTO
+#include "rtx/dv_auto.h"
+#endif
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
@@ -1044,6 +1047,10 @@ static void _ui_startCreateChannelFromVfo(uint16_t index)
         ui_state.edit_channel = *dual_watch_focus_channel();
     else
         ui_state.edit_channel = state.vfo_channel;
+#ifdef CONFIG_DVAUTO
+    /* An Auto VFO saves the mode it heard, ready to answer. */
+    dv_link_auto_apply(&ui_state.edit_channel);
+#endif
 
     _ui_textInputReset(ui_state.new_channel_name,
                        sizeof(ui_state.new_channel_name));
@@ -1080,6 +1087,9 @@ static int _ui_commitSaveChannel(void)
     _ui_textInputConfirm(ui_state.new_channel_name);
     memset(ch.name, 0, sizeof(ch.name));
     strncpy(ch.name, ui_state.new_channel_name, CH_LABEL_MAX);
+#ifdef CONFIG_DVAUTO
+    dv_link_auto_apply(&ch);
+#endif
 
 #ifdef CONFIG_TETRA
     if (ch.mode == OPMODE_TETRA && ch.tetra.listen_all == 0 &&
