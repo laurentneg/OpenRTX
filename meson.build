@@ -39,6 +39,8 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/spectrum.c',
                'openrtx/src/core/mem_list.c',
+               'openrtx/src/core/scan_fsm.c',
+               'openrtx/src/core/scan.c',
                'openrtx/src/core/contacts.c',
                'openrtx/src/core/identity.c',
                'openrtx/src/core/freq_limits.c',
@@ -1340,6 +1342,12 @@ identity_test = executable('identity_test',
                                       'tests/unit/identity.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Scan decisions (tests/unit/scan_fsm.cpp)
+scan_fsm_test = executable('scan_fsm_test',
+                           sources : ['openrtx/src/core/scan_fsm.c',
+                                      'tests/unit/scan_fsm.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 freq_limits_test = executable('freq_limits_test',
                               sources : unit_test_src + ['tests/unit/freq_limits.cpp'],
                               kwargs  : unit_test_opts)
@@ -1388,4 +1396,5 @@ test('Spectrum Bin Test',    spectrum_test)
 test('Frequency Limits Test', freq_limits_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
+test('Scan Test',            scan_fsm_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

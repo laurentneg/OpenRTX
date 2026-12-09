@@ -1,0 +1,103 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef SCAN_H
+#define SCAN_H
+
+#include "core/cps.h"
+#include "core/scan_fsm.h"
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Defaults, to be moved to the settings (Menu > Scan) later.
+ */
+#define SCAN_RESUME_MS        5000      /* silence before going on       */
+#define SCAN_CARRIER_ONLY     false     /* stop on a valid signal only   */
+#define SCAN_VFO_SPAN_HZ      1000000u  /* VFO scan: +-1 MHz around VFO  */
+#define SCAN_BATCH            16        /* RSSI probes between decisions */
+
+/* Confirmation windows: how long a candidate may take to show a valid
+ * signal (squelch with tone, digital sync, M17 LSF). */
+#define SCAN_CONFIRM_ANALOG_MS 150
+#define SCAN_CONFIRM_M17_MS    300
+#define SCAN_CONFIRM_DV_MS     600
+
+/** What the main screen shows of a running scan. */
+typedef struct
+{
+    scanPhase_t phase;
+    bool        mem;        /**< memory channels, else VFO range  */
+    uint16_t    pos;        /**< list entry shown                 */
+    uint16_t    total;      /**< entries in the list              */
+    freq_t      freq;       /**< its frequency                    */
+    char        name[CPS_STR_SIZE];
+}
+scanView_t;
+
+/**
+ * Start scanning from the current channel: the memory channels of the
+ * current bank (or all) when it is a memory, else the VFO range around
+ * it. Single watch only for now; TETRA is not scanned.
+ *
+ * @param valid: returns true for a channel the radio may tune.
+ * @return true when the scan runs.
+ */
+bool scan_start(bool (*valid)(const channel_t *ch));
+
+/**
+ * Stop the scan.
+ *
+ * @param keep: stay on the channel the scan stopped on, else go back to
+ * the channel the scan started from.
+ * @param sync_rtx: set when the radio must be reconfigured.
+ */
+void scan_stop(bool keep, bool *sync_rtx);
+
+/** @return true while a scan runs. */
+bool scan_is_on(void);
+
+/**
+ * Leave the channel the scan stopped on and go on at once.
+ *
+ * @param exclude: skip that channel until the scan stops (nuisance).
+ */
+void scan_next(bool exclude);
+
+/**
+ * Run the scan, from the UI thread loop, with the state lock held.
+ *
+ * @param sync_rtx: set when the radio must be reconfigured.
+ */
+void scan_task(bool *sync_rtx);
+
+/**
+ * What to show.
+ *
+ * @param view: receives the scan state.
+ */
+void scan_view(scanView_t *view);
+
+/**
+ * The channel the scan started from, which is what gets saved while
+ * scanning.
+ *
+ * @param ch: receives a pointer to it.
+ * @param is_mem: receives true for a memory channel.
+ * @param index: receives its selection index.
+ * @return true while a scan runs.
+ */
+bool scan_home(const channel_t **ch, bool *is_mem, uint16_t *index);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SCAN_H */

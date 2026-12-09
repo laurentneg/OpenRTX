@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/scan.h"
 #include "hwconfig.h"
 #include <pthread.h>
 #include "core/ui.h"
@@ -441,6 +442,7 @@ void *ui_threadFunc(void *arg)
         pthread_mutex_lock(&state_mutex);
         if(!spectrum_is_active())
             dual_watch_task(&sync_rtx);
+        scan_task(&sync_rtx);
         pthread_mutex_unlock(&state_mutex);
 
         // Update UI and render on screen, if necessary

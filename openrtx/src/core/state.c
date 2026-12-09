@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/scan.h"
 #include "core/ui.h"
 #include <stdio.h>
 #include <string.h>
@@ -267,6 +268,18 @@ void state_task()
     {
         const channel_t *vfo_a = state.channel_is_mem ? &state.vfo_channel
                                                       : &state.channel;
+        uint16_t ch_index = state.channel_index;
+        const channel_t *scan_ch;
+        bool scan_mem;
+        uint16_t scan_idx;
+
+        /* While scanning, save the channel the scan started from. */
+        if (scan_home(&scan_ch, &scan_mem, &scan_idx))
+        {
+            if (!scan_mem)
+                vfo_a = scan_ch;
+            ch_index = scan_idx;
+        }
         const channel_t *vfo_b = state.dw_is_mem ? &state.dw_vfo_channel
                                                  : &state.dw_channel;
 
@@ -276,7 +289,7 @@ void state_task()
         nvm_writeTetraLists(state.tetra_lists);
         nvm_writeDvConfig(&state.dv);
         nvm_writeDmrConfig(&state.dmr);
-        nvm_writeUiChannelState(state.channel_index, state.ui_screen,
+        nvm_writeUiChannelState(ch_index, state.ui_screen,
                                 state.bank_enabled, state.bank);
     }
 #endif
