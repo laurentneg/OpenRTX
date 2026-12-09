@@ -865,3 +865,16 @@ px). Menus, spectre et menu macro gardent l'affichage complet. Stockage
 C62 v8 : la fin des réglages a maintenant une taille fixe de 32 octets
 (pas de nouvelle version pour les réglages suivants). Build OK (FLASH
 66,1 %, RAM 79,2 %). Émulateur OK. Non flashé.
+
+**9/12 (6), dual watch plus lisible (branche ui-refonte, étape 3).**
+Affichage seulement. Le VFO qui a le PTT (VFO édité) porte un liseré
+orange de 3 px à gauche et sa lettre en orange ; l'autre est en gris.
+Le VFO écouté à l'instant (squelch ouvert ou trame numérique) a un fond
+vert sombre et la puce RX. La surbrillance bleue de l'ancien VFO édité
+disparaît. Header Compact : un carré A/B à côté du badge de mode montre
+le côté que le récepteur écoute (vert quand il reçoit). Panneaux en
+Compact sur 3 lignes : lettre, mode et nom (n° + label, ou VFO) ;
+fréquence en grand ; décalage (+7.6 MHz) et tonalité en analogique, ou
+TS/CC/TG, RAN, DG-ID, CAN en numérique (ligne vide si rien). En Full,
+le rendu est gardé, avec le liseré et le fond RX en plus. Build OK
+(FLASH 66,2 %, RAM 79,2 %). Émulateur OK. Non flashé.

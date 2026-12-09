@@ -473,13 +473,9 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
     uint16_t right = (uint16_t)(CONFIG_SCREEN_WIDTH - pad);
     bool fm_like;
 
-    if (last_state.settings.dual_watch)
-    {
-        if (last_state.dw_focus_b != last_state.dw_side_b)
-            fch = &last_state.dw_channel;
-        if (last_state.dw_focus_b)
-            badge_col = color_orange;
-    }
+    if (last_state.settings.dual_watch &&
+        last_state.dw_focus_b != last_state.dw_side_b)
+        fch = &last_state.dw_channel;
 
     /* Mode badge */
     badge = _ui_modeBadge(fch);
@@ -491,6 +487,24 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
         gfx_print((point_t){ (int16_t)(x + 3), (int16_t)base }, fs,
                   TEXT_ALIGN_LEFT, color_white, "%s", badge);
         x = (uint16_t)(x + tw + 6 + 4);
+    }
+
+    /*
+     * Dual watch has one receiver: show the side it listens to now,
+     * green while that side is receiving.
+     */
+    if (last_state.settings.dual_watch)
+    {
+        const char *side = last_state.dw_side_b ? "B" : "A";
+        uint16_t sw = (uint16_t)(gfx_getTextWidth(fs, side) + 4);
+        bool rx = !platform_getPttStatus() && dual_watch_rx_active();
+
+        x = (uint16_t)(x - 2);
+        gfx_drawRect((point_t){ (int16_t)x, 0 }, sw, h,
+                     rx ? color_green : color_dim, true);
+        gfx_print((point_t){ (int16_t)(x + 2), (int16_t)base }, fs,
+                  TEXT_ALIGN_LEFT, color_white, "%s", side);
+        x = (uint16_t)(x + sw + 4);
     }
 
     /* Battery on the right */
@@ -1607,9 +1621,181 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     }
 }
 
+/* Dual-watch colours: PTT side and the side being received. */
+static const color_t dw_rx_tint = { 14, 46, 26, 255 };
+static const color_t dw_idle_letter = { 170, 170, 175, 255 };
+#define DW_STRIPE_W 3
+
+/* First word of a mode line ("NFM", "DMR"...), and what follows it. */
+static void _ui_splitModeTag(const char *tag, char *mode, size_t mlen,
+                             const char **rest)
+{
+    size_t i = 0;
+
+    while (tag[i] != '\0' && tag[i] != ' ' && i + 1 < mlen)
+    {
+        mode[i] = tag[i];
+        i++;
+    }
+    mode[i] = '\0';
+    while (tag[i] != '\0' && tag[i] != ' ')
+        i++;
+    while (tag[i] == ' ')
+        i++;
+    *rest = tag + i;
+}
+
+/*
+ * Third line of a compact dual-watch panel: repeater offset and tone in
+ * analogue modes, the rest of the mode line otherwise (TS/CC/TG in DMR,
+ * RAN in NXDN, DG-ID in C4FM, CAN in M17).
+ */
+static void _ui_secondaryInfo(char *buf, size_t len, const channel_t *ch,
+                              const char *rest)
+{
+    bool analogue = ch->mode == OPMODE_FM || ch->mode == OPMODE_AM ||
+                    ch->mode == OPMODE_USB || ch->mode == OPMODE_LSB;
+    int32_t off = (int32_t)ch->tx_frequency - (int32_t)ch->rx_frequency;
+    char offs[32] = { 0 };
+
+    if (!analogue)
+    {
+        sniprintf(buf, len, "%s", rest);
+        return;
+    }
+
+    if (off != 0)
+    {
+        uint32_t a = (uint32_t)((off < 0) ? -off : off);
+        char sign = (off < 0) ? '-' : '+';
+        uint32_t unit = (a < 1000000u) ? 1000u : 1000000u;
+        uint32_t whole = a / unit;
+        uint32_t frac = (a % unit) / (unit / 1000u);
+        char num[24];
+
+        /* "+600 kHz", "-7.6 MHz", "+7.125 kHz" */
+        if (frac == 0)
+            sniprintf(num, sizeof(num), "%lu", (unsigned long)whole);
+        else
+        {
+            sniprintf(num, sizeof(num), "%lu.%03lu", (unsigned long)whole,
+                      (unsigned long)frac);
+            stripTrailingZeroes(num);
+        }
+        sniprintf(offs, sizeof(offs), "%c%s %s", sign, num,
+                  (unit == 1000u) ? "kHz" : "MHz");
+    }
+
+    if (offs[0] != '\0' && rest[0] != '\0')
+        sniprintf(buf, len, "%s  %s", offs, rest);
+    else
+        sniprintf(buf, len, "%s%s", offs, rest);
+}
+
+/* Green RX or red TX chip at the right of a panel's first line. */
+static void _ui_drawPanelStatus(uint16_t y, const channel_t *ch,
+                                bool focused, bool rx_here, bool ptt)
+{
+    const uint16_t pad = 4;
+
+    if (ptt && focused && freq_mode_tx_allowed(ch->mode))
+    {
+        uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
+                     (uint16_t)(y + 1), color_red, "TX");
+    }
+    else if (!ptt && rx_here)
+    {
+        uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "RX") + 10;
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
+                     (uint16_t)(y + 1), color_green, "RX");
+    }
+}
+
+/*
+ * Compact dual-watch panel, three lines:
+ *   letter, mode and name (channel number and label, or VFO);
+ *   the frequency, as large as fits;
+ *   offset and tone, or the digital settings.
+ */
+static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
+                                    const channel_t *ch, bool is_a,
+                                    bool focused, bool rx_here, bool ptt,
+                                    bool mem, uint16_t index,
+                                    const ui_state_t *ui)
+{
+    const fontSize_t fs = FONT_SIZE_6PT;
+    const uint16_t x0 = DW_STRIPE_W + 3;
+    uint8_t asc = gfx_getFontAscent(fs);
+    uint8_t desc = gfx_getFontDescent(fs);
+    uint16_t line_h = (uint16_t)(asc + desc + 2);
+    uint16_t base1 = (uint16_t)(y + 1 + asc);
+    char mode_tag[24];
+    char mode[8];
+    const char *rest;
+    char info[32];
+    char name[CPS_STR_SIZE + 6];
+    char fit[CPS_STR_SIZE + 6];
+    uint16_t x = x0;
+    uint16_t right = CONFIG_SCREEN_WIDTH - 4;
+    bool with_info;
+
+    _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
+    _ui_splitModeTag(mode_tag, mode, sizeof(mode), &rest);
+    _ui_secondaryInfo(info, sizeof(info), ch, rest);
+    if (mem && ch->name[0] != '\0')
+        sniprintf(name, sizeof(name), "%u %s", (unsigned)(index + 1),
+                  ch->name);
+    else if (mem)
+        sniprintf(name, sizeof(name), "%u", (unsigned)(index + 1));
+    else
+        sniprintf(name, sizeof(name), "VFO");
+
+    /* Line 1: letter, mode, name; RX/TX chip on the right. */
+    gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs, TEXT_ALIGN_LEFT,
+              focused ? color_orange : dw_idle_letter, "%s",
+              is_a ? "A" : "B");
+    x = (uint16_t)(x + gfx_getTextWidth(fs, is_a ? "A" : "B") + 5);
+    gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs, TEXT_ALIGN_LEFT,
+              color_white, "%s", mode);
+    x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
+    if ((ptt && focused) || (!ptt && rx_here))
+        right = (uint16_t)(right - gfx_getTextWidth(fs, "RX") - 14);
+    if (right > x)
+    {
+        _ui_truncateToWidth(fit, sizeof(fit), fs, name,
+                            (uint16_t)(right - x));
+        gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs,
+                  TEXT_ALIGN_LEFT, yellow_fab413, "%s", fit);
+    }
+    _ui_drawPanelStatus(y, ch, focused, rx_here, ptt);
+
+    /* Line 3 only when the frequency keeps a readable size. */
+    with_info = info[0] != '\0' && h >= (uint16_t)(3 * line_h + 16);
+    if (with_info)
+    {
+        uint16_t base3 = (uint16_t)(y + h - desc - 2);
+
+        _ui_truncateToWidth(fit, sizeof(fit), fs, info,
+                            (uint16_t)(CONFIG_SCREEN_WIDTH - x0 - 4));
+        gfx_print((point_t){ (int16_t)x0, (int16_t)base3 }, fs,
+                  TEXT_ALIGN_LEFT, dw_idle_letter, "%s", fit);
+    }
+
+    /* Line 2: the frequency fills what is left. */
+    {
+        uint16_t fy = (uint16_t)(y + line_h);
+        uint16_t fb = (uint16_t)(y + h - (with_info ? line_h : 1));
+        uint16_t fh = (fb > fy) ? (uint16_t)(fb - fy) : 0;
+
+        _ui_drawChannelInfo(fy, fh, ch, false, ptt && focused);
+    }
+}
+
 /**
- * One dual-watch panel. The corner shows the channel number, or VFO.
- * The text block is the label, then the frequency.
+ * One dual-watch panel. The panel holding the PTT has an orange bar on
+ * its left and an orange side mark; the panel being received has a
+ * green-tinted background and the RX chip.
  */
 static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
                              bool is_a, bool focused, bool rx_here, bool ptt,
@@ -1617,12 +1803,19 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
                              const ui_state_t *ui)
 {
     const uint16_t pad = 4;
-    color_t side_col = is_a ? color_blue : color_orange;
+    color_t side_col = focused ? color_orange : dw_idle_letter;
 
+    if (!ptt && rx_here)
+        gfx_drawRect((point_t){ 0, y }, CONFIG_SCREEN_WIDTH, h, dw_rx_tint,
+                     true);
     if (focused)
+        gfx_drawRect((point_t){ 0, y }, DW_STRIPE_W, h, color_orange, true);
+
+    if (_ui_headerCompact())
     {
-        color_t wash = { 18, 22, 32, 255 };
-        gfx_drawRect((point_t){ 0, y }, CONFIG_SCREEN_WIDTH, h, wash, true);
+        _ui_drawVfoPanelCompact(y, h, ch, is_a, focused, rx_here, ptt, mem,
+                                index, ui);
+        return;
     }
 
     /*
@@ -1677,18 +1870,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 #endif
     }
 
-    if (ptt && focused && freq_mode_tx_allowed(ch->mode))
-    {
-        uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
-        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
-                     (uint16_t)(y + 1), color_red, "TX");
-    }
-    else if (!ptt && rx_here)
-    {
-        uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "RX") + 10;
-        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
-                     (uint16_t)(y + 1), color_green, "RX");
-    }
+    _ui_drawPanelStatus(y, ch, focused, rx_here, ptt);
 }
 
 /**
