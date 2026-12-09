@@ -24,6 +24,8 @@
 
 static scanFsm_t fsm;
 static bool      on;
+static bool      dual;
+static bool      scan_side_b;
 static bool      mem_src;
 static bool      (*valid_ch)(const channel_t *ch);
 
@@ -88,6 +90,34 @@ static uint32_t confirm_ms(uint8_t mode)
     }
 }
 
+bool scan_on_scan_side(void)
+{
+    return !dual || state.dw_side_b == scan_side_b;
+}
+
+/* Give the receiver back to the scanned side. */
+static void scan_side(bool *sync_rtx)
+{
+    if (scan_on_scan_side())
+        return;
+    dual_watch_swap(sync_rtx);
+    *sync_rtx = true;
+}
+
+static uint32_t watch_ms(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_FM:
+        case OPMODE_AM:
+        case OPMODE_USB:
+        case OPMODE_LSB:
+            return SCAN_WATCH_ANALOG_MS;
+        default:
+            return SCAN_WATCH_DV_MS;
+    }
+}
+
 static void go_home(void)
 {
     state.channel = home;
@@ -139,8 +169,28 @@ static void listen(void)
 
 static void act(scanAction_t a, bool *sync_rtx)
 {
+    if (a == SCAN_ACT_WATCH)
+    {
+        /* Leave the scanned side as it is, listen to the other one. */
+        spectrum_stop();
+        dual_watch_swap(sync_rtx);
+        *sync_rtx = true;
+        return;
+    }
+    if (a != SCAN_ACT_NONE)
+        scan_side(sync_rtx);
+
     switch (a)
     {
+        case SCAN_ACT_UNWATCH:
+            /* The scanned side was kept in dw_channel, whole. */
+            if (fsm.phase == SCAN_SWEEP)
+            {
+                go_home();
+                start_batch();
+            }
+            *sync_rtx = true;
+            break;
         case SCAN_ACT_SWEEP:
             go_home();
             start_batch();
@@ -159,15 +209,24 @@ static void act(scanAction_t a, bool *sync_rtx)
     }
 }
 
-bool scan_start(bool (*valid)(const channel_t *ch))
+bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
 {
     uint16_t total;
     uint16_t first;
 
     if (on)
         return true;
-    if (state.settings.dual_watch || spectrum_is_active())
+    if (spectrum_is_active())
         return false;
+
+    /* Dual watch: scan the focused side, which takes the receiver. */
+    dual = state.settings.dual_watch;
+    scan_side_b = state.dw_focus_b;
+    if (dual && !scan_on_scan_side())
+    {
+        dual_watch_swap(sync_rtx);
+        *sync_rtx = true;
+    }
 #ifdef CONFIG_TETRA
     if (!state.channel_is_mem && state.channel.mode == OPMODE_TETRA)
         return false;
@@ -207,6 +266,9 @@ bool scan_start(bool (*valid)(const channel_t *ch))
     if (scan_fsm_start(&fsm, total, first, SCAN_RESUME_MS,
                        SCAN_CARRIER_ONLY, getTick()) != SCAN_ACT_SWEEP)
         return false;
+    if (dual)
+        scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),
+                          dual_watch_hold_ms());
     on = true;
     name_pos = 0xffff;
     start_batch();
@@ -218,6 +280,7 @@ void scan_stop(bool keep, bool *sync_rtx)
     if (!on)
         return;
     spectrum_stop();
+    scan_side(sync_rtx);
     if (keep && (fsm.phase == SCAN_HOLD || fsm.phase == SCAN_CONFIRM))
     {
         /* The VFO snapshot stays the VFO the scan started from. */
@@ -230,6 +293,8 @@ void scan_stop(bool keep, bool *sync_rtx)
         go_home();
     on = false;
     fsm.phase = SCAN_OFF;
+    if (dual)
+        dual_watch_note_activity();
     state.txDisable = !freq_mode_tx_allowed(state.channel.mode);
     *sync_rtx = true;
 }
@@ -260,9 +325,12 @@ void scan_task(bool *sync_rtx)
     in.now = getTick();
     in.ptt = platform_getPttStatus();
     in.hit = -1;
-    if (fsm.phase == SCAN_CONFIRM || fsm.phase == SCAN_HOLD)
+    if (fsm.watching)
+        in.w_active = dual_watch_rx_active();
+    else if (fsm.phase == SCAN_CONFIRM || fsm.phase == SCAN_HOLD)
         in.active = dual_watch_rx_active();
-    if (fsm.phase == SCAN_SWEEP && spectrum_sweeps() != batch_sweeps)
+    if (fsm.phase == SCAN_SWEEP && !fsm.watching &&
+        spectrum_sweeps() != batch_sweeps)
     {
         spectrum_copy(live, NULL, (uint8_t)batch_len);
         in.batch_done = true;
@@ -298,7 +366,12 @@ void scan_view(scanView_t *view)
     view->phase = fsm.phase;
     view->mem = mem_src;
     view->total = fsm.total;
-    if (fsm.phase == SCAN_SWEEP)
+    view->dual = dual;
+    view->side_b = scan_side_b;
+    view->watching = fsm.watching;
+    if (fsm.phase == SCAN_SWEEP && fsm.watching)
+        e = fsm.next;
+    else if (fsm.phase == SCAN_SWEEP)
         e = wrap((uint32_t)batch_first + spectrum_scan_pos());
     else
         e = fsm.cur;

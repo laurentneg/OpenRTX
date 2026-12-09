@@ -274,14 +274,24 @@ void state_task()
         uint16_t scan_idx;
 
         /* While scanning, save the channel the scan started from. */
+        bool scan_in_b = false;
+
         if (scan_home(&scan_ch, &scan_mem, &scan_idx))
         {
-            if (!scan_mem)
-                vfo_a = scan_ch;
-            ch_index = scan_idx;
+            if (!scan_on_scan_side())
+                scan_in_b = !scan_mem;
+            else
+            {
+                if (!scan_mem)
+                    vfo_a = scan_ch;
+                ch_index = scan_idx;
+            }
         }
         const channel_t *vfo_b = state.dw_is_mem ? &state.dw_vfo_channel
                                                  : &state.dw_channel;
+
+        if (scan_in_b)
+            vfo_b = scan_ch;
 
         nvm_writeSettingsAndVfo(&state.settings, vfo_a);
         nvm_writeDwChannelData(vfo_b);
