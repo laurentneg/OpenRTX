@@ -1005,3 +1005,26 @@ complète avant écriture : `/home/laurent/c62/backup_avant_ui_20261209-1930.bin
 sur le poste identiques aux fichiers. Copies des images flashées dans
 `/home/laurent/c62/flash_ui_20261209/`. Stockage (0x2B0000+) non touché.
 Essais sur le poste à venir.
+
+**9/12 (15), retours de Laurent après le premier essai (non flashé).**
+- Ch Display à nouveau respecté en dual watch : le panneau compact
+  affichait toujours numéro + nom et fréquence (9a7e97fe).
+- TETRA, écran mémoire seul : le label du canal à côté de la puce du
+  numéro, sauf Ch Display = Freq (60bf9ebb).
+- Spectre, nouvelles touches (df99ed93) : Menu/OK sort avec le VFO sur
+  le centre, Esc revient à la fréquence de départ, 5 annule tout depuis
+  le lancement, P1/P2 colonnes, 1/3 et flèches/molette 1 colonne, 4/6
+  le saut (maintenu : répété), 7/9 pas plus fin/plus large, 2/8 plage
+  verticale 80/60/40/20 dB (sous 80, plancher juste sous la colonne la
+  plus calme, grille de 5 dB), # écoute.
+- Spectre lancé depuis un canal mémoire (08c1ac93, df99ed93) : une
+  colonne par canal valide de la banque (ou de tous les canaux),
+  centrée, cyclique ; moins de canaux que de colonnes → chaque canal
+  une fois, barres élargies, colonne gauche vide si le nombre est pair.
+  OK choisit le canal au centre, Esc revient au canal de départ.
+- FM : ligne Bandwidth (Narrow 12,5 / Wide 25 kHz) dans Settings > FM
+  et dans l'éditeur de canal (86745ced). Le C62 change le filtre RX
+  (BK4819 REG_43) ; la déviation TX FM reste celle d'avant (non changée
+  par la largeur, à vérifier à l'écoute).
+Build C62 OK (FLASH 68,4 %, RAM 82,7 %). Captures dans
+`captures/retours/`.
