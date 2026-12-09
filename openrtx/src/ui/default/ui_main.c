@@ -2587,11 +2587,19 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     uint16_t x = x0;
     uint16_t right = CONFIG_SCREEN_WIDTH - 4;
     bool with_info;
+    ch_display_t disp;
+    bool label_big;
 
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
     _ui_splitModeTag(mode_tag, mode, sizeof(mode), &rest);
     _ui_secondaryInfo(info, sizeof(info), ch, rest);
-    if (mem && ch->name[0] != '\0')
+    /*
+     * Ch Display: the name sits next to the number with Label+Freq,
+     * replaces the frequency with Label, and is left out with Freq.
+     */
+    disp = last_state.settings.ch_display;
+    label_big = mem && disp == CH_DISPLAY_LABEL && ch->name[0] != '\0';
+    if (mem && ch->name[0] != '\0' && disp == CH_DISPLAY_LABEL_FREQ)
         sniprintf(name, sizeof(name), "%u %s", (unsigned)(index + 1),
                   ch->name);
     else if (mem)
@@ -2637,7 +2645,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
         uint16_t fb = (uint16_t)(y + h - (with_info ? line_h : 1));
         uint16_t fh = (fb > fy) ? (uint16_t)(fb - fy) : 0;
 
-        _ui_drawChannelInfo(fy, fh, ch, false, ptt && focused);
+        _ui_drawChannelInfo(fy, fh, ch, label_big, ptt && focused);
     }
 }
 
