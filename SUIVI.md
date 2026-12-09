@@ -995,3 +995,13 @@ dans une barre de 11 px et ligne choisie marquée d'un liseré orange de
 Écrans TETRA, M17 et spectre : couleurs seulement. Build C62 OK
 (FLASH 68,2 %, RAM 81,8 %). Planche : `captures/moderne/planche.png`.
 Non flashé.
+
+**9/12 (14), flash de ui-refonte (0235b6b0) sur le C62.** Sauvegarde
+complète avant écriture : `/home/laurent/c62/backup_avant_ui_20261209-1930.bin`,
+4 194 304 octets, lue deux fois, sha256 identiques
+(b5ae2dfb142aaf3d6d290f8f63134869952adbfb449d2fdff7c0146e303ee306).
+Écrit avec `cskburn --verify-all` : `dsp_firmware.bin` à 0x100000
+(md5 aeadbc2d…) et `zephyr.bin` à 0x000000 (md5 8662ac05…), md5 relus
+sur le poste identiques aux fichiers. Copies des images flashées dans
+`/home/laurent/c62/flash_ui_20261209/`. Stockage (0x2B0000+) non touché.
+Essais sur le poste à venir.
