@@ -116,3 +116,19 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
 `import` without `--from` builds a new partition and leaves the VFOs at
 the default frequency. The image is only the storage partition: flashing
 it does not replace the firmware or the calibration.
+
+### Storage partition layout
+
+| Offset in partition | Flash      | Size    | Content                          |
+|---------------------|------------|---------|----------------------------------|
+| `0x00000`           | `0x2B0000` | 64 KiB  | Settings, VFOs and channels      |
+| `0x10000`           | `0x2C0000` | 16 KiB  | Contacts edited on the radio     |
+| `0x14000`           | `0x2C4000` | 560 KiB | Imported contacts database       |
+
+The C62 has no external flash: the 4 MiB internal flash holds the
+firmware (1 MiB), the DSP firmware (1 MiB), the factory areas and this
+partition. The settings use less than 40 KiB of their 64 KiB.
+
+An `import` without `--from` erases the whole partition, contacts
+included. Read the partition first and pass it with `--from`, or write
+the contacts again afterwards.
