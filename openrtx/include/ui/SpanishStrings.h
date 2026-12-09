@@ -132,5 +132,7 @@ const stringsTable_t spanishStrings =
     .ran               = "RAN",
     .dgid              = "DG-ID",
     .digital           = "Digital",
+    .spectrumCols      = "Columnas esp.",
+    .spectrumJump      = "Salto espectro",
 };
 #endif  // SPANISHSTRINGS_H

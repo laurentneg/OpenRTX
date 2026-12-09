@@ -24,7 +24,8 @@ extern "C" {
 #define C62_STORAGE_V4         4
 #define C62_STORAGE_V5         5
 #define C62_STORAGE_V6         6
-#define C62_STORAGE_VERSION    7
+#define C62_STORAGE_V7         7
+#define C62_STORAGE_VERSION    8
 
 /*
  * Bytes of channel_t that already existed when dv was appended.
@@ -39,6 +40,26 @@ typedef struct
 }
 __attribute__((packed)) c62_channel_prefix_t;
 
+/*
+ * Bytes of settings_t stored in place, as in v7 and before. Fields added
+ * to settings_t later start at spectrum_bins and are stored at the end
+ * of the image, so older images keep their layout.
+ */
+#define C62_SETTINGS_PREFIX (offsetof(settings_t, spectrum_bins))
+#define C62_SETTINGS_TAIL   (sizeof(settings_t) - C62_SETTINGS_PREFIX)
+
+typedef struct
+{
+    uint8_t raw[C62_SETTINGS_PREFIX];
+}
+__attribute__((packed)) c62_settings_prefix_t;
+
+typedef struct
+{
+    uint8_t raw[C62_SETTINGS_TAIL];
+}
+__attribute__((packed)) c62_settings_tail_t;
+
 /**
  * On-flash / RAM image for C62 settings, VFOs, channels and TETRA data.
  */
@@ -47,7 +68,7 @@ typedef struct
     uint32_t         magic;
     uint16_t         version;
     uint16_t         crc;
-    settings_t       settings;
+    c62_settings_prefix_t settings;
     c62_channel_prefix_t vfo_a;
     c62_channel_prefix_t vfo_b;
     uint16_t         channel_index;
@@ -62,8 +83,35 @@ typedef struct
     dvChan_t         vfo_dv[2];
     dvChan_t         ch_dv[C62_CH_COUNT];
     dmrConfig_t      dmr;           /* v7 */
+    c62_settings_tail_t settings_tail; /* v8 */
 }
 __attribute__((packed)) c62_storage_t;
+
+static inline void c62_settings_load(settings_t *dst,
+                                     const c62_storage_t *s)
+{
+    memcpy(dst, s->settings.raw, C62_SETTINGS_PREFIX);
+    memcpy((uint8_t *)dst + C62_SETTINGS_PREFIX, s->settings_tail.raw,
+           C62_SETTINGS_TAIL);
+}
+
+static inline void c62_settings_store(c62_storage_t *s,
+                                      const settings_t *src)
+{
+    memcpy(s->settings.raw, src, C62_SETTINGS_PREFIX);
+    memcpy(s->settings_tail.raw, (const uint8_t *)src + C62_SETTINGS_PREFIX,
+           C62_SETTINGS_TAIL);
+}
+
+/* True when the stored settings differ from src. */
+static inline bool c62_settings_differ(const c62_storage_t *s,
+                                       const settings_t *src)
+{
+    return memcmp(s->settings.raw, src, C62_SETTINGS_PREFIX) != 0 ||
+           memcmp(s->settings_tail.raw,
+                  (const uint8_t *)src + C62_SETTINGS_PREFIX,
+                  C62_SETTINGS_TAIL) != 0;
+}
 
 static inline void c62_channel_load(channel_t *dst,
                                     const c62_channel_prefix_t *prefix,

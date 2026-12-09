@@ -132,5 +132,7 @@ const stringsTable_t englishStrings =
     .ran               = "RAN",
     .dgid              = "DG-ID",
     .digital           = "Digital",
+    .spectrumCols      = "Spectrum Cols",
+    .spectrumJump      = "Spectrum Jump",
 };
 #endif  // ENGLISHSTRINGS_H

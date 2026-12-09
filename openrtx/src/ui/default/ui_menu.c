@@ -17,6 +17,7 @@
 #include "core/memory_profiling.h"
 #include "ui/ui_strings.h"
 #include "core/voicePromptUtils.h"
+#include "core/spectrum.h"
 #include "hwconfig.h"
 
 #ifdef PLATFORM_TTWRPLUS
@@ -365,6 +366,14 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         return 0;
     }
 #endif
+    if (index == R_SPECTRUM_BINS) {
+        sniprintf(buf, max_len, "%s", currentLanguage->spectrumCols);
+        return 0;
+    }
+    if (index == R_SPECTRUM_JUMP) {
+        sniprintf(buf, max_len, "%s", currentLanguage->spectrumJump);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -442,6 +451,20 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                       tone_burst_freq(last_state.settings.tone_burst));
             return 0;
 #endif
+        case R_SPECTRUM_BINS:
+            sniprintf(buf, max_len, "%u",
+                      (unsigned)spectrum_bins_sanitize(
+                          last_state.settings.spectrum_bins));
+            return 0;
+        case R_SPECTRUM_JUMP:
+        {
+            uint8_t j = last_state.settings.spectrum_jump;
+
+            if (j < SPECTRUM_JUMP_MIN || j > SPECTRUM_JUMP_MAX)
+                j = SPECTRUM_JUMP_DEFAULT;
+            sniprintf(buf, max_len, "%u", (unsigned)j);
+            return 0;
+        }
     }
 
     uint32_t div    = 1;

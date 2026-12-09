@@ -12,6 +12,7 @@
 #include "core/dv_config.h"
 #include "core/state.h"
 #include "core/battery.h"
+#include "core/spectrum.h"
 #include "hwconfig.h"
 #include "interfaces/platform.h"
 #include "interfaces/nvmem.h"
@@ -41,6 +42,13 @@ void state_init()
     if (nvm_readSettings(&state.settings) < 0) {
         state.settings = default_settings;
     }
+
+    /* Settings saved before the spectrum fields existed hold anything. */
+    state.settings.spectrum_bins =
+        spectrum_bins_sanitize(state.settings.spectrum_bins);
+    if (state.settings.spectrum_jump < SPECTRUM_JUMP_MIN ||
+        state.settings.spectrum_jump > SPECTRUM_JUMP_MAX)
+        state.settings.spectrum_jump = SPECTRUM_JUMP_DEFAULT;
 
     /*
      * Try loading VFO configuration from nonvolatile memory and default to sane

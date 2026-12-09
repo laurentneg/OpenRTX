@@ -1749,10 +1749,26 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     tag = spectrum_is_hold() ? "HOLD" : "SCAN";
     {
         uint16_t tw = gfx_getTextWidth(FONT_SIZE_6PT, tag);
+        uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, step_buf);
         uint16_t x = (CONFIG_SCREEN_WIDTH > tw + 2)
                          ? (uint16_t)(CONFIG_SCREEN_WIDTH - tw - 2)
                          : 0;
+        char cols[8];
+        uint16_t cw;
+
         gfx_print((point_t){ x, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   color_white, "%s", tag);
+
+        /* Column count, centred between the step and SCAN/HOLD. */
+        sniprintf(cols, sizeof(cols), "x%u", (unsigned)n);
+        cw = gfx_getTextWidth(FONT_SIZE_6PT, cols);
+        if (x > sw + cw + 8)
+        {
+            uint16_t left = (uint16_t)(2 + sw);
+            uint16_t cx = (uint16_t)(left + (x - left - cw) / 2);
+
+            gfx_print((point_t){ cx, text_y }, FONT_SIZE_6PT,
+                      TEXT_ALIGN_LEFT, color_white, "%s", cols);
+        }
     }
 }

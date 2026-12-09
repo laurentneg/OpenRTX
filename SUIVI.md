@@ -839,3 +839,15 @@ panneaux du dual watch). Build OK (FLASH 65,8 %, RAM 77,6 %). Non flashé.
 contacts, listes, Moni ; Auto répond/enregistre ; label ; fréquences ;
 labels longs). Premier démarrage : migration du stockage en v7 (réglages
 DMR par défaut, le reste conservé).
+
+**9/12 (4), analyseur de spectre (branche ui-refonte, étape 1 de la
+refonte de l'interface).** P1/P2 agissent au relâchement : appui court =
+1 pas ; appui long (0,7 s) = saut de N pas (15 par défaut, réglable de 2
+à 50), répété toutes les 400 ms tant que la touche reste enfoncée ; un
+saut près d'un bord de bande s'arrête au bord. `#` fait défiler le
+nombre de colonnes (19, 39, 79, 159 ; 79 par défaut), gardé dans les
+réglages. Réglages > Radio : « Spectrum Cols » et « Spectrum Jump ». La
+ligne du bas affiche x19…x159 entre le pas et SCAN/HOLD. Stockage C62
+v8 : les deux réglages sont ajoutés en fin d'image, une image v7 est
+reprise telle quelle avec ces valeurs par défaut. Build OK (FLASH 66,0 %,
+RAM 79,2 %). Émulateur OK. Non flashé.

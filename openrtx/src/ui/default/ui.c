@@ -206,6 +206,8 @@ const char *settings_radio_items[] =
     "Extended RX",
     "Tone Burst",
 #endif
+    "Spectrum Cols",
+    "Spectrum Jump",
 };
 
 const char * settings_m17_items[] =
@@ -340,6 +342,16 @@ static bool macro_menu = false;
 static bool m17_hash_released = false;
 /* Key-down of 5 is held until release or the long-press spectrum shortcut. */
 static bool key5_armed = false;
+
+/*
+ * P1/P2 in the spectrum act on release: a short press moves one step, a
+ * press held past the long-press time jumps spectrum_jump steps, then
+ * again every SPEC_REPEAT_MS while the key stays down.
+ */
+#define SPEC_REPEAT_MS 400
+static uint32_t  spec_fkey = 0;        /* KEY_F1, KEY_F2 or 0 */
+static bool      spec_fkey_long = false;
+static long long spec_fkey_tick = 0;
 static bool layout_ready = false;
 static bool redraw_needed = true;
 
@@ -2843,42 +2855,58 @@ static void _ui_enterSpectrum(void)
     if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
         ui_state.last_main_state = state.ui_screen;
     key5_armed = false;
-    spectrum_start(ch->rx_frequency, step);
+    spec_fkey = 0;
+    spec_fkey_long = false;
+    spectrum_start(ch->rx_frequency, step, state.settings.spectrum_bins);
     state.ui_screen = MAIN_SPECTRUM;
 }
 
-static void _ui_spectrum_nudge(int dir)
+/*
+ * Move the spectrum centre by a signed number of analyser steps. A jump
+ * stops at the last frequency where both RX and the TX offset stay
+ * inside the limits, so a long jump near a band edge lands on the edge.
+ */
+static void _ui_spectrum_nudge(int steps)
 {
     channel_t *dst = _ui_spectrum_vfo();
     freq_t step = spectrum_get_step();
     freq_t center = spectrum_get_center();
-    freq_t next;
-    int64_t tx64;
-    freq_t tx;
+    freq_t next = center;
+    freq_t tx = dst->tx_frequency;
+    int count = (steps < 0) ? -steps : steps;
     int32_t delta;
 
-    if (step == 0 || center == 0)
-        return;
-    if (dir < 0 && center < step)
-        return;
-    if (dir > 0 && center > UINT32_MAX - step)
+    if (step == 0 || center == 0 || steps == 0)
         return;
 
-    delta = (dir > 0) ? (int32_t)step : -(int32_t)step;
+    delta = (steps > 0) ? (int32_t)step : -(int32_t)step;
+    for (int i = 0; i < count; i++)
+    {
+        freq_t cand;
+        int64_t tx64;
+
+        if (steps < 0 && next < step)
+            break;
+        if (steps > 0 && next > UINT32_MAX - step)
+            break;
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-    next = freq_rx_step(center, delta, state.settings.extendedRx);
+        cand = freq_rx_step(next, delta, state.settings.extendedRx);
 #else
-    next = (dir > 0) ? (center + step) : (center - step);
+        cand = (freq_t)((int64_t)next + delta);
 #endif
-    if (!_ui_freq_check_limits(next))
-        return;
+        if (!_ui_freq_check_limits(cand))
+            break;
 
-    tx64 = (int64_t)next + (int64_t)dst->tx_frequency -
-           (int64_t)dst->rx_frequency;
-    if (tx64 < 0 || tx64 > 0xffffffffLL)
-        return;
-    tx = (freq_t)tx64;
-    if (!_ui_freq_check_limits(tx))
+        tx64 = (int64_t)cand + (int64_t)dst->tx_frequency -
+               (int64_t)dst->rx_frequency;
+        if (tx64 < 0 || tx64 > 0xffffffffLL)
+            break;
+        if (!_ui_freq_check_limits((freq_t)tx64))
+            break;
+        next = cand;
+        tx = (freq_t)tx64;
+    }
+    if (next == center)
         return;
 
     {
@@ -2893,6 +2921,16 @@ static void _ui_spectrum_nudge(int dir)
     else if (dst == &state.dw_channel)
         state.dw_vfo_channel = state.dw_channel;
     spectrum_set_center(next);
+}
+
+/* Long-press jump of P1/P2 in the spectrum, in analyser steps. */
+static int _ui_spectrum_jump(void)
+{
+    uint8_t n = state.settings.spectrum_jump;
+
+    if (n < SPECTRUM_JUMP_MIN || n > SPECTRUM_JUMP_MAX)
+        n = SPECTRUM_JUMP_DEFAULT;
+    return n;
 }
 
 /*
@@ -4135,6 +4173,35 @@ void ui_updateFSM(bool *sync_rtx)
                                     TONE_BURST_COUNT;
                             break;
 #endif
+                        case R_SPECTRUM_BINS:
+                            if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                msg.keys & KNOB_RIGHT)
+                                state.settings.spectrum_bins =
+                                    spectrum_bins_next(
+                                        state.settings.spectrum_bins, true);
+                            else if (msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT ||
+                                     msg.keys & KNOB_LEFT)
+                                state.settings.spectrum_bins =
+                                    spectrum_bins_next(
+                                        state.settings.spectrum_bins, false);
+                            break;
+                        case R_SPECTRUM_JUMP:
+                        {
+                            uint8_t j = (uint8_t)_ui_spectrum_jump();
+
+                            if ((msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                 msg.keys & KNOB_RIGHT) &&
+                                j < SPECTRUM_JUMP_MAX)
+                                j++;
+                            else if ((msg.keys & KEY_DOWN ||
+                                      msg.keys & KEY_LEFT ||
+                                      msg.keys & KNOB_LEFT) &&
+                                     j > SPECTRUM_JUMP_MIN)
+                                j--;
+                            state.settings.spectrum_jump = j;
+                            break;
+                        }
                         default:
                             state.ui_screen = SETTINGS_RADIO;
                     }
@@ -5533,18 +5600,50 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     spectrum_step_down();
                 }
-                else if (msg.keys & KEY_F2 || msg.keys & KEY_RIGHT ||
-                         msg.keys & KNOB_RIGHT)
+                else if (msg.keys & KEY_HASH)
                 {
-                    /* P2: one analyser step up (graph moves right) */
+                    /* #: cycle the number of columns, kept in settings */
+                    if (!msg.long_press)
+                    {
+                        state.settings.spectrum_bins = spectrum_bins_next(
+                            state.settings.spectrum_bins, true);
+                        spectrum_set_bins(state.settings.spectrum_bins);
+                    }
+                }
+                else if (msg.keys & (KEY_F1 | KEY_F2))
+                {
+                    uint32_t fk = (msg.keys & KEY_F1) ? KEY_F1 : KEY_F2;
+                    int dir = (fk == KEY_F2) ? +1 : -1;
+
+                    /* P1: graph moves left, P2: graph moves right */
+                    f1Handled = true;
+                    if (msg.long_press && spec_fkey == fk)
+                    {
+                        _ui_spectrum_nudge(dir * _ui_spectrum_jump());
+                        spec_fkey_long = true;
+                        spec_fkey_tick = now;
+                    }
+                    else if (!msg.long_press && spec_fkey != fk)
+                    {
+                        spec_fkey = fk;
+                        spec_fkey_long = false;
+                    }
+                }
+                else if (msg.keys & KEY_RIGHT || msg.keys & KNOB_RIGHT)
+                {
                     _ui_spectrum_nudge(+1);
                 }
-                else if (msg.keys & KEY_F1 || msg.keys & KEY_LEFT ||
-                         msg.keys & KNOB_LEFT)
+                else if (msg.keys & KEY_LEFT || msg.keys & KNOB_LEFT)
                 {
-                    /* P1: one analyser step down (graph moves left) */
-                    f1Handled = true;
                     _ui_spectrum_nudge(-1);
+                }
+                /* Release of P1/P2: a short press moves one step. */
+                if (spec_fkey != 0 && !(msg.keys & spec_fkey))
+                {
+                    if (!spec_fkey_long && state.ui_screen == MAIN_SPECTRUM)
+                        _ui_spectrum_nudge(spec_fkey == KEY_F2 ? +1 : -1);
+                    spec_fkey = 0;
+                    spec_fkey_long = false;
                 }
                 break;
         }
@@ -5627,6 +5726,15 @@ void ui_updateFSM(bool *sync_rtx)
         if (kbd_lit && _ui_timerElapsed(state.settings.kbd_timer,
                                         now - last_key_tick))
             _ui_setKbdLight(false);
+
+        /* P1/P2 held in the spectrum: repeat the long jump. */
+        if (state.ui_screen == MAIN_SPECTRUM && spec_fkey != 0 &&
+            spec_fkey_long && (now - spec_fkey_tick) >= SPEC_REPEAT_MS)
+        {
+            _ui_spectrum_nudge((spec_fkey == KEY_F2 ? 1 : -1) *
+                               _ui_spectrum_jump());
+            spec_fkey_tick = now;
+        }
     }
 }
 

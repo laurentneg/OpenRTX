@@ -60,7 +60,7 @@ int nvm_readSettings(settings_t *settings)
 
     s = c62_storage_get();
     c62_storage_lock();
-    *settings = s->settings;
+    c62_settings_load(settings, s);
     c62_storage_unlock();
     return 0;
 }
@@ -74,9 +74,9 @@ int nvm_writeSettings(const settings_t *settings)
 
     s = c62_storage_get();
     c62_storage_lock();
-    if (memcmp(&s->settings, settings, sizeof(*settings)) != 0)
+    if (c62_settings_differ(s, settings))
     {
-        s->settings = *settings;
+        c62_settings_store(s, settings);
         c62_storage_mark_dirty_held();
     }
     c62_storage_unlock();
@@ -97,11 +97,11 @@ int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
         dvChan_t dv;
 
         c62_channel_store(&prefix, &dv, vfo);
-        if (memcmp(&s->settings, settings, sizeof(*settings)) != 0 ||
+        if (c62_settings_differ(s, settings) ||
             memcmp(&s->vfo_a, &prefix, sizeof(prefix)) != 0 ||
             memcmp(&s->vfo_dv[0], &dv, sizeof(dv)) != 0)
         {
-            s->settings = *settings;
+            c62_settings_store(s, settings);
             s->vfo_a    = prefix;
             s->vfo_dv[0] = dv;
             c62_storage_mark_dirty_held();

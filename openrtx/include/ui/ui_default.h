@@ -231,6 +231,8 @@ enum settingsRadioItems
     R_EXTENDED_RX,
     R_TONE_BURST,
 #endif
+    R_SPECTRUM_BINS,
+    R_SPECTRUM_JUMP,
 };
 
 enum dvMenuKind
