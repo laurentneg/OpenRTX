@@ -208,6 +208,32 @@ static int pressMultiKeys(void *_self, int _argc, char **_argv)
     return SH_CONTINUE; // continue
 }
 
+/*
+ * hold KEY [ms] keeps a key down (1000 ms by default), for long presses:
+ * "hold ENTER" is a long OK.
+ */
+static pthread_mutex_t hold_lock = PTHREAD_MUTEX_INITIALIZER;
+static keyboard_t hold_keys;
+static Uint64 hold_until;
+
+static int holdKey(void *_self, int _argc, char **_argv)
+{
+    int ms = 1000;
+
+    (void)_self;
+    if (_argc < 1 || _argv[0] == NULL)
+        return SH_ERR;
+    if (_argc > 1 && _argv[1] != NULL)
+        ms = atoi(_argv[1]);
+
+    pthread_mutex_lock(&hold_lock);
+    hold_keys = keyname2keyboard(_argv[0]);
+    hold_until = SDL_GetTicks64() + (Uint64)ms;
+    pthread_mutex_unlock(&hold_lock);
+    usleep((useconds_t)ms * 1000);
+    return SH_CONTINUE;
+}
+
 /* Digital call shown by the UI, see emulator_call.h */
 static pthread_mutex_t fake_call_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t fake_call_mode;
@@ -401,6 +427,7 @@ static _climenu_option _options[] = {
                                 NULL,   pressKey
     },
     {"keycombo", "Press a bunch of keys simultaneously", NULL, pressMultiKeys },
+    {"hold",     "Hold a key down: hold KEY [ms], 1000 ms by default", NULL, holdKey },
     {"call",     "Show a digital call: call DMR|NXDN|YSF|DSTAR|DPMR <text>, or call off",
                                 NULL,   fakeCall },
     {"show",     "Show current radio state (ptt, rssi, etc)", NULL, printState},
@@ -580,6 +607,17 @@ void emulator_start()
 
 keyboard_t emulator_getKeys()
 {
+    keyboard_t held = 0;
+
+    pthread_mutex_lock(&hold_lock);
+    if (hold_keys != 0 && SDL_GetTicks64() < hold_until)
+        held = hold_keys;
+    else
+        hold_keys = 0;
+    pthread_mutex_unlock(&hold_lock);
+    if (held != 0)
+        return held;
+
     if (_skq_in > _skq_out) {
         //only if we've fallen behind and there's data in there:
         keyboard_t out = _shellkeyq[_skq_head];
