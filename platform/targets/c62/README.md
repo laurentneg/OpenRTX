@@ -100,8 +100,13 @@ one about a second after a change. Do not write `0x3B0000` or
 
 Read the partition, turn it into a CSV, edit it, and write the partition
 back. The CSV follows CHIRP's generic columns. `OpenMode` is `FM`,
-`M17` or `T`, with `Can` and `Module` for M17. A leading
-`# Callsign,...` line carries the radio callsign.
+`M17` or `T`, with `Can` and `Module` for M17. `Identity` is the
+identity the channel transmits with: `0` or empty for the default
+identity, `1` to `8` for an identity of Menu > Identities. A leading
+`# Callsign,...` line carries the radio callsign; `# Identity n,...`
+lines list the identities of the dump, for reading only. A CSV without
+the `Identity` column, or a dump made before the identities, reads with
+every channel on the default identity.
 
 ```bash
 cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
@@ -114,24 +119,60 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
 ```
 
 `import` without `--from` builds a new partition and leaves the VFOs at
-the default frequency. The image is only the storage partition: flashing
+the default frequency. With `--from`, the rest of the dump is kept:
+VFOs, settings, identities, contacts. `export` reads the images of
+every firmware version so far. The image is only the storage partition: flashing
 it does not replace the firmware or the calibration.
 
 ### Storage partition layout
 
 | Offset in partition | Flash      | Size    | Content                          |
 |---------------------|------------|---------|----------------------------------|
-| `0x00000`           | `0x2B0000` | 64 KiB  | Settings, VFOs and channels      |
+| `0x00000`           | `0x2B0000` | 16 KiB  | EEPROM window of the stock firmware |
+| `0x04000`           | `0x2B4000` | 24 KiB  | Settings, VFOs and channels, two copies |
+| `0x0C000`           | `0x2BC000` | 8 KiB   | Identities and the identity of each channel, two copies |
 | `0x10000`           | `0x2C0000` | 16 KiB  | Contacts edited on the radio     |
 | `0x14000`           | `0x2C4000` | 560 KiB | Imported contacts database       |
 
 The C62 has no external flash: the 4 MiB internal flash holds the
 firmware (1 MiB), the DSP firmware (1 MiB), the factory areas and this
-partition. The settings use less than 40 KiB of their 64 KiB.
+partition. The first 64 KiB, settings and identities, have 8 KiB free
+(`0xE000` to `0x10000`).
 
 An `import` without `--from` erases the whole partition, contacts
 included. Read the partition first and pass it with `--from`, or write
 the contacts again afterwards.
+
+## Identities
+
+An identity is what the radio sends as its own address: a label, the
+callsign (D-STAR MY and C4FM source), the D-STAR suffix, the DMR ID,
+the NXDN source, the dPMR own ID and a TETRA ISSI. Up to 8 are kept in
+Menu > Identities; the star marks the default one.
+
+- OK opens the identity card, one field per line. An empty field takes
+  the value of the default identity, shown in grey.
+- `#` makes the selected identity the default.
+- P1 adds an identity, P2 deletes one after a confirmation. The default
+  and an identity used by a channel cannot be deleted: the radio says how
+  many channels use it.
+
+Each memory channel has an Identity line in its editor, in the modes
+that send an own address: D-STAR, NXDN, dPMR, C4FM, DMR and Auto.
+`(default)` follows whichever identity is the default. When the radio
+transmits, it takes in order the channel's own value (NXDN source or
+dPMR own ID other than 0), then the channel's identity, then the default
+identity.
+
+On the first start with identities, the radio makes identity 1
+"Default" from its callsign, DMR ID, D-STAR suffix, NXDN source and dPMR
+ID: nothing changes on the air. The default identity and the settings
+stay in step: editing the callsign in Settings or the DMR ID in Settings
+> DMR changes the default identity, and the other way round.
+
+M17 sends the callsign of the settings, that is the default identity's,
+and TETRA the ISSI of the channel: the identity of a channel does not
+change them.
 
 ## Contacts
 
