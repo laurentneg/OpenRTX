@@ -946,3 +946,36 @@ recherche, fiche, édition, suppression, et contact retrouvé après
 redémarrage ; `export` relit le journal écrit par l'émulateur. Tests :
 `Contacts Test` 8 cas OK, `test_c62_contacts.py` 10 tests OK. Captures
 dans `captures/contacts/`. Non flashé, rien écrit sur le poste.
+
+**9/12 (12), identités nommées (étape 6).** Une identité porte un
+libellé, l'indicatif (MY D-STAR, source C4FM), le suffixe D-STAR, l'ID
+DMR, la source NXDN, l'ID dPMR et un ISSI TETRA ; 8 au plus, une par
+défaut. Au premier démarrage, les valeurs globales deviennent
+l'identité 1 « Default » : rien ne change à l'émission. Chaque canal a
+un champ `identity` (0 = défaut), placé en fin de `channel_t` ; sur le
+C62 il est rangé hors de l'image des canaux, dans une zone à part de la
+partition (0x2BC000, deux pages de 4 Kio avec CRC, table des identités
++ identité des 64 canaux et des deux VFO), ce qui laisse intacts les
+emplacements de réglages et toutes les versions d'image déjà écrites.
+Émission (threads.c, seul endroit où les modes lisent leurs adresses) :
+valeur propre du canal (source NXDN, ID dPMR non nuls), puis identité
+du canal, puis identité par défaut. NXDN : source ; dPMR : ID propre ;
+DMR : ID source ; D-STAR : MY et suffixe ; C4FM : source. M17 garde
+l'indicatif des réglages (= celui de l'identité par défaut, tenus à
+jour ensemble) et TETRA l'ISSI du canal : leur code n'est pas touché.
+Pas d'alias DMR à l'émission dans le firmware, donc pas de champ.
+Écrans : Menu > Identities (étoile sur la défaut, OK fiche, # défaut,
+P1 ajoute, P2 supprime après confirmation, refus pour la défaut et pour
+une identité utilisée avec le nombre de canaux), fiche une ligne par
+champ (gris = valeur prise de la défaut), ligne Identity dans l'éditeur
+de canal (D-STAR, NXDN, dPMR, C4FM, DMR, Auto). Pas de ligne PTT en bas
+de l'écran principal : rien n'y est ajouté. Au passage, l'éditeur de
+canal compte ses lignes depuis la liste des champs (les canaux DMR
+n'affichaient pas toutes les leurs). `c62_chirp.py` : colonne
+`Identity`, lecture des images v4 à v8 aux emplacements actuels (l'export
+d'un dump du firmware actuel échouait), `--from` garde le reste du dump
+(contacts compris). Émulateur : `identities.bin`, version de codeplug
+0.3 (un ancien `default.rtxc` est recréé). Tests : `Identity Test`
+(Catch2, 4 cas, résolution et migration), `test_c62_chirp.py` 8 tests.
+Build C62 OK (FLASH 68,1 %, RAM 81,8 %). Captures dans
+`captures/identites/`. Non flashé, rien écrit sur le poste.
