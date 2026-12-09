@@ -5083,6 +5083,23 @@ void ui_updateFSM(bool *sync_rtx)
                         ui_state.input_position = 0;
                         ui_state.new_rx_frequency = 0;
                     }
+                    else if (msg.keys & KEY_ENTER)
+                    {
+                        /*
+                         * As on the VFO: the digits typed so far, the
+                         * missing ones being zeros. Nothing typed keeps
+                         * the old frequency.
+                         */
+                        if (ui_state.input_position > 0 &&
+                            _ui_freq_check_limits(ui_state.new_rx_frequency))
+                        {
+                            if (field == CE_RX_FREQ)
+                                ech->rx_frequency = ui_state.new_rx_frequency;
+                            else
+                                ech->tx_frequency = ui_state.new_rx_frequency;
+                        }
+                        ui_state.edit_mode = false;
+                    }
                     else if (input_isNumberPressed(msg))
                     {
                         uint8_t number = input_getPressedNumber(msg);
