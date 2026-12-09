@@ -137,5 +137,8 @@ const stringsTable_t englishStrings =
     .header            = "Header",
     .headerFull        = "Full",
     .headerCompact     = "Compact",
+    .bandwidth         = "Bandwidth",
+    .bwNarrow          = "Narrow",
+    .bwWide            = "Wide",
 };
 #endif  // ENGLISHSTRINGS_H
