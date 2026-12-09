@@ -76,7 +76,11 @@ enum uiScreen
     SETTINGS_DMR_LIST_EDIT,
 #endif
     LOW_BAT,
-    MAIN_SPECTRUM
+    MAIN_SPECTRUM,
+#ifdef CONFIG_CONTACTS_DB
+    MENU_CONTACT_CARD,
+    MENU_CONTACT_EDIT,
+#endif
 };
 
 /**

@@ -9,8 +9,10 @@
 #include "interfaces/delays.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include "ui/ui_default.h"
+#include "ui/ui_contacts.h"
 #include <string.h>
 #include "ui/ui_strings.h"
 #include "core/utils.h"
@@ -1660,6 +1662,7 @@ static long long call_drawn_sec = -1;
 static char      lh_text[21];
 static uint8_t   lh_mode;
 static long long lh_end;
+static bool      lh_visible;    /* drawn on the last main screen */
 
 #define LAST_HEARD_MAX_MS (60LL * 60LL * 1000LL)
 
@@ -1830,6 +1833,181 @@ static void _ui_squeeze(char *dst, size_t len, const char *src, size_t max)
     }
     dst[n] = '\0';
 }
+
+#ifdef CONFIG_CONTACTS_DB
+/* First word of a peer text, for a callsign lookup. */
+static void _ui_firstWord(char *dst, size_t len, const char *src)
+{
+    size_t n = 0;
+
+    while (*src == ' ')
+        src++;
+    while (src[n] != '\0' && src[n] != ' ' && src[n] != '/' && n + 1 < len)
+    {
+        dst[n] = src[n];
+        n++;
+    }
+    dst[n] = '\0';
+}
+
+/* A DMR name the decoder printed from the radio's own contact list. */
+static bool _ui_dmrConfigName(const char *name, uint32_t *id)
+{
+#ifdef CONFIG_DMR
+    size_t sl = strlen(name);
+
+    for (int i = 0; i < DMR_CONTACT_MAX; i++)
+    {
+        const dmrEntry_t *e = &last_state.dmr.contacts[i];
+
+        /* The decoder cuts names to 11 characters. */
+        if (e->id != 0 && sl > 0 && sl <= sizeof(e->name) &&
+            strncmp(e->name, name, sl) == 0 &&
+            (sl >= 11 || sl == sizeof(e->name) || e->name[sl] == '\0'))
+        {
+            if (id != NULL)
+                *id = e->id & DMR_ID_MAX;
+            return true;
+        }
+    }
+#else
+    (void)name;
+    (void)id;
+#endif
+    return false;
+}
+
+/* The station heard, as the contacts database identifies it. */
+static bool _ui_peerContact(uint8_t opmode, const char *src, dbContact_t *ct)
+{
+    uint8_t cmode = ui_contactModeOf(opmode);
+    char word[16];
+
+    if (cmode == CONTACT_ANY_MODE || src[0] == '\0')
+        return false;
+    if (_ui_allDigits(src))
+        return contacts_findById(cmode, (uint32_t)strtoul(src, NULL, 10),
+                                 ct);
+    _ui_firstWord(word, sizeof(word), src);
+    if (word[0] == '\0' || strcmp(word, "---") == 0)
+        return false;
+
+    return contacts_findByCall(cmode, word, ct);
+}
+
+/*
+ * Names from the contacts database. The radio's own DMR contacts come
+ * first: the decoder already printed their names.
+ */
+static void _ui_callContacts(callCard_t *c, const char *src,
+                             const char *dst)
+{
+    dbContact_t ct;
+    uint8_t cmode = ui_contactModeOf(c->mode);
+
+    if (cmode == CONTACT_ANY_MODE)
+        return;
+
+    if (!(c->mode == OPMODE_DMR && !_ui_allDigits(src)) &&
+        _ui_peerContact(c->mode, src, &ct))
+    {
+        if (ct.call[0] != '\0')
+            sniprintf(c->caller, sizeof(c->caller), "%s", ct.call);
+        if (ct.name[0] != '\0' && ct.city[0] != '\0')
+            sniprintf(c->name, sizeof(c->name), "%.12s, %.7s", ct.name,
+                      ct.city);
+        else if (ct.name[0] != '\0' || ct.city[0] != '\0')
+            sniprintf(c->name, sizeof(c->name), "%s",
+                      ct.name[0] ? ct.name : ct.city);
+        if (c->mode == OPMODE_DPMR && _ui_allDigits(src))
+            _ui_addChip(c, "ID %s", src);
+    }
+
+    /* Talkgroup or called station */
+    {
+        const char *num = NULL;
+
+        if (c->mode == OPMODE_DMR && strncmp(dst, "TG", 2) == 0 &&
+            _ui_allDigits(dst + 2))
+            num = dst + 2;
+        else if (c->mode != OPMODE_DSTAR && c->mode != OPMODE_YSF &&
+                 _ui_allDigits(dst))
+            num = dst;
+
+        if (num != NULL &&
+            contacts_findById(cmode, (uint32_t)strtoul(num, NULL, 10), &ct))
+        {
+            const char *label = ct.name[0] ? ct.name : ct.call;
+
+            if (label[0] != '\0')
+            {
+                size_t dl = strlen(c->dest);
+
+                /* Cut to the card width when drawn. */
+                if (dl + 2 < sizeof(c->dest))
+                    sniprintf(c->dest + dl, sizeof(c->dest) - dl, " %.*s",
+                              (int)(sizeof(c->dest) - dl - 2), label);
+            }
+        }
+    }
+}
+
+/*
+ * The station of the last-heard line, for a long OK on it: the contact
+ * when the database has it, else a new one with its mode, ID or
+ * callsign. @return false when the line is not on screen.
+ */
+bool _ui_lastHeardShown(void)
+{
+    return lh_visible && !call_on && lh_text[0] != '\0' &&
+           ui_contactModeOf(lh_mode) != CONTACT_ANY_MODE;
+}
+
+bool _ui_lastHeardContact(dbContact_t *ct, bool *known)
+{
+    char text[24];
+    char src[22] = { 0 };
+    const char *gt;
+    const char *sp;
+    uint8_t cmode = ui_contactModeOf(lh_mode);
+    uint32_t id = 0;
+
+    if (!lh_visible || call_on || lh_text[0] == '\0' ||
+        cmode == CONTACT_ANY_MODE)
+        return false;
+
+    sniprintf(text, sizeof(text), "%s", lh_text);
+    gt = strchr(text, '>');
+    sp = (gt != NULL) ? gt : strchr(text, ' ');
+    if (sp == NULL)
+        sp = text + strlen(text);
+    _ui_copyTrim(src, sizeof(src), text, sp);
+
+    *known = _ui_peerContact(lh_mode, src, ct);
+    if (*known)
+        return true;
+
+    memset(ct, 0, sizeof(*ct));
+    ct->mode = cmode;
+    if (_ui_allDigits(src))
+    {
+        ct->id = (uint32_t)strtoul(src, NULL, 10);
+    }
+    else if (strncmp(src, "dg", 2) != 0 && strcmp(src, "DMR") != 0 &&
+             (gt != NULL || lh_mode == OPMODE_YSF))
+    {
+        char word[16];
+
+        /* A DMR name of the radio's list gives its ID too. */
+        if (lh_mode == OPMODE_DMR && _ui_dmrConfigName(src, &id))
+            ct->id = id;
+        _ui_firstWord(word, sizeof(word), src);
+        sniprintf(ct->call, sizeof(ct->call), "%.*s", CONTACT_CALL_LEN,
+                  word);
+    }
+    return true;
+}
+#endif
 
 /* Fill the card from the decoder text, the channel and Auto. */
 static bool _ui_callCard(callCard_t *c)
@@ -2030,6 +2208,9 @@ static bool _ui_callCard(callCard_t *c)
             break;
     }
 
+#ifdef CONFIG_CONTACTS_DB
+    _ui_callContacts(c, src, dst);
+#endif
     if (c->caller[0] == '\0')
         sniprintf(c->caller, sizeof(c->caller), "---");
     return true;
@@ -2260,6 +2441,7 @@ static bool _ui_drawLastHeard(uint16_t base)
     if (call_on || lh_end == 0 || lh_text[0] == '\0' ||
         age_ms > LAST_HEARD_MAX_MS)
         return false;
+    lh_visible = true;
 
     if (age_ms < 60000)
         sniprintf(age, sizeof(age), "<1m");
@@ -2707,6 +2889,7 @@ static void _ui_drawCall(ui_state_t *ui_state)
 void _ui_drawMainVFO(ui_state_t* ui_state)
 {
     gfx_clearScreen();
+    lh_visible = false;
     _ui_drawMainTop(ui_state);
 
     if (_ui_callShown())
@@ -2751,6 +2934,7 @@ void _ui_drawMainVFOInput(ui_state_t* ui_state)
 void _ui_drawMainMEM(ui_state_t* ui_state)
 {
     gfx_clearScreen();
+    lh_visible = false;
     _ui_drawMainTop(ui_state);
 
     if (_ui_callShown())

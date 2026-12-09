@@ -159,6 +159,15 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
 python3 scripts/c62_contacts.py export c62-storage.bin contacts.csv
 ```
 
+On the radio, Menu > Contacts lists the contacts, those edited on the
+radio first. Keys type a callsign prefix to search, P2 erases, Esc
+clears the search. OK opens a contact card: OK edits, P2 deletes after
+a confirmation, Up and Down go through the list. P1 adds a contact.
+With the last call heard shown under the frequency, a long OK makes a
+contact of that station; a short OK still opens the menu. The radio
+keeps up to 96 contacts added, edited or deleted on top of the image,
+in a journal that survives a reboot.
+
 `build --keep-journal` writes only the image, at `0x2c4000`, and the
 radio's edits stay on top of it. In the simulator, copy the image to
 `contacts.bin` in `$XDG_STATE_HOME/OpenRTX/` (by default

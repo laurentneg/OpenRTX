@@ -68,6 +68,7 @@
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
+#include "ui/ui_contacts.h"
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -344,6 +345,13 @@ static bool macro_menu = false;
 static bool m17_hash_released = false;
 /* Key-down of 5 is held until release or the long-press spectrum shortcut. */
 static bool key5_armed = false;
+#ifdef CONFIG_CONTACTS_DB
+/*
+ * With the last-heard line on screen, OK opens the menu on release and a
+ * long OK makes a contact of the station heard.
+ */
+static bool enter_armed = false;
+#endif
 
 /*
  * P1/P2 in the spectrum act on release: a short press moves one step, a
@@ -2728,6 +2736,10 @@ void ui_init()
     // This syntax is called compound literal
     // https://stackoverflow.com/questions/6891720/initialize-reset-struct-to-zero-null
     ui_state = (const struct ui_state_t){ 0 };
+#ifdef CONFIG_CONTACTS_DB
+    /* Check the image and replay the journal now, off the UI stack. */
+    contacts_init();
+#endif
 }
 
 void ui_drawSplashScreen()
@@ -2998,6 +3010,377 @@ static void _ui_leaveSpectrum(bool *sync_rtx)
     *sync_rtx = true;
 }
 
+#ifdef CONFIG_CONTACTS_DB
+/*
+ * Menu > Contacts: the list searched by callsign, the contact card and
+ * the editor. The state is in ui_contacts (ui_contacts.c draws it). The
+ * search and the edited field use the text input of the other editors.
+ */
+extern bool _ui_lastHeardContact(dbContact_t *c, bool *known);
+extern bool _ui_lastHeardShown(void);
+
+static void _ui_contactsResume(void)
+{
+    _ui_textInputResume(ui_contacts.search);
+    ui_contactsRefresh();
+    state.ui_screen = MENU_CONTACTS;
+}
+
+static void _ui_contactsOpen(void)
+{
+    memset(&ui_contacts, 0, sizeof(ui_contacts));
+    _ui_textInputReset(ui_contacts.search, sizeof(ui_contacts.search));
+    ui_contactsRefresh();
+    state.ui_screen = MENU_CONTACTS;
+}
+
+static void _ui_contactEditStart(const dbContact_t *c, bool is_new,
+                                 bool from_main)
+{
+    ui_contacts.cur = *c;
+    ui_contacts.orig = *c;
+    ui_contacts.is_new = is_new;
+    ui_contacts.from_main = from_main;
+    ui_contacts.confirm_delete = false;
+    ui_contacts.typing = false;
+    ui_contacts.row = is_new && (c->id != 0 || c->call[0] != '\0')
+                      ? CED_NAME : CED_CALL;
+    state.ui_screen = MENU_CONTACT_EDIT;
+}
+
+static void _ui_contactNew(void)
+{
+    dbContact_t c;
+
+    memset(&c, 0, sizeof(c));
+    _ui_contactEditStart(&c, true, false);
+}
+
+/* Long OK on the last-heard line: a contact for the station heard. */
+static bool _ui_contactFromLastHeard(void)
+{
+    dbContact_t c;
+    bool known = false;
+
+    if (!_ui_lastHeardContact(&c, &known))
+        return false;
+    _ui_contactEditStart(&c, !known, true);
+    return true;
+}
+
+static void _ui_contactsListEvent(kbd_msg_t msg, bool *f1Handled)
+{
+    uint32_t rows = (uint32_t)((CONFIG_SCREEN_HEIGHT - layout.top_h - 17) /
+                               13);
+    bool searching = ui_contacts.search[0] != '_';
+
+    if (msg.keys == 0)
+        return;
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+    {
+        uint32_t step = msg.long_press ? rows : 1;
+        ui_contacts.pos = (ui_contacts.pos > step) ? ui_contacts.pos - step
+                                                   : 0;
+        ui_contactsRefresh();
+    }
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+    {
+        uint32_t step = msg.long_press ? rows : 1;
+        if (ui_contacts.count > 0)
+        {
+            ui_contacts.pos += step;
+            if (ui_contacts.pos >= ui_contacts.count)
+                ui_contacts.pos = ui_contacts.count - 1;
+        }
+        ui_contactsRefresh();
+    }
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (!msg.long_press && ui_contacts.count > 0 &&
+            contacts_selected(ui_contacts.pos, &ui_contacts.cur))
+        {
+            ui_contacts.confirm_delete = false;
+            state.ui_screen = MENU_CONTACT_CARD;
+        }
+    }
+    else if (msg.keys & KEY_F1)
+    {
+        *f1Handled = true;
+        if (!msg.long_press)
+            _ui_contactNew();
+    }
+    else if (msg.keys & KEY_F2)
+    {
+        if (searching && !msg.long_press)
+        {
+            _ui_textInputDel(ui_contacts.search);
+            if (ui_contacts.search[0] == '\0')
+                _ui_textInputReset(ui_contacts.search,
+                                   sizeof(ui_contacts.search));
+            ui_contacts.pos = ui_contacts.top = 0;
+            ui_contactsRefresh();
+        }
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        if (searching)
+        {
+            _ui_textInputReset(ui_contacts.search,
+                               sizeof(ui_contacts.search));
+            ui_contacts.pos = ui_contacts.top = 0;
+            ui_contactsRefresh();
+        }
+        else
+        {
+            state.ui_screen = MENU_TOP;
+            ui_state.menu_selected = M_CONTACTS;
+        }
+    }
+    else if (input_isCharPressed(msg) && !msg.long_press)
+    {
+        _ui_textInputKeypad(ui_contacts.search, CONTACT_CALL_LEN, msg, true);
+        ui_contacts.pos = ui_contacts.top = 0;
+        ui_contactsRefresh();
+    }
+}
+
+static void _ui_contactCardEvent(kbd_msg_t msg, bool *f1Handled)
+{
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_contacts.confirm_delete)
+    {
+        if (msg.keys & KEY_ENTER)
+        {
+            ui_contacts.confirm_delete = false;
+            if (contacts_delete(&ui_contacts.cur) == 0)
+                ui_contactsNotice("Deleted");
+            else
+                ui_contactsNotice("Not deleted: 96 edits max");
+            _ui_contactsResume();
+        }
+        else if (msg.keys & KEY_ESC)
+        {
+            ui_contacts.confirm_delete = false;
+        }
+        return;
+    }
+
+    if (msg.keys & KEY_ENTER)
+    {
+        _ui_contactEditStart(&ui_contacts.cur, false, false);
+    }
+    else if (msg.keys & KEY_F2)
+    {
+        ui_contacts.confirm_delete = true;
+    }
+    else if (msg.keys & KEY_F1)
+    {
+        *f1Handled = true;
+        _ui_contactNew();
+    }
+    else if (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT))
+    {
+        /* Previous or next contact of the list */
+        uint32_t pos = ui_contacts.pos;
+
+        if ((msg.keys & (KEY_UP | KNOB_LEFT)) && pos > 0)
+            pos--;
+        else if ((msg.keys & (KEY_DOWN | KNOB_RIGHT)) &&
+                 pos + 1 < ui_contacts.count)
+            pos++;
+        if (pos != ui_contacts.pos &&
+            contacts_selected(pos, &ui_contacts.cur))
+        {
+            ui_contacts.pos = pos;
+            ui_contactsRefresh();
+        }
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        _ui_contactsResume();
+    }
+}
+
+/* Start typing the selected row of the editor, from its value. */
+static void _ui_contactTypeStart(void)
+{
+    char *b = ui_state.new_channel_name;
+    const dbContact_t *c = &ui_contacts.cur;
+    const char *v = NULL;
+
+    _ui_textInputReset(b, sizeof(ui_state.new_channel_name));
+    switch (ui_contacts.row)
+    {
+        case CED_CALL:
+            v = c->call;
+            break;
+        case CED_NAME:
+            v = c->name;
+            break;
+        case CED_CITY:
+            v = c->city;
+            break;
+        case CED_ID:
+            if (c->id != 0)
+                sniprintf(b, sizeof(ui_state.new_channel_name), "%lu",
+                          (unsigned long)c->id);
+            break;
+        default:
+            return;
+    }
+    if (v != NULL && v[0] != '\0')
+        sniprintf(b, sizeof(ui_state.new_channel_name), "%s", v);
+    if (b[0] != '_')
+        _ui_textInputResume(b);
+    ui_contacts.typing = true;
+}
+
+static uint8_t _ui_contactRowLen(uint8_t row)
+{
+    switch (row)
+    {
+        case CED_CALL:
+            return CONTACT_CALL_LEN;
+        case CED_NAME:
+            return CONTACT_NAME_LEN;
+        case CED_CITY:
+            return CONTACT_CITY_LEN;
+        default:
+            return 10;
+    }
+}
+
+static void _ui_contactTypeDone(void)
+{
+    char *b = ui_state.new_channel_name;
+    dbContact_t *c = &ui_contacts.cur;
+    const char *v;
+
+    _ui_textInputConfirm(b);
+    v = (b[0] == '_') ? "" : b;
+    switch (ui_contacts.row)
+    {
+        case CED_CALL:
+            sniprintf(c->call, sizeof(c->call), "%.*s", CONTACT_CALL_LEN, v);
+            break;
+        case CED_NAME:
+            sniprintf(c->name, sizeof(c->name), "%.*s", CONTACT_NAME_LEN, v);
+            break;
+        case CED_CITY:
+            sniprintf(c->city, sizeof(c->city), "%.*s", CONTACT_CITY_LEN, v);
+            break;
+        case CED_ID:
+        {
+            unsigned long long id = strtoull(v, NULL, 10);
+            c->id = (id > 0xFFFFFFFFull) ? 0xFFFFFFFFu : (uint32_t)id;
+            break;
+        }
+        default:
+            break;
+    }
+    ui_contacts.typing = false;
+}
+
+static void _ui_contactEditLeave(void)
+{
+    ui_contacts.typing = false;
+    if (ui_contacts.from_main)
+        state.ui_screen = ui_state.last_main_state;
+    else if (ui_contacts.is_new)
+        _ui_contactsResume();
+    else
+    {
+        ui_contacts.cur = ui_contacts.orig;
+        state.ui_screen = MENU_CONTACT_CARD;
+    }
+}
+
+static void _ui_contactSave(void)
+{
+    dbContact_t *c = &ui_contacts.cur;
+
+    if (c->id == 0 && c->call[0] == '\0')
+    {
+        ui_contactsNotice("A callsign or an ID is needed");
+        return;
+    }
+    if (contacts_save(c, ui_contacts.is_new ? NULL : &ui_contacts.orig) != 0)
+    {
+        ui_contactsNotice("Not saved: 96 edits max");
+        return;
+    }
+
+    ui_contactsNotice("Saved");
+    ui_contacts.orig = *c;
+    ui_contacts.is_new = false;
+    if (ui_contacts.from_main)
+    {
+        state.ui_screen = ui_state.last_main_state;
+        return;
+    }
+    ui_contactsRefresh();
+    state.ui_screen = MENU_CONTACT_CARD;
+}
+
+static void _ui_contactEditEvent(kbd_msg_t msg, bool *f1Handled)
+{
+    char *b = ui_state.new_channel_name;
+
+    (void)f1Handled;
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_contacts.typing)
+    {
+        if (msg.keys & KEY_ENTER)
+            _ui_contactTypeDone();
+        else if (msg.keys & KEY_ESC)
+            ui_contacts.typing = false;
+        else if (msg.keys & KEY_F2)
+            _ui_textInputDel(b);
+        else if (ui_contacts.row == CED_ID)
+        {
+            if (input_isNumberPressed(msg))
+                _ui_numInputDigit(b, 10, input_getPressedNumber(msg));
+        }
+        else if (input_isCharPressed(msg))
+            _ui_textInputKeypad(b, _ui_contactRowLen(ui_contacts.row), msg,
+                                ui_contacts.row == CED_CALL);
+        return;
+    }
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_contacts.row = (ui_contacts.row > 0) ? ui_contacts.row - 1
+                                                : CED_ROWS - 1;
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_contacts.row = (uint8_t)((ui_contacts.row + 1) % CED_ROWS);
+    else if (msg.keys & KEY_ENTER)
+    {
+        switch (ui_contacts.row)
+        {
+            case CED_MODE:
+                ui_contacts.cur.mode =
+                    (uint8_t)((ui_contacts.cur.mode + 1) % CONTACT_MODES);
+                break;
+            case CED_TYPE:
+                ui_contacts.cur.flags ^= CONTACT_GROUP;
+                break;
+            case CED_SAVE:
+                _ui_contactSave();
+                break;
+            default:
+                _ui_contactTypeStart();
+                break;
+        }
+    }
+    else if (msg.keys & KEY_ESC)
+        _ui_contactEditLeave();
+}
+#endif /* CONFIG_CONTACTS_DB */
+
 void ui_updateFSM(bool *sync_rtx)
 {
     // Check for events
@@ -3208,6 +3591,30 @@ void ui_updateFSM(bool *sync_rtx)
                         else
                             dual_watch_swap(sync_rtx);
                     }
+#ifdef CONFIG_CONTACTS_DB
+                    else if (enter_armed && !(msg.keys & KEY_ENTER))
+                    {
+                        enter_armed = false;
+                        if (msg.keys == 0)
+                        {
+                            ui_state.last_main_state = state.ui_screen;
+                            state.ui_screen = MENU_TOP;
+                        }
+                    }
+                    else if ((msg.keys & KEY_ENTER) && msg.long_press &&
+                             enter_armed)
+                    {
+                        enter_armed = false;
+                        ui_state.last_main_state = state.ui_screen;
+                        if (!_ui_contactFromLastHeard())
+                            state.ui_screen = MENU_TOP;
+                    }
+                    else if ((msg.keys == KEY_ENTER) && !msg.long_press &&
+                             _ui_lastHeardShown())
+                    {
+                        enter_armed = true;
+                    }
+#endif
                     else if(msg.keys & KEY_ENTER)
                     {
                         // Save current main state
@@ -3471,6 +3878,30 @@ void ui_updateFSM(bool *sync_rtx)
                         else
                             dual_watch_swap(sync_rtx);
                     }
+#ifdef CONFIG_CONTACTS_DB
+                    else if (enter_armed && !(msg.keys & KEY_ENTER))
+                    {
+                        enter_armed = false;
+                        if (msg.keys == 0)
+                        {
+                            ui_state.last_main_state = state.ui_screen;
+                            state.ui_screen = MENU_TOP;
+                        }
+                    }
+                    else if ((msg.keys & KEY_ENTER) && msg.long_press &&
+                             enter_armed)
+                    {
+                        enter_armed = false;
+                        ui_state.last_main_state = state.ui_screen;
+                        if (!_ui_contactFromLastHeard())
+                            state.ui_screen = MENU_TOP;
+                    }
+                    else if ((msg.keys == KEY_ENTER) && !msg.long_press &&
+                             _ui_lastHeardShown())
+                    {
+                        enter_armed = true;
+                    }
+#endif
                     else if(msg.keys & KEY_ENTER)
                     {
                         // Save current main state
@@ -3576,7 +4007,11 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = MENU_CHANNEL;
                             break;
                         case M_CONTACTS:
+#ifdef CONFIG_CONTACTS_DB
+                            _ui_contactsOpen();
+#else
                             state.ui_screen = MENU_CONTACTS;
+#endif
                             break;
 #ifdef CONFIG_GPS
                         case M_GPS:
@@ -3602,12 +4037,25 @@ void ui_updateFSM(bool *sync_rtx)
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(ui_state.last_main_state);
                 break;
+#ifdef CONFIG_CONTACTS_DB
+            case MENU_CONTACTS:
+                _ui_contactsListEvent(msg, &f1Handled);
+                break;
+            case MENU_CONTACT_CARD:
+                _ui_contactCardEvent(msg, &f1Handled);
+                break;
+            case MENU_CONTACT_EDIT:
+                _ui_contactEditEvent(msg, &f1Handled);
+                break;
+#endif
             // Zone menu screen
             case MENU_BANK:
             // Channel menu screen
             case MENU_CHANNEL:
+#ifndef CONFIG_CONTACTS_DB
             // Contacts menu screen
             case MENU_CONTACTS:
+#endif
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     // Using 1 as parameter disables menu wrap around
                     _ui_menuUp(1);
@@ -5804,8 +6252,22 @@ bool ui_updateGUI()
             break;
         // Contacts menu screen
         case MENU_CONTACTS:
+#ifdef CONFIG_CONTACTS_DB
+            ui_drawContactsList(ui_contacts.search[0] != '_'
+                                ? ui_contacts.search : NULL);
+#else
             _ui_drawMenuContacts(&ui_state);
+#endif
             break;
+#ifdef CONFIG_CONTACTS_DB
+        case MENU_CONTACT_CARD:
+            ui_drawContactCard();
+            break;
+        case MENU_CONTACT_EDIT:
+            ui_drawContactEdit(ui_contacts.typing ? ui_state.new_channel_name
+                                                  : NULL);
+            break;
+#endif
 #ifdef CONFIG_GPS
         // GPS menu screen
         case MENU_GPS:

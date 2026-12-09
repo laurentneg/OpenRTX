@@ -916,3 +916,23 @@ défaut, NXDN, dPMR, YSF, DSTAR, M17, TETRA) et écrit l'image à flasher à
 50 000 = 2 200 032 octets, trop pour le C62 (13 032 au plus).
 `export` relit un dump et applique les modifications du poste. Tests :
 `python3 scripts/test_c62_contacts.py`, 10 tests OK. Rien envoyé au poste.
+
+**9/12 (10), base de contacts : firmware (étape 5c).** Module
+`openrtx/src/core/contacts.c` : recherche par (mode, ID) par dichotomie
+dans l'image, par indicatif via l'index. Les contacts ajoutés, modifiés
+ou supprimés sur le poste forment une surcouche de 96 entrées au plus,
+écrite dans un journal (deux banques de 8 Kio à 0x2C0000, une entrée de
+48 octets par modification, compactage dans l'autre banque quand la
+banque est pleine, en-tête écrit en dernier) et rejouée au démarrage :
+les modifications survivent à un redémarrage et à un nouvel import fait
+avec `--keep-journal`. Au-delà de 96, le poste refuse (« 96 edits max »).
+Menu > Contacts : liste (modifiés d'abord), recherche par indicatif au
+clavier, fiche (OK édite, P2 supprime après confirmation, haut/bas pour
+passer au suivant), P1 ajoute. Carte appelant : indicatif, « nom,
+ville » et nom du TG ou du correspondant depuis la base ; les 32
+contacts DMR du poste restent prioritaires. Sur l'écran VFO/mémoire
+avec la ligne « dernier entendu », OK s'ouvre au relâchement et un appui
+long OK crée (ou ouvre) le contact de la station entendue. Émulateur :
+`contacts.bin` et `contacts_journal.bin` dans `$XDG_STATE_HOME/OpenRTX/`,
+commande `hold KEY [ms]` pour les appuis longs. Tests C (Catch2) :
+`Contacts Test`, 8 cas.
