@@ -72,6 +72,7 @@
 #include "ui/ui_identities.h"
 #include "ui/ui_theme.h"
 #include "core/mem_list.h"
+#include "core/scan.h"
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -2837,6 +2838,29 @@ void ui_drawSplashScreen()
 void ui_saveState()
 {
     last_state = state;
+
+    /* Sweeping: show the frequency or the channel going by. */
+    if (scan_is_on())
+    {
+        scanView_t v;
+
+        scan_view(&v);
+        if (v.phase == SCAN_SWEEP)
+        {
+            channel_t *ch = &last_state.channel;
+            int64_t off = (int64_t)ch->tx_frequency -
+                          (int64_t)ch->rx_frequency;
+
+            ch->rx_frequency = v.freq;
+            ch->tx_frequency = (freq_t)((int64_t)v.freq + off);
+            if (v.mem)
+            {
+                memcpy(ch->name, v.name, sizeof(ch->name));
+                last_state.channel_is_mem = true;
+                last_state.channel_index = mem_list.sel[v.pos];
+            }
+        }
+    }
 }
 
 #ifdef CONFIG_GPS
@@ -2929,6 +2953,77 @@ static channel_t *_ui_spectrum_vfo(void)
     if (fch == &state.dw_channel)
         return state.dw_is_mem ? &state.dw_vfo_channel : &state.dw_channel;
     return state.channel_is_mem ? &state.vfo_channel : &state.channel;
+}
+
+/*
+ * Long * starts or stops the scan, so a short * acts on release.
+ * While the scan runs it takes the keys: Esc stops and goes back to the
+ * starting channel, OK stops on the channel heard, Up/Down/knob go on
+ * at once, P2 skips the channel until the scan stops.
+ */
+static bool star_armed = false;
+
+static bool _ui_channelValidConst(const channel_t *ch);
+
+static void _ui_scanStopped(bool keep, bool *sync_rtx)
+{
+    scan_stop(keep, sync_rtx);
+    state.ui_screen = state.channel_is_mem ? MAIN_MEM : MAIN_VFO;
+    state.tuner_mode = state.channel_is_mem ? CH : VFO;
+}
+
+static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (scan_is_on())
+    {
+        if (msg.keys == 0)
+            return true;
+        if (msg.keys & KEY_ESC)
+            _ui_scanStopped(false, sync_rtx);
+        else if (msg.keys & KEY_ENTER)
+            _ui_scanStopped(true, sync_rtx);
+        else if ((msg.keys & KEY_STAR) && msg.long_press)
+            _ui_scanStopped(false, sync_rtx);
+        else if (msg.long_press)
+            return true;
+        else if (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT))
+            scan_next(false);
+        else if (msg.keys & KEY_F2)
+            scan_next(true);
+        star_armed = false;
+        return true;
+    }
+
+    if (msg.long_press && msg.keys == KEY_STAR)
+    {
+        star_armed = false;
+        if (scan_start(_ui_channelValidConst))
+            state.txDisable = false;
+        return true;
+    }
+    if (msg.keys == KEY_STAR && !msg.long_press)
+    {
+        star_armed = true;
+        return true;
+    }
+    if (star_armed && !(msg.keys & KEY_STAR))
+    {
+        star_armed = false;
+        if (msg.keys == 0)
+        {
+            /*
+             * Dual watch on: toggle edit/TX focus A <-> B.
+             * Dual watch off: swap the two stored VFOs so the
+             * second memory stays reachable as VFO 1 / VFO 2.
+             */
+            if (state.settings.dual_watch)
+                dual_watch_toggle_focus();
+            else
+                dual_watch_swap(sync_rtx);
+            return true;
+        }
+    }
+    return false;
 }
 
 /* What the spectrum started from, for Esc and 5. */
@@ -4191,6 +4286,8 @@ void ui_updateFSM(bool *sync_rtx)
 
                 if ((ui_state.input_locked == true) && (skipLock == false))
                     break;
+                if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
+                    break;
 
                 if(ui_state.edit_mode)
                 {
@@ -4250,18 +4347,6 @@ void ui_updateFSM(bool *sync_rtx)
                             state.channel = state.dw_channel;
                         nvm_writeDwChannelData(&state.dw_channel);
                         *sync_rtx = true;
-                    }
-                    else if (msg.keys & KEY_STAR)
-                    {
-                        /*
-                         * Dual watch on: toggle edit/TX focus A <-> B.
-                         * Dual watch off: swap the two stored VFOs so the
-                         * second memory stays reachable as VFO 1 / VFO 2.
-                         */
-                        if (state.settings.dual_watch)
-                            dual_watch_toggle_focus();
-                        else
-                            dual_watch_swap(sync_rtx);
                     }
 #ifdef CONFIG_CONTACTS_DB
                     else if (enter_armed && !(msg.keys & KEY_ENTER))
@@ -4466,6 +4551,8 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 if (ui_state.input_locked)
                     break;
+                if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
+                    break;
                 // M17 Destination callsign input
                 if(ui_state.edit_mode)
                 {
@@ -4542,13 +4629,6 @@ void ui_updateFSM(bool *sync_rtx)
                             state.channel = state.dw_channel;
                         nvm_writeDwChannelData(&state.dw_channel);
                         *sync_rtx = true;
-                    }
-                    else if (msg.keys & KEY_STAR)
-                    {
-                        if (state.settings.dual_watch)
-                            dual_watch_toggle_focus();
-                        else
-                            dual_watch_swap(sync_rtx);
                     }
 #ifdef CONFIG_CONTACTS_DB
                     else if (enter_armed && !(msg.keys & KEY_ENTER))

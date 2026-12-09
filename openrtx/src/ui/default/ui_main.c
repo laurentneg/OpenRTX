@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/scan.h"
 #include "ui/ui_theme.h"
 #include "interfaces/platform.h"
 #include "interfaces/cps_io.h"
@@ -2838,6 +2839,24 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
         uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y,
                      ui_theme()->tx, "TX");
+    }
+    else if (scan_is_on())
+    {
+        /* SCAN while sweeping, then the seconds left before going on. */
+        scanView_t v;
+        char txt[10];
+        color_t c = ui_theme()->focus;
+        uint16_t sw;
+
+        scan_view(&v);
+        if (v.phase == SCAN_HOLD || v.phase == SCAN_CONFIRM)
+            c = receiving ? ui_theme()->rx : ui_theme()->fill_dim;
+        if (v.resume_s != 0 && !receiving)
+            sniprintf(txt, sizeof(txt), "SCAN %u", (unsigned)v.resume_s);
+        else
+            sniprintf(txt, sizeof(txt), "SCAN");
+        sw = (uint16_t)(gfx_getTextWidth(FONT_SIZE_6PT, txt) + 10);
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y, c, txt);
     }
     else if (receiving)
     {

@@ -38,6 +38,7 @@ typedef struct
     uint16_t    pos;        /**< list entry shown                 */
     uint16_t    total;      /**< entries in the list              */
     freq_t      freq;       /**< its frequency                    */
+    uint8_t     resume_s;   /**< seconds before going on, 0: none */
     char        name[CPS_STR_SIZE];
 }
 scanView_t;
