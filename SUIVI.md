@@ -936,3 +936,13 @@ long OK crée (ou ouvre) le contact de la station entendue. Émulateur :
 `contacts.bin` et `contacts_journal.bin` dans `$XDG_STATE_HOME/OpenRTX/`,
 commande `hold KEY [ms]` pour les appuis longs. Tests C (Catch2) :
 `Contacts Test`, 8 cas.
+
+**9/12 (11), base de contacts : builds et captures (étape 5d).** Build
+C62 OK (FLASH 67,5 %, RAM 81,3 % : +2 points pour la surcouche de 96
+contacts en RAM). Émulateur OK avec une image de 10 000 contacts
+(456 416 octets avec le journal vidé) : cartes d'appel DMR, NXDN,
+D-STAR avec noms et TG, appui long OK sur « dernier entendu », liste,
+recherche, fiche, édition, suppression, et contact retrouvé après
+redémarrage ; `export` relit le journal écrit par l'émulateur. Tests :
+`Contacts Test` 8 cas OK, `test_c62_contacts.py` 10 tests OK. Captures
+dans `captures/contacts/`. Non flashé, rien écrit sur le poste.
