@@ -108,6 +108,30 @@ void spectrum_start(freq_t center, freq_t step, uint8_t bins);
  */
 void spectrum_set_bins(uint8_t bins);
 
+/**
+ * Prepare the scanner on a table of frequencies, one per column, instead
+ * of a centre and a step. A zero entry is an empty column. The middle
+ * entry is the centre. Must be called from the UI thread.
+ *
+ * @param freqs: column frequencies, in Hz.
+ * @param n: number of columns, 1 to SPECTRUM_BINS_MAX.
+ */
+void spectrum_start_list(const freq_t *freqs, uint8_t n);
+
+/**
+ * Replace the column frequencies of a table scan. A shift of the same
+ * table by a few columns keeps the readings that stay on screen.
+ *
+ * @param freqs: column frequencies, in Hz.
+ * @param n: number of columns, 1 to SPECTRUM_BINS_MAX.
+ * @param shift: columns the old table moved left (positive) or right,
+ * or anything beyond n to clear the readings.
+ */
+void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift);
+
+/** @return true while the columns come from a table (memory scan). */
+bool spectrum_is_list(void);
+
 /** Stop hopping. The UI thread then republishes the channel configuration. */
 void spectrum_stop(void);
 
