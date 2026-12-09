@@ -130,6 +130,7 @@ extern uint8_t _ui_channelEditFieldCount(const channel_t *ch);
 extern uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index);
 #ifdef CONFIG_TETRA
 extern void _ui_drawSettingsTetraListDelete(ui_state_t* ui_state);
+extern bool _ui_labelScrollDue(void);
 extern void _ui_drawSettingsDmr(ui_state_t* ui_state);
 extern void _ui_drawSettingsDmrContacts(ui_state_t* ui_state);
 extern void _ui_drawSettingsDmrContactEdit(ui_state_t* ui_state);
@@ -5631,6 +5632,13 @@ void ui_updateFSM(bool *sync_rtx)
 
 bool ui_updateGUI()
 {
+    /* A long channel label scrolls on the main screens. */
+    if (!redraw_needed && !standby &&
+        (last_state.ui_screen == MAIN_VFO ||
+         last_state.ui_screen == MAIN_MEM) &&
+        _ui_labelScrollDue())
+        redraw_needed = true;
+
     if(redraw_needed == false)
         return false;
 

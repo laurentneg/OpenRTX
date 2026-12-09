@@ -1165,6 +1165,26 @@ static void _ui_truncateToWidth(char *dst, size_t dst_len, fontSize_t fs,
  * Label alone, centered, cut to the screen width.
  * The channel number is drawn in the side slot, not here.
  */
+/*
+ * A label too long even in the smallest font scrolls: one character
+ * every LABEL_STEP_MS, with a pause at each end.
+ */
+#define LABEL_STEP_MS  350
+#define LABEL_PAUSE    4
+#define LABEL_MIN_FONT FONT_SIZE_8PT
+
+static long long label_scroll_until;
+static long long label_scroll_step = -1;
+
+/* True when a scrolling label has moved since it was drawn. */
+bool _ui_labelScrollDue(void)
+{
+    long long now = getTick();
+
+    return now < label_scroll_until &&
+           now / LABEL_STEP_MS != label_scroll_step;
+}
+
 static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
                               const char *label)
 {
@@ -1175,11 +1195,47 @@ static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
                          : CONFIG_SCREEN_WIDTH;
     uint16_t lw;
     uint16_t x;
+    size_t len;
 
     if (label == NULL || label[0] == '\0')
         return;
 
+    /* Smaller fonts first, down to LABEL_MIN_FONT, for a long label. */
+    len = strlen(label);
     _ui_truncateToWidth(shown, sizeof(shown), label_fs, label, max_w);
+    while (strlen(shown) < len && label_fs > LABEL_MIN_FONT)
+    {
+        label_fs = (fontSize_t) (label_fs - 1);
+        _ui_truncateToWidth(shown, sizeof(shown), label_fs, label, max_w);
+    }
+    if (strlen(shown) < len)
+    {
+        long long step = getTick() / LABEL_STEP_MS;
+        size_t last = 0;
+        long long pos;
+
+        /* First start from which the rest of the label fits. */
+        while (last < len)
+        {
+            _ui_truncateToWidth(shown, sizeof(shown), label_fs,
+                                label + last, max_w);
+            if (strlen(shown) == len - last)
+                break;
+            last++;
+        }
+        pos = step % (long long) (last + 1 + 2 * LABEL_PAUSE) - LABEL_PAUSE;
+        if (pos < 0)
+            pos = 0;
+        if (pos > (long long) last)
+            pos = (long long) last;
+        _ui_truncateToWidth(shown, sizeof(shown), label_fs,
+                            label + pos, max_w);
+        label_scroll_step = step;
+        label_scroll_until = getTick() + 2 * LABEL_STEP_MS;
+        gfx_print((point_t){ margin, baseline }, label_fs, TEXT_ALIGN_LEFT,
+                  color_white, "%s", shown);
+        return;
+    }
     lw = gfx_getTextWidth(label_fs, shown);
     x = (CONFIG_SCREEN_WIDTH > lw)
             ? (uint16_t)((CONFIG_SCREEN_WIDTH - lw) / 2) : margin;
