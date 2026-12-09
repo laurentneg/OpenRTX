@@ -33,6 +33,9 @@ bool dual_watch_rx_active(void);
  */
 void dual_watch_task(bool *sync_rtx);
 
+/** @return the dual-watch hold time (Settings > Dual watch), in ms. */
+uint32_t dual_watch_hold_ms(void);
+
 /**
  * Notify dual watch that RX activity was observed on the current side.
  */

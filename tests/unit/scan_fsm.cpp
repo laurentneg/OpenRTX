@@ -182,3 +182,136 @@ TEST_CASE("Nuisance skip excludes a channel until the scan stops",
     scan_fsm_start(&f, 4, 0, 5000, true, 0);
     REQUIRE_FALSE(scan_fsm_skipped(&f, 1));
 }
+
+static void dual_start(scanFsm_t *f, bool carrier_only, uint32_t resume)
+{
+    scan_fsm_start(f, 40, 0, resume, carrier_only, 0);
+    scan_fsm_set_dual(f, 150, 1000);
+    f->confirm_ms = 150;
+}
+
+TEST_CASE("Dual watch: each batch is followed by a window on the other "
+          "side", "[scan][dual]")
+{
+    scanFsm_t f;
+
+    dual_start(&f, false, 5000);
+    scanInput_t in = batch(100, 16, -1);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
+    REQUIRE(f.watching);
+    REQUIRE(f.next == 16);
+
+    /* Quiet other side: back to the scan after the window. */
+    in = quiet(249);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+    in = quiet(250);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_UNWATCH);
+    REQUIRE_FALSE(f.watching);
+    REQUIRE(f.phase == SCAN_SWEEP);
+
+    /* A hit goes straight to the candidate, no window in between. */
+    in = batch(400, 16, 20);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
+    REQUIRE(f.phase == SCAN_CONFIRM);
+    REQUIRE_FALSE(f.watching);
+}
+
+TEST_CASE("Dual watch: the other side keeps the receiver while active",
+          "[scan][dual]")
+{
+    scanFsm_t f;
+
+    dual_start(&f, false, 5000);
+    scanInput_t in = batch(0, 16, -1);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
+
+    in = quiet(100);
+    in.w_active = true;
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+    in.now = 20000;
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+
+    /* Then the dual-watch hold time after the last activity. */
+    in = quiet(20999);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+    in = quiet(21000);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_UNWATCH);
+}
+
+TEST_CASE("Dual watch: a quiet held channel lets the other side be "
+          "checked", "[scan][dual]")
+{
+    scanFsm_t f;
+
+    dual_start(&f, true, 5000);
+    scanInput_t in = batch(0, 16, 3);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
+    REQUIRE(f.phase == SCAN_HOLD);
+
+    /* Activity on the held channel: no window. */
+    in = quiet(2000);
+    in.active = true;
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+    in = quiet(2999);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+    in = quiet(3000);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
+    in = quiet(3150);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_UNWATCH);
+    REQUIRE(f.phase == SCAN_HOLD);
+
+    /* Next window one hold time after coming back. */
+    in = quiet(4149);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_NONE);
+    in = quiet(4150);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
+
+    /* Resume is due during the window: it waits for the way back. */
+    in = quiet(7000);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_UNWATCH);
+    in = quiet(7025);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_SWEEP);
+}
+
+TEST_CASE("Dual watch: PTT during a window", "[scan][dual]")
+{
+    scanFsm_t f;
+
+    /* From the sweep: back to the starting channel. */
+    dual_start(&f, false, 5000);
+    scanInput_t in = batch(0, 16, -1);
+    scan_fsm_step(&f, &in);
+    in = quiet(50);
+    in.ptt = true;
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_HOME);
+    REQUIRE(f.phase == SCAN_PAUSE);
+    REQUIRE_FALSE(f.watching);
+
+    /* From a held channel: back to it, still held. */
+    dual_start(&f, true, 5000);
+    in = batch(0, 16, 3);
+    scan_fsm_step(&f, &in);
+    in = quiet(1000);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
+    in = quiet(1050);
+    in.ptt = true;
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_UNWATCH);
+    REQUIRE(f.phase == SCAN_HOLD);
+    REQUIRE(f.cur == 3);
+}
+
+TEST_CASE("Dual watch: the scan stopped for good still checks the other "
+          "side", "[scan][dual]")
+{
+    scanFsm_t f;
+
+    dual_start(&f, true, 0);
+    scanInput_t in = batch(0, 16, 3);
+    scan_fsm_step(&f, &in);
+    in = quiet(60000);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
+
+    /* Next during a window drops the window. */
+    REQUIRE(scan_fsm_next(&f, false) == SCAN_ACT_SWEEP);
+    REQUIRE_FALSE(f.watching);
+}

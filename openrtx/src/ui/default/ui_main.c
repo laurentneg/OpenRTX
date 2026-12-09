@@ -2541,12 +2541,45 @@ static void _ui_secondaryInfo(char *buf, size_t len, const channel_t *ch,
         sniprintf(buf, len, "%s%s", offs, rest);
 }
 
+/*
+ * SCAN chip of the scanned side: orange while sweeping, green on a
+ * signal, grey while confirming or counting down before going on.
+ */
+static uint16_t _ui_scanChipText(char *txt, size_t len, color_t *c,
+                                 bool receiving)
+{
+    scanView_t v;
+
+    scan_view(&v);
+    *c = ui_theme()->focus;
+    if (v.phase == SCAN_HOLD || v.phase == SCAN_CONFIRM)
+        *c = receiving ? ui_theme()->rx : ui_theme()->fill_dim;
+    if (v.watching)
+        *c = ui_theme()->fill_dim;
+    if (v.resume_s != 0 && !receiving)
+        sniprintf(txt, len, "SCAN %u", (unsigned)v.resume_s);
+    else
+        sniprintf(txt, len, "SCAN");
+    return (uint16_t)(gfx_getTextWidth(FONT_SIZE_6PT, txt) + 10);
+}
+
 /* Green RX or red TX chip at the right of a panel's first line. */
 static void _ui_drawPanelStatus(uint16_t y, const channel_t *ch,
                                 bool focused, bool rx_here, bool ptt)
 {
     const uint16_t pad = 4;
 
+    /* The focused side is the one scanned. */
+    if (scan_is_on() && focused && !ptt)
+    {
+        char txt[10];
+        color_t c;
+        uint16_t st_w = _ui_scanChipText(txt, sizeof(txt), &c, rx_here);
+
+        _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - st_w),
+                     (uint16_t)(y + 1), c, txt);
+        return;
+    }
     if (ptt && focused && freq_mode_tx_allowed(ch->mode))
     {
         uint16_t st_w = gfx_getTextWidth(FONT_SIZE_6PT, "TX") + 10;
@@ -2617,7 +2650,15 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
               ui_theme()->mode_badges ? ui_modeColour(ch->mode) : color_white,
               "%s", mode);
     x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
-    if ((ptt && focused) || (!ptt && rx_here))
+    if (scan_is_on() && focused && !ptt)
+    {
+        char txt[10];
+        color_t c;
+
+        right = (uint16_t)(right - _ui_scanChipText(txt, sizeof(txt), &c,
+                                                    rx_here) - 4);
+    }
+    else if ((ptt && focused) || (!ptt && rx_here))
         right = (uint16_t)(right - gfx_getTextWidth(fs, "RX") - 14);
     if (right > x)
     {
@@ -2842,20 +2883,10 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     }
     else if (scan_is_on())
     {
-        /* SCAN while sweeping, then the seconds left before going on. */
-        scanView_t v;
         char txt[10];
-        color_t c = ui_theme()->focus;
-        uint16_t sw;
+        color_t c;
+        uint16_t sw = _ui_scanChipText(txt, sizeof(txt), &c, receiving);
 
-        scan_view(&v);
-        if (v.phase == SCAN_HOLD || v.phase == SCAN_CONFIRM)
-            c = receiving ? ui_theme()->rx : ui_theme()->fill_dim;
-        if (v.resume_s != 0 && !receiving)
-            sniprintf(txt, sizeof(txt), "SCAN %u", (unsigned)v.resume_s);
-        else
-            sniprintf(txt, sizeof(txt), "SCAN");
-        sw = (uint16_t)(gfx_getTextWidth(FONT_SIZE_6PT, txt) + 10);
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y, c, txt);
     }
     else if (receiving)

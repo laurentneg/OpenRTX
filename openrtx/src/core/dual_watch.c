@@ -20,7 +20,7 @@
 
 static bool dw_was_ptt;
 
-static uint32_t dw_hold_ms(void)
+uint32_t dual_watch_hold_ms(void)
 {
     switch (state.settings.dw_hold)
     {
@@ -240,7 +240,7 @@ void dual_watch_task(bool *sync_rtx)
     if (state.dw_last_activity == 0)
         state.dw_last_activity = now;
 
-    if ((now - state.dw_last_activity) < (long long)dw_hold_ms())
+    if ((now - state.dw_last_activity) < (long long)dual_watch_hold_ms())
         return;
 
     dual_watch_swap(sync_rtx);

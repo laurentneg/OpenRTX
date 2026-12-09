@@ -48,11 +48,60 @@ static scanAction_t pause_home(scanFsm_t *f, long long now)
 {
     f->phase = SCAN_PAUSE;
     f->quiet_since = now;
+    f->listen_since = now;
     return SCAN_ACT_HOME;
+}
+
+void scan_fsm_set_dual(scanFsm_t *f, uint32_t watch_ms, uint32_t hold_ms)
+{
+    f->dual = true;
+    f->watch_ms = watch_ms;
+    f->watch_hold_ms = hold_ms;
+}
+
+static scanAction_t watch(scanFsm_t *f, long long now)
+{
+    f->watching = true;
+    f->w_heard = false;
+    f->watch_since = now;
+    return SCAN_ACT_WATCH;
+}
+
+/* The other side has the receiver. */
+static scanAction_t step_watching(scanFsm_t *f, const scanInput_t *in)
+{
+    if (in->ptt)
+    {
+        f->watching = false;
+        /* Talking back on the held channel keeps it. */
+        if (f->phase == SCAN_HOLD)
+        {
+            f->quiet_since = in->now;
+            f->listen_since = in->now;
+            return SCAN_ACT_UNWATCH;
+        }
+        return pause_home(f, in->now);
+    }
+    if (in->w_active)
+    {
+        f->w_heard = true;
+        f->w_last = in->now;
+        return SCAN_ACT_NONE;
+    }
+    if (in->now - f->watch_since < (long long)f->watch_ms)
+        return SCAN_ACT_NONE;
+    if (f->w_heard && in->now - f->w_last < (long long)f->watch_hold_ms)
+        return SCAN_ACT_NONE;
+    f->watching = false;
+    f->listen_since = in->now;
+    return SCAN_ACT_UNWATCH;
 }
 
 scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
 {
+    if (f->phase != SCAN_OFF && f->dual && f->watching)
+        return step_watching(f, in);
+
     switch (f->phase)
     {
         case SCAN_SWEEP:
@@ -67,10 +116,13 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
                 f->next = wrap(f, (uint32_t)f->cur + 1);
                 f->since = in->now;
                 f->quiet_since = in->now;
+                f->listen_since = in->now;
                 f->phase = f->carrier_only ? SCAN_HOLD : SCAN_CONFIRM;
                 return SCAN_ACT_LISTEN;
             }
             f->next = wrap(f, (uint32_t)f->next + in->batch_len);
+            if (f->dual)
+                return watch(f, in->now);
             return SCAN_ACT_SWEEP;
 
         case SCAN_CONFIRM:
@@ -93,10 +145,14 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
                 f->quiet_since = in->now;
                 return SCAN_ACT_NONE;
             }
-            if (f->resume_ms == 0)
-                return SCAN_ACT_NONE;
-            if (in->now - f->quiet_since >= (long long)f->resume_ms)
+            if (f->resume_ms != 0 &&
+                in->now - f->quiet_since >= (long long)f->resume_ms)
                 return sweep_on(f);
+            /* Quiet here: give the other side a look. */
+            if (f->dual &&
+                in->now - f->quiet_since >= (long long)f->watch_hold_ms &&
+                in->now - f->listen_since >= (long long)f->watch_hold_ms)
+                return watch(f, in->now);
             return SCAN_ACT_NONE;
 
         case SCAN_PAUSE:
@@ -105,10 +161,13 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
                 f->quiet_since = in->now;
                 return SCAN_ACT_NONE;
             }
-            if (f->resume_ms == 0)
-                return SCAN_ACT_NONE;
-            if (in->now - f->quiet_since >= (long long)f->resume_ms)
+            if (f->resume_ms != 0 &&
+                in->now - f->quiet_since >= (long long)f->resume_ms)
                 return sweep_on(f);
+            if (f->dual &&
+                in->now - f->quiet_since >= (long long)f->watch_hold_ms &&
+                in->now - f->listen_since >= (long long)f->watch_hold_ms)
+                return watch(f, in->now);
             return SCAN_ACT_NONE;
 
         case SCAN_OFF:
@@ -122,6 +181,7 @@ scanAction_t scan_fsm_next(scanFsm_t *f, bool exclude)
     if (f->phase != SCAN_HOLD && f->phase != SCAN_CONFIRM &&
         f->phase != SCAN_PAUSE)
         return SCAN_ACT_NONE;
+    f->watching = false;
     if (exclude && f->phase != SCAN_PAUSE && f->cur < SCAN_LIST_MAX)
         f->skip[f->cur / 8] |= (uint8_t)(1u << (f->cur % 8));
     return sweep_on(f);

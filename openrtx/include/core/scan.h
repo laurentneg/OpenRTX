@@ -30,6 +30,10 @@ extern "C" {
 #define SCAN_CONFIRM_M17_MS    300
 #define SCAN_CONFIRM_DV_MS     600
 
+/* Dual watch: window given to the other side after each batch. */
+#define SCAN_WATCH_ANALOG_MS   150
+#define SCAN_WATCH_DV_MS       400
+
 /** What the main screen shows of a running scan. */
 typedef struct
 {
@@ -39,6 +43,9 @@ typedef struct
     uint16_t    total;      /**< entries in the list              */
     freq_t      freq;       /**< its frequency                    */
     uint8_t     resume_s;   /**< seconds before going on, 0: none */
+    bool        dual;       /**< scanning one side of dual watch  */
+    bool        side_b;     /**< the scanned side is B            */
+    bool        watching;   /**< the other side has the receiver  */
     char        name[CPS_STR_SIZE];
 }
 scanView_t;
@@ -46,12 +53,14 @@ scanView_t;
 /**
  * Start scanning from the current channel: the memory channels of the
  * current bank (or all) when it is a memory, else the VFO range around
- * it. Single watch only for now; TETRA is not scanned.
+ * it. In dual watch the focused side is scanned while the other side is
+ * still watched. TETRA is not scanned.
  *
  * @param valid: returns true for a channel the radio may tune.
+ * @param sync_rtx: set when the radio must be reconfigured.
  * @return true when the scan runs.
  */
-bool scan_start(bool (*valid)(const channel_t *ch));
+bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx);
 
 /**
  * Stop the scan.
@@ -96,6 +105,12 @@ void scan_view(scanView_t *view);
  * @return true while a scan runs.
  */
 bool scan_home(const channel_t **ch, bool *is_mem, uint16_t *index);
+
+/**
+ * @return true while state.channel is the scanned side (always outside
+ * dual watch), false while the other side has the receiver.
+ */
+bool scan_on_scan_side(void);
 
 #ifdef __cplusplus
 }

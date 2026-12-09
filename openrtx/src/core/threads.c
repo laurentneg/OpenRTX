@@ -440,7 +440,7 @@ void *ui_threadFunc(void *arg)
          * Leave it idle during a spectrum sweep, or it retunes the VFO.
          */
         pthread_mutex_lock(&state_mutex);
-        if(!spectrum_is_active())
+        if(!spectrum_is_active() && !scan_is_on())
             dual_watch_task(&sync_rtx);
         scan_task(&sync_rtx);
         pthread_mutex_unlock(&state_mutex);

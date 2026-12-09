@@ -2847,7 +2847,10 @@ void ui_saveState()
         scan_view(&v);
         if (v.phase == SCAN_SWEEP)
         {
-            channel_t *ch = &last_state.channel;
+            /* In dual watch the other side may hold the receiver. */
+            bool here = !v.dual || last_state.dw_side_b == v.side_b;
+            channel_t *ch = here ? &last_state.channel
+                                 : &last_state.dw_channel;
             int64_t off = (int64_t)ch->tx_frequency -
                           (int64_t)ch->rx_frequency;
 
@@ -2856,8 +2859,16 @@ void ui_saveState()
             if (v.mem)
             {
                 memcpy(ch->name, v.name, sizeof(ch->name));
-                last_state.channel_is_mem = true;
-                last_state.channel_index = mem_list.sel[v.pos];
+                if (here)
+                {
+                    last_state.channel_is_mem = true;
+                    last_state.channel_index = mem_list.sel[v.pos];
+                }
+                else
+                {
+                    last_state.dw_is_mem = true;
+                    last_state.dw_channel_index = mem_list.sel[v.pos];
+                }
             }
         }
     }
@@ -2997,7 +3008,7 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
     if (msg.long_press && msg.keys == KEY_STAR)
     {
         star_armed = false;
-        if (scan_start(_ui_channelValidConst))
+        if (scan_start(_ui_channelValidConst, sync_rtx))
             state.txDisable = false;
         return true;
     }

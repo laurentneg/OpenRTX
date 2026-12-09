@@ -34,7 +34,10 @@ typedef enum
     SCAN_ACT_NONE = 0,
     SCAN_ACT_SWEEP,     /**< probe the next batch from fsm->next      */
     SCAN_ACT_LISTEN,    /**< load the candidate fsm->cur and listen   */
-    SCAN_ACT_HOME       /**< back to the channel the scan started on  */
+    SCAN_ACT_HOME,      /**< back to the channel the scan started on  */
+    SCAN_ACT_WATCH,     /**< dual watch: listen to the other side     */
+    SCAN_ACT_UNWATCH    /**< dual watch: back to the scanned side and
+                             carry on with the phase                  */
 }
 scanAction_t;
 
@@ -53,6 +56,20 @@ typedef struct
     uint32_t    confirm_ms;     /**< confirmation window               */
     uint32_t    resume_ms;      /**< silence before resuming, 0: never */
     bool        carrier_only;   /**< stop on RSSI, no confirmation     */
+
+    /*
+     * Dual watch: the other side gets a window of watch_ms after every
+     * batch, and after watch_hold_ms of silence on a held channel. It
+     * keeps the receiver while active and for watch_hold_ms after.
+     */
+    bool        dual;
+    bool        watching;       /**< the radio is on the other side    */
+    bool        w_heard;        /**< activity during this window       */
+    long long   watch_since;
+    long long   w_last;         /**< last activity on the other side   */
+    long long   listen_since;   /**< back on the scanned side          */
+    uint32_t    watch_ms;
+    uint32_t    watch_hold_ms;
     uint8_t     skip[SCAN_LIST_MAX / 8];
 }
 scanFsm_t;
@@ -63,6 +80,7 @@ typedef struct
     long long now;
     bool      ptt;          /**< PTT pressed                           */
     bool      active;       /**< valid signal on the loaded channel    */
+    bool      w_active;     /**< activity on the other side (watching) */
     bool      batch_done;   /**< the batch from fsm->next was probed   */
     uint16_t  batch_len;    /**< its length                            */
     int       hit;          /**< list entry over the threshold, or -1  */
@@ -83,6 +101,15 @@ scanInput_t;
 scanAction_t scan_fsm_start(scanFsm_t *f, uint16_t total, uint16_t first,
                             uint32_t resume_ms, bool carrier_only,
                             long long now);
+
+/**
+ * Share the receiver with the other dual-watch side.
+ *
+ * @param f: scan state, after scan_fsm_start.
+ * @param watch_ms: window given to the other side.
+ * @param hold_ms: silence before leaving an active side.
+ */
+void scan_fsm_set_dual(scanFsm_t *f, uint32_t watch_ms, uint32_t hold_ms);
 
 /**
  * Advance the scan.
