@@ -11,6 +11,7 @@
 #include "interfaces/delays.h"
 #include "ui/ui_default.h"
 #include "ui/ui_identities.h"
+#include "ui/ui_theme.h"
 
 /*
  * Menu > Identities: the list (a star marks the default) and the card of
@@ -23,8 +24,10 @@ uiIdentities_t ui_ids;
 #define EDIT_ROW_H 13
 #define NOTICE_MS 2500
 
-static const color_t grey = { 175, 175, 180, 255 };
-static const color_t star_col = { 250, 200, 40, 255 };
+/* Colours of the style in use (ui_theme.c). */
+#define grey      (ui_theme()->text_soft)
+#define star_col  (ui_theme()->star)
+#define color_dim (ui_theme()->text_dim)
 
 uint8_t ui_identitySlotAt(const identityTable_t *t, uint8_t n)
 {
@@ -84,7 +87,7 @@ static void title(const char *text, const char *right)
         textAt((uint16_t)(CONFIG_SCREEN_WIDTH - 3 - w),
                (uint16_t)(layout.top_h - 4), FONT_SIZE_6PT, color_dim, right);
     }
-    gfx_drawHLine(layout.top_h, layout.hline_h, color_grey);
+    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
 }
 
 static void notice(void)
@@ -160,11 +163,10 @@ void ui_drawIdentitiesList(void)
         if (slot >= IDENTITY_MAX)
             break;
         if (sel)
-            gfx_drawRect((point_t){ 0, (int16_t)y }, CONFIG_SCREEN_WIDTH,
-                         LIST_ROW_H, color_white, true);
+            fg = ui_drawSelection((int16_t)y, LIST_ROW_H, false);
         if (slot == t->def)
-            star(7, (int16_t)(y + LIST_ROW_H / 2), sel ? color_black
-                                                       : star_col);
+            star(7, (int16_t)(y + LIST_ROW_H / 2),
+                 (sel && !ui_theme()->sel_stripe) ? fg : star_col);
 
         /* Callsign on the right, label in what is left. */
         callOf(id, buf, sizeof(buf));
@@ -173,7 +175,7 @@ void ui_drawIdentitiesList(void)
         cw = gfx_getTextWidth(FONT_SIZE_6PT, buf);
         textAt((uint16_t)(CONFIG_SCREEN_WIDTH - 4 - cw),
                (uint16_t)(y + 3 + asc6), FONT_SIZE_6PT,
-               sel ? color_black : grey, buf);
+               sel ? fg : grey, buf);
 
         identity_label(id, buf, sizeof(buf));
         if (buf[0] == '\0')
@@ -285,12 +287,11 @@ void ui_drawIdentityEdit(const char *typing)
         uint16_t lw;
 
         if (sel)
-            gfx_drawRect((point_t){ 0, (int16_t)y }, CONFIG_SCREEN_WIDTH,
-                         EDIT_ROW_H, color_white, !typing_here);
+            fg = ui_drawSelection((int16_t)y, EDIT_ROW_H, typing_here);
 
         if (r == IDE_SAVE) {
             gfx_print((point_t){ 0, (int16_t)(y + 2 + asc) }, FONT_SIZE_8PT,
-                      TEXT_ALIGN_CENTER, sel ? color_black : color_green,
+                      TEXT_ALIGN_CENTER, sel ? fg : color_green,
                       "%s", labels[r]);
             continue;
         }

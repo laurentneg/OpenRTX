@@ -12,6 +12,7 @@
 #include "rtx/rtx.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_default.h"
+#include "ui/ui_theme.h"
 
 uiContacts_t ui_contacts;
 
@@ -19,26 +20,30 @@ uiContacts_t ui_contacts;
 #define EDIT_ROW_H 14
 #define NOTICE_MS 2500
 
-static const color_t grey = { 175, 175, 180, 255 };
-static const color_t chip_bg = { 38, 38, 48, 255 };
+/* Colours of the style in use (ui_theme.c). */
+#define grey     (ui_theme()->text_soft)
+#define chip_bg  (ui_theme()->chip)
+#define color_dim (ui_theme()->text_dim)
 
 color_t ui_contactColour(uint8_t mode)
 {
+    const ui_theme_t *t = ui_theme();
+
     switch (mode) {
         case CONTACT_DMR:
-            return (color_t){ 170, 100, 255, 255 };
+            return t->mode[UI_MC_DMR];
         case CONTACT_NXDN:
-            return (color_t){ 60, 205, 95, 255 };
+            return t->mode[UI_MC_NXDN];
         case CONTACT_DPMR:
-            return (color_t){ 70, 140, 255, 255 };
+            return t->mode[UI_MC_DPMR];
         case CONTACT_YSF:
-            return (color_t){ 40, 205, 235, 255 };
+            return t->mode[UI_MC_YSF];
         case CONTACT_DSTAR:
-            return (color_t){ 245, 205, 40, 255 };
+            return t->mode[UI_MC_DSTAR];
         case CONTACT_M17:
-            return (color_t){ 245, 110, 190, 255 };
+            return t->mode[UI_MC_M17];
         case CONTACT_TETRA:
-            return (color_t){ 205, 90, 60, 255 };
+            return t->mode[UI_MC_TETRA];
         default:
             return color_white;
     }
@@ -133,7 +138,7 @@ static void title(const char *text, const char *right)
         textAt((uint16_t)(CONFIG_SCREEN_WIDTH - 3 - w),
                (uint16_t)(layout.top_h - 4), FONT_SIZE_6PT, color_dim, right);
     }
-    gfx_drawHLine(layout.top_h, layout.hline_h, color_grey);
+    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
 }
 
 static uint16_t chip(uint16_t x, uint16_t y, color_t bg, color_t fg,
@@ -233,9 +238,12 @@ void ui_drawContactsList(const char *typing)
         mw = gfx_getTextWidth(FONT_SIZE_6PT, mode);
         x_tag = (uint16_t)(CONFIG_SCREEN_WIDTH - 7 - mw);
 
-        if (sel)
+        /* Classic leaves a gap for the scroll bar. */
+        if (sel && !ui_theme()->sel_stripe)
             gfx_drawRect((point_t){ 0, (int16_t)y }, CONFIG_SCREEN_WIDTH - 4,
                          LIST_ROW_H, color_white, true);
+        else if (sel)
+            fg = ui_drawSelection((int16_t)y, LIST_ROW_H, false);
         gfx_drawRect((point_t){ 0, (int16_t)(y + 2) }, 2, LIST_ROW_H - 4, col,
                      true);
 
@@ -253,10 +261,10 @@ void ui_drawContactsList(const char *typing)
             fitText(buf, sizeof(buf), FONT_SIZE_6PT, c.name,
                     (uint16_t)(x_tag - 4 - x_name));
             textAt(x_name, (uint16_t)(y + 3 + asc6), FONT_SIZE_6PT,
-                   sel ? color_black : grey, buf);
+                   sel ? fg : grey, buf);
         }
         textAt(x_tag, (uint16_t)(y + 3 + asc6), FONT_SIZE_6PT,
-               sel ? color_black : col, mode);
+               (sel && !ui_theme()->sel_stripe) ? fg : col, mode);
     }
 
     /* Scroll bar */
@@ -405,12 +413,11 @@ void ui_drawContactEdit(const char *typing)
         uint16_t lw;
 
         if (sel)
-            gfx_drawRect((point_t){ 0, (int16_t)y }, CONFIG_SCREEN_WIDTH,
-                         EDIT_ROW_H, color_white, !typing_here);
+            fg = ui_drawSelection((int16_t)y, EDIT_ROW_H, typing_here);
 
         if (r == CED_SAVE) {
             gfx_print((point_t){ 0, (int16_t)(y + 3 + asc) }, FONT_SIZE_8PT,
-                      TEXT_ALIGN_CENTER, sel ? color_black : color_green,
+                      TEXT_ALIGN_CENTER, sel ? fg : color_green,
                       "%s", labels[r]);
             continue;
         }

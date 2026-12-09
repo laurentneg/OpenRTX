@@ -54,6 +54,18 @@ typedef enum
 }
 header_style_t;
 
+/*
+ * Look of the UI. Modern takes the compact header unless the Header
+ * setting was chosen, colours each mode, and draws menus with a slim
+ * title bar and a marked, not inverted, selection. See ui/ui_theme.h.
+ */
+typedef enum
+{
+    UI_STYLE_CLASSIC = 0,
+    UI_STYLE_MODERN  = 1
+}
+ui_style_t;
+
 /**
  * Dual-watch dwell time while the inactive side is quiet.
  */
@@ -97,6 +109,9 @@ typedef struct
     uint8_t spectrum_bins;        // Spectrum columns, see spectrum_bins_valid
     uint8_t spectrum_jump;        // Spectrum P1/P2 long-press jump, in steps
     uint8_t header_style;         // header_style_t
+    uint8_t ui_style        : 2,  // ui_style_t, 0 = classic
+            header_set      : 1,  // header_style chosen in the menu
+            _reserved3      : 5;
 }
 __attribute__((packed)) settings_t;
 
@@ -146,6 +161,9 @@ static const settings_t default_settings =
     SPECTRUM_BINS_DEFAULT,        // Spectrum columns
     SPECTRUM_JUMP_DEFAULT,        // Spectrum long-press jump, in steps
     HEADER_FULL,                  // Full header and bottom S-meter
+    0,                            // Classic style
+    0,                            // Header follows the style
+    0,                            // not used
 };
 
 /*
