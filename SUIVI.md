@@ -893,3 +893,14 @@ TETRA gardent leur écran d'appel. Après l'appel, en VFO seul, une ligne
 « dernier entendu » (texte du décodeur et âge) reste une heure sous la
 fréquence. Émulateur : commande `call DMR F4ALT > TG208` / `call off`.
 Build OK (FLASH 66,6 %, RAM 79,3 %). Non flashé, pas testé sur l'air.
+
+**9/12 (8), base de contacts : étude (branche ui-refonte, étape 5a).**
+Le C62 n'a que la flash interne de 4 Mio (pas de flash SPI : spi1 sert à
+l'écran). Seule place libre : `storage_partition` (0x2B0000, 640 Kio),
+dont les réglages utilisent moins de 40 Kio. Découpage retenu : réglages
+0x2B0000 (64 Kio, inchangés), journal des modifications faites sur le
+poste 0x2C0000 (16 Kio, deux banques de 8 Kio), image des contacts
+importés 0x2C4000 (560 Kio, soit 13 032 contacts avec l'index des
+indicatifs). Pas de xmodem sur le C62 (backup.c est pour les W25Qx) :
+l'import passe par cskburn, comme le codeplug CHIRP. Attention :
+`c62_chirp.py import` sans `--from` efface aussi les contacts.
