@@ -31,9 +31,10 @@ int _readHeader(cps_header_t *header)
     // Validate magic number
     if(header->magic != CPS_MAGIC)
         return -1;
-    // Validate version number
+    // Validate version number. Channels are stored as channel_t records:
+    // a file of another minor version has records of another size.
     if(((header->version_number & 0xff00) >> 8) != CPS_VERSION_MAJOR ||
-        (header->version_number & 0x00ff) > CPS_VERSION_MINOR)
+        (header->version_number & 0x00ff) != CPS_VERSION_MINOR)
         return -1;
     return 0;
 }

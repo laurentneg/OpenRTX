@@ -24,6 +24,7 @@
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
+#include "core/identity.h"
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -306,6 +307,17 @@ void *ui_threadFunc(void *arg)
             memcpy(dv_snap.dstar_my, set_snap.callsign, 8);
             memset(dv_snap.ysf_src, ' ', 10);
             memcpy(dv_snap.ysf_src, set_snap.callsign, 10);
+            /*
+             * Own addresses from the channel's identity: NXDN source and
+             * dPMR own ID when the channel leaves them at 0, DMR ID,
+             * D-STAR MY and suffix, C4FM source.
+             */
+            {
+                identity_t id;
+
+                identity_resolve(&state.identities, ch_snap.identity, &id);
+                identity_applyDv(&dv_snap, &id, ch_snap.mode == OPMODE_DMR);
+            }
             state.dv = dv_snap;
 #endif
             tone_en  = state.tone_enabled;

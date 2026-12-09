@@ -3010,6 +3010,16 @@ static void _ui_leaveSpectrum(bool *sync_rtx)
     *sync_rtx = true;
 }
 
+/* The callsign of the settings is the default identity's callsign. */
+static void _ui_identityDefaultCall(const char *call)
+{
+    identity_t *id = &state.identities.ids[state.identities.def];
+
+    memset(id->callsign, 0, sizeof(id->callsign));
+    strncpy(id->callsign, call, sizeof(id->callsign));
+    nvm_writeIdentities(&state.identities);
+}
+
 #ifdef CONFIG_CONTACTS_DB
 /*
  * Menu > Contacts: the list searched by callsign, the contact card and
@@ -4908,6 +4918,8 @@ void ui_updateFSM(bool *sync_rtx)
                         memcpy(state.dv.dstar_my, state.settings.callsign, 8);
                         memset(state.dv.ysf_src, ' ', 10);
                         memcpy(state.dv.ysf_src, state.settings.callsign, 10);
+                        /* The default identity follows the callsign. */
+                        _ui_identityDefaultCall(state.settings.callsign);
                         ui_state.edit_mode = false;
                     }
                     else if (msg.keys & KEY_ESC)
@@ -5318,6 +5330,10 @@ void ui_updateFSM(bool *sync_rtx)
                         {
                             state.dmr.my_id = ui_state.new_offset;
                             nvm_writeDmrConfig(&state.dmr);
+                            /* And the default identity's DMR ID. */
+                            state.identities.ids[state.identities.def]
+                                .dmr_id = state.dmr.my_id;
+                            nvm_writeIdentities(&state.identities);
                             *sync_rtx = true;
                         }
                         ui_state.edit_mode = false;

@@ -28,6 +28,7 @@ target_sources(app
     ${OPENRTX_ROOT}/platform/drivers/NVM/c62_storage.c
     ${OPENRTX_ROOT}/platform/drivers/NVM/nvmem_c62.c
     ${OPENRTX_ROOT}/platform/drivers/NVM/contacts_c62.c
+    ${OPENRTX_ROOT}/platform/drivers/NVM/identities_c62.c
     ${OPENRTX_ROOT}/platform/drivers/CPS/cps_io_c62.c
 
     ${OPENRTX_ROOT}/platform/drivers/display/display_c62.c

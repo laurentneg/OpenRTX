@@ -16,7 +16,7 @@
 #define CPS_MAGIC 0x43585452
 // Codeplug version v0.2 (adds tetraInfo_t to channel_t)
 #define CPS_VERSION_MAJOR  0
-#define CPS_VERSION_MINOR  2
+#define CPS_VERSION_MINOR  3
 #define CPS_VERSION_NUMBER (CPS_VERSION_MAJOR << 8) | CPS_VERSION_MINOR
 #define CPS_STR_SIZE 32
 #define TETRA_GROUP_MAX 16
@@ -338,6 +338,13 @@ typedef struct
     {
         DV_CHAN_FIELDS
     };
+
+    /*
+     * Identity the channel transmits with (core/identity.h): 0 follows
+     * the default identity, 1..IDENTITY_MAX is a given one. The C62
+     * keeps it apart from the stored channel, in the identity area.
+     */
+    uint8_t identity;
 }
 __attribute__((packed)) channel_t;
 

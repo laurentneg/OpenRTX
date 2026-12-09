@@ -5,6 +5,7 @@
  */
 
 #include "c62_storage.h"
+#include "identities_c62.h"
 #include "interfaces/nvmem.h"
 #include <string.h>
 
@@ -47,6 +48,7 @@ int nvm_readVfoChannelData(channel_t *channel)
     s = c62_storage_get();
     c62_storage_lock();
     c62_channel_load(channel, &s->vfo_a, &s->vfo_dv[0]);
+    channel->identity = c62_identityVfo(0);
     c62_storage_unlock();
     return 0;
 }
@@ -108,6 +110,7 @@ int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
         }
     }
     c62_storage_unlock();
+    c62_identitySetVfo(0, vfo->identity);
     return 0;
 }
 
@@ -121,6 +124,7 @@ int nvm_readDwChannelData(channel_t *channel)
     s = c62_storage_get();
     c62_storage_lock();
     c62_channel_load(channel, &s->vfo_b, &s->vfo_dv[1]);
+    channel->identity = c62_identityVfo(1);
     c62_storage_unlock();
     return 0;
 }
@@ -148,6 +152,7 @@ int nvm_writeDwChannelData(const channel_t *channel)
         }
     }
     c62_storage_unlock();
+    c62_identitySetVfo(1, channel->identity);
     return 0;
 }
 
@@ -315,9 +320,11 @@ int nvm_writeDvConfig(const dvConfig_t *cfg)
 void nvm_poll(void)
 {
     c62_storage_poll();
+    c62_identities_poll();
 }
 
 void nvm_flush(void)
 {
     c62_storage_save();
+    c62_identities_flush();
 }
