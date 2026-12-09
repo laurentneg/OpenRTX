@@ -28,6 +28,8 @@ static uint8_t count;
 static uint8_t scan_index;
 static int16_t live_dbm[SPECTRUM_BINS_MAX];
 static int16_t peak_dbm[SPECTRUM_BINS_MAX];
+static bool list_mode;
+static freq_t list_freq[SPECTRUM_BINS_MAX];
 
 static void ensure_lock(void)
 {
@@ -230,12 +232,70 @@ void spectrum_start(freq_t center, freq_t step, uint8_t bins)
     count = spectrum_bins_sanitize(bins);
     center_freq = center;
     step_hz = step ? step : 12500;
+    list_mode = false;
     active = true;
     holding = false;
     park_due = false;
     af_muted = false;
     clear_bins();
     pthread_mutex_unlock(&lock);
+}
+
+static void copy_list(const freq_t *freqs, uint8_t n)
+{
+    if (n == 0)
+        n = 1;
+    if (n > SPECTRUM_BINS_MAX)
+        n = SPECTRUM_BINS_MAX;
+    count = n;
+    for (uint8_t i = 0; i < n; i++)
+        list_freq[i] = freqs[i];
+    center_freq = list_freq[n / 2];
+}
+
+void spectrum_start_list(const freq_t *freqs, uint8_t n)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    copy_list(freqs, n);
+    list_mode = true;
+    active = true;
+    holding = false;
+    park_due = false;
+    af_muted = false;
+    clear_bins();
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (n != count || shift >= (int)n || shift <= -(int)n)
+    {
+        copy_list(freqs, n);
+        clear_bins();
+    }
+    else
+    {
+        copy_list(freqs, n);
+        slide_bins(shift);
+    }
+    list_mode = true;
+    if (holding)
+        park_due = true;
+    pthread_mutex_unlock(&lock);
+}
+
+bool spectrum_is_list(void)
+{
+    bool on;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    on = active && list_mode;
+    pthread_mutex_unlock(&lock);
+    return on;
 }
 
 void spectrum_set_bins(uint8_t bins)
@@ -457,10 +517,11 @@ void spectrum_hop(rtxStatus_t *st)
     index = scan_index;
     seen = epoch;
     mute = !af_muted;
+    freq = list_mode ? list_freq[index]
+                     : spectrum_bin_freq(center, step, n, index);
     pthread_mutex_unlock(&lock);
 
-    freq = spectrum_bin_freq(center, step, n, index);
-    if (!freq_in_band(freq))
+    if (freq == 0 || !freq_in_band(freq))
     {
         write_sample(seen, index, SPECTRUM_FLOOR_DBM);
         return;
