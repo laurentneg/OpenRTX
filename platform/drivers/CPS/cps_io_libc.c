@@ -207,6 +207,15 @@ int cps_open(char *cps_name)
     cps_file = fopen(cps_name, "r+");
     if (!cps_file)
         return -1;
+    // A codeplug of another version is not opened: the caller makes a
+    // new one instead of reading records of another size.
+    cps_header_t header = { 0 };
+    if (_readHeader(&header))
+    {
+        fclose(cps_file);
+        cps_file = NULL;
+        return -1;
+    }
     return 0;
 }
 
