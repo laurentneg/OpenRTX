@@ -363,6 +363,13 @@ typedef struct ui_state_t
     uint8_t dv_page; /* which digital mode the settings page edits */
     /* Show "TX prohibited" until this tick (0 = hidden) */
     long long tx_prohibit_until;
+    /* Spectrum: vertical range in dB (80 = full scale) */
+    uint8_t spec_range_db;
+    /* Spectrum of the memory channels: list size, centre, its name */
+    bool spec_mem;
+    uint16_t spec_mem_count;
+    uint16_t spec_mem_pos;
+    char spec_mem_name[CPS_STR_SIZE];
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;
 #endif // UI_NO_KEYBOARD

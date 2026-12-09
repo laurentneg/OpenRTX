@@ -3006,14 +3006,46 @@ void _ui_drawMainMEM(ui_state_t* ui_state)
         _ui_drawMainBottom();
 }
 
-static uint16_t _ui_rssi_px(int16_t dbm, uint16_t height)
+static uint16_t _ui_rssi_px(int16_t dbm, uint16_t height, int16_t floor,
+                           int16_t range)
 {
-    if (dbm < SPECTRUM_FLOOR_DBM)
-        dbm = SPECTRUM_FLOOR_DBM;
-    if (dbm > SPECTRUM_CEIL_DBM)
-        dbm = SPECTRUM_CEIL_DBM;
-    return (uint16_t)(((int32_t)dbm - SPECTRUM_FLOOR_DBM) * height /
-                      (SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM));
+    if (range <= 0)
+        range = 1;
+    if (dbm < floor)
+        dbm = floor;
+    if (dbm > floor + range)
+        dbm = (int16_t)(floor + range);
+    return (uint16_t)(((int32_t)dbm - floor) * height / range);
+}
+
+/*
+ * Bottom of the scale. The full 80 dB range starts at the S-meter
+ * floor. A smaller range starts just under the quietest column heard,
+ * on a 5 dB grid, so the noise stays at the bottom and the signals
+ * fill the height.
+ */
+static int16_t _ui_spectrumFloor(const int16_t *live, uint8_t n,
+                                 int16_t range)
+{
+    int16_t low = 0;
+    bool any = false;
+
+    if (range >= SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
+        return SPECTRUM_FLOOR_DBM;
+    for (uint8_t i = 0; i < n; i++)
+    {
+        if (live[i] <= SPECTRUM_FLOOR_DBM)
+            continue;
+        if (!any || live[i] < low)
+            low = live[i];
+        any = true;
+    }
+    if (!any)
+        return SPECTRUM_FLOOR_DBM;
+    low = (int16_t)(low - 2);
+    if (low < SPECTRUM_FLOOR_DBM)
+        return SPECTRUM_FLOOR_DBM;
+    return (int16_t)(low - (((low % 5) + 5) % 5));
 }
 
 static void _ui_format_step(char *buf, size_t len, freq_t step)
@@ -3045,15 +3077,47 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     const char *tag;
     freq_t center = spectrum_get_center();
     freq_t step = spectrum_get_step();
+    bool mem = ui_state->spec_mem;
+    int16_t range = ui_state->spec_range_db;
+    int16_t floor;
+
+    if (range <= 0 || range > SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
+        range = SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM;
 
     gfx_clearScreen();
     _ui_drawMainTop(ui_state);
-    _ui_drawMhzCentered(layout.line1_pos.y, layout.line1_font, center);
+    if (mem)
+    {
+        /* Memory channels: the name of the centre one and its MHz. */
+        const fontSize_t fs = FONT_SIZE_8PT;
+        char mhz[16];
+        char fit[CPS_STR_SIZE];
+        uint16_t mw;
+        uint16_t room;
+
+        sniprintf(mhz, sizeof(mhz), "%lu.%04lu",
+                  (unsigned long)(center / 1000000u),
+                  (unsigned long)((center % 1000000u) / 100u));
+        mw = gfx_getTextWidth(FONT_SIZE_6PT, mhz);
+        room = (CONFIG_SCREEN_WIDTH > mw + 10)
+                   ? (uint16_t)(CONFIG_SCREEN_WIDTH - mw - 10)
+                   : 0;
+        _ui_truncateToWidth(fit, sizeof(fit), fs, ui_state->spec_mem_name,
+                            room);
+        gfx_print((point_t){ 2, layout.line1_pos.y }, fs, TEXT_ALIGN_LEFT,
+                  yellow_fab413, "%s", fit);
+        gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 2 - mw),
+                             layout.line1_pos.y }, FONT_SIZE_6PT,
+                  TEXT_ALIGN_LEFT, color_white, "%s", mhz);
+    }
+    else
+        _ui_drawMhzCentered(layout.line1_pos.y, layout.line1_font, center);
 
     if (n == 0 || n > SPECTRUM_BINS_MAX)
         return;
 
     spectrum_copy(live, peak, n);
+    floor = _ui_spectrumFloor(live, n, range);
     text_y = (uint16_t)(CONFIG_SCREEN_HEIGHT - 2);
     plot_top = (uint16_t)(layout.line2_pos.y);
     plot_bot = (uint16_t)(text_y - gfx_getFontHeight(FONT_SIZE_6PT));
@@ -3079,8 +3143,8 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
         for (i = 0; i < n; i++)
         {
-            uint16_t ph = _ui_rssi_px(peak[i], plot_h);
-            uint16_t lh = _ui_rssi_px(live[i], plot_h);
+            uint16_t ph = _ui_rssi_px(peak[i], plot_h, floor, range);
+            uint16_t lh = _ui_rssi_px(live[i], plot_h, floor, range);
             point_t origin;
             color_t live_col = color_white;
 
@@ -3115,7 +3179,12 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         }
     }
 
-    _ui_format_step(step_buf, sizeof(step_buf), step);
+    if (mem)
+        sniprintf(step_buf, sizeof(step_buf), "M%u/%u",
+                  (unsigned)(ui_state->spec_mem_pos + 1),
+                  (unsigned)ui_state->spec_mem_count);
+    else
+        _ui_format_step(step_buf, sizeof(step_buf), step);
     gfx_print((point_t){ 2, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
               color_white, "%s", step_buf);
     tag = spectrum_is_hold() ? "HOLD" : "SCAN";
@@ -3125,14 +3194,18 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         uint16_t x = (CONFIG_SCREEN_WIDTH > tw + 2)
                          ? (uint16_t)(CONFIG_SCREEN_WIDTH - tw - 2)
                          : 0;
-        char cols[8];
+        char cols[16];
         uint16_t cw;
 
         gfx_print((point_t){ x, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   color_white, "%s", tag);
 
-        /* Column count, centred between the step and SCAN/HOLD. */
-        sniprintf(cols, sizeof(cols), "x%u", (unsigned)n);
+        /* Column count and a reduced range, between step and SCAN. */
+        if (range < SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
+            sniprintf(cols, sizeof(cols), "x%u %ddB", (unsigned)n,
+                      (int)range);
+        else
+            sniprintf(cols, sizeof(cols), "x%u", (unsigned)n);
         cw = gfx_getTextWidth(FONT_SIZE_6PT, cols);
         if (x > sw + cw + 8)
         {

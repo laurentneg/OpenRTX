@@ -360,12 +360,12 @@ static bool enter_armed = false;
 #endif
 
 /*
- * P1/P2 in the spectrum act on release: a short press moves one step, a
- * press held past the long-press time jumps spectrum_jump steps, then
- * again every SPEC_REPEAT_MS while the key stays down.
+ * 4/6 in the spectrum act on release: a short press jumps once, a press
+ * held past the long-press time jumps at once, then again every
+ * SPEC_REPEAT_MS while the key stays down.
  */
 #define SPEC_REPEAT_MS 400
-static uint32_t  spec_fkey = 0;        /* KEY_F1, KEY_F2 or 0 */
+static uint32_t  spec_fkey = 0;        /* KEY_4, KEY_6 or 0 */
 static bool      spec_fkey_long = false;
 static long long spec_fkey_tick = 0;
 static bool layout_ready = false;
@@ -2925,9 +2925,144 @@ static channel_t *_ui_spectrum_vfo(void)
     return state.channel_is_mem ? &state.vfo_channel : &state.channel;
 }
 
+/* What the spectrum started from, for Esc and 5. */
+static freq_t  spec_orig_rx;
+static freq_t  spec_orig_tx;
+static freq_t  spec_orig_step;
+static uint8_t spec_orig_bins;
+
+/*
+ * Spectrum of the memory channels: the valid channels of the current
+ * bank, or all of them, in order. spec_mem_sel is what
+ * _ui_fsm_loadChannel takes (bank position or channel number).
+ */
+#define SPEC_MEM_MAX SPECTRUM_BINS_MAX
+static uint16_t spec_mem_sel[SPEC_MEM_MAX];
+static freq_t   spec_mem_freq[SPEC_MEM_MAX];
+static uint16_t spec_orig_pos;
+
+static const uint8_t spec_ranges[] = { 80, 60, 40, 20 };
+
+static uint16_t _ui_specMemBuild(uint16_t current, uint16_t *pos)
+{
+    channel_t ch;
+    uint16_t n = 0;
+
+    *pos = 0;
+    if (state.bank_enabled)
+    {
+        bankHdr_t bank = { 0 };
+
+        if (cps_readBankHeader(&bank, state.bank) == -1)
+            return 0;
+        for (uint16_t i = 0; i < bank.ch_count && n < SPEC_MEM_MAX; i++)
+        {
+            int idx = cps_readBankData(state.bank, i);
+
+            if (idx < 0 || cps_readChannel(&ch, (uint16_t)idx) == -1 ||
+                !_ui_channel_valid(&ch))
+                continue;
+            if (i == current)
+                *pos = n;
+            spec_mem_sel[n] = i;
+            spec_mem_freq[n] = ch.rx_frequency;
+            n++;
+        }
+        return n;
+    }
+    for (uint16_t i = 0; i < 1024 && n < SPEC_MEM_MAX; i++)
+    {
+        if (cps_readChannel(&ch, i) == -1)
+            break;
+        if (!_ui_channel_valid(&ch))
+            continue;
+        if (i == current)
+            *pos = n;
+        spec_mem_sel[n] = i;
+        spec_mem_freq[n] = ch.rx_frequency;
+        n++;
+    }
+    return n;
+}
+
+/*
+ * Columns of the memory spectrum, centred on spec_mem_pos and wrapping
+ * around the list. With fewer channels than columns each channel shows
+ * once; an even count gets an empty column on the left so the centre
+ * stays in the middle.
+ */
+static uint8_t _ui_specMemColumns(freq_t *cols)
+{
+    uint16_t total = ui_state.spec_mem_count;
+    uint8_t n = spectrum_bins_sanitize(state.settings.spectrum_bins);
+    int mid;
+
+    if (total < n)
+        n = (uint8_t)((total % 2) ? total : total + 1);
+    mid = n / 2;
+    for (int i = 0; i < n; i++)
+    {
+        int off = i - mid;
+        int at;
+
+        if (total < (uint16_t)n && i == 0 && (total % 2) == 0)
+        {
+            cols[i] = 0;
+            continue;
+        }
+        at = ((int)ui_state.spec_mem_pos + off) % (int)total;
+        if (at < 0)
+            at += total;
+        cols[i] = spec_mem_freq[at];
+    }
+    return n;
+}
+
+static void _ui_specMemName(void)
+{
+    channel_t ch;
+    int idx = spec_mem_sel[ui_state.spec_mem_pos];
+
+    ui_state.spec_mem_name[0] = '\0';
+    if (state.bank_enabled)
+        idx = cps_readBankData(state.bank, (uint16_t)idx);
+    if (idx >= 0 && cps_readChannel(&ch, (uint16_t)idx) != -1)
+        sniprintf(ui_state.spec_mem_name, sizeof(ui_state.spec_mem_name),
+                  "%s", ch.name);
+}
+
+/* Show the list from scratch (shift 0x7fff) or moved by a few columns. */
+static void _ui_specMemShow(bool start, int shift)
+{
+    static freq_t cols[SPECTRUM_BINS_MAX];
+    uint8_t n = _ui_specMemColumns(cols);
+
+    if (start)
+        spectrum_start_list(cols, n);
+    else
+        spectrum_set_list(cols, n, shift);
+    _ui_specMemName();
+}
+
+/* Move the centre of the memory spectrum, wrapping around the list. */
+static void _ui_specMemMove(int k)
+{
+    uint16_t total = ui_state.spec_mem_count;
+    int at;
+
+    if (total == 0 || k == 0)
+        return;
+    at = ((int)ui_state.spec_mem_pos + k) % (int)total;
+    if (at < 0)
+        at += total;
+    ui_state.spec_mem_pos = (uint16_t)at;
+    _ui_specMemShow(false, k);
+}
+
 static void _ui_enterSpectrum(void)
 {
     channel_t *ch = dual_watch_focus_channel();
+    channel_t *dst = _ui_spectrum_vfo();
     freq_t step = freq_steps[state.step_index];
 
     if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
@@ -2935,6 +3070,30 @@ static void _ui_enterSpectrum(void)
     key5_armed = false;
     spec_fkey = 0;
     spec_fkey_long = false;
+    ui_state.spec_range_db = spec_ranges[0];
+    ui_state.spec_mem = false;
+    spec_orig_rx = dst->rx_frequency;
+    spec_orig_tx = dst->tx_frequency;
+    spec_orig_step = step;
+    spec_orig_bins = state.settings.spectrum_bins;
+
+    /* From a memory channel: one column per channel of the list. */
+    if (_ui_focusIsMem())
+    {
+        uint16_t pos;
+        uint16_t n = _ui_specMemBuild(_ui_focusMemIndex(), &pos);
+
+        if (n > 0)
+        {
+            ui_state.spec_mem = true;
+            ui_state.spec_mem_count = n;
+            ui_state.spec_mem_pos = pos;
+            spec_orig_pos = pos;
+            _ui_specMemShow(true, 0);
+            state.ui_screen = MAIN_SPECTRUM;
+            return;
+        }
+    }
     spectrum_start(ch->rx_frequency, step, state.settings.spectrum_bins);
     state.ui_screen = MAIN_SPECTRUM;
 }
@@ -3061,17 +3220,99 @@ static void _ui_snap_settings_step(channel_t *dst)
         state.dw_vfo_channel = state.dw_channel;
 }
 
-static void _ui_leaveSpectrum(bool *sync_rtx)
+/* Put the followed VFO back on a frequency pair. */
+static void _ui_spectrum_setVfo(freq_t rx, freq_t tx)
+{
+    channel_t *dst = _ui_spectrum_vfo();
+
+    dst->rx_frequency = rx;
+    dst->tx_frequency = tx;
+    if (dst == &state.channel)
+        state.vfo_channel = state.channel;
+    else if (dst == &state.dw_channel)
+        state.dw_vfo_channel = state.dw_channel;
+}
+
+/*
+ * Leave the spectrum. keep: Menu/OK, the VFO stays on the centre (or
+ * the memory channel at the centre is selected); else Esc, back to
+ * where the spectrum started.
+ */
+static void _ui_leaveSpectrum(bool *sync_rtx, bool keep)
 {
     uint8_t back = ui_state.last_main_state;
 
     if (back != MAIN_VFO && back != MAIN_MEM)
         back = MAIN_VFO;
-    _ui_snap_settings_step(_ui_spectrum_vfo());
     spectrum_stop();
+    if (ui_state.spec_mem)
+    {
+        if (keep)
+            _ui_fsm_loadChannel((int16_t)spec_mem_sel[ui_state.spec_mem_pos],
+                                sync_rtx);
+        ui_state.spec_mem = false;
+    }
+    else if (keep)
+        _ui_snap_settings_step(_ui_spectrum_vfo());
+    else
+        _ui_spectrum_setVfo(spec_orig_rx, spec_orig_tx);
     state.ui_screen = back;
     state.txDisable = false;
     *sync_rtx = true;
+}
+
+/* 5: undo everything done since the spectrum started. */
+static void _ui_resetSpectrum(void)
+{
+    ui_state.spec_range_db = spec_ranges[0];
+    state.settings.spectrum_bins = spec_orig_bins;
+    spec_fkey = 0;
+    spec_fkey_long = false;
+    if (ui_state.spec_mem)
+    {
+        ui_state.spec_mem_pos = spec_orig_pos;
+        _ui_specMemShow(true, 0);
+        return;
+    }
+    _ui_spectrum_setVfo(spec_orig_rx, spec_orig_tx);
+    spectrum_start(spec_orig_rx, spec_orig_step, spec_orig_bins);
+}
+
+/* P1/P2: fewer or more columns, kept in the settings. */
+static void _ui_spectrumColumns(bool more)
+{
+    state.settings.spectrum_bins =
+        spectrum_bins_next(state.settings.spectrum_bins, more);
+    if (ui_state.spec_mem)
+        _ui_specMemShow(false, 0x7fff);
+    else
+        spectrum_set_bins(state.settings.spectrum_bins);
+}
+
+/* 1/3, arrows, knob: one column; 4/6: the jump. */
+static void _ui_spectrumMove(int cols)
+{
+    if (ui_state.spec_mem)
+        _ui_specMemMove(cols);
+    else
+        _ui_spectrum_nudge(cols);
+}
+
+/* 2: taller bars (smaller range), 8: back towards the full scale. */
+static void _ui_spectrumRange(bool taller)
+{
+    uint8_t i = 0;
+    const uint8_t n = sizeof(spec_ranges) / sizeof(spec_ranges[0]);
+
+    while (i < n && spec_ranges[i] != ui_state.spec_range_db)
+        i++;
+    if (i >= n)
+        i = 0;
+    if (taller && i + 1 < n)
+        i++;
+    else if (!taller && i > 0)
+        i--;
+    ui_state.spec_range_db = spec_ranges[i];
 }
 
 /*
@@ -6534,64 +6775,84 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 break;
             case MAIN_SPECTRUM:
+                /*
+                 * Menu/OK leaves on the centre, Esc where it started,
+                 * 5 undoes everything, P1/P2 columns, 1/3 one column,
+                 * 4/6 the jump, 7/9 zoom, 2/8 vertical scale, # listen.
+                 */
+                if (msg.keys & KEY_F1)
+                    f1Handled = true;
                 if (msg.keys & KEY_ESC)
                 {
-                    _ui_leaveSpectrum(sync_rtx);
+                    _ui_leaveSpectrum(sync_rtx, false);
                 }
                 else if (msg.keys & KEY_ENTER)
                 {
-                    spectrum_set_hold(!spectrum_is_hold());
+                    _ui_leaveSpectrum(sync_rtx, true);
                 }
-                else if (msg.keys & KEY_UP)
+                else if (msg.long_press)
                 {
-                    spectrum_step_up();
-                }
-                else if (msg.keys & KEY_DOWN)
-                {
-                    spectrum_step_down();
-                }
-                else if (msg.keys & KEY_HASH)
-                {
-                    /* #: cycle the number of columns, kept in settings */
-                    if (!msg.long_press)
+                    /* 4/6 held: jump now, then repeat (status tick). */
+                    if (spec_fkey != 0 && (msg.keys & spec_fkey) &&
+                        !spec_fkey_long)
                     {
-                        state.settings.spectrum_bins = spectrum_bins_next(
-                            state.settings.spectrum_bins, true);
-                        spectrum_set_bins(state.settings.spectrum_bins);
-                    }
-                }
-                else if (msg.keys & (KEY_F1 | KEY_F2))
-                {
-                    uint32_t fk = (msg.keys & KEY_F1) ? KEY_F1 : KEY_F2;
-                    int dir = (fk == KEY_F2) ? +1 : -1;
-
-                    /* P1: graph moves left, P2: graph moves right */
-                    f1Handled = true;
-                    if (msg.long_press && spec_fkey == fk)
-                    {
-                        _ui_spectrum_nudge(dir * _ui_spectrum_jump());
+                        _ui_spectrumMove((spec_fkey == KEY_6 ? 1 : -1) *
+                                         _ui_spectrum_jump());
                         spec_fkey_long = true;
                         spec_fkey_tick = now;
                     }
-                    else if (!msg.long_press && spec_fkey != fk)
+                }
+                else if (msg.keys & KEY_HASH)
+                {
+                    spectrum_set_hold(!spectrum_is_hold());
+                }
+                else if (msg.keys & KEY_5)
+                {
+                    _ui_resetSpectrum();
+                }
+                else if (msg.keys & (KEY_F1 | KEY_F2))
+                {
+                    _ui_spectrumColumns((msg.keys & KEY_F2) != 0);
+                }
+                else if (msg.keys & (KEY_3 | KEY_UP | KEY_RIGHT |
+                                     KNOB_RIGHT))
+                {
+                    _ui_spectrumMove(+1);
+                }
+                else if (msg.keys & (KEY_1 | KEY_DOWN | KEY_LEFT |
+                                     KNOB_LEFT))
+                {
+                    _ui_spectrumMove(-1);
+                }
+                else if (msg.keys & (KEY_4 | KEY_6))
+                {
+                    if (spec_fkey == 0)
                     {
-                        spec_fkey = fk;
+                        spec_fkey = (msg.keys & KEY_6) ? KEY_6 : KEY_4;
                         spec_fkey_long = false;
                     }
                 }
-                else if (msg.keys & KEY_RIGHT || msg.keys & KNOB_RIGHT)
+                else if (msg.keys & (KEY_7 | KEY_9))
                 {
-                    _ui_spectrum_nudge(+1);
+                    /* Zoom: no meaning between memory channels. */
+                    if (!ui_state.spec_mem)
+                    {
+                        if (msg.keys & KEY_7)
+                            spectrum_step_down();
+                        else
+                            spectrum_step_up();
+                    }
                 }
-                else if (msg.keys & KEY_LEFT || msg.keys & KNOB_LEFT)
+                else if (msg.keys & (KEY_2 | KEY_8))
                 {
-                    _ui_spectrum_nudge(-1);
+                    _ui_spectrumRange((msg.keys & KEY_2) != 0);
                 }
-                /* Release of P1/P2: a short press moves one step. */
+                /* Release of 4/6: a short press jumps once. */
                 if (spec_fkey != 0 && !(msg.keys & spec_fkey))
                 {
                     if (!spec_fkey_long && state.ui_screen == MAIN_SPECTRUM)
-                        _ui_spectrum_nudge(spec_fkey == KEY_F2 ? +1 : -1);
+                        _ui_spectrumMove((spec_fkey == KEY_6 ? 1 : -1) *
+                                         _ui_spectrum_jump());
                     spec_fkey = 0;
                     spec_fkey_long = false;
                 }
@@ -6677,12 +6938,12 @@ void ui_updateFSM(bool *sync_rtx)
                                         now - last_key_tick))
             _ui_setKbdLight(false);
 
-        /* P1/P2 held in the spectrum: repeat the long jump. */
+        /* 4/6 held in the spectrum: repeat the jump. */
         if (state.ui_screen == MAIN_SPECTRUM && spec_fkey != 0 &&
             spec_fkey_long && (now - spec_fkey_tick) >= SPEC_REPEAT_MS)
         {
-            _ui_spectrum_nudge((spec_fkey == KEY_F2 ? 1 : -1) *
-                               _ui_spectrum_jump());
+            _ui_spectrumMove((spec_fkey == KEY_6 ? 1 : -1) *
+                             _ui_spectrum_jump());
             spec_fkey_tick = now;
         }
     }
