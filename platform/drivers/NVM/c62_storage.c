@@ -62,7 +62,7 @@ static void c62_storage_defaults(void)
     memset(&store, 0, sizeof(store));
     store.magic          = C62_STORAGE_MAGIC;
     store.version        = C62_STORAGE_VERSION;
-    store.settings       = default_settings;
+    c62_settings_store(&store, &default_settings);
     {
         channel_t def = cps_getDefaultChannel();
 
@@ -73,7 +73,7 @@ static void c62_storage_defaults(void)
     store.ui_screen      = 0; /* MAIN_VFO */
     store.bank_enabled   = 0;
     store.bank           = 0;
-    dv_config_defaults(&store.dv, store.settings.callsign);
+    dv_config_defaults(&store.dv, default_settings.callsign);
     dmr_config_defaults(&store.dmr);
     slot_valid           = false;
     active_slot          = 0;
@@ -122,6 +122,9 @@ static bool c62_hdr_ok(const c62_slot_hdr_t *hdr)
         return true;
     if (hdr->version == C62_STORAGE_V6 &&
         hdr->length == offsetof(c62_storage_t, dmr))
+        return true;
+    if (hdr->version == C62_STORAGE_V7 &&
+        hdr->length == offsetof(c62_storage_t, settings_tail))
         return true;
     return hdr->version == C62_STORAGE_VERSION &&
            hdr->length == sizeof(c62_storage_t);
@@ -198,17 +201,26 @@ static bool c62_load_at(const struct flash_area *fa, off_t off,
         return false;
 
     if (hdr.version == C62_STORAGE_V4) {
-        dv_config_defaults(&snap.dv, snap.settings.callsign);
+        settings_t set;
+
+        c62_settings_load(&set, &snap);
+        dv_config_defaults(&snap.dv, set.callsign);
         snap.version = C62_STORAGE_VERSION;
         *migrated = true;
     } else if (hdr.version == C62_STORAGE_V5 ||
-               hdr.version == C62_STORAGE_V6) {
+               hdr.version == C62_STORAGE_V6 ||
+               hdr.version == C62_STORAGE_V7) {
         snap.version = C62_STORAGE_VERSION;
         *migrated = true;
     }
     /* Images before v7 have no DMR settings: start from defaults. */
-    if (hdr.version != C62_STORAGE_VERSION)
+    if (hdr.version < C62_STORAGE_V7)
         dmr_config_defaults(&snap.dmr);
+    /* Images before v8 have no settings tail: take it from the defaults. */
+    if (hdr.version < C62_STORAGE_VERSION)
+        memcpy(snap.settings_tail.raw,
+               (const uint8_t *)&default_settings + C62_SETTINGS_PREFIX,
+               C62_SETTINGS_TAIL);
 
     *seq = hdr.sequence;
     return true;

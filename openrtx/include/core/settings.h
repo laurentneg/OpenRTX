@@ -83,8 +83,19 @@ typedef struct
     uint8_t kbd_timer       : 4,  // Keypad light, same scale as display_timer
             tone_burst      : 3,  // FM tone burst, index in tone_burst_hz
             _reserved2      : 1;  // (bits of the old kbd_timer byte)
+    uint8_t spectrum_bins;        // Spectrum columns, see spectrum_bins_valid
+    uint8_t spectrum_jump;        // Spectrum P1/P2 long-press jump, in steps
 }
 __attribute__((packed)) settings_t;
+
+/*
+ * Spectrum analyser columns. Always odd, so the centre lands on a column.
+ * A screen narrower than the count leaves the larger values out.
+ */
+#define SPECTRUM_BINS_DEFAULT 79
+#define SPECTRUM_JUMP_DEFAULT 15
+#define SPECTRUM_JUMP_MIN     2
+#define SPECTRUM_JUMP_MAX     50
 
 
 static const settings_t default_settings =
@@ -120,6 +131,8 @@ static const settings_t default_settings =
     TIMER_30S,                    // Keypad light, 30 seconds
     0,                            // Tone burst 1750 Hz
     0,                            // not used
+    SPECTRUM_BINS_DEFAULT,        // Spectrum columns
+    SPECTRUM_JUMP_DEFAULT,        // Spectrum long-press jump, in steps
 };
 
 /*

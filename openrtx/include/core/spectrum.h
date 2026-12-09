@@ -8,6 +8,7 @@
 #define SPECTRUM_H
 
 #include "core/datatypes.h"
+#include "core/settings.h"
 #include "rtx/rtx.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -63,13 +64,49 @@ bool spectrum_freq_in_limits(freq_t freq, bool vhf, uint16_t vhf_min,
                              uint16_t uhf_max);
 
 /**
+ * True when n is one of the column counts the analyser offers (19, 39,
+ * 79 or 159) and fits both SPECTRUM_BINS_MAX and the screen width.
+ *
+ * @param n: number of columns.
+ * @return true when n can be used.
+ */
+bool spectrum_bins_valid(uint8_t n);
+
+/**
+ * Column count to use for a stored value: n itself when valid, else the
+ * largest valid count not above SPECTRUM_BINS_DEFAULT.
+ *
+ * @param n: stored number of columns, possibly out of range.
+ * @return a valid number of columns.
+ */
+uint8_t spectrum_bins_sanitize(uint8_t n);
+
+/**
+ * Next valid column count after n, wrapping to the smallest.
+ *
+ * @param n: current number of columns.
+ * @param up: true for the next larger count, false for the next smaller.
+ * @return the next valid number of columns.
+ */
+uint8_t spectrum_bins_next(uint8_t n, bool up);
+
+/**
  * Prepare the scanner. Safe to call again: the previous sweep is dropped.
  * Must be called from the UI thread.
  *
  * @param center: centre frequency, in Hz.
  * @param step: bin spacing, in Hz.
+ * @param bins: number of columns, sanitised by spectrum_bins_sanitize.
  */
-void spectrum_start(freq_t center, freq_t step);
+void spectrum_start(freq_t center, freq_t step, uint8_t bins);
+
+/**
+ * Change the number of columns. The readings are cleared; the centre and
+ * the step are kept.
+ *
+ * @param bins: number of columns, sanitised by spectrum_bins_sanitize.
+ */
+void spectrum_set_bins(uint8_t bins);
 
 /** Stop hopping. The UI thread then republishes the channel configuration. */
 void spectrum_stop(void);

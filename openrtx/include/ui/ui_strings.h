@@ -137,6 +137,8 @@ typedef struct
     const char *ran;
     const char *dgid;
     const char *digital;
+    const char *spectrumCols;
+    const char *spectrumJump;
 }
 stringsTable_t;
 

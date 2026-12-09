@@ -37,19 +37,64 @@ static void ensure_lock(void)
     lock_ready = true;
 }
 
-static uint8_t bins_for_width(void)
-{
-    uint16_t n = CONFIG_SCREEN_WIDTH / 2;
+static const uint8_t bins_choices[] = { 19, 39, 79, 159 };
+#define BINS_CHOICES (sizeof(bins_choices) / sizeof(bins_choices[0]))
 
-    if (n < 3)
-        n = 3;
-    if ((n % 2) == 0)
-        n--;
-    if (n > SPECTRUM_BINS_MAX)
-        n = SPECTRUM_BINS_MAX - 1;
-    if ((n % 2) == 0)
-        n--;
-    return (uint8_t)n;
+bool spectrum_bins_valid(uint8_t n)
+{
+    if (n >= SPECTRUM_BINS_MAX || n > CONFIG_SCREEN_WIDTH)
+        return false;
+    for (size_t i = 0; i < BINS_CHOICES; i++)
+    {
+        if (bins_choices[i] == n)
+            return true;
+    }
+    return false;
+}
+
+uint8_t spectrum_bins_sanitize(uint8_t n)
+{
+    uint8_t best = bins_choices[0];
+
+    if (spectrum_bins_valid(n))
+        return n;
+    for (size_t i = 0; i < BINS_CHOICES; i++)
+    {
+        uint8_t c = bins_choices[i];
+
+        if (c <= SPECTRUM_BINS_DEFAULT && spectrum_bins_valid(c))
+            best = c;
+    }
+    return best;
+}
+
+uint8_t spectrum_bins_next(uint8_t n, bool up)
+{
+    size_t i;
+    size_t valid = 0;
+
+    /* The choices are sorted and the valid ones are a prefix. */
+    for (i = 0; i < BINS_CHOICES; i++)
+    {
+        if (spectrum_bins_valid(bins_choices[i]))
+            valid = i + 1;
+    }
+    if (valid == 0)
+        return bins_choices[0];
+
+    n = spectrum_bins_sanitize(n);
+    for (i = 0; i < valid; i++)
+    {
+        if (bins_choices[i] == n)
+            break;
+    }
+    if (i >= valid)
+        i = 0;
+    if (up)
+        i = (i + 1) % valid;
+    else
+        i = (i + valid - 1) % valid;
+    return bins_choices[i];
 }
 
 static void clear_bins(void)
@@ -178,17 +223,26 @@ static bool freq_in_band(freq_t freq)
 #endif
 }
 
-void spectrum_start(freq_t center, freq_t step)
+void spectrum_start(freq_t center, freq_t step, uint8_t bins)
 {
     ensure_lock();
     pthread_mutex_lock(&lock);
-    count = bins_for_width();
+    count = spectrum_bins_sanitize(bins);
     center_freq = center;
     step_hz = step ? step : 12500;
     active = true;
     holding = false;
     park_due = false;
     af_muted = false;
+    clear_bins();
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_set_bins(uint8_t bins)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    count = spectrum_bins_sanitize(bins);
     clear_bins();
     pthread_mutex_unlock(&lock);
 }
