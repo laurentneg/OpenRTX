@@ -834,3 +834,8 @@ large pour l'écran était coupé. Il passe d'abord en police plus petite
 (jusqu'à 8 pt) ; s'il ne tient toujours pas, il défile d'un caractère
 toutes les 350 ms, avec une pause à chaque bout (écran principal et
 panneaux du dual watch). Build OK (FLASH 65,8 %, RAM 77,6 %). Non flashé.
+
+**9/12 (3), flash.** Firmware af45f0e3 flashé et vérifié (DMR ID,
+contacts, listes, Moni ; Auto répond/enregistre ; label ; fréquences ;
+labels longs). Premier démarrage : migration du stockage en v7 (réglages
+DMR par défaut, le reste conservé).
