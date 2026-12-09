@@ -44,6 +44,7 @@ static int      header_sent;
 static int      nxdn_part;
 static uint16_t nxdn_src_rx;
 static uint16_t nxdn_dst_rx;
+static uint8_t  nxdn_ran_rx;   /* for the Auto mode's answer */
 static uint32_t nxdn_sf[4];
 static uint8_t  nxdn_sf_mask;
 static int16_t  pcm_q[4][MBE_PCM];
@@ -57,6 +58,7 @@ static int      pcm_r;
 static int      auto_on;
 static int      auto_lock = -1;
 static int      auto_fm;
+static int      auto_hint;    /* a sync was found, frame or not */
 /*
  * Encoded transmit slots, oldest first. The encoder keeps adding while
  * a superframe goes out, so it has the whole call to keep up, not 80
@@ -114,6 +116,9 @@ static uint8_t  ds_pend[DS_RX_RING][9];
 static int      ds_pend_n;
 static int      ds_pend_r;
 static int      ds_pol;
+static char     ds_rpt1_rx[8];  /* last header, for the Auto mode */
+static char     ds_rpt2_rx[8];
+static int      ds_hdr_rx;
 static unsigned ds_fr;
 static uint8_t  dstar_primed[96];
 static int      dstar_ready;
@@ -767,6 +772,9 @@ static void dstar8_rx(rtxStatus_t *status)
             return;
         }
         ds_pol = best_inv;
+        memcpy(ds_rpt1_rx, hdr.rpt1, 8);
+        memcpy(ds_rpt2_rx, hdr.rpt2, 8);
+        ds_hdr_rx = 1;
 #if defined(PLATFORM_C62)
         /* Which way the other station's GMSK arrives (TX polarity check). */
         printf("dv rx: D-STAR header, polarity %s\n",
@@ -833,6 +841,7 @@ static void nxdn_take_part(const nxdn_frame_t *frame, char *text, size_t cap)
     unsigned p;
     unsigned b;
 
+    nxdn_ran_rx = frame->ran;
     nxdn_sf[part] = nxdn_load18(frame->payload);
     nxdn_sf_mask = (uint8_t) (nxdn_sf_mask | (uint8_t) (1u << part));
     if (nxdn_sf_mask == 0x0f) {
@@ -1095,6 +1104,7 @@ static int pull_ysf(rtxStatus_t *status)
         }
         return 0;
     }
+    auto_hint = 1;
     ysf_dibits_to_bytes(ysf_db + at, YSF_FRAME_DIBITS, packed);
     memset(dch, 0, sizeof(dch));
     if (!ysf_frame_decode(packed, &fich, dch, NULL, NULL)) {
@@ -1266,6 +1276,7 @@ static void dmr_emit_one(void)
 
 static uint8_t dmr_cc_of(const rtxStatus_t *status);
 static int      dmr_rej;      /* the call is on another colour code */
+static int      dmr_heard_ts = -1; /* slot heard in Auto mode, -1 unknown */
 
 /* Colour code filter, off with Moni CC and in Auto mode. */
 static int dmr_cc_ok(const rtxStatus_t *status, uint8_t cc)
@@ -1353,9 +1364,24 @@ static int dmr_on_slot(const rtxStatus_t *status, size_t burst, int sync)
 {
     int want = dmr_ts_wanted(status);
 
-    /* Auto mode listens to whichever slot comes first. */
-    if (auto_on)
+    /*
+     * Auto mode listens to whichever slot comes first, and notes it
+     * so that an answer goes out on the same one.
+     */
+    if (auto_on) {
+        if (sync == DMR_SYNC_TS1_VOICE || sync == DMR_SYNC_TS1_DATA)
+            dmr_heard_ts = 0;
+        else if (sync == DMR_SYNC_TS2_VOICE || sync == DMR_SYNC_TS2_DATA)
+            dmr_heard_ts = 1;
+        else if ((sync == DMR_SYNC_BS_VOICE || sync == DMR_SYNC_BS_DATA) &&
+                 burst >= DMR_CACH_DIBITS) {
+            int tc = dmr_cach_slot(dmr_db + burst - DMR_CACH_DIBITS);
+
+            if (tc >= 0)
+                dmr_heard_ts = tc;
+        }
         return 1;
+    }
     if (sync == DMR_SYNC_TS1_VOICE || sync == DMR_SYNC_TS1_DATA)
         return want == 0;
     if (sync == DMR_SYNC_TS2_VOICE || sync == DMR_SYNC_TS2_DATA)
@@ -2302,6 +2328,82 @@ static int auto_confirmed(const rtxStatus_t *status)
     return 1;
 }
 
+/*
+ * The mode heard last on this frequency, kept between calls: its audio
+ * starts on its first sync, without waiting for the confirmation the
+ * other modes need, and what it carried (colour code, slot, talkgroup,
+ * RAN, DG-ID, repeaters) lets the radio answer and save the channel.
+ */
+#define AUTO_LAST_FM    99
+#define AUTO_DIG_MS     500   /* FM waits this long without a sync */
+#define AUTO_FM_FAST_MS 100   /* carrier needed when FM was heard last */
+#define AUTO_FM_SURE_MS 1000  /* FM this long becomes the mode heard */
+
+static int         auto_last = -1;
+static dvAutoDet_t auto_det;
+static long long   auto_dig_tick;
+static long long   auto_fm_tick;
+
+/* Note what the mode followed carries, to answer it. */
+static void auto_capture(int k, const rtxStatus_t *status)
+{
+    dvAutoDet_t d;
+
+    if (auto_last == k)
+        d = auto_det;
+    else
+        memset(&d, 0, sizeof(d));
+    d.freq = status->rxFrequency;
+    switch (k) {
+    case DV_KIND_DSTAR:
+        d.heard = DV_HEARD_DSTAR;
+        if (ds_hdr_rx) {
+            /*
+             * Heard from a repeater output, gateway first: answer to
+             * the module through the gateway, as a station heard
+             * going to the repeater does.
+             */
+            if (ds_rpt1_rx[7] == 'G' && ds_rpt2_rx[7] != 'G') {
+                memcpy(d.dstar_rpt1, ds_rpt2_rx, 8);
+                memcpy(d.dstar_rpt2, ds_rpt1_rx, 8);
+            } else {
+                memcpy(d.dstar_rpt1, ds_rpt1_rx, 8);
+                memcpy(d.dstar_rpt2, ds_rpt2_rx, 8);
+            }
+        }
+        break;
+    case DV_KIND_NXDN:
+        d.heard = DV_HEARD_NXDN;
+        d.nxdn_ran = nxdn_ran_rx;
+        if (nxdn_dst_rx != 0)
+            d.nxdn_dst = nxdn_dst_rx;
+        break;
+    case DV_KIND_YSF:
+        d.heard = DV_HEARD_YSF;
+        d.ysf_dgid = ysf_d_sc;
+        break;
+    case DV_KIND_DMR:
+        d.heard = DV_HEARD_DMR;
+        if (dmr_have_lc) {
+            int priv = dmr_rx_lc.flco == DMR_FLCO_PRIVATE;
+
+            /* A private call is answered to its caller. */
+            d.dmr_tg = priv ? dmr_rx_lc.src : dmr_rx_lc.dst;
+            d.dmr_flags = (uint8_t) (0x80u | (dmr_d_cc & 15u) |
+                                     (priv ? 0x10u : 0u) |
+                                     (dmr_heard_ts == 0 ? 0x20u : 0u));
+        }
+        break;
+    case AUTO_LAST_FM:
+        d.heard = DV_HEARD_FM;
+        break;
+    default:
+        return;
+    }
+    auto_det = d;
+    auto_last = k;
+}
+
 static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
 {
     static const int kinds[] = { DV_KIND_NXDN, DV_KIND_YSF, DV_KIND_DMR,
@@ -2309,7 +2411,15 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
     uint8_t ran = status->dv.nxdn_ran;
     uint8_t dgid = status->dv.ysf_rx_dgid;
     long long now = getTick();
+    int carrier = auto_carrier(status);
     size_t i;
+
+    /* What was heard belongs to one frequency. */
+    if (status->rxFrequency != auto_det.freq) {
+        auto_last = -1;
+        memset(&auto_det, 0, sizeof(auto_det));
+        auto_det.freq = status->rxFrequency;
+    }
 
     /* A monitor: any RAN, any DG-ID (and any DMR slot, dmr_on_slot). */
     status->dv.nxdn_ran = 0;
@@ -2319,6 +2429,9 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
         kind = auto_lock;
         nx_soft = (kind == DV_KIND_NXDN);
         rx_kind(samples, n, status);
+        auto_capture(kind, status);
+        /* A digital call, and its end: FM waits AUTO_DIG_MS more. */
+        auto_dig_tick = now ? now : 1;
         if (auto_busy(status)) {
             auto_quiet_tick = now;
         } else if (now - auto_quiet_tick > AUTO_QUIET_MS) {
@@ -2336,14 +2449,27 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
     } else {
         for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
             int pcm_before = pcm_n;
+            int sync;
 
             kind = kinds[i];
             nx_soft = (kind == DV_KIND_NXDN);
+            auto_hint = 0;
             rx_kind(samples, n, status);
-            if (auto_confirmed(status)) {
+            sync = auto_hint || locked || status->dv_synced ||
+                   (kind == DV_KIND_DSTAR && ds_in_voice);
+            if (sync)
+                auto_dig_tick = now ? now : 1;
+            /*
+             * The mode heard last needs only its sync, on a carrier,
+             * unless FM already plays: a false sync in speech must not
+             * cut it.
+             */
+            if (auto_confirmed(status) ||
+                (kind == auto_last && sync && carrier && !auto_fm)) {
                 auto_lock = kind;
                 auto_fm = 0;
                 auto_quiet_tick = now;
+                auto_capture(kind, status);
 #if defined(PLATFORM_C62)
                 printf("dv auto: locked on %d\n", kind);
 #endif
@@ -2361,14 +2487,37 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
     }
 
     if (auto_lock < 0) {
-        if (auto_carrier(status)) {
+        if (carrier) {
+            long long held;
+            int play;
+
             if (auto_sql_tick == 0)
                 auto_sql_tick = now ? now : 1;
-            if (now - auto_sql_tick >= AUTO_FM_HOLD_MS) {
-                if (!auto_fm)
+            held = now - auto_sql_tick;
+            /*
+             * FM stays silent until it is FM: a carrier held without
+             * any digital sync for AUTO_DIG_MS, so the start of a
+             * digital call is not heard while it is identified. FM
+             * heard last opens at once.
+             */
+            if (auto_fm)
+                play = 1;
+            else if (auto_last == AUTO_LAST_FM)
+                play = held >= AUTO_FM_FAST_MS;
+            else
+                play = held >= AUTO_FM_HOLD_MS && held >= AUTO_DIG_MS &&
+                       (auto_dig_tick == 0 ||
+                        now - auto_dig_tick >= AUTO_DIG_MS);
+            if (play) {
+                if (!auto_fm) {
                     auto_fm_reset();
+                    auto_fm_tick = now;
+                }
                 auto_fm = 1;
                 auto_fm_play(samples, n);
+                if (auto_last != AUTO_LAST_FM &&
+                    now - auto_fm_tick >= AUTO_FM_SURE_MS)
+                    auto_capture(AUTO_LAST_FM, status);
             }
         } else {
             auto_sql_tick = 0;
@@ -3605,6 +3754,69 @@ int dv_link_auto_heard(void)
         break;
     }
     return auto_fm ? DV_HEARD_FM : DV_HEARD_NONE;
+}
+
+int dv_link_auto_detected(dvAutoDet_t *det)
+{
+#ifdef CONFIG_DVAUTO
+    if (det == NULL || auto_last < 0 || auto_det.heard == DV_HEARD_NONE)
+        return -1;
+    *det = auto_det;
+    return 0;
+#else
+    (void) det;
+    return -1;
+#endif
+}
+
+int dv_link_auto_apply(channel_t *ch)
+{
+    dvAutoDet_t d;
+
+    if (ch == NULL || ch->mode != OPMODE_AUTO)
+        return 0;
+    if (dv_link_auto_detected(&d) != 0 || d.freq != ch->rx_frequency)
+        return 0;
+    switch (d.heard) {
+    case DV_HEARD_FM:
+        ch->mode = OPMODE_FM;
+        break;
+    case DV_HEARD_DSTAR:
+        ch->mode = OPMODE_DSTAR;
+        memcpy(ch->dstar_ur, "CQCQCQ  ", 8);
+        if (d.dstar_rpt1[0] > ' ') {
+            memcpy(ch->dstar_rpt1, d.dstar_rpt1, 8);
+            memcpy(ch->dstar_rpt2, d.dstar_rpt2, 8);
+        } else {
+            memcpy(ch->dstar_rpt1, "DIRECT  ", 8);
+            memcpy(ch->dstar_rpt2, "DIRECT  ", 8);
+        }
+        break;
+    case DV_HEARD_NXDN:
+        /* The Auto mode hears NXDN 6.25 kHz only. */
+        ch->mode = OPMODE_NXDN;
+        ch->nxdn_ran = d.nxdn_ran;
+        ch->nxdn_96 = 0;
+        if (d.nxdn_dst != 0)
+            ch->nxdn_dst = d.nxdn_dst;
+        break;
+    case DV_HEARD_YSF:
+        ch->mode = OPMODE_YSF;
+        ch->ysf_rx_dgid = d.ysf_dgid;
+        ch->ysf_tx_dgid = d.ysf_dgid;
+        break;
+    case DV_HEARD_DMR:
+        ch->mode = OPMODE_DMR;
+        ch->nxdn_ran = 0;      /* no receive list */
+        if (d.dmr_flags & 0x80u) {
+            ch->nxdn_96 = d.dmr_flags;
+            ch->dpmr_called = d.dmr_tg;
+        }
+        break;
+    default:
+        return 0;
+    }
+    return 1;
 }
 
 int dv_link_take_pcm(int16_t *dst)

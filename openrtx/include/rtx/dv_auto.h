@@ -7,6 +7,9 @@
 #ifndef DV_AUTO_H
 #define DV_AUTO_H
 
+#include <stdint.h>
+#include "core/cps.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -28,6 +31,42 @@ enum dv_auto_heard
  * @return one of enum dv_auto_heard.
  */
 int dv_link_auto_heard(void);
+
+/**
+ * What the Auto mode last detected on its frequency, with what is
+ * needed to answer: kept until another mode is heard or the frequency
+ * changes.
+ */
+typedef struct
+{
+    uint8_t  heard;      /* enum dv_auto_heard, NONE when nothing */
+    uint32_t freq;       /* RX frequency it was heard on, Hz */
+    uint8_t  nxdn_ran;
+    uint16_t nxdn_dst;
+    uint8_t  ysf_dgid;
+    uint8_t  dmr_flags;  /* as channel nxdn_96 in DMR: CC, call, TS */
+    uint32_t dmr_tg;     /* talkgroup, or the caller of a private call */
+    char     dstar_rpt1[8];
+    char     dstar_rpt2[8];
+}
+dvAutoDet_t;
+
+/**
+ * \brief Copy what the Auto mode detected last.
+ *
+ * @return 0 when something was detected, -1 otherwise.
+ */
+int dv_link_auto_detected(dvAutoDet_t *det);
+
+/**
+ * \brief Turn an Auto channel into the mode detected on its frequency,
+ * with the detected settings, to transmit or to save it.
+ *
+ * Other channels, or nothing detected on that frequency, are left as is.
+ *
+ * @return 1 when the channel was changed, 0 otherwise.
+ */
+int dv_link_auto_apply(channel_t *ch);
 
 #ifdef __cplusplus
 }
