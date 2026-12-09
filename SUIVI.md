@@ -1048,3 +1048,27 @@ sur signal valide, ±1 MHz au pas du VFO, fenêtres de confirmation
   au canal de départ, émission dessus, reprise 5 s après.
 Pas encore en dual watch ni dans le menu. Build C62 OK (FLASH 68,7 %,
 RAM 82,9 %). Captures `captures/retours/E_scan_*.png`.
+
+**9/12 (17), scan en dual watch et Menu > Scan (non flashé).**
+- Dual watch (0cb1cb85) : le scan tourne sur le côté focalisé, qui
+  prend le récepteur ; l'autre côté reçoit une fenêtre après chaque lot
+  de 16 sondes (150 ms analogique, 400 ms numérique), et une toutes les
+  « DW hold » quand le canal arrêté est silencieux. Dès qu'il est actif
+  il garde le récepteur, puis encore « DW hold » après sa dernière
+  activité. PTT pendant une fenêtre : retour au côté scanné (canal
+  arrêté s'il y en a un, sinon canal de départ). Le basculement propre
+  du dual watch est suspendu pendant le scan. Puce SCAN sur le panneau
+  scanné. Scan Test : 13 cas.
+- Menu > Scan (3f3b3905) : « Start scan » (revient à l'écran principal
+  et lance le scan) et trois réglages gardés dans la zone fixe C62
+  (5 bits libres après header_set, 0 = défaut) : arrêt sur Signal
+  (défaut) ou Carrier ; reprise 5 s (défaut), 2 s ou Never ; plage VFO
+  ±1 MHz (défaut), ±5 MHz ou Band (28, 50, 144, 430, 1240 MHz ; ±5 MHz
+  hors bande), bornée à ce que le récepteur accepte et à 1024 pas.
+  Chaînes EN/ES ajoutées en fin de table.
+Build C62 OK (FLASH 68,9 %, RAM 82,9 %). Émulateur : scénarios
+single, dual, PTT et menu, aussi sous AddressSanitizer (propre).
+Captures `captures/retours/E_scan_dual_watch.png`, `E_scan_menu.png`.
+Tests : Scan, Identity, Contacts, YSF OK ; les autres tests unitaires
+ne compilent plus depuis 68273360 / 9480ba6a (ui.c sans CONFIG_TETRA),
+antérieur à ce travail.
