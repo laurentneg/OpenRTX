@@ -1731,6 +1731,7 @@ typedef struct
     char    caller[22];
     char    name[22];
     char    dest[26];
+    char    msg[22];            /* D-STAR slow-data message */
     char    chips[CALL_CHIPS][18];
     uint8_t nchips;
 }
@@ -2076,12 +2077,13 @@ bool _ui_lastHeardContact(dbContact_t *ct, bool *known)
  * NUL-terminated, no trailing spaces, filled on each header, including
  * the slow-data header of a late entry, emptied at the end of the call).
  * Callsign and suffix big ("F4NLD/ID52"), then "RPT1 > RPT2" on the name
- * line and "> UR".
+ * line, the slow-data message (msg, may be NULL) and "> UR".
  *
  * @return false when the callsign is empty: dv_rx is used instead.
  */
 static bool _ui_dstarFields(callCard_t *c, const char *my, const char *sfx,
-                            const char *ur, const char *r1, const char *r2)
+                            const char *ur, const char *r1, const char *r2,
+                            const char *msg)
 {
     char rpt1[12];
     char rpt2[12];
@@ -2101,6 +2103,15 @@ static bool _ui_dstarFields(callCard_t *c, const char *my, const char *sfx,
         sniprintf(c->name, sizeof(c->name), "%s > %s", rpt1, rpt2);
     else if (rpt1[0] != '\0' || rpt2[0] != '\0')
         sniprintf(c->name, sizeof(c->name), "RPT %s", rpt1[0] ? rpt1 : rpt2);
+    if (msg != NULL)
+    {
+        /* 20 characters, trailing spaces dropped. */
+        size_t n = strnlen(msg, 20);
+
+        while (n > 0 && msg[n - 1] == ' ')
+            n--;
+        sniprintf(c->msg, sizeof(c->msg), "%.*s", (int)n, msg);
+    }
     return true;
 }
 
@@ -2273,13 +2284,17 @@ static bool _ui_callCard(callCard_t *c)
         {
             /* The header fields of the call heard, when there are. */
             rtxStatus_t ds = rtx_getCurrentStatus();
+            char dmsg[21] = { 0 };
 
+            memcpy(dmsg, ds.dstar_msg, sizeof(dmsg));
+            dmsg[sizeof(dmsg) - 1] = '\0';
 #ifdef PLATFORM_LINUX
             emulator_fakeDstar(ds.dstar_my, ds.dstar_sfx, ds.dstar_ur,
                                ds.dstar_rpt1, ds.dstar_rpt2);
+            emulator_fakeDstarMsg(dmsg);
 #endif
             if (_ui_dstarFields(c, ds.dstar_my, ds.dstar_sfx, ds.dstar_ur,
-                                ds.dstar_rpt1, ds.dstar_rpt2))
+                                ds.dstar_rpt1, ds.dstar_rpt2, dmsg))
                 break;
             const char *r1 = last_state.dv.dstar_rpt1;
             const char *r2 = last_state.dv.dstar_rpt2;
@@ -2420,6 +2435,7 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     bool with_dest = false;
     bool with_chips = false;
     bool with_name = false;
+    bool with_msg = false;
     uint16_t used = r_big_min;
     fontSize_t big = FONT_SIZE_6PT;
     char dur[8];
@@ -2449,6 +2465,20 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     {
         with_name = true;
         used = (uint16_t)(used + r_text);
+    }
+    /* The D-STAR message goes before the destination when space is short. */
+    if (c->msg[0] != '\0')
+    {
+        if (used + r_text > avail && with_dest)
+        {
+            with_dest = false;
+            used = (uint16_t)(used - r_text);
+        }
+        if (used + r_text <= avail)
+        {
+            with_msg = true;
+            used = (uint16_t)(used + r_text);
+        }
     }
 
     if (secs < 0)
@@ -2480,7 +2510,7 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
         uint16_t big_h = (uint16_t)(gfx_getFontAscent(big) +
                                     gfx_getFontDescent(big) + 2);
         uint16_t total = (uint16_t)(used - r_big_min + big_h);
-        uint16_t lines = (uint16_t)(1 + with_dest + with_name);
+        uint16_t lines = (uint16_t)(1 + with_dest + with_name + with_msg);
         uint16_t gap = 0;
 
         if (avail > total)
@@ -2514,7 +2544,19 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
             cursor = (uint16_t)(cursor + r_text + gap);
         }
 
-        /* 3. Destination */
+        /* 3. D-STAR message, light grey */
+        if (with_msg)
+        {
+            uint16_t base = (uint16_t)(cursor + gfx_getFontAscent(text_fs));
+
+            _ui_truncateToWidth(fit, sizeof(fit), text_fs, c->msg,
+                                (uint16_t)(x1 - x0));
+            gfx_print((point_t){ (int16_t)x0, (int16_t)base }, text_fs,
+                      TEXT_ALIGN_LEFT, ui_theme()->text_soft, "%s", fit);
+            cursor = (uint16_t)(cursor + r_text + gap);
+        }
+
+        /* 4. Destination */
         if (with_dest)
         {
             uint16_t base = (uint16_t)(cursor + gfx_getFontAscent(text_fs));
@@ -2528,7 +2570,7 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                       text_fs, TEXT_ALIGN_LEFT, color_white, "%s", fit);
         }
 
-        /* 4. Mode chips, on the bottom edge */
+        /* 5. Mode chips, on the bottom edge */
         if (with_chips)
             _ui_drawChipsRow(x0, x1, (uint16_t)(bot - r_chip + 2), c, col);
     }
