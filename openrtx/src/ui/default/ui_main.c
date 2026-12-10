@@ -3177,9 +3177,22 @@ static void _ui_drawCall(ui_state_t *ui_state)
     }
     _ui_callTrack(&card);
 
-    if (last_state.settings.dual_watch && _ui_headerCompact())
-        _ui_drawDualWatch(ui_state, &card);
-    else if (bot > top + 2)
+    /*
+     * Dual watch: the call holds the receiver, so it takes the whole
+     * screen as in single watch; the first chip says which VFO it is
+     * on. The two panels come back at the end of the call.
+     */
+    if (last_state.settings.dual_watch)
+    {
+        uint8_t n = (card.nchips < CALL_CHIPS) ? card.nchips
+                                               : (uint8_t)(CALL_CHIPS - 1);
+
+        memmove(card.chips[1], card.chips[0], n * sizeof(card.chips[0]));
+        sniprintf(card.chips[0], sizeof(card.chips[0]), "VFO %c",
+                  last_state.dw_side_b ? 'B' : 'A');
+        card.nchips = (uint8_t)(n + 1);
+    }
+    if (bot > top + 2)
         _ui_drawCallCard(0, top, CONFIG_SCREEN_WIDTH,
                          (uint16_t)(bot - top - 1), &card);
 }
