@@ -1252,6 +1252,11 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   affichaient la valeur brute ; ils montrent maintenant la valeur
   propre, ou « Ident. 12152 » quand c'est l'identité qui est émise.
   Taper 0 revient à l'identité. Même chose pour l'ID dPMR.
+- Repris le correctif décodeur du fil numérique (c19184e9, 7f004f8d) :
+  « D-STAR » dès la resynchronisation. La carte l'affiche « --- » /
+  « No callsign yet » sans ligne de message, et le dernier entendu garde
+  l'appelant précédent (3696c630). Séquence vérifiée à l'émulateur :
+  « D-STAR », puis le message, puis « F4ABC > CQCQCQ ».
 - Tests unitaires 6/6, émulateur, build C62 OK (FLASH 70,3 %).
 
 **10/12 (26), retours après le flash 3e4688a2 (non flashé).** Laurent :
