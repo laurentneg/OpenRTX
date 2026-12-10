@@ -5,7 +5,10 @@
 
 The file uses the generic CHIRP columns, plus OpenMode, Can and Module
 for M17 and TETRA, and Identity: the identity a channel transmits with
-(0 or empty: the default identity, 1-8: Menu > Identities). It reads a
+(0 or empty: the default identity, 1-8: Menu > Identities), Skip ("S":
+left out of the memory scan and spectrum, as in CHIRP) and Banks (the
+banks made on the radio, labels separated by ";"). Skip and Banks are
+optional on import: without the column the radio's values stay. It reads a
 full flash dump or the storage partition and writes a partition image
 that is flashed only at 0x2B0000.
 
@@ -13,7 +16,7 @@ Storage images of versions 4 to 8 are read, at the current slots
 (0x4000) or at the start of the partition (older firmware). An import
 writes a version 4 image at the first slot; the firmware brings it to its
 own version. With --from, the rest of the dump is kept: identities,
-contacts, the EEPROM window.
+contacts, the EEPROM window, the scan ranges and banks.
 """
 
 import argparse
@@ -44,6 +47,17 @@ ID_REC = 48
 ID_MAX = 8
 ID_TABLE = ID_REC * ID_MAX + 4      # identities, default, flags, spare
 ID_AREA = ID_TABLE + CH_COUNT + 4   # + channel identities, VFOs, spare
+# Scan lists area (scan_ranges_c62.c): ranges, then banks and skip
+SL_OFF = 0xE000
+SL_MAGIC = b"OSL1"
+RANGES_SIZE = 388
+BANK_REC = 28
+BANK_MAX = 10
+BANK_LABEL = 10
+BANKS_OFF = RANGES_SIZE
+SKIP_OFF = BANKS_OFF + BANK_REC * BANK_MAX
+BANKS_FLAGS = SKIP_OFF + 16
+SL_AREA = RANGES_SIZE + BANK_REC * BANK_MAX + 20
 SETTINGS = 8
 VFO_A = 98
 CH_USED = 768
@@ -68,7 +82,7 @@ TONES = [
 COLUMNS = [
     "Location", "Name", "Frequency", "Duplex", "Offset", "Tone",
     "rToneFreq", "cToneFreq", "Mode", "Power", "OpenMode", "Can",
-    "Module", "Identity",
+    "Module", "Identity", "Skip", "Banks",
 ]
 
 
@@ -177,6 +191,92 @@ def write_identities(part, area, seq):
     part[ID_OFF + PAGE:ID_OFF + 2 * PAGE] = b"\xff" * PAGE
 
 
+def read_scan_lists(part):
+    """Live scan lists area (bytearray of SL_AREA) and its sequence."""
+    best = None
+    for page in range(2):
+        off = SL_OFF + page * PAGE
+        if off + HDR_SIZE > len(part):
+            continue
+        magic = bytes(part[off:off + 4])
+        seq, length, crc = struct.unpack_from("<IHH", part, off + 4)
+        if magic != SL_MAGIC or length < RANGES_SIZE or length > SL_AREA:
+            continue
+        if seq in (0, 0xFFFFFFFF):
+            continue
+        area = bytes(part[off + HDR_SIZE:off + HDR_SIZE + length])
+        if crc_ccitt(area) != crc:
+            continue
+        if best is None or seq > best[0]:
+            best = (seq, bytearray(area) + bytearray(SL_AREA - length))
+    return best
+
+
+def write_scan_lists(part, area, seq):
+    """Write the area in page 0, page 1 erased: it is the live one."""
+    hdr = SL_MAGIC + struct.pack("<IHHI", seq, SL_AREA, crc_ccitt(area), 0)
+    page = bytearray(b"\xff" * PAGE)
+    page[0:HDR_SIZE] = hdr
+    page[HDR_SIZE:HDR_SIZE + SL_AREA] = area
+    part[SL_OFF:SL_OFF + PAGE] = page
+    part[SL_OFF + PAGE:SL_OFF + 2 * PAGE] = b"\xff" * PAGE
+
+
+def bank_rec(area, slot):
+    return BANKS_OFF + slot * BANK_REC
+
+
+def bank_label(area, slot):
+    off = bank_rec(area, slot)
+    return cstr(bytes(area[off:off + BANK_LABEL]))
+
+
+def bank_used(area, slot):
+    return area[bank_rec(area, slot) + BANK_LABEL] == 1
+
+
+def bank_has(area, slot, ch):
+    off = bank_rec(area, slot) + 12
+    return bank_used(area, slot) and bool(area[off + ch // 8] &
+                                          (1 << (ch % 8)))
+
+
+def set_bit(area, off, ch, on):
+    if on:
+        area[off + ch // 8] |= 1 << (ch % 8)
+    else:
+        area[off + ch // 8] &= ~(1 << (ch % 8)) & 0xFF
+
+
+def channel_banks(area, ch):
+    if area is None or not area[BANKS_FLAGS] & 1:
+        return ""
+    return ";".join(bank_label(area, b) for b in range(BANK_MAX)
+                    if bank_has(area, b, ch))
+
+
+def channel_skip(area, ch):
+    if area is None or not area[BANKS_FLAGS] & 1:
+        return ""
+    return "S" if area[SKIP_OFF + ch // 8] & (1 << (ch % 8)) else ""
+
+
+def bank_slot(area, label):
+    """Slot of the bank of that label, made when it is new."""
+    label = label[:BANK_LABEL]
+    for b in range(BANK_MAX):
+        if bank_used(area, b) and bank_label(area, b) == label:
+            return b
+    for b in range(BANK_MAX):
+        if not bank_used(area, b):
+            off = bank_rec(area, b)
+            area[off:off + BANK_REC] = bytes(BANK_REC)
+            put_cstr(area, off, BANK_LABEL, label)
+            area[off + BANK_LABEL] = 1
+            return b
+    raise ValueError("%d banks at most: %s" % (BANK_MAX, label))
+
+
 def cstr(raw):
     return raw.split(b"\x00", 1)[0].decode("latin1", "replace")
 
@@ -206,7 +306,7 @@ def hz_text(value):
     return ("%.1f" % value).rstrip("0").rstrip(".")
 
 
-def channel_row(img, index, ids=None):
+def channel_row(img, index, ids=None, sl=None):
     if img[CH_USED + index] == 0:
         return None
     base = CHANNELS + index * CH_SIZE
@@ -269,6 +369,8 @@ def channel_row(img, index, ids=None):
         "Identity": (ids[ID_TABLE + index]
                      if ids is not None and ids[ID_TABLE + index] <= ID_MAX
                      else 0),
+        "Skip": channel_skip(sl, index),
+        "Banks": channel_banks(sl, index),
     }
 
 
@@ -401,6 +503,8 @@ def cmd_export(src, dst):
         raise SystemExit("no valid codeplug in %s" % src)
     found = read_identities(part)
     ids = found[1] if found is not None else None
+    lists = read_scan_lists(part)
+    sl = lists[1] if lists is not None else None
     with open(dst, "w", newline="") as out:
         out.write("# Callsign,%s\n" % read_callsign(img))
         # For reading only: identities are edited on the radio.
@@ -410,7 +514,7 @@ def cmd_export(src, dst):
         writer = csv.DictWriter(out, COLUMNS, lineterminator="\n")
         writer.writeheader()
         for i in range(CH_COUNT):
-            row = channel_row(img, i, ids)
+            row = channel_row(img, i, ids, sl)
             if row is not None:
                 writer.writerow(row)
 
@@ -429,7 +533,10 @@ def cmd_import(csv_path, dst, base):
     else:
         img = blank_image()
         seq = 1
+    lists = read_scan_lists(part) if part is not None else None
     chan_ids = [0] * CH_COUNT
+    chan_skip = {}
+    chan_banks = {}
     img[CH_USED:CH_USED + CH_COUNT] = b"\x00" * CH_COUNT
     img[CHANNELS:CHANNELS + CH_COUNT * CH_SIZE] = (
         b"\x00" * (CH_COUNT * CH_SIZE))
@@ -444,11 +551,17 @@ def cmd_import(csv_path, dst, base):
             continue
         lines.append(line)
     reader = csv.DictReader(lines)
+    fields = reader.fieldnames or []
     for row in reader:
         if not (row.get("Location") or "").strip():
             continue
         apply_row(img, row)
-        chan_ids[int(row["Location"]) - 1] = row_identity(row)
+        index = int(row["Location"]) - 1
+        chan_ids[index] = row_identity(row)
+        chan_skip[index] = (row.get("Skip") or "").strip().upper() == "S"
+        chan_banks[index] = [b.strip() for b in
+                             (row.get("Banks") or "").split(";")
+                             if b.strip()]
 
     # Identity of each channel. The table and the VFOs of the dump stay;
     # without one, the radio makes identity 1 from its settings and a
@@ -462,6 +575,30 @@ def cmd_import(csv_path, dst, base):
         if part is None:
             part = bytearray(b"\xff" * PART_SIZE)
         write_identities(part, area, id_seq)
+
+    # Banks and Skip: from the columns there are, else the dump's. A
+    # channel not in the file leaves its banks.
+    has_skip = "Skip" in fields
+    has_banks = "Banks" in fields
+    if lists is not None or has_skip or has_banks:
+        sl_seq = lists[0] + 1 if lists is not None else 1
+        area = lists[1] if lists is not None else bytearray(SL_AREA)
+        area[BANKS_FLAGS] |= 1
+        for ch in range(CH_COUNT):
+            keep = ch in chan_banks
+            for b in range(BANK_MAX):
+                if not keep or has_banks:
+                    set_bit(area, bank_rec(area, b) + 12, ch, False)
+            if not keep or has_skip:
+                set_bit(area, SKIP_OFF, ch, keep and chan_skip[ch])
+        if has_banks:
+            for ch, labels in chan_banks.items():
+                for label in labels:
+                    set_bit(area, bank_rec(area, bank_slot(area, label)) + 12,
+                            ch, True)
+        if part is None:
+            part = bytearray(b"\xff" * PART_SIZE)
+        write_scan_lists(part, area, sl_seq)
     write_partition(img, seq, dst, part)
 
 

@@ -131,16 +131,18 @@ it does not replace the firmware or the calibration.
 | `0x00000`           | `0x2B0000` | 16 KiB  | EEPROM window of the stock firmware |
 | `0x04000`           | `0x2B4000` | 24 KiB  | Settings, VFOs and channels, two copies |
 | `0x0C000`           | `0x2BC000` | 8 KiB   | Identities and the identity of each channel, two copies |
-| `0x0E000`           | `0x2BE000` | 8 KiB   | Scan lists: VFO scan ranges (later the banks), two copies |
+| `0x0E000`           | `0x2BE000` | 8 KiB   | Scan lists: VFO scan ranges, banks, Skip scan, two copies |
 | `0x10000`           | `0x2C0000` | 16 KiB  | Contacts edited on the radio     |
 | `0x14000`           | `0x2C4000` | 560 KiB | Imported contacts database       |
 
 The C62 has no external flash: the 4 MiB internal flash holds the
 firmware (1 MiB), the DSP firmware (1 MiB), the factory areas and this
 partition. The first 64 KiB hold the settings, the identities and the
-scan lists. The scripts do not read the scan lists: `import --from`
-keeps them, an `import` without it erases them and the radio starts
-again from the preset ranges.
+scan lists. The CSV carries the banks and Skip scan of each channel
+(columns Banks, labels separated by `;`, and Skip, `S` as in CHIRP);
+without these columns `import --from` keeps the dump's. The ranges
+are not in the CSV: `import --from` keeps them, an `import` without it
+leaves the preset ranges.
 
 An `import` without `--from` erases the whole partition, contacts
 included. Read the partition first and pass it with `--from`, or write
