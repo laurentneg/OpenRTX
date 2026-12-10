@@ -478,6 +478,39 @@ static void dstar8_push(const int16_t *in, size_t n)
 static const uint8_t dstar_slow_scr[3] = { 0x70, 0x4f, 0x93 };
 static char     ds_msg[20];
 static uint8_t  ds_msg_have;
+/*
+ * Late entry: the header is also repeated in the slow data (type 0x5n,
+ * n bytes). The header bytes are kept in a 41-byte window, checked by
+ * their CRC on every new byte, so the start need not be found.
+ */
+static uint8_t  ds_shdr[41];
+static unsigned ds_shdr_n;
+static int      ds_call_hdr;    /* header known for this call */
+
+static void dstar_take_header(rtxStatus_t *status, const dstar_header_t *h);
+
+static void dstar_slow_header(rtxStatus_t *status, const uint8_t *b,
+                              unsigned len)
+{
+    dstar_header_t h;
+    unsigned i;
+
+    for (i = 0; i < len && !ds_call_hdr; i++) {
+        if (ds_shdr_n == sizeof(ds_shdr)) {
+            memmove(ds_shdr, ds_shdr + 1, sizeof(ds_shdr) - 1);
+            ds_shdr_n--;
+        }
+        ds_shdr[ds_shdr_n++] = b[i];
+        if (ds_shdr_n == sizeof(ds_shdr) &&
+            dstar_header_unpack(ds_shdr, &h) == 0 &&
+            h.my[0] > ' ' && h.my[0] < 0x7f) {
+#if defined(PLATFORM_C62)
+            printf("dv rx: D-STAR header from the slow data\n");
+#endif
+            dstar_take_header(status, &h);
+        }
+    }
+}
 
 /*
  * One 6-byte slow data block (two frames). Type 0x40..0x43: text
@@ -491,6 +524,11 @@ static void dstar_slow_block(rtxStatus_t *status)
 
     memcpy(b, slow[0], 3);
     memcpy(b + 3, slow[1], 3);
+    if ((b[0] & 0xf0u) == 0x50u) {
+        n = b[0] & 0x0fu;
+        dstar_slow_header(status, b + 1, n > 5 ? 5 : n);
+        return;
+    }
     if ((b[0] & 0xf0u) != 0x40u)
         return;
     n = b[0] & 0x0fu;
@@ -708,6 +746,8 @@ static int dstar8_late_entry(void)
                        pol ? "inverted" : "normal");
 #endif
                 ds_drop(p - 72 - DS_LAG);
+                ds_call_hdr = 0;
+                ds_shdr_n = 0;
                 ds_in_voice = 1;
                 ds_fr = 0;
                 ds_off = 0;
@@ -720,6 +760,19 @@ static int dstar8_late_entry(void)
     }
     ds_pol = 0;
     return 0;
+}
+
+/* A header, from the air or from the slow data: on screen, for Auto. */
+static void dstar_take_header(rtxStatus_t *status, const dstar_header_t *h)
+{
+    char text[21];
+
+    memcpy(ds_rpt1_rx, h->rpt1, 8);
+    memcpy(ds_rpt2_rx, h->rpt2, 8);
+    ds_hdr_rx = 1;
+    ds_call_hdr = 1;
+    call_text(text, sizeof(text), h->my, h->ur);
+    remember(status, text);
 }
 
 static void dstar8_rx(rtxStatus_t *status)
@@ -757,7 +810,6 @@ static void dstar8_rx(rtxStatus_t *status)
     if (best >= 40 && best_p + need <= ds_bn) {
         uint8_t hdrbits[DSTAR_HDR_BITS];
         dstar_header_t hdr;
-        char text[21];
         size_t i;
 
         for (i = 0; i < DSTAR_HDR_BITS; i++) {
@@ -772,9 +824,6 @@ static void dstar8_rx(rtxStatus_t *status)
             return;
         }
         ds_pol = best_inv;
-        memcpy(ds_rpt1_rx, hdr.rpt1, 8);
-        memcpy(ds_rpt2_rx, hdr.rpt2, 8);
-        ds_hdr_rx = 1;
 #if defined(PLATFORM_C62)
         /* Which way the other station's GMSK arrives (TX polarity check). */
         printf("dv rx: D-STAR header, polarity %s\n",
@@ -782,8 +831,7 @@ static void dstar8_rx(rtxStatus_t *status)
 #endif
         /* Keep DS_LAG bits before the first voice frame. */
         ds_drop(best_p + need - DS_LAG);
-        call_text(text, sizeof(text), hdr.my, hdr.ur);
-        remember(status, text);
+        dstar_take_header(status, &hdr);
         ds_in_voice = 1;
         ds_fr = 0;
         ds_off = 0;
@@ -1863,6 +1911,8 @@ void dv_link_reset(int new_kind, int rate)
     ds_off = 0;
     ds_missed = 0;
     ds_msg_have = 0;
+    ds_shdr_n = 0;
+    ds_call_hdr = 0;
     ds_pend_n = 0;
     ds_pend_r = 0;
     memset(ds_hist, 0, sizeof(ds_hist));
@@ -2857,6 +2907,14 @@ static int dstar_prime_one(void)
     return 1;
 }
 
+/*
+ * The header, repeated in the slow data after the message (type 0x5n,
+ * n bytes, 5 a block), so a station that missed it still gets the
+ * callsigns. It runs on across superframes, 9 blocks a header.
+ */
+static uint8_t  ds_tx_hdr[41];
+static unsigned ds_tx_hdr_pos;
+
 /* Text message sent in the slow data, 20 characters; 0 = none. */
 static char ds_tx_msg[20];
 static int  ds_tx_msg_on;
@@ -2919,6 +2977,17 @@ static void dstar_pack_voice(uint8_t bits[96])
         if (ds_tx_msg_on && k < 8) {
             blk[0] = (uint8_t) (0x40u + k / 2u);
             memcpy(blk + 1, ds_tx_msg + 5 * (k / 2u), 5);
+        } else if (k < 20) {
+            unsigned at = ds_tx_hdr_pos;
+            unsigned len = sizeof(ds_tx_hdr) - at;
+
+            if (len > 5)
+                len = 5;
+            blk[0] = (uint8_t) (0x50u + len);
+            memcpy(blk + 1, ds_tx_hdr + at, len);
+            /* The second frame of a block moves on to the next one. */
+            if ((k & 1u) == 1u)
+                ds_tx_hdr_pos = (at + len) % sizeof(ds_tx_hdr);
         }
         for (i = 0; i < 3; i++)
             data[i] = (uint8_t) (blk[3 * (k & 1u) + i] ^
@@ -3461,6 +3530,8 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             hdr.flags[1] = 0;
             hdr.flags[2] = 0;
             dstar_set_msg(status->dv.dstar_msg);
+            dstar_header_pack(&hdr, ds_tx_hdr);
+            ds_tx_hdr_pos = 0;
             gmsk_tx_reset();
             dstar_ready = 0;
             dstar_n = 0;
