@@ -1208,10 +1208,13 @@ static int _ui_commitSaveChannel(void)
 }
 
 
+/* Where the delete prompt goes back to (the channel list). */
+static uint8_t delete_return = MENU_CHANNEL;
+
 static void _ui_startDeleteChannel(uint16_t index)
 {
     ui_state.save_channel_index = index;
-    ui_state.last_main_state = state.ui_screen;
+    delete_return = state.ui_screen;
     state.ui_screen = MENU_CHANNEL_DELETE;
 }
 
@@ -2190,10 +2193,8 @@ static void _ui_menuBack(uint8_t prev_state)
     }
     else
     {
-        // Return to previous menu
+        // Return to previous menu; its position comes back with it
         state.ui_screen = prev_state;
-        // Reset menu selection
-        ui_state.menu_selected = 0;
         vp_playMenuBeepIfNeeded(true);
     }
 }
@@ -4221,7 +4222,79 @@ static void _ui_identityEditEvent(kbd_msg_t msg, bool *sync_rtx)
 }
 #endif /* CONFIG_IDENTITIES */
 
+/*
+ * Menu positions (G). Each list screen keeps its selected row while the
+ * menus are open, so going back lands on the row that was left, with
+ * the list scrolled to it. Handled once, on every screen change, from
+ * the selection before and after the event.
+ */
+#define UI_SCREEN_SLOTS 96
+
+static uint8_t menu_pos[UI_SCREEN_SLOTS];
+static bool    menu_pos_ok[UI_SCREEN_SLOTS];
+
+static bool _ui_isMainScreen(uint8_t s)
+{
+    return s == MAIN_VFO || s == MAIN_VFO_INPUT || s == MAIN_MEM ||
+           s == MODE_VFO || s == MODE_MEM || s == MAIN_SPECTRUM ||
+           s == LOW_BAT;
+}
+
+static void _ui_menuTransition(uint8_t old, uint8_t old_sel, bool back)
+{
+    uint8_t now = state.ui_screen;
+    bool same = (ui_state.menu_selected == old_sel);
+
+    if (now == old || now >= UI_SCREEN_SLOTS || old >= UI_SCREEN_SLOTS)
+        return;
+
+    /* A screen left with Esc is closed: its position goes. */
+    menu_pos[old] = old_sel;
+    menu_pos_ok[old] = !back;
+
+    if (_ui_isMainScreen(now))
+        return;
+
+    /* Menus opened from a main screen start afresh, at the top. */
+    if (_ui_isMainScreen(old))
+    {
+        memset(menu_pos_ok, 0, sizeof(menu_pos_ok));
+        if (same)
+            ui_state.menu_selected = 0;
+        return;
+    }
+
+    /* Editors set their own first field. */
+    if (now == MENU_CHANNEL_EDIT || now == MENU_CHANNEL_SAVE ||
+        now == MENU_CHANNEL_DELETE)
+        return;
+
+    /* An explicit choice of the handler stays; else the saved row. */
+    if (same)
+        ui_state.menu_selected = menu_pos_ok[now] ? menu_pos[now] : 0;
+}
+
+static void _ui_updateFSMEvent(bool *sync_rtx);
+
 void ui_updateFSM(bool *sync_rtx)
+{
+    uint8_t old = state.ui_screen;
+    uint8_t old_sel = ui_state.menu_selected;
+    bool back = false;
+
+    if (evQueue_wrPos != evQueue_rdPos &&
+        evQueue[evQueue_rdPos].type == EVENT_KBD)
+    {
+        kbd_msg_t m;
+
+        m.value = evQueue[evQueue_rdPos].payload;
+        back = (m.keys & KEY_ESC) != 0;
+    }
+    _ui_updateFSMEvent(sync_rtx);
+    _ui_menuTransition(old, old_sel, back);
+}
+
+static void _ui_updateFSMEvent(bool *sync_rtx)
 {
     // Check for events
     if(evQueue_wrPos == evQueue_rdPos) return;
@@ -6831,12 +6904,12 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else
                     {
-                        state.ui_screen = ui_state.last_main_state;
+                        state.ui_screen = delete_return;
                     }
                 }
                 else if(msg.keys & KEY_ESC)
                 {
-                    state.ui_screen = ui_state.last_main_state;
+                    state.ui_screen = delete_return;
                 }
                 break;
             case SETTINGS_ACCESSIBILITY:
