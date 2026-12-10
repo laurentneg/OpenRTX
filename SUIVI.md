@@ -1126,3 +1126,20 @@ plancher de bruit du balayage + 6 dB, borné entre -122 dBm et le seuil
 FM ; sans plancher connu, min(seuil FM, -118 dBm). Plancher : quart bas
 de chaque lot d'au moins 4 mesures, lissé. Constantes dans scan.h, cas
 ajoutés au Scan Test (96 assertions, 17 cas).
+
+**10/12 (22), retours J à M (non flashé).**
+- J (f98f539b) : l'éditeur de canal affiche « DMR » au lieu de « ? ».
+  Les autres modes de la liste (FM, AM, USB, LSB, M17, TETRA, Auto,
+  D-STAR, NXDN, dPMR, C4FM) avaient déjà leur libellé.
+- K (878d4c5e) : après la suppression d'un canal, on reste dans
+  Menu > Channels, sur la ligne suivante (la précédente pour la
+  dernière). Si le canal supprimé était à l'écoute, le poste passe en
+  VFO sans quitter la liste.
+- L (23f2aeb0, 747d08c2) : éclair jaune à gauche de la batterie, header
+  Full et Compact, icône ou pourcentage, quand le chargeur est branché.
+  Le C62 détecte la charge sur l'ADC1 à chaque lecture de la batterie.
+  Commande « charging » dans l'émulateur.
+- M (e9611a3a, 34b83102) : l'écoute du spectre (#) se fait dans le mode
+  du VFO de départ ou du canal mémoire du centre (AM, USB, LSB, sinon
+  FM) ; le balayage reste en FM. En HOLD, la colonne du centre suit le
+  niveau reçu, et l'étiquette affiche HOLD AM / USB / LSB.
