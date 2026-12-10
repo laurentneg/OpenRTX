@@ -1107,3 +1107,15 @@ tardive ou en-tête perdu (relais faible) : le texte publié reste
 « DG-ID n » et « No callsign yet », remplacés par l'indicatif dès qu'il
 arrive. Correctif décodeur décrit au coordinateur, non fait (travail en
 cours sur dv_link.c). Capture `captures/retours/C4FM_carte_dgid.png`.
+
+**10/12 (20), squelch en numérique (01e4c038) et indicatif C4FM (3d5d0102).**
+Étude : les récepteurs numériques hors Auto (D-STAR, NXDN, dPMR, C4FM,
+DMR, M17, TETRA) n'utilisent pas le niveau de squelch. Ils décodent en
+permanence et ne jouent que ce qu'ils décodent. Seuls OpMode_FM (FM, AM,
+BLU) et le mode Auto (`auto_carrier` dans dv_link.c) lisent sqlLevel.
+Le squelch était seulement affiché sur les barres et réglable par les
+flèches du menu macro. UI : `ui_modeHasSquelch()` ; en numérique hors
+Auto, pas de barre de squelch ni de trait jaune, et les flèches macro ne
+changent plus le niveau FM. Le correctif décodeur C4FM 543b2f3e est
+reporté par cherry-pick (3d5d0102) : indicatif lu aussi dans les trames
+de communication.
