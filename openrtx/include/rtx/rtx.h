@@ -74,6 +74,7 @@ typedef struct
     char     dstar_ur[9];              /**< outside a D-STAR call      */
     char     dstar_rpt1[9];
     char     dstar_rpt2[9];
+    char     dstar_msg[21];            /**< D-STAR slow data message   */
     uint8_t  dv_synced;                /**< Header or frame locked     */
 }
 rtxStatus_t;
