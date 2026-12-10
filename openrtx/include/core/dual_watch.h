@@ -68,6 +68,17 @@ channel_t *dual_watch_focus_channel(void);
  */
 void dual_watch_get_ab(channel_t **ch_a, channel_t **ch_b);
 
+/**
+ * \brief Whether the user is editing: quick menu, a menu or an editor.
+ *
+ * Provided by the UI (weak default: never). While it is true the
+ * receiver stays on the edited VFO and the A/B alternation stops; it
+ * starts again when the main screen is back.
+ *
+ * @return true while editing.
+ */
+bool dual_watch_paused(void);
+
 #ifdef __cplusplus
 }
 #endif
