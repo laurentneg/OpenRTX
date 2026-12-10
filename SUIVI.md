@@ -1098,3 +1098,12 @@ Build C62 OK (FLASH 69,0 %, RAM 83,0 %). Captures
   ouvrent la saisie de fréquence de ce côté (5 au relâchement, appui
   long 5 = spectre). L'écran de saisie montre la fréquence TX du côté
   édité, plus celle du côté à l'écoute.
+
+**10/12 (19), C4FM : « --- » à la place de l'indicatif (non flashé).**
+Cause : le décodeur (`dv_link.c`, `pull_ysf`) ne prend l'indicatif
+source que dans l'en-tête (FI = header, CSD1 octets 10..19). Entrée
+tardive ou en-tête perdu (relais faible) : le texte publié reste
+« dg<n> », que la carte affichait « --- ». UI (bce26c26) : la carte montre
+« DG-ID n » et « No callsign yet », remplacés par l'indicatif dès qu'il
+arrive. Correctif décodeur décrit au coordinateur, non fait (travail en
+cours sur dv_link.c). Capture `captures/retours/C4FM_carte_dgid.png`.
