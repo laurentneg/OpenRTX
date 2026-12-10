@@ -22,6 +22,7 @@
 #include "core/voicePromptUtils.h"
 #include "core/spectrum.h"
 #include "hwconfig.h"
+#include "core/identity.h"
 
 #ifdef PLATFORM_TTWRPLUS
 #include "drivers/baseband/SA8x8.h"
@@ -2523,6 +2524,30 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
+/*
+ * NXDN source or dPMR own ID of a channel, as sent: its own value, or
+ * at 0 the one of its identity, shown as "Ident. 12152" so a channel
+ * value that overrides the identity is seen.
+ */
+static void _ui_ownIdText(char *buf, size_t len, const channel_t *ch,
+                          bool nxdn)
+{
+    identity_t id;
+    unsigned long v = nxdn ? ch->nxdn_src : ch->dpmr_own;
+
+    if (v != 0)
+    {
+        sniprintf(buf, len, "%lu", v);
+        return;
+    }
+    identity_resolve(&last_state.identities, ch->identity, &id);
+    v = nxdn ? id.nxdn_src : id.dpmr_own;
+    if (v != 0)
+        sniprintf(buf, len, "Ident. %lu", v);
+    else
+        sniprintf(buf, len, "Ident.");
+}
+
 static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= _ui_channelEditFieldCount(&_ui_ce_ch))
@@ -2632,10 +2657,7 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_NXDN_SRC:
             /* 0: the identity's source */
-            if (ch->nxdn_src == 0)
-                sniprintf(buf, max_len, "Ident.");
-            else
-                sniprintf(buf, max_len, "%u", ch->nxdn_src);
+            _ui_ownIdText(buf, max_len, ch, true);
             break;
         case CE_NXDN_DST:
             sniprintf(buf, max_len, "%u", ch->nxdn_dst);
@@ -2668,10 +2690,7 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         }
         case CE_DPMR_OWN:
-            if (ch->dpmr_own == 0)
-                sniprintf(buf, max_len, "Ident.");
-            else
-                sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_own);
+            _ui_ownIdText(buf, max_len, ch, false);
             break;
         case CE_DPMR_CALLED:
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
@@ -3002,14 +3021,16 @@ int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
         if (index == 0)
             sniprintf(buf, max_len, "%u", ch->nxdn_ran);
         else if (index == 1)
-            sniprintf(buf, max_len, "%u", ch->nxdn_src);
+            _ui_ownIdText(buf, max_len, ch, true);
         else
             sniprintf(buf, max_len, "%u", ch->nxdn_dst);
         return 0;
     }
     if (dv_shown_page == 3) {
-        sniprintf(buf, max_len, "%lu",
-                  (unsigned long)(index ? ch->dpmr_called : ch->dpmr_own));
+        if (index)
+            sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
+        else
+            _ui_ownIdText(buf, max_len, ch, false);
         return 0;
     }
     if (index == 0)
