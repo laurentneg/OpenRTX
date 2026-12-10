@@ -62,6 +62,23 @@ int dstar_header_decode(const uint8_t in[DSTAR_HDR_BITS], dstar_header_t *hdr);
  *
  * frames is 10 groups of 3 bytes, the slow-data field of ten voice frames.
  */
+/**
+ * \brief The header's 41 bytes, CRC included (as repeated in the slow data).
+ *
+ * @param hdr: the fields.
+ * @param raw: flags, RPT2, RPT1, UR, MY, suffix, CRC (low byte first).
+ */
+void dstar_header_pack(const dstar_header_t *hdr, uint8_t raw[41]);
+
+/**
+ * \brief Header fields from its 41 bytes (as repeated in the slow data).
+ *
+ * @param raw: flags, RPT2, RPT1, UR, MY, suffix, CRC (low byte first).
+ * @param hdr: the fields, filled even when the CRC fails.
+ * @return 0 when the CRC checks out, -1 otherwise.
+ */
+int dstar_header_unpack(const uint8_t raw[41], dstar_header_t *hdr);
+
 void dstar_slow_encode(const char msg[20], uint8_t frames[10][3]);
 int dstar_slow_decode(const uint8_t frames[10][3], char msg[20]);
 

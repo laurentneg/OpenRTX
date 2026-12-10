@@ -219,6 +219,22 @@ static void copy_field(char *dst, const uint8_t *src, unsigned n)
     memcpy(dst, src, n);
 }
 
+void dstar_header_pack(const dstar_header_t *hdr, uint8_t raw[41])
+{
+    uint16_t crc;
+
+    memset(raw, ' ', 41);
+    memcpy(raw, hdr->flags, 3);
+    memcpy(raw + 3, hdr->rpt2, 8);
+    memcpy(raw + 11, hdr->rpt1, 8);
+    memcpy(raw + 19, hdr->ur, 8);
+    memcpy(raw + 27, hdr->my, 8);
+    memcpy(raw + 35, hdr->sfx, 4);
+    crc = crc16(raw, 39);
+    raw[39] = (uint8_t) crc;
+    raw[40] = (uint8_t) (crc >> 8);
+}
+
 size_t dstar_sync_bits(uint8_t *bits)
 {
     unsigned i;
@@ -235,23 +251,17 @@ int dstar_header_encode(const dstar_header_t *hdr, uint8_t out[DSTAR_HDR_BITS])
     uint8_t info[330];
     uint8_t coded[660];
     uint8_t state = 0;
-    uint16_t crc;
     unsigned i;
 
     if (hdr == NULL || out == NULL)
         return -1;
 
-    memset(raw, ' ', sizeof(raw));
+    dstar_header_pack(hdr, raw);
     memcpy(raw, hdr->flags, 3);
     memcpy(raw + 3, hdr->rpt2, 8);
     memcpy(raw + 11, hdr->rpt1, 8);
     memcpy(raw + 19, hdr->ur, 8);
     memcpy(raw + 27, hdr->my, 8);
-    memcpy(raw + 35, hdr->sfx, 4);
-    crc = crc16(raw, 39);
-    raw[39] = (uint8_t) crc;
-    raw[40] = (uint8_t) (crc >> 8);
-
     memset(info, 0, sizeof(info));
     bits_from_bytes(raw, 41, info);
 
@@ -273,8 +283,6 @@ int dstar_header_decode(const uint8_t in[DSTAR_HDR_BITS], dstar_header_t *hdr)
     uint8_t coded[660];
     uint8_t info[330];
     uint8_t raw[41];
-    uint16_t got;
-    uint16_t expect;
 
     if (in == NULL || hdr == NULL)
         return -1;
@@ -284,7 +292,16 @@ int dstar_header_decode(const uint8_t in[DSTAR_HDR_BITS], dstar_header_t *hdr)
     deinterleave(air, coded);
     viterbi(coded, info);
     bytes_from_bits(info, 41, raw);
+    return dstar_header_unpack(raw, hdr);
+}
 
+int dstar_header_unpack(const uint8_t raw[41], dstar_header_t *hdr)
+{
+    uint16_t got;
+    uint16_t expect;
+
+    if (raw == NULL || hdr == NULL)
+        return -1;
     memset(hdr, 0, sizeof(*hdr));
     memcpy(hdr->flags, raw, 3);
     copy_field(hdr->rpt2, raw + 3, 8);
