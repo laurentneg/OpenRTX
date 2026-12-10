@@ -89,6 +89,11 @@ void state_init()
     /* First start: the preset scan ranges. */
     if (nvm_readScanRanges(&state.scan_ranges) < 0)
         scan_ranges_defaults(&state.scan_ranges);
+    if (nvm_readScanBanks(&state.scan_banks) < 0)
+    {
+        memset(&state.scan_banks, 0, sizeof(state.scan_banks));
+        state.scan_banks.flags = SCAN_BANKS_VALID;
+    }
 
     /*
      * Initialise remaining fields
@@ -342,6 +347,9 @@ void state_resetSettingsAndVfo()
     nvm_writeIdentities(&state.identities);
     scan_ranges_defaults(&state.scan_ranges);
     nvm_writeScanRanges(&state.scan_ranges);
+    memset(&state.scan_banks, 0, sizeof(state.scan_banks));
+    state.scan_banks.flags = SCAN_BANKS_VALID;
+    nvm_writeScanBanks(&state.scan_banks);
     state.dw_side_b = false;
     state.dw_focus_b = false;
     state.settings.dual_watch = 0;
