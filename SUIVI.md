@@ -1180,3 +1180,9 @@ données lentes), vidés en fin d'appel avec `dv_rx` (qui garde
 « MY > UR »). Format validé par le thread UI pour la carte appelant.
 Banc : « F4ABC/ID52 », UR CQCQCQ, RPT1/RPT2 relais et DIRECT, vidés en
 fin d'appel. Build OK.
+
+**10/12 (4), D-STAR : message des données lentes publié.** Demande du
+thread UI après l'appel de F5PFL/5100 (« 73's de Phil JN13RK », via
+F1ZWS B/G) : `dstar_msg[21]` dans `rtxStatus_t`, sans espaces de fin,
+rempli quand les 4 blocs sont reçus, vidé en fin d'appel. Banc : message
+publié avec et sans entrée tardive, vidé en fin d'appel. Build OK.
