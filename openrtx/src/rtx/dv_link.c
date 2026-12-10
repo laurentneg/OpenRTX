@@ -1081,6 +1081,7 @@ static int pull_ysf(rtxStatus_t *status)
     uint8_t packed[YSF_FRAME_BYTES];
     ysf_fich fich;
     uint8_t dch[20];
+    int dch_ok;
     char text[21];
     const uint8_t *payload;
     unsigned b;
@@ -1107,6 +1108,7 @@ static int pull_ysf(rtxStatus_t *status)
     auto_hint = 1;
     ysf_dibits_to_bytes(ysf_db + at, YSF_FRAME_DIBITS, packed);
     memset(dch, 0, sizeof(dch));
+    dch_ok = 1;
     if (!ysf_frame_decode(packed, &fich, dch, NULL, NULL)) {
         /*
          * The voice does not depend on the DCH: a frame whose FICH
@@ -1126,6 +1128,7 @@ static int pull_ysf(rtxStatus_t *status)
             return 0;
         }
         memset(dch, 0, sizeof(dch));
+        dch_ok = 0;
     }
     memmove(ysf_db, ysf_db + at + YSF_FRAME_DIBITS,
             ysf_dn - at - YSF_FRAME_DIBITS);
@@ -1149,6 +1152,19 @@ static int pull_ysf(rtxStatus_t *status)
      */
     if (fich.fi == YSF_FI_HEADER)
         ysf_keep_who(dch + 10);
+    /*
+     * Header lost (weak repeater, late entry): the source also rides
+     * in the communication frames, CSD1 of FN 0 in V/D mode 1 and Data
+     * FR (destination then source), the DCH of FN 1 in DN.
+     */
+    if (ysf_who[0] == '\0' && dch_ok &&
+        fich.fi == YSF_FI_COMMUNICATION) {
+        if (fich.dt == YSF_DT_VD_MODE2 && fich.fn == 1)
+            ysf_keep_who(dch);
+        else if ((fich.dt == YSF_DT_VD_MODE1 ||
+                  fich.dt == YSF_DT_DATA_FR) && fich.fn == 0)
+            ysf_keep_who(dch + 10);
+    }
     if (ysf_who[0] != '\0')
         sniprintf(text, sizeof(text), "%s dg%u", ysf_who, fich.sc);
     else
