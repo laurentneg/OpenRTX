@@ -1119,3 +1119,10 @@ Auto, pas de barre de squelch ni de trait jaune, et les flèches macro ne
 changent plus le niveau FM. Le correctif décodeur C4FM 543b2f3e est
 reporté par cherry-pick (3d5d0102) : indicatif lu aussi dans les trames
 de communication.
+
+**10/12 (21), scan des canaux numériques faibles (84d40267, non flashé).**
+Pour un canal numérique hors Auto, la sonde du scan prend comme seuil le
+plancher de bruit du balayage + 6 dB, borné entre -122 dBm et le seuil
+FM ; sans plancher connu, min(seuil FM, -118 dBm). Plancher : quart bas
+de chaque lot d'au moins 4 mesures, lissé. Constantes dans scan.h, cas
+ajoutés au Scan Test (96 assertions, 17 cas).
