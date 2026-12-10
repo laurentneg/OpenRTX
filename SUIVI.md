@@ -1234,6 +1234,31 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**10/12 (29), dual watch en édition, D-STAR, C4FM VW (non flashé).**
+- Quick menu en dual watch (1dceba69, 35b7a141) : pendant le quick
+  menu, un menu ou un éditeur, le récepteur passe sur le VFO édité et
+  l'alternance A/B s'arrête ; elle reprend sur l'écran principal.
+  Émulateur : menu ouvert sur B, BW passée à 12,5 ; aucune bascule
+  pendant le menu, B garde 12,5 et A 25 après plusieurs cycles.
+- D-STAR, cause principale trouvée : le dossier de build ui-refonte
+  avait C62_BASEBAND_DUMP=ON et BURST=ON (valeur par défaut du
+  CMakeLists), celui du fil numérique OFF. Le dump copie tout l'audio RX
+  48 kHz vers un anneau de 1 Mo en PSRAM et l'envoie sur l'UART par un
+  thread de priorité supérieure au codec, et coupe le log. Tous les
+  flashs ui-refonte l'avaient. Build désormais avec
+  -DC62_BASEBAND_DUMP=OFF -DC62_BASEBAND_DUMP_BURST=OFF.
+- En plus : pas d'écriture flash pendant TX/RX (fcb6166f : le code
+  tourne depuis cette flash, un effacement le bloque) ; redessin au
+  plus à 5 Hz pendant TX/RX, touches immédiates (cee4a44d). Le dual
+  watch ne bascule déjà pas en TX ni pendant un appel.
+- Gain micro D-STAR +6 dB (code du fil numérique, non modifié) : ×2
+  puis compression au-delà de 24000 ; pas d'effet de timing, mais un
+  micro déjà fort sera compressé.
+- Repris du fil numérique : 8bd45ee8 (IMBE), da09b81b (pool PSRAM
+  224 Ko), 08172e34 (C4FM VW en émission), f45c0ff1 (SUIVI).
+- Build C62 : FLASH 70,38 %, RAM 82,73 %, PSRAMAP 47,91 %. Avec le
+  dump ON, la PSRAM débordait de 92 Ko. Tests unitaires 6/6.
+
 **10/12 (28), ID NXDN et dPMR pris de l'identité (non flashé).**
 Laurent : le 12252 était dans le Src ID du canal ; il veut l'identité.
 - core (67056cb4) : la source NXDN et l'ID dPMR propre viennent
