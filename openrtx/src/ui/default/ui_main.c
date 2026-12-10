@@ -2307,32 +2307,44 @@ static bool _ui_callCard(callCard_t *c)
             if (_ui_dstarFields(c, ds.dstar_my, ds.dstar_sfx, ds.dstar_ur,
                                 ds.dstar_rpt1, ds.dstar_rpt2, dmsg))
                 break;
-            const char *r1 = last_state.dv.dstar_rpt1;
-            const char *r2 = last_state.dv.dstar_rpt2;
-            char rpt[12];
 
-#ifdef CONFIG_DVAUTO
-            dvAutoDet_t det;
-
-            if (ch->mode == OPMODE_AUTO && dv_link_auto_detected(&det) == 0 &&
-                det.heard == DV_HEARD_DSTAR)
+            /*
+             * No header yet (late entry): dv_rx holds "MY > UR" when the
+             * header came, or the slow-data message alone. The message
+             * is no callsign: it goes on its own line, under a caller
+             * still unknown, and the receiver's own RPT1/RPT2 settings
+             * are not shown as if heard.
+             */
+            if (gt == NULL)
             {
-                r1 = det.dstar_rpt1;
-                r2 = det.dstar_rpt2;
+                sniprintf(c->caller, sizeof(c->caller), "---");
+                sniprintf(c->name, sizeof(c->name), "No callsign yet");
+                sniprintf(c->msg, sizeof(c->msg), "%.20s",
+                          (dmsg[0] != '\0') ? dmsg : text);
+                break;
             }
-#endif
             sniprintf(c->caller, sizeof(c->caller), "%s", src);
             if (dst[0] != '\0')
-            {
                 sniprintf(c->dest, sizeof(c->dest), "%s", dst);
-                _ui_addChip(c, "UR %s", dst);
+            sniprintf(c->msg, sizeof(c->msg), "%s", dmsg);
+#ifdef CONFIG_DVAUTO
+            {
+                dvAutoDet_t det;
+                char rpt1[12];
+                char rpt2[12];
+
+                if (ch->mode == OPMODE_AUTO &&
+                    dv_link_auto_detected(&det) == 0 &&
+                    det.heard == DV_HEARD_DSTAR)
+                {
+                    _ui_squeeze(rpt1, sizeof(rpt1), det.dstar_rpt1, 8);
+                    _ui_squeeze(rpt2, sizeof(rpt2), det.dstar_rpt2, 8);
+                    if (rpt1[0] != '\0' && rpt2[0] != '\0')
+                        sniprintf(c->name, sizeof(c->name), "%s > %s",
+                                  rpt1, rpt2);
+                }
             }
-            _ui_squeeze(rpt, sizeof(rpt), r1, 8);
-            if (rpt[0] != '\0')
-                _ui_addChip(c, "R1 %s", rpt);
-            _ui_squeeze(rpt, sizeof(rpt), r2, 8);
-            if (rpt[0] != '\0')
-                _ui_addChip(c, "R2 %s", rpt);
+#endif
             break;
         }
 
