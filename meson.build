@@ -91,6 +91,7 @@ ui_src_default = ['openrtx/src/ui/default/ui.c',
                   'openrtx/src/ui/default/ui_contacts.c',
                   'openrtx/src/ui/default/ui_identities.c',
                   'openrtx/src/ui/default/ui_ranges.c',
+                  'openrtx/src/ui/default/ui_banks.c',
                   'openrtx/src/ui/default/ui_theme.c',
                   'openrtx/src/ui/default/ui_menu.c',
                   'openrtx/src/ui/default/ui_strings.c']

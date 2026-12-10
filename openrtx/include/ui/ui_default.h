@@ -88,7 +88,15 @@ enum uiScreen
     MENU_SCAN,
     MENU_RANGES,
     MENU_RANGE_EDIT,
+    MENU_BANK_EDIT,
+    MENU_BANK_CHANNELS,
+    MENU_CE_BANKS,
 };
+
+/* Banks made on the radio (core/scan_banks.h), and Skip scan. */
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+#define UI_OWN_BANKS
+#endif
 
 /**
  * Fields of the memory-channel editor (order depends on mode).
@@ -125,6 +133,8 @@ enum channelEditItems
     CE_DMR_TG,
     CE_DMR_LIST,
     CE_IDENTITY,
+    CE_BANKS,
+    CE_SKIP,
     CE_SAVE,
     CE_NUM
 };

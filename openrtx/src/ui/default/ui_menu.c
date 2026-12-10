@@ -8,6 +8,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <inttypes.h>
+#include "ui/ui_banks.h"
+#include "core/mem_list.h"
 #include "core/utils.h"
 #include "ui/ui_default.h"
 #include "ui/ui_theme.h"
@@ -828,7 +830,7 @@ int _ui_getBankName(char *buf, uint8_t max_len, uint8_t index)
     else
     {
         bankHdr_t bank;
-        result = cps_readBankHeader(&bank, index - 1);
+        result = mem_bankHeader(&bank, index - 1);
         if(result != -1)
             sniprintf(buf, max_len, "%s", bank.name);
     }
@@ -884,6 +886,9 @@ void _ui_drawMenuBank(ui_state_t* ui_state)
               color_white, currentLanguage->banks);
     // Print bank entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getBankName);
+#ifdef UI_OWN_BANKS
+    ui_drawBanksOverlay(ui_state->menu_selected);
+#endif
 }
 
 void _ui_drawMenuChannel(ui_state_t* ui_state)
@@ -2370,6 +2375,10 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     if (_ui_ceUsesIdentity(ch->mode))
         fields[n++] = CE_IDENTITY;
 #endif
+#ifdef UI_OWN_BANKS
+    fields[n++] = CE_BANKS;
+    fields[n++] = CE_SKIP;
+#endif
     fields[n++] = CE_SAVE;
     return n;
 }
@@ -2498,6 +2507,12 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_IDENTITY:
             sniprintf(buf, max_len, "Identity");
+            break;
+        case CE_BANKS:
+            sniprintf(buf, max_len, "Banks");
+            break;
+        case CE_SKIP:
+            sniprintf(buf, max_len, "Skip scan");
             break;
         case CE_SAVE:
             sniprintf(buf, max_len, "%s", currentLanguage->save);
@@ -2714,6 +2729,12 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             else
                 /* 0: whichever identity is the default at the time */
                 sniprintf(buf, max_len, "(default)");
+            break;
+        case CE_BANKS:
+            ui_bankMaskText(ui_bnk.ce_mask, buf, max_len);
+            break;
+        case CE_SKIP:
+            sniprintf(buf, max_len, "%s", ui_bnk.ce_skip ? "Yes" : "No");
             break;
         case CE_SAVE:
             buf[0] = '\0';

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/mem_list.h"
 #include "core/scan.h"
 #include "ui/ui_theme.h"
 #include "interfaces/platform.h"
@@ -1617,7 +1618,17 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
                           int side)
 {
     if (mem)
+    {
+        /* In a bank the index is a position: show the channel number. */
+        if (last_state.bank_enabled)
+        {
+            int ch = mem_bankChannel(last_state.bank, index);
+
+            if (ch >= 0)
+                index = (uint16_t)ch;
+        }
         sniprintf(buf, len, "%u", (unsigned)(index + 1));
+    }
     else if (side == 1 || (side < 0 && last_state.dw_side_b))
         sniprintf(buf, len, "VFO B");
     else

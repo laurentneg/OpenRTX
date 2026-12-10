@@ -71,6 +71,7 @@
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
 #include "ui/ui_ranges.h"
+#include "ui/ui_banks.h"
 #include "ui/ui_theme.h"
 #include "core/mem_list.h"
 #include "core/scan.h"
@@ -960,6 +961,18 @@ static uint16_t _ui_focusMemIndex(void)
     return state.channel_index;
 }
 
+/* Channel number of the focus memory: in a bank, its index is a position. */
+static uint16_t _ui_focusMemSlot(void)
+{
+    uint16_t idx = _ui_focusMemIndex();
+    int ch;
+
+    if (!state.bank_enabled)
+        return idx;
+    ch = mem_bankChannel(state.bank, idx);
+    return (ch < 0) ? idx : (uint16_t)ch;
+}
+
 /**
  * Put the VFO snapshot back on the edit-focus side.
  */
@@ -988,10 +1001,10 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
     if(state.bank_enabled)
     {
         bankHdr_t bank = { 0 };
-        cps_readBankHeader(&bank, state.bank);
+        mem_bankHeader(&bank, state.bank);
         if((channel_index < 0) || (channel_index >= bank.ch_count))
             return -1;
-        channel_index = cps_readBankData(state.bank, channel_index);
+        channel_index = mem_bankChannel(state.bank, channel_index);
     }
 
     int result = cps_readChannel(&channel, channel_index);
@@ -1150,6 +1163,9 @@ static void _ui_startEditChannel(uint16_t index)
     ui_state.creating_channel = false;
     ui_state.menu_selected = 0;
     ui_state.edit_mode = false;
+    /* Banks and Skip scan are kept apart: edited on copies too. */
+    ui_bnk.ce_mask = scan_banks_of(&state.scan_banks, index);
+    ui_bnk.ce_skip = scan_skip(&state.scan_banks, index);
     state.ui_screen = MENU_CHANNEL_EDIT;
 }
 
@@ -1290,6 +1306,13 @@ static int _ui_commitEditChannel(bool *sync_rtx)
     int result = cps_writeChannel(ch, ui_state.save_channel_index);
     if (result == 0)
     {
+#ifdef UI_OWN_BANKS
+        scan_banks_set_of(&state.scan_banks, ui_state.save_channel_index,
+                          ui_bnk.ce_mask);
+        scan_set_skip(&state.scan_banks, ui_state.save_channel_index,
+                      ui_bnk.ce_skip);
+        nvm_writeScanBanks(&state.scan_banks);
+#endif
         _ui_refreshShownChannel(&ch, ui_state.save_channel_index, sync_rtx);
         state.ui_screen     = MENU_CHANNEL;
         ui_state.menu_selected = ui_state.save_channel_index;
@@ -1747,7 +1770,7 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
         ch->ysf_dt = (uint8_t) ((ch->ysf_dt + (dir > 0 ? 1 : 3)) & 3);
     _ui_focusChannelChanged(ch, sync_rtx);
     if (_ui_focusIsMem())
-        cps_writeChannel(*ch, _ui_focusMemIndex());
+        cps_writeChannel(*ch, _ui_focusMemSlot());
 }
 
 static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
@@ -1769,7 +1792,7 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
                 channel_t *ch = dual_watch_focus_channel();
                 _ui_focusChannelChanged(ch, sync_rtx);
                 if (_ui_focusIsMem())
-                    cps_writeChannel(*ch, _ui_focusMemIndex());
+                    cps_writeChannel(*ch, _ui_focusMemSlot());
             }
             ui_state.edit_mode = false;
         }
@@ -1823,7 +1846,7 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
                 ch->nxdn_dst = (uint16_t) cur;
             _ui_focusChannelChanged(ch, sync_rtx);
             if (_ui_focusIsMem())
-                cps_writeChannel(*ch, _ui_focusMemIndex());
+                cps_writeChannel(*ch, _ui_focusMemSlot());
         }
         if (msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
             dir = 1;
@@ -3019,7 +3042,7 @@ static void _ui_scanStopped(bool keep, bool *sync_rtx)
 
 /* Name of the range a VFO scan went on with, shown for a while. */
 #define RANGE_BUBBLE_MS 1500
-static char      range_bubble[SCAN_RANGE_LABEL_LEN + 1];
+static char      range_bubble[16];
 static long long range_bubble_end;
 
 static bool _ui_scanIsVfo(void)
@@ -3051,6 +3074,13 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
             /* VFO scan: P1/P2 = previous/next range, None included. */
             if (scan_cycle_range((msg.keys & KEY_F2) != 0, range_bubble,
                                  sizeof(range_bubble), sync_rtx))
+                range_bubble_end = getTick() + RANGE_BUBBLE_MS;
+        }
+        else if (msg.keys & KEY_F1)
+        {
+            /* Memory scan: P1 = next bank, all the channels included. */
+            if (scan_cycle_bank(true, range_bubble, sizeof(range_bubble),
+                                sync_rtx))
                 range_bubble_end = getTick() + RANGE_BUBBLE_MS;
         }
         else if (msg.keys & (KEY_F2 | KEY_HASH))
@@ -4577,6 +4607,241 @@ static void _ui_rangeEditEvent(kbd_msg_t msg)
     }
 }
 
+#ifdef UI_OWN_BANKS
+/*
+ * Banks made on the radio. Menu > Banks: OK uses the bank (as before),
+ * # edits it, P1 adds one, P2 deletes it. The card: label, then the
+ * channels, ticked in a list of the memory channels. The channel editor
+ * ticks the banks of a channel in the same way.
+ */
+static void _ui_bankEditStart(uint8_t slot, bool is_new)
+{
+    ui_bnk.slot = slot;
+    ui_bnk.cur = state.scan_banks.b[slot];
+    ui_bnk.is_new = is_new;
+    ui_bnk.row = is_new ? BKE_LABEL : BKE_CHANNELS;
+    ui_bnk.typing = false;
+    ui_bnk.confirm_delete = false;
+    if (is_new)
+    {
+        memset(&ui_bnk.cur, 0, sizeof(ui_bnk.cur));
+        sniprintf(ui_bnk.cur.label, SCAN_BANK_LABEL_LEN, "Bank %u",
+                  slot + 1);
+        ui_bnk.cur.used = 1;    /* in the table once saved */
+    }
+    state.ui_screen = MENU_BANK_EDIT;
+}
+
+static void _ui_bankDelete(uint8_t pos)
+{
+    uint8_t slot = scan_banks_slot_at(&state.scan_banks, pos);
+
+    if (slot >= SCAN_BANK_MAX)
+        return;
+    memset(&state.scan_banks.b[slot], 0, sizeof(state.scan_banks.b[slot]));
+    nvm_writeScanBanks(&state.scan_banks);
+    /* The bank in use moves up, or goes for all the channels. */
+    if (state.bank_enabled && state.bank == pos)
+    {
+        state.bank_enabled = false;
+        state.bank = 0;
+    }
+    else if (state.bank_enabled && state.bank > pos)
+        state.bank--;
+    if (ui_state.menu_selected > scan_banks_count(&state.scan_banks))
+        ui_state.menu_selected--;
+    ui_banksNotice("Deleted");
+}
+
+static bool _ui_banksMenuKeys(kbd_msg_t msg, bool *f1Handled)
+{
+    uint8_t sel = ui_state.menu_selected;
+
+    if (ui_bnk.confirm_delete)
+    {
+        if (msg.keys == 0 || msg.long_press)
+            return true;
+        if ((msg.keys & KEY_ENTER) && sel > 0)
+            _ui_bankDelete((uint8_t)(sel - 1));
+        if (msg.keys & (KEY_ENTER | KEY_ESC))
+            ui_bnk.confirm_delete = false;
+        return true;
+    }
+    if (msg.keys == 0 || msg.long_press)
+        return false;
+    if (msg.keys & KEY_F1)
+    {
+        uint8_t slot = scan_banks_free_slot(&state.scan_banks);
+
+        *f1Handled = true;
+        if (slot >= SCAN_BANK_MAX)
+            ui_banksNotice("10 banks at most");
+        else
+            _ui_bankEditStart(slot, true);
+        return true;
+    }
+    if ((msg.keys & (KEY_HASH | KEY_F2)) && sel > 0)
+    {
+        uint8_t slot = scan_banks_slot_at(&state.scan_banks,
+                                          (uint8_t)(sel - 1));
+
+        if (slot >= SCAN_BANK_MAX)
+            return true;
+        if (msg.keys & KEY_HASH)
+            _ui_bankEditStart(slot, false);
+        else
+            ui_bnk.confirm_delete = true;
+        return true;
+    }
+    return false;
+}
+
+static void _ui_bankChannelsOpen(void)
+{
+    channel_t ch;
+
+    ui_bnk.chk_n = 0;
+    for (uint16_t i = 0; i < SCAN_BANK_CHANNELS; i++)
+        if (cps_readChannel(&ch, i) == 0)
+            ui_bnk.chk_ch[ui_bnk.chk_n++] = (uint8_t)i;
+    ui_bnk.chk_pos = 0;
+    state.ui_screen = MENU_BANK_CHANNELS;
+}
+
+static void _ui_bankSave(void)
+{
+    scanBank_t *c = &ui_bnk.cur;
+
+    if (c->label[0] == '\0' || c->label[0] == ' ')
+    {
+        ui_banksNotice("A label is needed");
+        return;
+    }
+    c->used = 1;
+    state.scan_banks.b[ui_bnk.slot] = *c;
+    nvm_writeScanBanks(&state.scan_banks);
+    ui_bnk.is_new = false;
+    ui_banksNotice("Saved");
+    state.ui_screen = MENU_BANK;
+    ui_state.menu_selected =
+        (uint8_t)(scan_banks_row_of(&state.scan_banks, ui_bnk.slot) + 1);
+}
+
+static void _ui_bankEditEvent(kbd_msg_t msg)
+{
+    char *b = ui_state.new_channel_name;
+
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_bnk.typing)
+    {
+        if (msg.keys & KEY_ENTER)
+        {
+            const char *v;
+
+            _ui_textInputConfirm(b);
+            v = (b[0] == '_') ? "" : b;
+            memset(ui_bnk.cur.label, 0, SCAN_BANK_LABEL_LEN);
+            memcpy(ui_bnk.cur.label, v, strnlen(v, SCAN_BANK_LABEL_LEN));
+            ui_bnk.typing = false;
+        }
+        else if (msg.keys & KEY_ESC)
+            ui_bnk.typing = false;
+        else if (msg.keys & KEY_F2)
+            _ui_textInputDel(b);
+        else if (input_isCharPressed(msg))
+            _ui_textInputKeypad(b, SCAN_BANK_LABEL_LEN, msg, false);
+        return;
+    }
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_bnk.row = (ui_bnk.row > 0) ? ui_bnk.row - 1 : BKE_ROWS - 1;
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_bnk.row = (uint8_t)((ui_bnk.row + 1) % BKE_ROWS);
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (ui_bnk.row == BKE_SAVE)
+            _ui_bankSave();
+        else if (ui_bnk.row == BKE_CHANNELS)
+            _ui_bankChannelsOpen();
+        else
+        {
+            size_t sz = sizeof(ui_state.new_channel_name);
+
+            scan_bank_label(&ui_bnk.cur, b, sz);
+            if (b[0] == '\0')
+                _ui_textInputReset(b, sz);
+            else
+                _ui_textInputResume(b);
+            ui_bnk.typing = true;
+        }
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        state.ui_screen = MENU_BANK;
+        if (!ui_bnk.is_new)
+            ui_state.menu_selected = (uint8_t)(scan_banks_row_of(
+                                     &state.scan_banks, ui_bnk.slot) + 1);
+    }
+}
+
+static void _ui_checkMove(kbd_msg_t msg, uint8_t n)
+{
+    if (n == 0)
+        return;
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_bnk.chk_pos = (ui_bnk.chk_pos > 0) ? ui_bnk.chk_pos - 1
+                                              : (uint8_t)(n - 1);
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_bnk.chk_pos = (uint8_t)((ui_bnk.chk_pos + 1) % n);
+}
+
+static void _ui_bankChannelsEvent(kbd_msg_t msg)
+{
+    if (msg.keys == 0)
+        return;
+    _ui_checkMove(msg, ui_bnk.chk_n);
+    if (msg.long_press)
+        return;
+    if ((msg.keys & KEY_ENTER) && ui_bnk.chk_pos < ui_bnk.chk_n)
+    {
+        uint8_t ch = ui_bnk.chk_ch[ui_bnk.chk_pos];
+
+        scan_bank_set(&ui_bnk.cur, ch, !scan_bank_has(&ui_bnk.cur, ch));
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        ui_bnk.row = BKE_CHANNELS;
+        state.ui_screen = MENU_BANK_EDIT;
+    }
+}
+
+static void _ui_channelBanksEvent(kbd_msg_t msg)
+{
+    uint8_t n = scan_banks_count(&state.scan_banks);
+
+    if (msg.keys == 0)
+        return;
+    _ui_checkMove(msg, n);
+    if (msg.long_press)
+        return;
+    if ((msg.keys & KEY_ENTER) && ui_bnk.chk_pos < n)
+    {
+        uint8_t slot = scan_banks_slot_at(&state.scan_banks,
+                                          ui_bnk.chk_pos);
+
+        if (slot < SCAN_BANK_MAX)
+            ui_bnk.ce_mask ^= (uint16_t)(1u << slot);
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        state.ui_screen = MENU_CHANNEL_EDIT;
+        ui_state.menu_selected = ui_bnk.ce_row;
+    }
+}
+#endif /* UI_OWN_BANKS */
+
 /*
  * Menu positions (G). Each list screen keeps its selected row while the
  * menus are open, so going back lands on the row that was left, with
@@ -4664,7 +4929,7 @@ static uint16_t _ui_listCount(uint8_t screen)
 
             /* Row 0 is "All channels", then the banks. */
             n = 1;
-            while (n < 255 && cps_readBankHeader(&b, (uint16_t)(n - 1)) != -1)
+            while (n < 255 && mem_bankHeader(&b, (uint16_t)(n - 1)) != -1)
                 n++;
             break;
         }
@@ -4824,10 +5089,10 @@ static bool _ui_memLoadable(int32_t idx)
     {
         bankHdr_t bank = { 0 };
 
-        if (cps_readBankHeader(&bank, state.bank) == -1 ||
+        if (mem_bankHeader(&bank, state.bank) == -1 ||
             idx >= bank.ch_count)
             return false;
-        at = cps_readBankData(state.bank, (uint16_t)idx);
+        at = mem_bankChannel(state.bank, (uint16_t)idx);
         if (at < 0)
             return false;
     }
@@ -5648,6 +5913,17 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             case MENU_RANGE_EDIT:
                 _ui_rangeEditEvent(msg);
                 break;
+#ifdef UI_OWN_BANKS
+            case MENU_BANK_EDIT:
+                _ui_bankEditEvent(msg);
+                break;
+            case MENU_BANK_CHANNELS:
+                _ui_bankChannelsEvent(msg);
+                break;
+            case MENU_CE_BANKS:
+                _ui_channelBanksEvent(msg);
+                break;
+#endif
             // Zone menu screen
             case MENU_BANK:
             // Channel menu screen
@@ -5655,6 +5931,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #ifndef CONFIG_CONTACTS_DB
             // Contacts menu screen
             case MENU_CONTACTS:
+#endif
+#ifdef UI_OWN_BANKS
+                if (state.ui_screen == MENU_BANK &&
+                    _ui_banksMenuKeys(msg, &f1Handled))
+                    break;
 #endif
                 if (_ui_listLongKeys(msg))
                     break;
@@ -5675,7 +5956,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         // manu_selected is 0-based
                         // bank 0 means "All Channel" mode
                         // banks (1, n) are mapped to banks (0, n-1)
-                        if(cps_readBankHeader(&bank, ui_state.menu_selected) != -1)
+                        if(mem_bankHeader(&bank, ui_state.menu_selected) != -1)
                             ui_state.menu_selected += 1;
                     }
                     else if(state.ui_screen == MENU_CHANNEL)
@@ -5709,7 +5990,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         else
                         {
                             state.bank_enabled = true;
-                            result = cps_readBankHeader(&newbank, ui_state.menu_selected - 1);
+                            result = mem_bankHeader(&newbank, ui_state.menu_selected - 1);
                         }
                         if(result != -1)
                         {
@@ -7529,6 +7810,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             ech->fm.txToneEn = !ech->fm.txToneEn;
                             ech->fm.rxToneEn = ech->fm.txToneEn;
                             break;
+                        case CE_BANKS:
+                            ui_bnk.chk_pos = 0;
+                            ui_bnk.ce_row = ui_state.menu_selected;
+                            state.ui_screen = MENU_CE_BANKS;
+                            break;
+                        case CE_SKIP:
+                            ui_bnk.ce_skip = !ui_bnk.ce_skip;
+                            break;
                         default:
                             if (_ui_ceIsDvText(field))
                             {
@@ -7590,6 +7879,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     uint16_t idx = ui_state.save_channel_index;
 
                     cps_deleteChannel(dummy, idx);
+#ifdef UI_OWN_BANKS
+                    /* A channel made later in the slot starts afresh. */
+                    scan_banks_forget(&state.scan_banks, idx);
+                    nvm_writeScanBanks(&state.scan_banks);
+#endif
                     /* The channel on air is gone: the radio goes to VFO. */
                     if (state.channel_is_mem && state.channel_index == idx)
                     {
@@ -8026,6 +8320,17 @@ bool ui_updateGUI()
         case MENU_RANGES:
             ui_drawRangesList();
             break;
+#ifdef UI_OWN_BANKS
+        case MENU_BANK_EDIT:
+            ui_drawBankEdit(ui_bnk.typing ? ui_state.new_channel_name : NULL);
+            break;
+        case MENU_BANK_CHANNELS:
+            ui_drawBankChannels();
+            break;
+        case MENU_CE_BANKS:
+            ui_drawChannelBanks();
+            break;
+#endif
         case MENU_RANGE_EDIT:
             if (!ui_rng.typing)
                 ui_drawRangeEdit(NULL);
