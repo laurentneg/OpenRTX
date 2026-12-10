@@ -5061,6 +5061,28 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     {
                         _ui_enterSpectrum();
                     }
+                    /*
+                     * Dual watch, focus on the VFO side: digits type its
+                     * frequency, as on the VFO screen (5 on release, so
+                     * a long 5 still opens the spectrum).
+                     */
+                    else if (key5_armed && !(msg.keys & KEY_5))
+                    {
+                        key5_armed = false;
+                        if (msg.keys == 0)
+                            _ui_openVfoDigit(5);
+                    }
+                    else if (!_ui_focusIsMem() && msg.keys == KEY_5 &&
+                             !msg.long_press)
+                    {
+                        key5_armed = true;
+                    }
+                    else if (!_ui_focusIsMem() && !msg.long_press &&
+                             input_isNumberPressed(msg) &&
+                             (msg.keys & ~KBD_NUM_MASK) == 0)
+                    {
+                        _ui_openVfoDigit(input_getPressedNumber(msg));
+                    }
                     else if (msg.long_press && (msg.keys & KEY_HASH))
                     {
                         channel_t *fch = dual_watch_focus_channel();

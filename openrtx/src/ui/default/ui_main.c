@@ -954,11 +954,16 @@ void _ui_drawVFOMiddleInput(ui_state_t* ui_state)
             gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
                       color_white, ui_state->new_rx_freq_buf);
         }
+        /* The TX frequency of the side being edited (dual watch). */
+        const channel_t *fch = &last_state.channel;
+
+        if (last_state.settings.dual_watch &&
+            last_state.dw_focus_b != last_state.dw_side_b)
+            fch = &last_state.dw_channel;
         gfx_print(layout.line3_large_pos, layout.input_font, TEXT_ALIGN_CENTER,
                   color_white, tx_show,
-                  (unsigned long)last_state.channel.tx_frequency / 1000000,
-                  (unsigned long)(last_state.channel.tx_frequency % 1000000)
-                      / 100);
+                  (unsigned long)fch->tx_frequency / 1000000,
+                  (unsigned long)(fch->tx_frequency % 1000000) / 100);
     }
     else if(ui_state->input_set == SET_TX)
     {
