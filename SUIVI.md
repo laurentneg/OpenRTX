@@ -1144,6 +1144,35 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   FM) ; le balayage reste en FM. En HOLD, la colonne du centre suit le
   niveau reçu, et l'étiquette affiche HOLD AM / USB / LSB.
 
+**10/12 (23), retours N et O, carte D-STAR (non flashé).**
+- Carte D-STAR (4c5b70d1, d9607d50, 0b4612d7) : lue sur les champs
+  publiés par le décodeur. « MY/SFX » en gros, « RPT1 > RPT2 » dessous,
+  puis le message des données lentes en gris clair, puis « > UR ». Si la
+  place manque, le message passe avant la ligne UR. Commande `call` de
+  l'émulateur : `my= sfx= ur= r1= r2= msg=` (cecd37ab).
+- N (8de9220c) : barre de progression sous les puces pendant un scan
+  (mémoire et VFO), sur le panneau actif en dual watch.
+- O, plages de scan VFO (886b1395, cf38f293, 992791f1, 714caf0d) :
+  - plus de limite à ±1 MHz : avec la plage par défaut None, le scan VFO
+    couvre toute la bande que le récepteur accepte autour du VFO, puis
+    repart du début. Listes jusqu'à 65535 pas ; les fréquences hors
+    réception ne sont pas sondées ;
+  - Menu > Scan > Ranges : jusqu'à 16 plages nommées (10 caractères,
+    borne basse, borne haute, pas : celui du VFO ou un pas fixe).
+    Préremplies : 2 m, 70 cm, Air (118-137), PMR446, Marine VHF. OK
+    édite, P1 ajoute, P2 supprime, # fait la plage par défaut ;
+  - Menu > Scan > Default range (ancien « VFO range ») : None ou une
+    plage ;
+  - pendant un scan VFO, P1/P2 passent à la plage précédente/suivante
+    (None compris), bulle avec son nom 1,5 s. L'exclusion d'une
+    fréquence passe sur # en scan VFO (P2 l'exclut toujours en scan
+    mémoire) ;
+  - stockage C62 : 2 pages de 4 Ko à 0xE000 de la partition (magic
+    OSL1, séquence, longueur, CRC), la zone pourra grandir pour les
+    banques (P). Émulateur : scan_ranges.bin.
+- Tests : Scan Test 105 assertions / 18 cas, Scan Ranges Test 28 / 4,
+  YSF, Contacts, Identity OK. Build C62 OK (FLASH 69,8 %, RAM 83,8 %).
+
 **10/12 (1), C4FM : indicatif sans l'en-tête (relais faible).** Laurent
 reçoit bien le relais C4FM (il était juste trop faible), mais l'appelant
 restait en « --- ». L'indicatif ne venait que de la trame d'en-tête ; il
