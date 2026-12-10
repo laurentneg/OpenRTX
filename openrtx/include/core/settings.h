@@ -89,6 +89,10 @@ typedef enum
 }
 scan_resume_t;
 
+/*
+ * No longer used: the VFO scan covers the default range of
+ * core/scan_ranges.h. Kept so that the settings keep their layout.
+ */
 typedef enum
 {
     SCAN_RANGE_1MHZ = 0,   /* VFO +-1 MHz                     */

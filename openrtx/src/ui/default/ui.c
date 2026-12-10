@@ -70,6 +70,7 @@
 #include "core/freq_limits.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
+#include "ui/ui_ranges.h"
 #include "ui/ui_theme.h"
 #include "core/mem_list.h"
 #include "core/scan.h"
@@ -3016,6 +3017,19 @@ static void _ui_scanStopped(bool keep, bool *sync_rtx)
     state.tuner_mode = state.channel_is_mem ? CH : VFO;
 }
 
+/* Name of the range a VFO scan went on with, shown for a while. */
+#define RANGE_BUBBLE_MS 1500
+static char      range_bubble[SCAN_RANGE_LABEL_LEN + 1];
+static long long range_bubble_end;
+
+static bool _ui_scanIsVfo(void)
+{
+    scanView_t v;
+
+    scan_view(&v);
+    return !v.mem;
+}
+
 static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
 {
     if (scan_is_on())
@@ -3032,7 +3046,14 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
             return true;
         else if (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT))
             scan_next(false);
-        else if (msg.keys & KEY_F2)
+        else if ((msg.keys & (KEY_F1 | KEY_F2)) && _ui_scanIsVfo())
+        {
+            /* VFO scan: P1/P2 = previous/next range, None included. */
+            if (scan_cycle_range((msg.keys & KEY_F2) != 0, range_bubble,
+                                 sizeof(range_bubble), sync_rtx))
+                range_bubble_end = getTick() + RANGE_BUBBLE_MS;
+        }
+        else if (msg.keys & (KEY_F2 | KEY_HASH))
             scan_next(true);
         star_armed = false;
         return true;
@@ -3070,6 +3091,8 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
     return false;
 }
 
+static void _ui_rangesOpen(void);
+
 /*
  * Menu > Scan: start, and the settings. Up/Down/knob change the value
  * while editing (OK), as in the other settings pages.
@@ -3098,8 +3121,11 @@ static void _ui_menuScanEvent(kbd_msg_t msg, bool *sync_rtx)
                     ((state.settings.scan_resume + (up ? 2 : 1)) % 3);
                 break;
             case SC_RANGE:
-                state.settings.scan_range = (uint8_t)
-                    ((state.settings.scan_range + (up ? 2 : 1)) % 3);
+                /* None, then the ranges of Menu > Scan > Ranges. */
+                state.scan_ranges.def =
+                    scan_ranges_cycle(&state.scan_ranges,
+                                      state.scan_ranges.def, down);
+                nvm_writeScanRanges(&state.scan_ranges);
                 break;
             default:
                 break;
@@ -3115,6 +3141,11 @@ static void _ui_menuScanEvent(kbd_msg_t msg, bool *sync_rtx)
         _ui_menuBack(MENU_TOP);
     else if (msg.keys & KEY_ENTER)
     {
+        if (ui_state.menu_selected == SC_RANGES)
+        {
+            _ui_rangesOpen();
+            return;
+        }
         if (ui_state.menu_selected != SC_START)
         {
             ui_state.edit_mode = true;
@@ -4265,6 +4296,288 @@ static void _ui_identityEditEvent(kbd_msg_t msg, bool *sync_rtx)
 #endif /* CONFIG_IDENTITIES */
 
 /*
+ * Menu > Scan > Ranges: named ranges for the VFO scan. OK edits, #
+ * makes the selected one the default (again: None), P1 adds, P2
+ * deletes. On the card, OK types the label or a bound (digits as on
+ * the VFO, the missing ones being zeros) and cycles the step.
+ */
+static char rng_typed[16];
+
+static void _ui_rangesOpen(void)
+{
+    uint8_t count = scan_ranges_count(&state.scan_ranges);
+
+    ui_rng.confirm_delete = false;
+    ui_rng.typing = false;
+    ui_rng.notice = NULL;
+    if (ui_rng.pos >= count)
+        ui_rng.pos = count ? (uint8_t)(count - 1) : 0;
+    state.ui_screen = MENU_RANGES;
+}
+
+static void _ui_rangeEditStart(uint8_t slot, bool is_new)
+{
+    ui_rng.slot = slot;
+    ui_rng.cur = state.scan_ranges.r[slot];
+    ui_rng.is_new = is_new;
+    ui_rng.row = RGE_LABEL;
+    ui_rng.typing = false;
+    ui_rng.confirm_delete = false;
+    state.ui_screen = MENU_RANGE_EDIT;
+}
+
+static void _ui_rangesListEvent(kbd_msg_t msg, bool *f1Handled)
+{
+    scanRangeTable_t *t = &state.scan_ranges;
+    uint8_t count = scan_ranges_count(t);
+    uint8_t slot = scan_ranges_slot_at(t, ui_rng.pos);
+
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_rng.confirm_delete)
+    {
+        if ((msg.keys & KEY_ENTER) && slot < SCAN_RANGE_MAX)
+        {
+            memset(&t->r[slot], 0, sizeof(t->r[slot]));
+            if (t->def == slot + 1)
+                t->def = 0;
+            nvm_writeScanRanges(t);
+            if (ui_rng.pos > 0 && ui_rng.pos >= scan_ranges_count(t))
+                ui_rng.pos--;
+            ui_rangesNotice("Deleted");
+        }
+        if (msg.keys & (KEY_ENTER | KEY_ESC))
+            ui_rng.confirm_delete = false;
+        return;
+    }
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_rng.pos = (ui_rng.pos > 0) ? ui_rng.pos - 1
+                                      : (uint8_t)(count ? count - 1 : 0);
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_rng.pos = (uint8_t)((ui_rng.pos + 1) % (count ? count : 1));
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (slot < SCAN_RANGE_MAX)
+            _ui_rangeEditStart(slot, false);
+    }
+    else if (msg.keys & KEY_HASH)
+    {
+        if (slot < SCAN_RANGE_MAX)
+        {
+            bool was = (t->def == slot + 1);
+
+            t->def = was ? 0 : (uint8_t)(slot + 1);
+            nvm_writeScanRanges(t);
+            ui_rangesNotice(was ? "Default: None" : "Default range");
+        }
+    }
+    else if (msg.keys & KEY_F1)
+    {
+        uint8_t free_slot = scan_ranges_free_slot(t);
+        scanRange_t *r = &ui_rng.cur;
+
+        *f1Handled = true;
+        if (free_slot >= SCAN_RANGE_MAX)
+        {
+            ui_rangesNotice("16 ranges at most");
+            return;
+        }
+        _ui_rangeEditStart(free_slot, true);
+        memset(r, 0, sizeof(*r));
+        sniprintf(r->label, SCAN_RANGE_LABEL_LEN, "Range %u",
+                  free_slot + 1);
+        /* A start: the band around the VFO, +-1 MHz. */
+        r->lo = state.channel.rx_frequency - 1000000u;
+        r->hi = state.channel.rx_frequency + 1000000u;
+    }
+    else if (msg.keys & KEY_F2)
+    {
+        if (slot < SCAN_RANGE_MAX)
+            ui_rng.confirm_delete = true;
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        state.ui_screen = MENU_SCAN;
+        ui_state.menu_selected = SC_RANGES;
+    }
+}
+
+/* "118.----": the digits typed so far, on the VFO entry grid. */
+static void _ui_rangeTypedText(void)
+{
+    uint8_t digits = _ui_freq_digits();
+    uint8_t mhz = (uint8_t)(digits - 4);
+    uint8_t n = 0;
+    uint64_t coef = 100;
+
+    for (uint8_t i = 1; i < digits; i++)
+        coef *= 10;
+    for (uint8_t i = 1; i <= digits && (size_t)n + 2 < sizeof(rng_typed); i++)
+    {
+        if (i == mhz + 1)
+            rng_typed[n++] = '.';
+        if (i <= ui_state.input_position)
+            rng_typed[n++] = (char)('0' + (ui_state.new_rx_frequency / coef)
+                                          % 10);
+        else
+            rng_typed[n++] = '-';
+        coef /= 10;
+    }
+    rng_typed[n] = '\0';
+}
+
+static void _ui_rangeTypeStart(void)
+{
+    char *b = ui_state.new_channel_name;
+    size_t sz = sizeof(ui_state.new_channel_name);
+
+    switch (ui_rng.row)
+    {
+        case RGE_LABEL:
+            scan_range_label(&ui_rng.cur, b, sz);
+            if (b[0] == '\0')
+                _ui_textInputReset(b, sz);
+            else
+                _ui_textInputResume(b);
+            break;
+        case RGE_LO:
+        case RGE_HI:
+            ui_state.input_position = 0;
+            ui_state.new_rx_frequency = 0;
+            _ui_rangeTypedText();
+            break;
+        case RGE_STEP:
+        {
+            /* VFO step, then the steps of the VFO. */
+            uint32_t s = ui_rng.cur.step;
+            size_t i;
+
+            for (i = 0; i < n_freq_steps; i++)
+                if (freq_steps[i] == s)
+                    break;
+            if (s == 0)
+                ui_rng.cur.step = freq_steps[0];
+            else if (i + 1 < n_freq_steps)
+                ui_rng.cur.step = freq_steps[i + 1];
+            else
+                ui_rng.cur.step = 0;
+            return;
+        }
+        default:
+            return;
+    }
+    ui_rng.typing = true;
+}
+
+static void _ui_rangeTypeDone(void)
+{
+    char *b = ui_state.new_channel_name;
+    scanRange_t *c = &ui_rng.cur;
+
+    if (ui_rng.row == RGE_LABEL)
+    {
+        const char *v;
+
+        _ui_textInputConfirm(b);
+        v = (b[0] == '_') ? "" : b;
+        memset(c->label, 0, SCAN_RANGE_LABEL_LEN);
+        memcpy(c->label, v, strnlen(v, SCAN_RANGE_LABEL_LEN));
+    }
+    else if (ui_state.input_position > 0)
+    {
+        if (ui_rng.row == RGE_LO)
+            c->lo = ui_state.new_rx_frequency;
+        else
+            c->hi = ui_state.new_rx_frequency;
+    }
+    ui_rng.typing = false;
+}
+
+static void _ui_rangeSave(void)
+{
+    scanRange_t *c = &ui_rng.cur;
+
+    if (c->label[0] == '\0' || c->label[0] == ' ')
+    {
+        ui_rangesNotice("A label is needed");
+        return;
+    }
+    if (c->lo == 0 || c->hi <= c->lo)
+    {
+        ui_rangesNotice("Low must be below high");
+        return;
+    }
+    c->used = 1;
+    state.scan_ranges.r[ui_rng.slot] = *c;
+    nvm_writeScanRanges(&state.scan_ranges);
+    ui_rng.pos = scan_ranges_row_of(&state.scan_ranges, ui_rng.slot);
+    ui_rng.is_new = false;
+    ui_rangesNotice("Saved");
+    state.ui_screen = MENU_RANGES;
+}
+
+static void _ui_rangeEditEvent(kbd_msg_t msg)
+{
+    char *b = ui_state.new_channel_name;
+
+    if (msg.keys == 0 || msg.long_press)
+        return;
+
+    if (ui_rng.typing)
+    {
+        if (msg.keys & KEY_ENTER)
+            _ui_rangeTypeDone();
+        else if (msg.keys & KEY_ESC)
+            ui_rng.typing = false;
+        else if (ui_rng.row == RGE_LABEL)
+        {
+            if (msg.keys & KEY_F2)
+                _ui_textInputDel(b);
+            else if (input_isCharPressed(msg))
+                _ui_textInputKeypad(b, SCAN_RANGE_LABEL_LEN, msg, false);
+        }
+        else if (msg.keys & KEY_F2)
+        {
+            ui_state.input_position = 0;
+            ui_state.new_rx_frequency = 0;
+            _ui_rangeTypedText();
+        }
+        else if (input_isNumberPressed(msg) &&
+                 ui_state.input_position < _ui_freq_digits())
+        {
+            ui_state.input_position++;
+            ui_state.new_rx_frequency =
+                _ui_freq_add_digit(ui_state.new_rx_frequency,
+                                   ui_state.input_position,
+                                   input_getPressedNumber(msg));
+            _ui_rangeTypedText();
+            if (ui_state.input_position >= _ui_freq_digits())
+                _ui_rangeTypeDone();
+        }
+        return;
+    }
+
+    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+        ui_rng.row = (ui_rng.row > 0) ? ui_rng.row - 1 : RGE_ROWS - 1;
+    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+        ui_rng.row = (uint8_t)((ui_rng.row + 1) % RGE_ROWS);
+    else if (msg.keys & KEY_ENTER)
+    {
+        if (ui_rng.row == RGE_SAVE)
+            _ui_rangeSave();
+        else
+            _ui_rangeTypeStart();
+    }
+    else if (msg.keys & KEY_ESC)
+    {
+        ui_rng.typing = false;
+        state.ui_screen = MENU_RANGES;
+    }
+}
+
+/*
  * Menu positions (G). Each list screen keeps its selected row while the
  * menus are open, so going back lands on the row that was left, with
  * the list scrolled to it. Handled once, on every screen change, from
@@ -4575,6 +4888,21 @@ static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
     _ui_numDigit(input_getPressedNumber(msg));
     num_in.pending = true;
     return true;
+}
+
+/* Centred box with one line, as the channel number being typed. */
+static void _ui_drawBubble(const char *txt)
+{
+    color_t fill = { 20, 20, 20, 255 };
+    uint16_t w, h = 20;
+    int16_t x, y = (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - h / 2);
+
+    w = (uint16_t)(gfx_getTextWidth(layout.menu_font, txt) + 16);
+    x = (int16_t)((CONFIG_SCREEN_WIDTH - w) / 2);
+    gfx_drawRect((point_t){ x, y }, w, h, fill, true);
+    gfx_drawRect((point_t){ x, y }, w, h, ui_theme()->focus, false);
+    gfx_print((point_t){ 0, (int16_t)(y + 14) }, layout.menu_font,
+              TEXT_ALIGN_CENTER, color_white, "%s", txt);
 }
 
 static void _ui_drawNumEntry(void)
@@ -5314,6 +5642,12 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 _ui_identityEditEvent(msg, sync_rtx);
                 break;
 #endif
+            case MENU_RANGES:
+                _ui_rangesListEvent(msg, &f1Handled);
+                break;
+            case MENU_RANGE_EDIT:
+                _ui_rangeEditEvent(msg);
+                break;
             // Zone menu screen
             case MENU_BANK:
             // Channel menu screen
@@ -7689,6 +8023,17 @@ bool ui_updateGUI()
         case MENU_SCAN:
             _ui_drawMenuScan(&ui_state);
             break;
+        case MENU_RANGES:
+            ui_drawRangesList();
+            break;
+        case MENU_RANGE_EDIT:
+            if (!ui_rng.typing)
+                ui_drawRangeEdit(NULL);
+            else if (ui_rng.row == RGE_LABEL)
+                ui_drawRangeEdit(ui_state.new_channel_name);
+            else
+                ui_drawRangeEdit(rng_typed);
+            break;
         case SETTINGS_FM:
             _ui_drawSettingsFM(&ui_state);
             break;
@@ -7768,6 +8113,9 @@ bool ui_updateGUI()
     /* Channel number being typed. */
     if (_ui_numShown())
         _ui_drawNumEntry();
+    else if (_ui_isMainScreen(state.ui_screen) && scan_is_on() &&
+             getTick() < range_bubble_end)
+        _ui_drawBubble(range_bubble);
 
     // If MACRO menu is active draw it
     if(macro_menu)

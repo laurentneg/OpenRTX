@@ -149,5 +149,8 @@ const stringsTable_t englishStrings =
     .scanNever         = "Never",
     .scanVfoRange      = "VFO range",
     .scanBand          = "Band",
+    .scanDefRange      = "Default range",
+    .scanRanges        = "Ranges",
+    .scanNone          = "None",
 };
 #endif  // ENGLISHSTRINGS_H

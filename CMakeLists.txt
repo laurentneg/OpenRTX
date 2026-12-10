@@ -145,6 +145,7 @@ target_sources(app
     openrtx/src/ui/default/ui_main.c
     openrtx/src/ui/default/ui_contacts.c
     openrtx/src/ui/default/ui_identities.c
+    openrtx/src/ui/default/ui_ranges.c
     openrtx/src/ui/default/ui_theme.c
     openrtx/src/ui/default/ui_menu.c
     openrtx/src/ui/default/ui_strings.c

@@ -149,5 +149,8 @@ const stringsTable_t spanishStrings =
     .scanNever         = "Nunca",
     .scanVfoRange      = "Rango VFO",
     .scanBand          = "Banda",
+    .scanDefRange      = "Rango defecto",
+    .scanRanges        = "Rangos",
+    .scanNone          = "Ninguno",
 };
 #endif  // SPANISHSTRINGS_H

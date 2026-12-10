@@ -251,7 +251,10 @@ static int _ui_getScanEntryName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", currentLanguage->scanResume);
             break;
         case SC_RANGE:
-            sniprintf(buf, max_len, "%s", currentLanguage->scanVfoRange);
+            sniprintf(buf, max_len, "%s", currentLanguage->scanDefRange);
+            break;
+        case SC_RANGES:
+            sniprintf(buf, max_len, "%s", currentLanguage->scanRanges);
             break;
         default:
             return -1;
@@ -282,12 +285,19 @@ static int _ui_getScanValueName(char *buf, uint8_t max_len, uint8_t index)
                 sniprintf(buf, max_len, "5 s");
             break;
         case SC_RANGE:
-            if (s->scan_range == SCAN_RANGE_5MHZ)
-                sniprintf(buf, max_len, "+-5 MHz");
-            else if (s->scan_range == SCAN_RANGE_BAND)
-                sniprintf(buf, max_len, "%s", currentLanguage->scanBand);
+        {
+            const scanRangeTable_t *t = &last_state.scan_ranges;
+
+            if (t->def == 0 || t->def > SCAN_RANGE_MAX ||
+                !scan_range_ok(&t->r[t->def - 1]))
+                sniprintf(buf, max_len, "%s", currentLanguage->scanNone);
             else
-                sniprintf(buf, max_len, "+-1 MHz");
+                scan_range_label(&t->r[t->def - 1], buf, max_len);
+            break;
+        }
+        case SC_RANGES:
+            sniprintf(buf, max_len, "%u", scan_ranges_count(
+                                              &last_state.scan_ranges));
             break;
         default:
             return -1;
