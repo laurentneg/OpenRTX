@@ -1072,3 +1072,25 @@ Captures `captures/retours/E_scan_dual_watch.png`, `E_scan_menu.png`.
 Tests : Scan, Identity, Contacts, YSF OK ; les autres tests unitaires
 ne compilent plus depuis 68273360 / 9480ba6a (ui.c sans CONFIG_TETRA),
 antérieur à ce travail.
+
+**10/12 (18), navigation dans les menus et les canaux (non flashé).**
+- G (4c7b5508) : menu vide au retour. Cause : le défilement des listes
+  vient de `menu_selected`, qui n'était pas remis à jour en changeant
+  d'écran (ouvrir le menu après avoir chargé le canal 21 depuis la
+  liste → Menu vide). Un seul point, à chaque changement d'écran :
+  chaque liste garde sa ligne, un menu ouvert depuis l'écran principal
+  repart en haut, Esc revient sur la ligne quittée. Le prompt de
+  suppression revient à la liste sans écraser l'écran principal de
+  retour.
+- H (6728619f) : appui long ▲▼ dans Channels, Banks, Contacts : saut
+  de 15, répété toutes les 400 ms tant que la touche est tenue, arrêt
+  en début/fin de liste.
+- I (8ef073a3) : saisie du numéro. Listes Channels/Banks : chiffres
+  cumulés à moins de 1,5 s, la ligne suit, « No CH n » au-delà de la
+  fin. Écran principal, côté focalisé en mémoire (single ou dual
+  watch) : bulle « CH n_ », chargement 1,5 s après le dernier chiffre
+  ou sur OK, Esc annule, canal absent → le plus proche + « No CH n ».
+  Côté VFO : saisie de fréquence inchangée ; appui long 5 : spectre.
+  Contacts : chiffres laissés à la recherche par nom.
+Build C62 OK (FLASH 69,0 %, RAM 83,0 %). Captures
+`captures/navigation/`.
