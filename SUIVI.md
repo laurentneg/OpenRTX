@@ -1234,6 +1234,23 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**10/12 (30), 708f0735 bloqué sur le logo, corrigé (non flashé).**
+- Log série (c62/boot_fail_708f0735.log) : USAGE FAULT à 0,9 s,
+  nvm_poll ← state_task (main_thread). Cause : fcb6166f demande
+  « canal occupé ? » avant d'écrire, via rtx_rxSquelchOpen(), et la
+  boucle d'état tourne avant que le thread radio ait fait rtx_init() :
+  appel à travers un mode nul. Rien n'a été écrit en flash avant.
+- Correctif 7cb024f7 : sans mode, squelch fermé. Seule fonction de rtx
+  concernée (rtx_getRssi, rtx_getCurrentStatus, tetra_getStatus et
+  dv_io_synced ne passent pas par le mode).
+- Émulateur : appel forcé avant create_threads, FM/AM/USB/LSB/M17 :
+  sans le correctif segfault, avec le correctif « pas occupé » et
+  démarrage normal ; démarrage simple et dual watch avec touches dès
+  le démarrage OK. Il n'a pas C4FM/D-STAR/Auto, mais le chemin fautif
+  ne dépend pas du mode (aucun mode n'est encore choisi).
+- Fichiers prêts : c62/flash_ui_20261210-2251_fix/ (7cb024f7, dump
+  OFF). Plan B : c62/flash_ui_20261210-1819/ (d1958d92).
+
 **10/12 (29), dual watch en édition, D-STAR, C4FM VW (non flashé).**
 - Quick menu en dual watch (1dceba69, 35b7a141) : pendant le quick
   menu, un menu ou un éditeur, le récepteur passe sur le VFO édité et
