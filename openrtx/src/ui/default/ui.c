@@ -174,10 +174,10 @@ const char *menu_items[] =
     "Messages",
 #endif
     "Settings",
-    "Info",
-    "About",
     "Spectrum",
-    "Scan"
+    "Scan",
+    "Info",             /* Info and About stay last */
+    "About"
 };
 
 const char *settings_items[] =

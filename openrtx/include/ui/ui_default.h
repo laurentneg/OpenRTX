@@ -163,10 +163,10 @@ enum menuItems
     M_MESSAGES,
 #endif
     M_SETTINGS,
-    M_INFO,
-    M_ABOUT,
     M_SPECTRUM,
-    M_SCAN
+    M_SCAN,
+    M_INFO,             /* Info and About stay last */
+    M_ABOUT
 };
 
 enum settingsItems
