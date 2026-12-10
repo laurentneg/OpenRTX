@@ -86,6 +86,10 @@ void state_init()
                          &state.dv, state.dmr.my_id))
         nvm_writeIdentities(&state.identities);
 
+    /* First start: the preset scan ranges. */
+    if (nvm_readScanRanges(&state.scan_ranges) < 0)
+        scan_ranges_defaults(&state.scan_ranges);
+
     /*
      * Initialise remaining fields
      */
@@ -336,6 +340,8 @@ void state_resetSettingsAndVfo()
     identity_migrate(&state.identities, state.settings.callsign, &state.dv,
                      state.dmr.my_id);
     nvm_writeIdentities(&state.identities);
+    scan_ranges_defaults(&state.scan_ranges);
+    nvm_writeScanRanges(&state.scan_ranges);
     state.dw_side_b = false;
     state.dw_focus_b = false;
     state.settings.dual_watch = 0;
