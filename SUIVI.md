@@ -1172,3 +1172,11 @@ au banc (la boucle DN du banc ne décode pas, déjà avant). Build OK.
   avec message, message puis indicatif. Build OK (FLASH 65,9 %).
 - À faire : publication suffixe/UR/RPT1/RPT2 au format de la carte
   appelant (thread UI).
+
+**10/12 (3), D-STAR : champs de l'en-tête publiés.** `rtxStatus_t`
+reçoit `dstar_my[9]`, `dstar_sfx[5]`, `dstar_ur[9]`, `dstar_rpt1[9]`,
+`dstar_rpt2[9]` (sans espaces de fin), remplis à chaque en-tête (air ou
+données lentes), vidés en fin d'appel avec `dv_rx` (qui garde
+« MY > UR »). Format validé par le thread UI pour la carte appelant.
+Banc : « F4ABC/ID52 », UR CQCQCQ, RPT1/RPT2 relais et DIRECT, vidés en
+fin d'appel. Build OK.
