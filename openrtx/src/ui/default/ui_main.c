@@ -2070,6 +2070,42 @@ bool _ui_lastHeardContact(dbContact_t *ct, bool *known)
 }
 #endif
 
+/*
+ * D-STAR card from the header fields the decoder publishes in
+ * rtxStatus_t (dstar_my, dstar_sfx, dstar_ur, dstar_rpt1, dstar_rpt2:
+ * NUL-terminated, no trailing spaces, filled on each header, including
+ * the slow-data header of a late entry, emptied at the end of the call).
+ * Callsign and suffix big ("F4NLD/ID52"), "> UR" below, RPT1 and RPT2
+ * as chips. Used once RTX_HAS_DSTAR_FIELDS is defined with the fields.
+ *
+ * @return false when the callsign is empty: dv_rx is used instead.
+ */
+__attribute__((unused))
+static bool _ui_dstarFields(callCard_t *c, const char *my, const char *sfx,
+                            const char *ur, const char *r1, const char *r2)
+{
+    char rpt[12];
+
+    if (my == NULL || my[0] == '\0')
+        return false;
+    if (sfx != NULL && sfx[0] != '\0')
+        sniprintf(c->caller, sizeof(c->caller), "%.8s/%.4s", my, sfx);
+    else
+        sniprintf(c->caller, sizeof(c->caller), "%.8s", my);
+    if (ur != NULL && ur[0] != '\0')
+    {
+        sniprintf(c->dest, sizeof(c->dest), "%.8s", ur);
+        _ui_addChip(c, "UR %.8s", ur);
+    }
+    _ui_squeeze(rpt, sizeof(rpt), (r1 != NULL) ? r1 : "", 8);
+    if (rpt[0] != '\0')
+        _ui_addChip(c, "R1 %s", rpt);
+    _ui_squeeze(rpt, sizeof(rpt), (r2 != NULL) ? r2 : "", 8);
+    if (rpt[0] != '\0')
+        _ui_addChip(c, "R2 %s", rpt);
+    return true;
+}
+
 /* Fill the card from the decoder text, the channel and Auto. */
 static bool _ui_callCard(callCard_t *c)
 {
@@ -2237,6 +2273,14 @@ static bool _ui_callCard(callCard_t *c)
 
         case OPMODE_DSTAR:
         {
+#ifdef RTX_HAS_DSTAR_FIELDS
+            /* The header fields, when the decoder has them. */
+            rtxStatus_t ds = rtx_getCurrentStatus();
+
+            if (_ui_dstarFields(c, ds.dstar_my, ds.dstar_sfx, ds.dstar_ur,
+                                ds.dstar_rpt1, ds.dstar_rpt2))
+                break;
+#endif
             const char *r1 = last_state.dv.dstar_rpt1;
             const char *r2 = last_state.dv.dstar_rpt2;
             char rpt[12];
