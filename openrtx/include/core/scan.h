@@ -139,6 +139,20 @@ bool scan_on_scan_side(void);
  */
 bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx);
 
+/**
+ * Memory scan: go on with the next or previous bank (all the channels
+ * included, empty banks skipped), which becomes the bank of Menu > Banks.
+ * The scan restarts after the channel it started from when that one is
+ * in the bank, else from the first channel of the bank.
+ *
+ * @param up: true for the next bank, false for the one before.
+ * @param name: receives the name of the bank ("All channels").
+ * @param len: size of name.
+ * @param sync_rtx: set when the radio must be reconfigured.
+ * @return false when no memory scan is running.
+ */
+bool scan_cycle_bank(bool up, char *name, size_t len, bool *sync_rtx);
+
 #ifdef __cplusplus
 }
 #endif

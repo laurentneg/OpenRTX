@@ -434,6 +434,112 @@ bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx)
     return true;
 }
 
+bool scan_cycle_bank(bool up, char *name, size_t len, bool *sync_rtx)
+{
+    bankHdr_t hdr;
+    uint16_t nbanks = 0;
+    uint16_t sel;
+    uint16_t pos = 0;
+    uint16_t total = 0;
+    int slot;
+
+    if (!on || !mem_src)
+        return false;
+    spectrum_stop();
+    scan_side(sync_rtx);
+    go_home();
+
+    /* The channel the scan started from, by its number. */
+    slot = state.bank_enabled ? mem_bankChannel(state.bank, home_index)
+                              : (int)home_index;
+    while (nbanks < 255 && mem_bankHeader(&hdr, nbanks) == 0)
+        nbanks++;
+
+    /* 0 = all the channels, b + 1 = bank b; banks with nothing skipped. */
+    sel = state.bank_enabled ? (uint16_t)(state.bank + 1) : 0;
+    for (uint16_t k = 0; k <= nbanks; k++)
+    {
+        if (up)
+            sel = (uint16_t)((sel + 1) % (nbanks + 1));
+        else
+            sel = (uint16_t)((sel + nbanks) % (nbanks + 1));
+        state.bank_enabled = (sel != 0);
+        state.bank = (sel != 0) ? (uint16_t)(sel - 1) : 0;
+        total = mem_list_build(&mem_list, state.bank_enabled, state.bank,
+                               0xffff, NULL, keep_for_scan);
+        if (total > 0)
+            break;
+    }
+    if (total == 0)
+    {
+        scan_stop(false, sync_rtx);
+        return false;
+    }
+
+    /* Home keeps its channel when it is in the list, else the first. */
+    if (!state.bank_enabled)
+        home_index = (slot >= 0) ? (uint16_t)slot : 0;
+    else
+    {
+        home_index = 0xffff;
+        for (uint16_t i = 0; slot >= 0 && i < 0xffff; i++)
+        {
+            int c = mem_bankChannel(state.bank, i);
+
+            if (c < 0)
+                break;
+            if (c == slot)
+            {
+                home_index = i;
+                break;
+            }
+        }
+    }
+    total = mem_list_build(&mem_list, state.bank_enabled, state.bank,
+                           home_index, &pos, keep_for_scan);
+    if (home_index == 0xffff || mem_list_read(&mem_list, pos, &home) != 0 ||
+        mem_list.sel[pos] != home_index)
+    {
+        channel_t ch;
+
+        pos = 0;
+        if (mem_list_read(&mem_list, 0, &ch) == 0)
+            home = ch;
+        home_index = mem_list.sel[0];
+    }
+    state.channel = home;
+    state.channel_index = home_index;
+
+    if (scan_fsm_start(&fsm, total, (uint16_t)(pos + 1), resume_ms(),
+                       state.settings.scan_carrier != 0,
+                       getTick()) != SCAN_ACT_SWEEP)
+    {
+        scan_stop(false, sync_rtx);
+        return false;
+    }
+    if (dual)
+        scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),
+                          dual_watch_hold_ms());
+    floor_known = false;
+    name_pos = 0xffff;
+    start_batch();
+    *sync_rtx = true;
+    if (name != NULL && len > 0)
+    {
+        if (!state.bank_enabled || mem_bankHeader(&hdr, state.bank) != 0)
+        {
+            strncpy(name, "All channels", len - 1);
+            name[len - 1] = '\0';
+        }
+        else
+        {
+            strncpy(name, hdr.name, len - 1);
+            name[len - 1] = '\0';
+        }
+    }
+    return true;
+}
+
 void scan_stop(bool keep, bool *sync_rtx)
 {
     if (!on)
