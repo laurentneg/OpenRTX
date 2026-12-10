@@ -1143,3 +1143,32 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   du VFO de départ ou du canal mémoire du centre (AM, USB, LSB, sinon
   FM) ; le balayage reste en FM. En HOLD, la colonne du centre suit le
   niveau reçu, et l'étiquette affiche HOLD AM / USB / LSB.
+
+**10/12 (1), C4FM : indicatif sans l'en-tête (relais faible).** Laurent
+reçoit bien le relais C4FM (il était juste trop faible), mais l'appelant
+restait en « --- ». L'indicatif ne venait que de la trame d'en-tête ; il
+est maintenant repris des trames de communication s'il manque (CSD1 de
+FN 0 en V/D mode 1 et Data FR, DCH de FN 1 en DN, CRC DCH bon). Banc
+V/D1 entrée tardive : « F4ABC dg7 » au lieu de « dg7 ». DN non testable
+au banc (la boucle DN du banc ne décode pas, déjà avant). Build OK.
+
+**10/12 (2), D-STAR : émission faible, indicatif en entrée tardive.**
+- Émission faible (hotspot) : banc PC en boucle encodeur/décodeur, le
+  vocodeur D-STAR est aussi linéaire que l'AMBE+2 (même niveau de sortie
+  pour la même entrée), donc c'est le niveau micro qui manque. D-STAR
+  seul : micro +6 dB, crêtes au-dessus de 24000 compressées (pas
+  d'écrêtage) (`83167369`). NXDN (gelé), C4FM, DMR : niveau inchangé.
+- Console : `dv tx: mic peak … rms … clipped …` chaque seconde en
+  émission numérique (`407d1ed2`), pour régler le niveau sur des
+  mesures (pleine échelle 32767).
+- RX entrée tardive : l'en-tête répété dans les données lentes (type
+  0x5n) est repris, fenêtre de 41 octets vérifiée par CRC ; indicatif,
+  UR, RPT1/RPT2 (Auto) comme un en-tête reçu. Console : `dv rx: D-STAR
+  header from the slow data` (`d786115e`, `ae82f03a`).
+- TX : l'en-tête est aussi envoyé dans les données lentes laissées
+  libres par le message (comme les ICOM), pour l'entrée tardive des
+  autres stations. Voix et en-tête radio inchangés.
+- Banc : entrée tardive sans message « F4ABC > CQCQCQ » en 36 trames ;
+  avec message, message puis indicatif. Build OK (FLASH 65,9 %).
+- À faire : publication suffixe/UR/RPT1/RPT2 au format de la carte
+  appelant (thread UI).
