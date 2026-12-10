@@ -103,6 +103,9 @@ void identity_resolve(const identityTable_t *t, uint8_t ch_identity,
 /**
  * \brief Put a resolved identity in the digital settings sent to the RTX.
  *
+ * The NXDN source and the dPMR own ID always come from the identity,
+ * whatever the channel holds; the DMR ID too, when the identity has one.
+ *
  * @param dv: digital settings, already holding the channel values.
  * @param id: resolved identity.
  * @param dmr: true for a DMR channel, whose source is the DMR ID.

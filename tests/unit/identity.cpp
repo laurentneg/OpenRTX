@@ -104,7 +104,7 @@ TEST_CASE("One identity changes nothing on the air", "[identity]")
     REQUIRE(identity_index(&t, 200) == 0);
 }
 
-TEST_CASE("Channel values come first, then its identity, then the default",
+TEST_CASE("The identity gives the own IDs, then the default",
           "[identity]")
 {
     identityTable_t t = migrated();
@@ -128,11 +128,25 @@ TEST_CASE("Channel values come first, then its identity, then the default",
     REQUIRE(dv.dpmr_own == 2089999);
     REQUIRE(field(dv.dstar_my, 8) == "F8KXX   ");
 
-    /* A channel that sets its NXDN source and dPMR ID keeps them. */
-    dv = channelDv(42, 1000001, 0, false);
+    /*
+     * A channel's own NXDN source and dPMR ID are not used any more:
+     * the identity's are sent (12252 left on a channel, 12152 sent).
+     */
+    id.nxdn_src = 12152;
+    id.dpmr_own = 1000002;
+    dv = channelDv(12252, 1000001, 0, false);
     identity_applyDv(&dv, &id, false);
-    REQUIRE(dv.nxdn_src == 42);
-    REQUIRE(dv.dpmr_own == 1000001);
+    REQUIRE(dv.nxdn_src == 12152);
+    REQUIRE(dv.dpmr_own == 1000002);
+
+    /* None in the identity nor in the default: 0 is sent. */
+    id.nxdn_src = 0;
+    id.dpmr_own = 0;
+    dv = channelDv(12252, 1000001, 0, false);
+    identity_applyDv(&dv, &id, false);
+    REQUIRE(dv.nxdn_src == 0);
+    REQUIRE(dv.dpmr_own == 0);
+    identity_resolve(&t, 2, &id);
 
     /* The default can move: channels at 0 follow it. */
     t.def = 1;

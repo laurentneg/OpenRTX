@@ -118,13 +118,17 @@ void identity_resolve(const identityTable_t *t, uint8_t ch_identity,
 
 void identity_applyDv(dvConfig_t *dv, const identity_t *id, bool dmr)
 {
-    /* Channel values first: 0 means the channel leaves it to the identity */
-    if (dv->nxdn_src == 0)
-        dv->nxdn_src = id->nxdn_src;
+    /*
+     * The NXDN source and the dPMR own ID are the identity's, always:
+     * the channel's old nxdn_src and dpmr_own are no longer read. An
+     * identity without one has the default identity's (identity_resolve),
+     * and 0 when the default has none either.
+     */
+    dv->nxdn_src = id->nxdn_src;
     if (dmr) {
         if (id->dmr_id != 0)
             dv->dpmr_own = id->dmr_id & DMR_ID_MAX;
-    } else if (dv->dpmr_own == 0) {
+    } else {
         dv->dpmr_own = id->dpmr_own & 0xFFFFFFu;
     }
 
