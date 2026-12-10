@@ -57,6 +57,18 @@ int mbe_decode_imbe_vw(const uint8_t *air, int16_t *pcm)
     return -1;
 }
 
+int mbe_prepare_imbe_vw(void)
+{
+    return -1;
+}
+
+int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air)
+{
+    (void) pcm;
+    (void) air;
+    return -1;
+}
+
 #else
 
 #include <mbelib/mbelib.h>
@@ -374,6 +386,38 @@ int mbe_decode_imbe_vw(const uint8_t *air, int16_t *pcm)
     mbe_processImbe7200x4400Framef(out, &err, &err2, text, fr, d,
                                   &cur_p, &prev_p, &enh_p, 3);
     pcm_from_float(out, pcm);
+    return 0;
+}
+
+/* YSF VW transmit: created when the mode is set, never at PTT. */
+static mbe_encoder *imbe_vw;
+
+int mbe_prepare_imbe_vw(void)
+{
+    mbe_encoder_options opts;
+
+    if (imbe_vw != NULL)
+        return 0;
+    mbe_encoderDefaultOptions(&opts);
+    opts.tone_detect = 0;
+    imbe_vw = mbe_encoderCreate(MBE_RATE_IMBE7200x4400, &opts);
+    return (imbe_vw != NULL) ? 0 : -1;
+}
+
+int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air)
+{
+    char raw[144];
+    unsigned i;
+
+    if (imbe_vw == NULL || pcm == NULL || air == NULL)
+        return -1;
+    if (mbe_encoderEncode(imbe_vw, pcm, MBE_LAYOUT_YSF_VW, raw) != 0)
+        return -1;
+    memset(air, 0, 18);
+    for (i = 0; i < 144; i++) {
+        if (raw[i])
+            air[i >> 3] = (uint8_t) (air[i >> 3] | (0x80u >> (i & 7)));
+    }
     return 0;
 }
 
