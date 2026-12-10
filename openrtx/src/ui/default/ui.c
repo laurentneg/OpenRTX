@@ -3532,13 +3532,17 @@ static bool _ui_contactFromLastHeard(void)
     return true;
 }
 
+static bool _ui_listLongKeys(kbd_msg_t msg);
+
 static void _ui_contactsListEvent(kbd_msg_t msg, bool *f1Handled)
 {
-    uint32_t rows = (uint32_t)((CONFIG_SCREEN_HEIGHT - layout.top_h - 17) /
-                               13);
+    uint32_t rows = 1;
     bool searching = ui_contacts.search[0] != '_';
 
     if (msg.keys == 0)
+        return;
+    /* Long Up/Down: 15 rows, repeated while held. */
+    if (_ui_listLongKeys(msg))
         return;
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
@@ -4274,6 +4278,111 @@ static void _ui_menuTransition(uint8_t old, uint8_t old_sel, bool back)
         ui_state.menu_selected = menu_pos_ok[now] ? menu_pos[now] : 0;
 }
 
+/*
+ * Fast moves in long lists (H): a long press on Up/Down jumps 15 rows,
+ * again every LIST_REPEAT_MS while the key is held.
+ */
+#define LIST_JUMP       15
+#define LIST_REPEAT_MS  400
+
+static uint32_t  list_rep_key = 0;
+static long long list_rep_tick = 0;
+static uint8_t   list_rep_screen = 0;
+
+static uint16_t _ui_listCount(uint8_t screen)
+{
+    uint16_t n = 0;
+
+    switch (screen)
+    {
+        case MENU_CHANNEL:
+        {
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+            n = 64;
+#else
+            channel_t c;
+
+            while (n < 255 && cps_readChannel(&c, n) != -1)
+                n++;
+#endif
+            break;
+        }
+        case MENU_BANK:
+        {
+            bankHdr_t b;
+
+            /* Row 0 is "All channels", then the banks. */
+            n = 1;
+            while (n < 255 && cps_readBankHeader(&b, (uint16_t)(n - 1)) != -1)
+                n++;
+            break;
+        }
+#ifndef CONFIG_CONTACTS_DB
+        case MENU_CONTACTS:
+        {
+            contact_t c;
+
+            while (n < 255 && cps_readContact(&c, n) != -1)
+                n++;
+            break;
+        }
+#endif
+        default:
+            break;
+    }
+    return n;
+}
+
+static bool _ui_listScreen(uint8_t screen)
+{
+    return screen == MENU_CHANNEL || screen == MENU_BANK ||
+           screen == MENU_CONTACTS;
+}
+
+static void _ui_listJump(int dir)
+{
+#ifdef CONFIG_CONTACTS_DB
+    if (state.ui_screen == MENU_CONTACTS)
+    {
+        if (dir < 0)
+            ui_contacts.pos = (ui_contacts.pos > LIST_JUMP)
+                                  ? ui_contacts.pos - LIST_JUMP : 0;
+        else if (ui_contacts.count > 0)
+        {
+            ui_contacts.pos += LIST_JUMP;
+            if (ui_contacts.pos >= ui_contacts.count)
+                ui_contacts.pos = ui_contacts.count - 1;
+        }
+        ui_contactsRefresh();
+        return;
+    }
+#endif
+    uint16_t n = _ui_listCount(state.ui_screen);
+    int v = (int)ui_state.menu_selected + dir * LIST_JUMP;
+
+    if (n == 0)
+        return;
+    if (v < 0)
+        v = 0;
+    if (v > (int)n - 1)
+        v = (int)n - 1;
+    ui_state.menu_selected = (uint8_t)v;
+}
+
+/* Long Up/Down in a list: first jump, then repeated from the tick. */
+static bool _ui_listLongKeys(kbd_msg_t msg)
+{
+    if (!msg.long_press || !_ui_listScreen(state.ui_screen))
+        return false;
+    if (msg.keys != KEY_UP && msg.keys != KEY_DOWN)
+        return false;
+    list_rep_key = msg.keys;
+    list_rep_tick = getTick();
+    list_rep_screen = state.ui_screen;
+    _ui_listJump(msg.keys == KEY_UP ? -1 : 1);
+    return true;
+}
+
 static void _ui_updateFSMEvent(bool *sync_rtx);
 
 void ui_updateFSM(bool *sync_rtx)
@@ -4289,6 +4398,9 @@ void ui_updateFSM(bool *sync_rtx)
 
         m.value = evQueue[evQueue_rdPos].payload;
         back = (m.keys & KEY_ESC) != 0;
+        /* A key let go ends the repeat of a long Up/Down. */
+        if (list_rep_key != 0 && !(m.keys & list_rep_key))
+            list_rep_key = 0;
     }
     _ui_updateFSMEvent(sync_rtx);
     _ui_menuTransition(old, old_sel, back);
@@ -4970,6 +5082,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             // Contacts menu screen
             case MENU_CONTACTS:
 #endif
+                if (_ui_listLongKeys(msg))
+                    break;
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     // Using 1 as parameter disables menu wrap around
                     _ui_menuUp(1);
@@ -7147,6 +7261,18 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
         if (kbd_lit && _ui_timerElapsed(state.settings.kbd_timer,
                                         now - last_key_tick))
             _ui_setKbdLight(false);
+
+        /* Up/Down held in a list: repeat the 15-row jump. */
+        if (list_rep_key != 0)
+        {
+            if (state.ui_screen != list_rep_screen)
+                list_rep_key = 0;
+            else if ((now - list_rep_tick) >= LIST_REPEAT_MS)
+            {
+                _ui_listJump(list_rep_key == KEY_UP ? -1 : 1);
+                list_rep_tick = now;
+            }
+        }
 
         /* 4/6 held in the spectrum: repeat the jump. */
         if (state.ui_screen == MAIN_SPECTRUM && spec_fkey != 0 &&
