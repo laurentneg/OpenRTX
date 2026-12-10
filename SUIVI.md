@@ -1352,3 +1352,21 @@ l'en-tête remplace le message. La resynchro après un évanouissement
 (3 syncs manquées) ne vide plus l'en-tête des données lentes en cours
 de collecte : vidé seulement en fin d'appel (terminateur ou délai).
 Banc : « D-STAR » → message → « F4ABC > CQCQCQ ». Build OK.
+
+**10/12 (6), C4FM VW en émission (accord de Laurent).**
+- Essais OpenWebRX de Laurent, tri d'après le code de digiham/OpenWebRX :
+  V1 sans son = bug d'OpenWebRX (`decodeV1VoicePayload` écrase les bits,
+  `=` au lieu de `|=`) ; NXDN 12,5 = OpenWebRX démodule le NXDN à 2400
+  symboles/s seulement ; VW sans son = la C62 n'émettait pas de voix VW.
+- Émission VW : chaque 20 ms de micro encodé en IMBE 7200x4400
+  (mbevocoder, mise en trame YSF VW), cinq blocs de 18 octets par trame,
+  FN 0..6, FT 6 comme YSF2P25 vers les Yaesu ; silence codé (IMBE de
+  zéros) si l'encodeur est en retard. Encodeur créé au passage en C4FM
+  ou Auto, jamais au PTT (`33ae6508`, `26ea3e44`).
+- Réserve PSRAM des encodeurs 120 → 224 Ko (`0f21db93`) : PSRAM 42 → 48 %,
+  RAM interne inchangée (77,7 %).
+- Banc PC : boucle encodeur → décodeur VW, enveloppe de la voix
+  retrouvée (corrélation 0,90-0,96) ; chaîne C4FM : blocs IMBE reçus dans
+  l'ordre et exacts. Build OK.
+- À tester : VW vers le FT5D et OpenWebRX (OpenWebRX saute les 3
+  premiers blocs de la 1re trame, sans effet).
