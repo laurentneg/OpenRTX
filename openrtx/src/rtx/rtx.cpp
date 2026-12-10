@@ -176,14 +176,19 @@ void rtx_task()
 
     /*
      * A spectrum sweep must stay in FM with TX disabled. The UI may have
-     * posted the channel mode (M17, TETRA) when leaving the VFO.
+     * posted the channel mode (M17, TETRA) when leaving the VFO. Listening
+     * (HOLD) uses the mode of the channel the spectrum came from: AM, USB,
+     * LSB or FM.
      */
     if(spectrum_is_active())
     {
-        if(rtxStatus.opMode != OPMODE_FM || rtxStatus.txDisable == 0 ||
+        uint8_t want = spectrum_rx_mode();
+
+        if(rtxStatus.opMode != want || currMode->getID() != want ||
+           rtxStatus.txDisable == 0 ||
            rtxStatus.rxToneEn || rtxStatus.txToneEn || rtxStatus.toneEn)
         {
-            rtxStatus.opMode = OPMODE_FM;
+            rtxStatus.opMode = want;
             rtxStatus.txDisable = 1;
             rtxStatus.rxToneEn = 0;
             rtxStatus.txToneEn = 0;
