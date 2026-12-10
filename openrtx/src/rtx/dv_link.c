@@ -557,7 +557,8 @@ static void dstar_slow_block(rtxStatus_t *status)
         for (i = 20; i > 0 && show[i - 1] == ' '; i--)
             show[i - 1] = '\0';
         memcpy(status->dstar_msg, show, sizeof(status->dstar_msg));
-        if (status->dv_rx[0] == '\0' && show[0] != '\0')
+        /* The message stands in for the callsign until a header. */
+        if (!ds_call_hdr && show[0] != '\0')
             remember(status, show);
         ds_msg_have = 0;
     }
@@ -618,6 +619,8 @@ static void dstar8_frame(rtxStatus_t *status)
             printf("dv rx: D-STAR end of call after %u frames\n", ds_fr);
 #endif
             ds_in_voice = 0;
+            ds_shdr_n = 0;
+            ds_call_hdr = 0;
             locked = 0;
             ds_drop((size_t) (DS_LAG + ds_off) + 48);
             ds_off = 0;
@@ -742,7 +745,7 @@ static int ds_score(size_t pos, const uint8_t *sync, int inv)
  * squelch opened). The data sync alone, exact, in either polarity,
  * starts voice; no callsign until the slow data text comes.
  */
-static int dstar8_late_entry(void)
+static int dstar8_late_entry(rtxStatus_t *status)
 {
     size_t p;
     int pol;
@@ -758,8 +761,16 @@ static int dstar8_late_entry(void)
                        pol ? "inverted" : "normal");
 #endif
                 ds_drop(p - 72 - DS_LAG);
-                ds_call_hdr = 0;
-                ds_shdr_n = 0;
+                /*
+                 * A fade ends the voice after three missed syncs and
+                 * comes back here in the same call: the slow data
+                 * header collected so far is kept (it spans nine
+                 * blocks). It is cleared at the end of the call.
+                 * Until a message or a header, the call is shown as
+                 * D-STAR, so the caller card comes up with the voice.
+                 */
+                if (!ds_call_hdr && status->dv_rx[0] == '\0')
+                    remember(status, "D-STAR");
                 ds_in_voice = 1;
                 ds_fr = 0;
                 ds_off = 0;
@@ -876,7 +887,7 @@ static void dstar8_rx(rtxStatus_t *status)
         ds_drop(best_p);
         return;
     }
-    if (dstar8_late_entry()) {
+    if (dstar8_late_entry(status)) {
         while (ds_in_voice && ds_bn >= 96 + 2 * DS_LAG)
             dstar8_frame(status);
         return;
@@ -2074,6 +2085,8 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
         dstar_clear_fields(status);
         locked = 0;
         ds_in_voice = 0;
+        ds_shdr_n = 0;
+        ds_call_hdr = 0;
         ds_bn = 0;
         ds_fr = 0;
 #ifdef CONFIG_YSF
