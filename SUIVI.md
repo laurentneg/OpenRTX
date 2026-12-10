@@ -1234,6 +1234,21 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**10/12 (28), ID NXDN et dPMR pris de l'identité (non flashé).**
+Laurent : le 12252 était dans le Src ID du canal ; il veut l'identité.
+- core (67056cb4) : la source NXDN et l'ID dPMR propre viennent
+  toujours de l'identité du canal, ou de l'identité par défaut si elle
+  n'en a pas, 0 si aucune n'en a. Les champs du canal restent dans la
+  structure stockée mais ne sont plus lus : un 12252 resté en flash ne
+  compte plus. DMR fonctionnait déjà ainsi (ID de l'identité, sinon
+  l'ID radio). Test : canal 12252 + identité 12152 → 12152 émis.
+- ui (15ec4f5e) : Src ID (NXDN) et Own (dPMR) retirés de l'éditeur de
+  canal (la ligne Identity y est déjà). Settings > Digital > NXDN et
+  dPMR : la ligne devient Identity, choisie par Haut/Bas. Cause
+  probable du 12252 : un appui long sur Haut sur Src y ajoutait 100.
+- Non vérifié à l'émulateur : il n'a pas NXDN ni dPMR. Tests
+  unitaires 6/6, build C62 OK (FLASH 70,34 %).
+
 **10/12 (27), retours sur le flash d1958d92 (non flashé).**
 - D-STAR en entrée tardive (633a5488) : avant l'en-tête, le décodeur
   ne publie que le message des données lentes dans dv_rx. La carte en
