@@ -7,8 +7,9 @@
 /*
  * Scan lists of the C62: two 4 KiB pages at 0xE000 of the storage
  * partition, the higher sequence wins, written body first and header
- * last as the identity area. The area may grow at its end (scan banks):
- * a shorter area is read as far as it goes and the rest left empty.
+ * last as the identity area. The VFO scan ranges, then the banks and
+ * the skipped channels. The area may grow at its end: a shorter area is
+ * read as far as it goes and the rest left empty.
  */
 
 #include <pthread.h>
@@ -16,6 +17,7 @@
 #include <zephyr/storage/flash_map.h>
 #include "core/crc.h"
 #include "core/scan_ranges.h"
+#include "core/scan_banks.h"
 #include "interfaces/delays.h"
 #include "scan_ranges_c62.h"
 
@@ -35,6 +37,7 @@ __attribute__((packed)) slHdr_t;
 typedef struct
 {
     scanRangeTable_t ranges;
+    scanBankTable_t  banks;     /* added after the ranges */
 }
 __attribute__((packed)) slArea_t;
 
@@ -144,15 +147,44 @@ int nvm_readScanRanges(scanRangeTable_t *t)
     return ret;
 }
 
+static void changed(void)
+{
+    if (!dirty)
+        dirty_tick = getTick();
+    dirty = true;
+}
+
 int nvm_writeScanRanges(const scanRangeTable_t *t)
 {
     pthread_mutex_lock(&lock);
     load();
     if (!found || memcmp(&area.ranges, t, sizeof(*t)) != 0) {
         area.ranges = *t;
-        if (!dirty)
-            dirty_tick = getTick();
-        dirty = true;
+        changed();
+    }
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
+int nvm_readScanBanks(scanBankTable_t *t)
+{
+    int ret;
+
+    pthread_mutex_lock(&lock);
+    load();
+    *t = area.banks;
+    ret = (found && (area.banks.flags & SCAN_BANKS_VALID)) ? 0 : -1;
+    pthread_mutex_unlock(&lock);
+    return ret;
+}
+
+int nvm_writeScanBanks(const scanBankTable_t *t)
+{
+    pthread_mutex_lock(&lock);
+    load();
+    if (!found || memcmp(&area.banks, t, sizeof(*t)) != 0) {
+        area.banks = *t;
+        changed();
     }
     pthread_mutex_unlock(&lock);
     return 0;
