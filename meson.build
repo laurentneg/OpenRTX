@@ -40,6 +40,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/spectrum.c',
                'openrtx/src/core/mem_list.c',
                'openrtx/src/core/scan_fsm.c',
+               'openrtx/src/core/scan_ranges.c',
                'openrtx/src/core/scan.c',
                'openrtx/src/core/contacts.c',
                'openrtx/src/core/identity.c',
@@ -1342,6 +1343,12 @@ identity_test = executable('identity_test',
                                       'tests/unit/identity.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Scan ranges (tests/unit/scan_ranges.cpp)
+scan_ranges_test = executable('scan_ranges_test',
+                              sources : ['openrtx/src/core/scan_ranges.c',
+                                         'tests/unit/scan_ranges.cpp'],
+                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan decisions (tests/unit/scan_fsm.cpp)
 scan_fsm_test = executable('scan_fsm_test',
                            sources : ['openrtx/src/core/scan_fsm.c',
@@ -1397,4 +1404,5 @@ test('Frequency Limits Test', freq_limits_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
 test('Scan Test',            scan_fsm_test)
+test('Scan Ranges Test',     scan_ranges_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

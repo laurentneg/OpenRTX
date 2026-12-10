@@ -14,6 +14,7 @@
 #include "core/cps.h"
 #include "core/dv_config.h"
 #include "core/identity.h"
+#include "core/scan_ranges.h"
 #include "core/gps.h"
 
 #ifdef __cplusplus
@@ -68,6 +69,7 @@ typedef struct {
     dvConfig_t dv;          /* D-STAR, NXDN and dPMR addresses */
     dmrConfig_t dmr;        /* DMR ID, contacts, receive lists */
     identityTable_t identities; /* named identities, see core/identity.h */
+    scanRangeTable_t scan_ranges; /* VFO scan ranges, core/scan_ranges.h */
 } state_t;
 
 extern const uint32_t freq_steps[];

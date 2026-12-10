@@ -102,6 +102,7 @@ target_sources(app
     openrtx/src/core/spectrum.c
     openrtx/src/core/mem_list.c
     openrtx/src/core/scan_fsm.c
+    openrtx/src/core/scan_ranges.c
     openrtx/src/core/scan.c
     openrtx/src/core/contacts.c
     openrtx/src/core/identity.c
