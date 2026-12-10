@@ -1234,6 +1234,33 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**10/12 (26), retours après le flash 3e4688a2 (non flashé).** Laurent :
+points 21 à 24, 27, 29 OK.
+- VFO2 ne passait plus en mode canal (23c9834c) : Esc recharge le
+  canal dont chaque côté garde l'index. Si ce canal n'existe plus
+  (supprimé, ou banque choisie depuis : l'index de l'autre côté devient
+  une position au-delà de la fin de la banque), rien ne se passait.
+  Esc charge maintenant le canal suivant qui existe, ou le premier.
+  Vérifié à l'émulateur : VFO B avec le canal 5, banque d'un seul
+  canal choisie, Esc sur VFO B charge le canal de la banque. Le
+  passage à CTCSS n'a pas été reproduit (MONI+1 règle le CTCSS).
+- Pas du scan VFO (40d615cd) : avec None, la grille partait de la
+  fréquence du VFO, donc hors grille si le VFO l'était (145,5125 en
+  pas de 25 kHz). Elle est maintenant sur les multiples du pas. Une
+  plage garde sa borne basse comme origine (PMR446 sur 446,00625), son
+  pas propre ou celui du VFO. Une fréquence tenue ou exclue ne décale
+  pas la grille (les entrées sont des indices). Le pas est respecté ;
+  l'affichage peut sembler sauter car l'écran ne montre pas chaque
+  sonde.
+- Barre de progression plus épaisse en single watch (a0c4744b) : rail
+  3 px, curseur 5 px ; dual watch inchangé.
+- Dual watch : la carte d'appel prend tout l'écran, aussi en header
+  compact, avec une puce « VFO A/B » ; les panneaux reviennent en fin
+  d'appel (676bf4b7). Cartes des modes DMR, D-STAR, C4FM, NXDN, dPMR
+  et Auto ; M17, TETRA et l'analogique gardent les deux panneaux.
+- Menu principal : Spectrum et Scan avant Info et About (61d183f2).
+- Tests unitaires 6/6, émulateur, build C62 OK (FLASH 70,3 %).
+
 **10/12 (1), C4FM : indicatif sans l'en-tête (relais faible).** Laurent
 reçoit bien le relais C4FM (il était juste trop faible), mais l'appelant
 restait en « --- ». L'indicatif ne venait que de la trame d'en-tête ; il
