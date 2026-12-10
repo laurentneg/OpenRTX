@@ -2668,6 +2668,35 @@ static uint16_t _ui_scanChipText(char *txt, size_t len, color_t *c,
     return (uint16_t)(gfx_getTextWidth(FONT_SIZE_6PT, txt) + 10);
 }
 
+/*
+ * Scan progress: a thin track with a cursor at the entry being scanned
+ * (channel of the memory list, or step of the VFO range), so the place
+ * in the list shows even when the labels go by too fast to read.
+ * Two pixels high from y.
+ */
+static void _ui_drawScanProgress(uint16_t x, uint16_t y, uint16_t w)
+{
+    scanView_t v;
+    uint16_t cw;
+    uint16_t cx;
+
+    if (!scan_is_on() || w < 8)
+        return;
+    scan_view(&v);
+    if (v.total < 2)
+        return;
+    cw = (uint16_t)(w / v.total);
+    if (cw < 4)
+        cw = 4;
+    if (cw > w / 4)
+        cw = (uint16_t)(w / 4);
+    cx = (uint16_t)(x + (uint32_t)(w - cw) * v.pos / (v.total - 1));
+    gfx_drawRect((point_t){ (int16_t)x, (int16_t)(y + 1) }, w, 1,
+                 ui_theme()->fill_dim, true);
+    gfx_drawRect((point_t){ (int16_t)cx, (int16_t)y }, cw, 2,
+                 ui_theme()->focus, true);
+}
+
 /* Green RX or red TX chip at the right of a panel's first line. */
 static void _ui_drawPanelStatus(uint16_t y, const channel_t *ch,
                                 bool focused, bool rx_here, bool ptt)
@@ -2819,6 +2848,11 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
     {
         _ui_drawVfoPanelCompact(y, h, ch, is_a, focused, rx_here, ptt, mem,
                                 index, ui);
+        /* The scanned side is the focused one. */
+        if (focused)
+            _ui_drawScanProgress(DW_STRIPE_W + 3, (uint16_t)(y + h - 2),
+                                 (uint16_t)(CONFIG_SCREEN_WIDTH -
+                                            DW_STRIPE_W - 7));
         return;
     }
 
@@ -2877,6 +2911,10 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
     }
 
     _ui_drawPanelStatus(y, ch, focused, rx_here, ptt);
+    if (focused)
+        _ui_drawScanProgress(DW_STRIPE_W + 3, (uint16_t)(y + h - 2),
+                             (uint16_t)(CONFIG_SCREEN_WIDTH - DW_STRIPE_W -
+                                        7));
 }
 
 /**
@@ -3000,6 +3038,9 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y,
                      ui_theme()->rx, "RX");
     }
+    /* Between the chips and the channel text. */
+    _ui_drawScanProgress(pad, (uint16_t)(y + 15),
+                         (uint16_t)(CONFIG_SCREEN_WIDTH - 2 * pad));
 
     /*
      * Everything under the status chips is for the channel text.
