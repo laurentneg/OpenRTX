@@ -87,6 +87,8 @@ enum uiScreen
     MENU_IDENTITY_EDIT,
 #endif
     MENU_SCAN,
+    MENU_RANGES,
+    MENU_RANGE_EDIT,
 };
 
 /**
@@ -289,6 +291,7 @@ enum scanMenuItems
     SC_STOP_ON,
     SC_RESUME,
     SC_RANGE,
+    SC_RANGES,
     SC_COUNT
 };
 

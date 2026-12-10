@@ -154,6 +154,9 @@ typedef struct
     const char *scanNever;
     const char *scanVfoRange;
     const char *scanBand;
+    const char *scanDefRange;
+    const char *scanRanges;
+    const char *scanNone;
 }
 stringsTable_t;
 
