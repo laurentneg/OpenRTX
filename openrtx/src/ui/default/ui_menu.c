@@ -2557,6 +2557,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             else if (ch->mode == OPMODE_YSF)
                 sniprintf(buf, max_len, "%s", currentLanguage->ysf);
 #endif
+#ifdef CONFIG_DMR
+            else if (ch->mode == OPMODE_DMR)
+                sniprintf(buf, max_len, "DMR");
+#endif
             else
                 sniprintf(buf, max_len, "?");
             break;
