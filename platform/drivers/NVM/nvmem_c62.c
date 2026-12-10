@@ -8,6 +8,8 @@
 #include "identities_c62.h"
 #include "scan_ranges_c62.h"
 #include "interfaces/nvmem.h"
+#include "interfaces/platform.h"
+#include "core/dual_watch.h"
 #include <string.h>
 
 /*
@@ -320,6 +322,15 @@ int nvm_writeDvConfig(const dvConfig_t *cfg)
 
 void nvm_poll(void)
 {
+    /*
+     * No flash erase or write during a transmission or a reception: the
+     * code runs from that flash, and an erase stalls it for tens of ms,
+     * long enough to break D-STAR voice frames. The changes wait in RAM
+     * and are written once the channel is quiet. nvm_flush (power off)
+     * still writes at once.
+     */
+    if (platform_getPttStatus() || dual_watch_rx_active())
+        return;
     c62_storage_poll();
     c62_identities_poll();
     c62_scan_ranges_poll();
