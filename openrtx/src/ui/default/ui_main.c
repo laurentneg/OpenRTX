@@ -3228,6 +3228,16 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         return;
 
     spectrum_copy(live, peak, n);
+    /*
+     * HOLD: the sweep is stopped and the radio listens to the centre;
+     * its column follows the received level instead of the last sweep.
+     */
+    if (spectrum_is_hold())
+    {
+        live[n / 2] = (int16_t)last_state.rssi;
+        if (live[n / 2] > peak[n / 2])
+            peak[n / 2] = live[n / 2];
+    }
     floor = _ui_spectrumFloor(live, n, range);
     text_y = (uint16_t)(CONFIG_SCREEN_HEIGHT - 2);
     plot_top = (uint16_t)(layout.line2_pos.y);
@@ -3298,7 +3308,25 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         _ui_format_step(step_buf, sizeof(step_buf), step);
     gfx_print((point_t){ 2, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
               color_white, "%s", step_buf);
-    tag = spectrum_is_hold() ? "HOLD" : "SCAN";
+    tag = "SCAN";
+    if (spectrum_is_hold())
+    {
+        switch (spectrum_rx_mode())
+        {
+            case OPMODE_AM:
+                tag = "HOLD AM";
+                break;
+            case OPMODE_USB:
+                tag = "HOLD USB";
+                break;
+            case OPMODE_LSB:
+                tag = "HOLD LSB";
+                break;
+            default:
+                tag = "HOLD";
+                break;
+        }
+    }
     {
         uint16_t tw = gfx_getTextWidth(FONT_SIZE_6PT, tag);
         uint16_t sw = gfx_getTextWidth(FONT_SIZE_6PT, step_buf);
