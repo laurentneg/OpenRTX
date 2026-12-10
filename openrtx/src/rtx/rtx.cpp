@@ -380,5 +380,13 @@ rssi_t rtx_getRssi()
 
 bool rtx_rxSquelchOpen()
 {
+    /*
+     * The state thread asks before the rtx thread has run rtx_init():
+     * no mode yet, so no squelch open (calling through the null mode
+     * faulted the C62 at boot).
+     */
+    if(currMode == nullptr)
+        return false;
+
     return currMode->rxSquelchOpen();
 }
