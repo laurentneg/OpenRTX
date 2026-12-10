@@ -203,6 +203,11 @@ void dual_watch_swap(bool *sync_rtx)
         *sync_rtx = true;
 }
 
+__attribute__((weak)) bool dual_watch_paused(void)
+{
+    return false;
+}
+
 void dual_watch_task(bool *sync_rtx)
 {
     if (sync_rtx == NULL)
@@ -226,6 +231,19 @@ void dual_watch_task(bool *sync_rtx)
 
     if (ptt)
     {
+        dual_watch_note_activity();
+        return;
+    }
+
+    /*
+     * Editing (quick menu, menus, editors): the receiver goes to the
+     * edited VFO and stays there, so what is shown and changed is the
+     * VFO heard, and no swap moves it under the user's keys.
+     */
+    if (dual_watch_paused())
+    {
+        if (state.dw_focus_b != state.dw_side_b)
+            dual_watch_swap(sync_rtx);
         dual_watch_note_activity();
         return;
     }
