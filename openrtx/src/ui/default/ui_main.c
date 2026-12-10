@@ -424,6 +424,29 @@ static void _ui_formatSlevel(char *buf, size_t len, rssi_t rssi)
 }
 
 /*
+ * Whether the squelch level applies to a mode. FM, AM and sideband
+ * open on it; Auto needs a carrier before it looks for a mode. The
+ * digital modes have no squelch: their receivers run all the time and
+ * stay silent until they decode a call.
+ */
+bool ui_modeHasSquelch(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_FM:
+        case OPMODE_AM:
+        case OPMODE_USB:
+        case OPMODE_LSB:
+#ifdef CONFIG_DVAUTO
+        case OPMODE_AUTO:
+#endif
+            return true;
+        default:
+            return false;
+    }
+}
+
+/*
  * Compact S-meter: eight rising bars, white up to S9 and red above,
  * then the S value. In FM-type modes a yellow line under the bars
  * shows the squelch level, as the bar of the full meter does.
@@ -578,21 +601,7 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
     }
 
     /* S-meter in what is left between the badge and the icons */
-    switch (last_state.channel.mode)
-    {
-        case OPMODE_DMR:
-#ifdef CONFIG_M17
-        case OPMODE_M17:
-#endif
-#ifdef CONFIG_TETRA
-        case OPMODE_TETRA:
-#endif
-            fm_like = false;
-            break;
-        default:
-            fm_like = true;
-            break;
-    }
+    fm_like = ui_modeHasSquelch(last_state.channel.mode);
     if (right > x + 60)
         _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like);
 
@@ -995,7 +1004,9 @@ void _ui_drawMainBottom()
 {
     // Squelch bar
     rssi_t   rssi = last_state.rssi;
-    uint8_t  squelch = last_state.settings.sqlLevel;
+    /* No squelch bar for the digital modes: they have no squelch. */
+    uint8_t  squelch = ui_modeHasSquelch(last_state.channel.mode)
+                     ? last_state.settings.sqlLevel : 0;
     uint8_t  volume = last_state.volume;
     uint16_t meter_width = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
     uint16_t meter_height = layout.bottom_h;

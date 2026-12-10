@@ -429,4 +429,12 @@ extern const color_t color_green;
 extern const color_t color_red;
 extern const color_t color_dim;
 
+/**
+ * \brief Whether the squelch level applies to an operating mode.
+ *
+ * @param mode: operating mode of a channel.
+ * @return true for FM, AM, USB, LSB and Auto; false for the digital modes.
+ */
+bool ui_modeHasSquelch(uint8_t mode);
+
 #endif /* UI_DEFAULT_H */

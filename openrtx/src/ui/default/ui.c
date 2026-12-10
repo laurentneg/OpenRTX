@@ -2132,6 +2132,13 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             break;
     }
 
+    /*
+     * The squelch is FM's (and Auto's): on a digital channel the arrows
+     * leave it alone, as the receiver does not use it.
+     */
+    if (!ui_modeHasSquelch(mch->mode))
+        return;
+
 #if defined(PLATFORM_TTWRPLUS)
     if(msg.keys & KEY_VOLDOWN)
 #else
