@@ -7,8 +7,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 extern "C" {
-#include "core/scan_fsm.h"
+#include "core/scan.h"
 }
+
+static const int16_t DV_MARGIN = SCAN_DV_FLOOR_MARGIN_DB;
+static const int16_t DV_LOWEST = SCAN_DV_LOWEST_DBM;
+static const int16_t DV_DEFAULT = SCAN_DV_DEFAULT_DBM;
 
 static scanInput_t quiet(long long now)
 {
@@ -314,4 +318,75 @@ TEST_CASE("Dual watch: the scan stopped for good still checks the other "
     /* Next during a window drops the window. */
     REQUIRE(scan_fsm_next(&f, false) == SCAN_ACT_SWEEP);
     REQUIRE_FALSE(f.watching);
+}
+
+TEST_CASE("Digital threshold without a floor", "[scan][dv]")
+{
+    /* min(FM threshold, -118) */
+    REQUIRE(scan_fsm_dv_threshold(-109, false, 0, DV_MARGIN, DV_LOWEST,
+                                  DV_DEFAULT) == -118);
+    REQUIRE(scan_fsm_dv_threshold(-126, false, 0, DV_MARGIN, DV_LOWEST,
+                                  DV_DEFAULT) == -126);
+}
+
+TEST_CASE("Digital threshold from the floor, within its bounds",
+          "[scan][dv]")
+{
+    /* floor + 6 */
+    REQUIRE(scan_fsm_dv_threshold(-109, true, -124, DV_MARGIN, DV_LOWEST,
+                                  DV_DEFAULT) == -118);
+    /* never below -122 */
+    REQUIRE(scan_fsm_dv_threshold(-109, true, -135, DV_MARGIN, DV_LOWEST,
+                                  DV_DEFAULT) == -122);
+    /* never above the FM threshold */
+    REQUIRE(scan_fsm_dv_threshold(-109, true, -100, DV_MARGIN, DV_LOWEST,
+                                  DV_DEFAULT) == -109);
+}
+
+TEST_CASE("Noise floor of a batch", "[scan][dv]")
+{
+    scanFsm_t f;
+    int16_t fl = 0;
+    const int16_t dbm[8] = { -60, -125, -124, -126, -123, -70, -127, -122 };
+
+    scan_fsm_start(&f, 8, 0, 5000, false, 0);
+    /* Sorted: -127 -126 -125 -124 -123 -122 -70 -60; a quarter: -125. */
+    REQUIRE(scan_fsm_floor(&f, dbm, 8, 0, 4, &fl));
+    REQUIRE(fl == -125);
+
+    /* Too few readings: no estimate. */
+    REQUIRE_FALSE(scan_fsm_floor(&f, dbm, 3, 0, 4, &fl));
+
+    /* Excluded entries do not count. */
+    f.skip[0] = 0x3f; /* entries 0..5 */
+    REQUIRE_FALSE(scan_fsm_floor(&f, dbm, 8, 0, 4, &fl));
+}
+
+TEST_CASE("Weak digital channel is picked under the FM threshold",
+          "[scan][dv]")
+{
+    scanFsm_t f;
+    /* Slot 1: a C4FM signal at -114 dBm, below the FM level (-109). */
+    const int16_t dbm[4] = { -126, -114, -125, -124 };
+    const int16_t fm_only[4] = { -109, -109, -109, -109 };
+    int16_t fl = 0;
+    int16_t thr[4];
+
+    scan_fsm_start(&f, 4, 0, 5000, false, 0);
+    REQUIRE(scan_fsm_pick(&f, dbm, 4, 0, -109) == -1);
+    REQUIRE(scan_fsm_pick_each(&f, dbm, 4, 0, fm_only) == -1);
+
+    REQUIRE(scan_fsm_floor(&f, dbm, 4, 0, 4, &fl));
+    REQUIRE(fl == -125);
+    thr[0] = -109;  /* FM */
+    thr[1] = scan_fsm_dv_threshold(-109, true, fl, DV_MARGIN, DV_LOWEST,
+                                   DV_DEFAULT);
+    thr[2] = thr[1];
+    thr[3] = -109;
+    REQUIRE(thr[1] == -119);
+    REQUIRE(scan_fsm_pick_each(&f, dbm, 4, 0, thr) == 1);
+
+    /* An FM channel at the same level is still passed over. */
+    thr[1] = -109;
+    REQUIRE(scan_fsm_pick_each(&f, dbm, 4, 0, thr) == -1);
 }

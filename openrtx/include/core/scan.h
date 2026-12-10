@@ -32,6 +32,20 @@ extern "C" {
 #define SCAN_CONFIRM_M17_MS    300
 #define SCAN_CONFIRM_DV_MS     600
 
+/*
+ * Probe threshold of a digital channel (not Auto). The digital modes have
+ * no squelch and decode below the FM squelch level: the probe takes the
+ * noise floor measured during the sweep plus a margin, kept between
+ * SCAN_DV_LOWEST_DBM and the FM threshold. Until the floor is known,
+ * min(FM threshold, SCAN_DV_DEFAULT_DBM). The floor is the lower quarter
+ * of a batch with SCAN_FLOOR_MIN_SLOTS readings or more, smoothed over
+ * the batches.
+ */
+#define SCAN_DV_FLOOR_MARGIN_DB 6
+#define SCAN_DV_LOWEST_DBM      (-122)
+#define SCAN_DV_DEFAULT_DBM     (-118)
+#define SCAN_FLOOR_MIN_SLOTS    4
+
 /* Dual watch: window given to the other side after each batch. */
 #define SCAN_WATCH_ANALOG_MS   150
 #define SCAN_WATCH_DV_MS       400

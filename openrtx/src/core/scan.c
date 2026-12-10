@@ -72,6 +72,59 @@ static int16_t threshold(void)
     return (int16_t)(-127 + (state.settings.sqlLevel * 66) / 15 + 1);
 }
 
+/* Noise floor measured during the sweep, smoothed over the batches. */
+static bool      floor_known;
+static int16_t   floor_dbm;
+
+/* Digital modes but Auto: no squelch, decoded below the FM threshold. */
+static bool mode_is_dv(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_DMR:
+        case OPMODE_M17:
+        case OPMODE_DSTAR:
+        case OPMODE_NXDN:
+        case OPMODE_DPMR:
+        case OPMODE_YSF:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static uint8_t entry_mode(uint16_t e)
+{
+    if (mem_src)
+        return mem_list.mode[e];
+    return home.mode;
+}
+
+/* Thresholds of a probed batch, after the floor update. */
+static void batch_thresholds(const int16_t *live, int16_t *thr)
+{
+    int16_t fm = threshold();
+    int16_t b;
+
+    if (scan_fsm_floor(&fsm, live, batch_len, batch_first,
+                       SCAN_FLOOR_MIN_SLOTS, &b))
+    {
+        floor_dbm = floor_known ? (int16_t)((3 * floor_dbm + b) / 4) : b;
+        floor_known = true;
+    }
+    for (uint16_t i = 0; i < batch_len; i++)
+    {
+        uint16_t e = wrap((uint32_t)batch_first + i);
+
+        thr[i] = mode_is_dv(entry_mode(e))
+               ? scan_fsm_dv_threshold(fm, floor_known, floor_dbm,
+                                       SCAN_DV_FLOOR_MARGIN_DB,
+                                       SCAN_DV_LOWEST_DBM,
+                                       SCAN_DV_DEFAULT_DBM)
+               : fm;
+    }
+}
+
 static uint32_t confirm_ms(uint8_t mode)
 {
     switch (mode)
@@ -338,6 +391,7 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
         scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),
                           dual_watch_hold_ms());
     on = true;
+    floor_known = false;
     name_pos = 0xffff;
     start_batch();
     return true;
@@ -385,6 +439,7 @@ void scan_task(bool *sync_rtx)
 {
     scanInput_t in;
     static int16_t live[SCAN_BATCH];
+    static int16_t thr[SCAN_BATCH];
 
     if (!on)
         return;
@@ -403,8 +458,9 @@ void scan_task(bool *sync_rtx)
         spectrum_copy(live, NULL, (uint8_t)batch_len);
         in.batch_done = true;
         in.batch_len = batch_len;
-        in.hit = scan_fsm_pick(&fsm, live, batch_len, batch_first,
-                               threshold());
+        batch_thresholds(live, thr);
+        in.hit = scan_fsm_pick_each(&fsm, live, batch_len, batch_first,
+                                    thr);
     }
     act(scan_fsm_step(&fsm, &in), sync_rtx);
 
