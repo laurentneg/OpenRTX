@@ -5,14 +5,112 @@
  */
 
 #include "core/mem_list.h"
+#include "core/state.h"
 #include "interfaces/cps_io.h"
+#include <string.h>
 
 memList_t mem_list;
+
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+#define MEM_SLOTS       64      /* 64 fixed slots, used or not */
+#define MEM_SLOTS_FIXED 1
+#else
+#define MEM_SLOTS       1024    /* the codeplug ends at the first gap */
+#define MEM_SLOTS_FIXED 0
+#endif
+
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+/* Banks made on the radio, kept with the scan lists. */
+static const scanBank_t *bank_at(uint16_t pos)
+{
+    uint8_t slot;
+
+    if (pos >= SCAN_BANK_MAX)
+        return NULL;
+    slot = scan_banks_slot_at(&state.scan_banks, (uint8_t)pos);
+    if (slot >= SCAN_BANK_MAX)
+        return NULL;
+    return &state.scan_banks.b[slot];
+}
+
+static bool channel_exists(uint16_t ch)
+{
+    channel_t c;
+
+    return cps_readChannel(&c, ch) == 0;
+}
+
+int mem_bankHeader(bankHdr_t *hdr, uint16_t pos)
+{
+    const scanBank_t *b = bank_at(pos);
+    uint16_t n = 0;
+
+    if (b == NULL || hdr == NULL)
+        return -1;
+    for (uint16_t i = 0; i < SCAN_BANK_CHANNELS; i++)
+        if (scan_bank_has(b, i) && channel_exists(i))
+            n++;
+    memset(hdr, 0, sizeof(*hdr));
+    scan_bank_label(b, hdr->name, sizeof(hdr->name));
+    hdr->ch_count = n;
+    return 0;
+}
+
+int mem_bankChannel(uint16_t bank, uint16_t pos)
+{
+    const scanBank_t *b = bank_at(bank);
+
+    if (b == NULL)
+        return -1;
+    for (uint16_t i = 0; i < SCAN_BANK_CHANNELS; i++)
+    {
+        if (!scan_bank_has(b, i) || !channel_exists(i))
+            continue;
+        if (pos == 0)
+            return (int)i;
+        pos--;
+    }
+    return -1;
+}
+
+bool mem_bankHas(bool bank_enabled, uint16_t bank, uint16_t ch)
+{
+    const scanBank_t *b = bank_at(bank);
+
+    if (!bank_enabled)
+        return true;
+    return b != NULL && scan_bank_has(b, ch);
+}
+#else
+int mem_bankHeader(bankHdr_t *hdr, uint16_t pos)
+{
+    return cps_readBankHeader(hdr, pos);
+}
+
+int mem_bankChannel(uint16_t bank, uint16_t pos)
+{
+    return cps_readBankData(bank, pos);
+}
+
+bool mem_bankHas(bool bank_enabled, uint16_t bank, uint16_t ch)
+{
+    bankHdr_t hdr;
+
+    if (!bank_enabled)
+        return true;
+    if (cps_readBankHeader(&hdr, bank) == -1)
+        return false;
+    for (uint16_t i = 0; i < hdr.ch_count; i++)
+        if (cps_readBankData(bank, i) == (int)ch)
+            return true;
+    return false;
+}
+#endif
 
 static int channel_of(const memList_t *list, uint16_t sel)
 {
     if (list->bank_enabled)
-        return cps_readBankData(list->bank, sel);
+        return mem_bankChannel(list->bank, sel);
     return sel;
 }
 
@@ -45,14 +143,16 @@ uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
     {
         bankHdr_t hdr = { 0 };
 
-        if (cps_readBankHeader(&hdr, bank) == -1)
+        if (mem_bankHeader(&hdr, bank) == -1)
             return 0;
         for (uint16_t i = 0; i < hdr.ch_count && list->count < MEM_LIST_MAX;
              i++)
         {
-            int idx = cps_readBankData(bank, i);
+            int idx = mem_bankChannel(bank, i);
 
             if (idx < 0 || cps_readChannel(&ch, (uint16_t)idx) == -1)
+                continue;
+            if (scan_skip(&state.scan_banks, (uint16_t)idx))
                 continue;
             if (keep != NULL && !keep(&ch))
                 continue;
@@ -61,10 +161,17 @@ uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
         return list->count;
     }
 
-    for (uint16_t i = 0; i < 1024 && list->count < MEM_LIST_MAX; i++)
+    for (uint16_t i = 0; i < MEM_SLOTS && list->count < MEM_LIST_MAX; i++)
     {
         if (cps_readChannel(&ch, i) == -1)
+        {
+            /* Fixed slots: an empty one is not the end of the list. */
+            if (MEM_SLOTS_FIXED)
+                continue;
             break;
+        }
+        if (scan_skip(&state.scan_banks, i))
+            continue;
         if (keep != NULL && !keep(&ch))
             continue;
         add(list, i, &ch, current, pos);

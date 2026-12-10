@@ -9,6 +9,7 @@
  * building blocks in voicePrompts.h/c.
  */
 
+#include "core/mem_list.h"
 #include "core/voicePromptUtils.h"
 
 #include "core/state.h"
@@ -512,7 +513,7 @@ void vp_announceBank(const uint16_t bank, const enum vpQueueFlags flags)
 
     if (state.bank_enabled) {
         bankHdr_t bank_hdr = { 0 };
-        cps_readBankHeader(&bank_hdr, bank);
+        mem_bankHeader(&bank_hdr, bank);
         vp_queueString(bank_hdr.name, vpAnnounceCommonSymbols);
     } else {
         vp_queueStringTableEntry(&currentLanguage->allChannels);

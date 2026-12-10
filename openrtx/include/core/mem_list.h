@@ -39,7 +39,26 @@ memList_t;
 extern memList_t mem_list;
 
 /**
- * Fill a list.
+ * Bank header, as cps_readBankHeader(). On the C62 the banks are the
+ * ones made on the radio (state.scan_banks), else the codeplug's.
+ *
+ * @param hdr: receives the name and the number of channels.
+ * @param pos: bank, 0-based.
+ * @return 0, or -1 when there is no such bank.
+ */
+int mem_bankHeader(bankHdr_t *hdr, uint16_t pos);
+
+/**
+ * Channel of a bank, as cps_readBankData().
+ *
+ * @param bank: bank, 0-based.
+ * @param pos: position in the bank, 0-based.
+ * @return the channel number, or -1.
+ */
+int mem_bankChannel(uint16_t bank, uint16_t pos);
+
+/**
+ * Fill a list. Channels marked "Skip scan" are left out.
  *
  * @param list: list to fill.
  * @param bank_enabled: true to take the channels of one bank.
@@ -52,6 +71,14 @@ extern memList_t mem_list;
 uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
                         uint16_t current, uint16_t *pos,
                         bool (*keep)(const channel_t *ch));
+
+/**
+ * @param bank_enabled: false for all the channels.
+ * @param bank: bank, 0-based.
+ * @param ch: channel number.
+ * @return true when the channel is in the bank (always with all channels).
+ */
+bool mem_bankHas(bool bank_enabled, uint16_t bank, uint16_t ch);
 
 /**
  * Read the channel at a list position.
