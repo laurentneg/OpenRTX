@@ -1094,3 +1094,7 @@ antérieur à ce travail.
   Contacts : chiffres laissés à la recherche par nom.
 Build C62 OK (FLASH 69,0 %, RAM 83,0 %). Captures
 `captures/navigation/`.
+- (0e1eab16) Dual watch, écran mémoire, focus sur le côté VFO : les chiffres
+  ouvrent la saisie de fréquence de ce côté (5 au relâchement, appui
+  long 5 = spectre). L'écran de saisie montre la fréquence TX du côté
+  édité, plus celle du côté à l'écoute.
