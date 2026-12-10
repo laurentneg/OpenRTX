@@ -2163,19 +2163,27 @@ static bool _ui_callCard(callCard_t *c)
         {
             const char *dg = NULL;
 
+            /*
+             * The decoder gives the source callsign from the header
+             * only: joined late, or with the header lost, there is just
+             * the DG-ID. Show it in place of the callsign rather than
+             * dashes; the callsign replaces it as soon as it comes.
+             */
             if (strncmp(src, "dg", 2) == 0 && _ui_allDigits(src + 2))
             {
                 dg = src + 2;
-                sniprintf(c->caller, sizeof(c->caller), "---");
+                sniprintf(c->caller, sizeof(c->caller), "DG-ID %s", dg);
+                sniprintf(c->name, sizeof(c->name), "No callsign yet");
             }
             else
             {
                 sniprintf(c->caller, sizeof(c->caller), "%s", src);
                 if (strncmp(extra, "dg", 2) == 0 && _ui_allDigits(extra + 2))
+                {
                     dg = extra + 2;
+                    _ui_addChip(c, "DG-ID %s", dg);
+                }
             }
-            if (dg != NULL)
-                _ui_addChip(c, "DG-ID %s", dg);
             break;
         }
 
