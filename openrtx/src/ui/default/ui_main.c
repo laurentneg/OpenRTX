@@ -497,6 +497,32 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
 }
 
 /*
+ * Lightning bolt left of the battery while the charger is connected.
+ *
+ * @return x left of the bolt.
+ */
+static uint16_t _ui_drawChargeBolt(uint16_t right, uint16_t top, uint16_t h)
+{
+    uint16_t x = (uint16_t)(right - 8);
+    int16_t mid = (int16_t)(top + h / 2);
+    int16_t bot = (int16_t)(top + h - 1);
+
+    if (!last_state.charging)
+        return right;
+    /* Down-left, across to the right, down-left again: a bolt. */
+    for (int16_t d = 0; d < 2; d++)
+    {
+        gfx_drawLine((point_t){ (int16_t)(x + 4 + d), (int16_t)top },
+                     (point_t){ (int16_t)(x + 1 + d), mid }, yellow_fab413);
+        gfx_drawLine((point_t){ (int16_t)(x + 5 - d), mid },
+                     (point_t){ (int16_t)(x + 2 - d), bot }, yellow_fab413);
+    }
+    gfx_drawLine((point_t){ (int16_t)(x + 1), mid },
+                 (point_t){ (int16_t)(x + 5), mid }, yellow_fab413);
+    return (uint16_t)(x - 2);
+}
+
+/*
  * One line on top: mode badge, small S-meter, lock, battery. The
  * badge follows the VFO being edited; in dual watch it takes the colour
  * of that side.
@@ -589,6 +615,7 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
         gfx_print((point_t){ (int16_t)right, (int16_t)base }, fs,
                   TEXT_ALIGN_LEFT, color_white, "%s", pct);
     }
+    right = _ui_drawChargeBolt(right, 2, (uint16_t)(h - 3));
 #endif
 
     /* Keypad lock, left of the battery */
@@ -635,11 +662,21 @@ void _ui_drawMainTop(ui_state_t * ui_state)
         point_t bat_pos = {CONFIG_SCREEN_WIDTH - bat_width - layout.horizontal_pad,
                         layout.status_v_pad};
         gfx_drawBattery(bat_pos, bat_width, bat_height, last_state.charge);
+        _ui_drawChargeBolt((uint16_t)bat_pos.x, layout.status_v_pad,
+                           bat_height);
     } else {
         // print the battery percentage
         point_t bat_pos = {layout.top_pos.x, layout.top_pos.y - 2};
+        char pct[6];
+
+        sniprintf(pct, sizeof(pct), "%d%%", last_state.charge);
         gfx_print(bat_pos , FONT_SIZE_6PT, TEXT_ALIGN_RIGHT,
-        color_white,"%d%%", last_state.charge);
+        color_white,"%s", pct);
+        _ui_drawChargeBolt((uint16_t)(CONFIG_SCREEN_WIDTH -
+                                      layout.horizontal_pad -
+                                      gfx_getTextWidth(FONT_SIZE_6PT, pct)),
+                           layout.status_v_pad,
+                           (uint16_t)(layout.top_h - 2 * layout.status_v_pad));
     }
 #endif
     if (ui_state->input_locked == true)

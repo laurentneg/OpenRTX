@@ -30,6 +30,7 @@ typedef struct {
     datetime_t time;
     uint16_t v_bat;
     uint8_t charge;
+    bool charging;      // charger connected (platform_isCharging)
     rssi_t rssi;
     uint8_t volume;
 

@@ -258,6 +258,8 @@ void state_task()
     state.volume = vol / 2;
 
     state.charge = battery_getCharge(state.v_bat);
+    /* Read after platform_getVbat(), which samples the charge input. */
+    state.charging = platform_isCharging();
     state.rssi = rtx_getRssi();
 
 #ifdef CONFIG_RTC
