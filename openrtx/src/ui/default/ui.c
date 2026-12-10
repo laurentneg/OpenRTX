@@ -354,6 +354,17 @@ state_t last_state;
 bool macro_latched;
 static ui_state_t ui_state;
 static bool macro_menu = false;
+
+/*
+ * Dual watch holds on the edited VFO while the quick menu, a menu or an
+ * editor is open (called with the state locked, see dual_watch.h).
+ */
+bool dual_watch_paused(void)
+{
+    if (macro_menu)
+        return true;
+    return state.ui_screen != MAIN_VFO && state.ui_screen != MAIN_MEM;
+}
 /* # that opened M17 dest entry must be released before # clears it. */
 static bool m17_hash_released = false;
 /* Key-down of 5 is held until release or the long-press spectrum shortcut. */
