@@ -3188,8 +3188,11 @@ static void _ui_specMemMove(int k)
     _ui_specMemShow(false, k);
 }
 
+static void _ui_numCancel(void);
+
 static void _ui_enterSpectrum(void)
 {
+    _ui_numCancel();
     channel_t *ch = dual_watch_focus_channel();
     channel_t *dst = _ui_spectrum_vfo();
     freq_t step = freq_steps[state.step_index];
@@ -4383,6 +4386,182 @@ static bool _ui_listLongKeys(kbd_msg_t msg)
     return true;
 }
 
+/*
+ * Channel number typed on the keypad (I). The digits add up while they
+ * come less than NUM_ENTRY_MS apart. In a list the row follows at once;
+ * on the main screen the channel is loaded once the typing stops, or on
+ * OK. A number past the last channel goes to the nearest one and says
+ * "No CH n".
+ */
+#define NUM_ENTRY_MS 1500
+
+static struct
+{
+    uint16_t  value;
+    uint8_t   len;
+    uint8_t   screen;
+    bool      pending;      /* main screen: still to be loaded */
+    bool      missing;      /* the number asked does not exist */
+    bool      done;         /* main screen: loaded, next digit restarts */
+    long long tick;
+}
+num_in;
+
+static void _ui_numCancel(void)
+{
+    num_in.len = 0;
+    num_in.pending = false;
+    num_in.missing = false;
+}
+
+/* @return the number typed so far, with this digit. */
+static uint16_t _ui_numDigit(uint8_t d)
+{
+    long long now = getTick();
+
+    if (num_in.len == 0 || num_in.screen != state.ui_screen ||
+        now - num_in.tick >= NUM_ENTRY_MS || num_in.len >= 4 ||
+        num_in.done)
+    {
+        num_in.value = 0;
+        num_in.len = 0;
+    }
+    num_in.value = (uint16_t)(num_in.value * 10 + d);
+    num_in.len++;
+    num_in.screen = state.ui_screen;
+    num_in.tick = now;
+    num_in.missing = false;
+    num_in.done = false;
+    return num_in.value;
+}
+
+/* Bubble shown while typing, and for a while after a miss. */
+static bool _ui_numShown(void)
+{
+    if (num_in.len == 0 || state.ui_screen != num_in.screen)
+        return false;
+    return num_in.pending || (getTick() - num_in.tick < NUM_ENTRY_MS);
+}
+
+static void _ui_listDigit(uint8_t d)
+{
+    uint16_t v = _ui_numDigit(d);
+    uint16_t n = _ui_listCount(state.ui_screen);
+    uint16_t row;
+
+    if (n == 0)
+        return;
+    /* Channels and contacts count from 1; banks from 1, 0 is "All". */
+    if (state.ui_screen == MENU_BANK)
+        row = v;
+    else
+        row = (v > 0) ? (uint16_t)(v - 1) : 0;
+    if (row > n - 1)
+    {
+        row = (uint16_t)(n - 1);
+        num_in.missing = true;
+    }
+    ui_state.menu_selected = (uint8_t)row;
+}
+
+/* A memory the radio can load, at a position of the bank or codeplug. */
+static bool _ui_memLoadable(int32_t idx)
+{
+    channel_t ch;
+    int32_t at = idx;
+
+    if (idx < 0 || idx > 1023)
+        return false;
+    if (state.bank_enabled)
+    {
+        bankHdr_t bank = { 0 };
+
+        if (cps_readBankHeader(&bank, state.bank) == -1 ||
+            idx >= bank.ch_count)
+            return false;
+        at = cps_readBankData(state.bank, (uint16_t)idx);
+        if (at < 0)
+            return false;
+    }
+    return cps_readChannel(&ch, (uint16_t)at) != -1 &&
+           _ui_channel_valid(&ch);
+}
+
+static void _ui_memGoto(bool *sync_rtx)
+{
+    int32_t want = (int32_t)num_in.value - 1;
+    int32_t got = -1;
+
+    num_in.pending = false;
+    if (want < 0)
+        want = 0;
+    for (int32_t d = 0; d < 1024 && got < 0; d++)
+    {
+        if (_ui_memLoadable(want - d))
+            got = want - d;
+        else if (d > 0 && _ui_memLoadable(want + d))
+            got = want + d;
+    }
+    if (got < 0)
+        return;
+    /* Keep the bubble only to say the number does not exist. */
+    num_in.missing = (got != want);
+    num_in.done = true;
+    num_in.tick = getTick();
+    if (!num_in.missing)
+        num_in.len = 0;
+    _ui_fsm_loadChannel((int16_t)got, sync_rtx);
+    vp_announceChannelName(dual_watch_focus_channel(),
+                           _ui_focusMemIndex() + 1,
+                           vp_getVoiceLevelQueueFlags());
+}
+
+/* Digits, OK and Esc on a main screen whose focus is a memory. */
+static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (ui_state.edit_mode || !_ui_focusIsMem())
+        return false;
+    if (num_in.pending && num_in.screen == state.ui_screen)
+    {
+        if (msg.keys & KEY_ENTER)
+        {
+            _ui_memGoto(sync_rtx);
+            return true;
+        }
+        if (msg.keys & KEY_ESC)
+        {
+            _ui_numCancel();
+            return true;
+        }
+    }
+    if (msg.long_press || !input_isNumberPressed(msg) ||
+        (msg.keys & ~KBD_NUM_MASK) != 0)
+        return false;
+    _ui_numDigit(input_getPressedNumber(msg));
+    num_in.pending = true;
+    return true;
+}
+
+static void _ui_drawNumEntry(void)
+{
+    char txt[16];
+    color_t fill = { 20, 20, 20, 255 };
+    uint16_t w, h = 20;
+    int16_t x, y = (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - h / 2);
+
+    if (num_in.missing && !num_in.pending)
+        sniprintf(txt, sizeof(txt), "No CH %u", (unsigned)num_in.value);
+    else
+        sniprintf(txt, sizeof(txt), "CH %u%s", (unsigned)num_in.value,
+                  num_in.pending ? "_" : "");
+    w = (uint16_t)(gfx_getTextWidth(layout.menu_font, txt) + 16);
+    x = (int16_t)((CONFIG_SCREEN_WIDTH - w) / 2);
+    gfx_drawRect((point_t){ x, y }, w, h, fill, true);
+    gfx_drawRect((point_t){ x, y }, w, h, ui_theme()->focus, false);
+    gfx_print((point_t){ 0, (int16_t)(y + 14) }, layout.menu_font,
+              TEXT_ALIGN_CENTER, color_white, "%s", txt);
+}
+
 static void _ui_updateFSMEvent(bool *sync_rtx);
 
 void ui_updateFSM(bool *sync_rtx)
@@ -4545,6 +4724,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 if ((ui_state.input_locked == true) && (skipLock == false))
                     break;
                 if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
+                    break;
+                if (_ui_numMainKeys(msg, sync_rtx))
                     break;
 
                 if(ui_state.edit_mode)
@@ -4810,6 +4991,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 if (ui_state.input_locked)
                     break;
                 if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
+                    break;
+                if (_ui_numMainKeys(msg, sync_rtx))
                     break;
                 // M17 Destination callsign input
                 if(ui_state.edit_mode)
@@ -5084,6 +5267,12 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #endif
                 if (_ui_listLongKeys(msg))
                     break;
+                if (input_isNumberPressed(msg) && !msg.long_press &&
+                    (msg.keys & ~KBD_NUM_MASK) == 0)
+                {
+                    _ui_listDigit(input_getPressedNumber(msg));
+                    break;
+                }
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     // Using 1 as parameter disables menu wrap around
                     _ui_menuUp(1);
@@ -7274,6 +7463,13 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             }
         }
 
+        /* Channel number typed on a main screen: load it once done. */
+        if (num_in.pending &&
+            (state.ui_screen != num_in.screen || !_ui_focusIsMem()))
+            _ui_numCancel();
+        else if (num_in.pending && (now - num_in.tick) >= NUM_ENTRY_MS)
+            _ui_memGoto(sync_rtx);
+
         /* 4/6 held in the spectrum: repeat the jump. */
         if (state.ui_screen == MAIN_SPECTRUM && spec_fkey != 0 &&
             spec_fkey_long && (now - spec_fkey_tick) >= SPEC_REPEAT_MS)
@@ -7507,6 +7703,10 @@ bool ui_updateGUI()
     /* Divider under the slim title bar, as under the compact header. */
     if (slim)
         gfx_drawHLine(layout.top_h, 1, ui_theme()->divider);
+
+    /* Channel number being typed. */
+    if (_ui_numShown())
+        _ui_drawNumEntry();
 
     // If MACRO menu is active draw it
     if(macro_menu)
