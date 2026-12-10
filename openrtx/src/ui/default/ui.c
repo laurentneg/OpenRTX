@@ -1208,6 +1208,29 @@ static int _ui_commitSaveChannel(void)
 }
 
 
+static uint16_t _ui_listCount(uint8_t screen);
+
+/*
+ * Row of the channel list after deleting the channel of row idx: the
+ * next one, or the one before when it was the last. The C62 keeps its 64
+ * slots in place; elsewhere the list closes up, so the next channel takes
+ * row idx.
+ */
+static uint8_t _ui_rowAfterDelete(uint16_t idx)
+{
+    uint16_t n = _ui_listCount(MENU_CHANNEL);
+
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    if (idx + 1 < n)
+        return (uint8_t)(idx + 1);
+    return (uint8_t)((idx > 0) ? idx - 1 : 0);
+#else
+    if (idx < n)
+        return (uint8_t)idx;
+#endif
+    return (uint8_t)((n > 0) ? n - 1 : 0);
+}
+
 /* Where the delete prompt goes back to (the channel list). */
 static uint8_t delete_return = MENU_CHANNEL;
 
@@ -7225,19 +7248,23 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 if(msg.keys & KEY_ENTER)
                 {
                     channel_t dummy = { 0 };
-                    cps_deleteChannel(dummy, ui_state.save_channel_index);
-                    if (state.channel_index == ui_state.save_channel_index)
+                    uint16_t idx = ui_state.save_channel_index;
+
+                    cps_deleteChannel(dummy, idx);
+                    /* The channel on air is gone: the radio goes to VFO. */
+                    if (state.channel_is_mem && state.channel_index == idx)
                     {
                         state.channel = state.vfo_channel;
                         state.channel_is_mem = false;
-                        state.ui_screen = MAIN_VFO;
                         state.tuner_mode = VFO;
                         *sync_rtx = true;
                     }
+                    /* Stay in the list, on the next row (else the one before). */
+                    state.ui_screen = delete_return;
+                    if (delete_return == MENU_CHANNEL)
+                        ui_state.menu_selected = _ui_rowAfterDelete(idx);
                     else
-                    {
-                        state.ui_screen = delete_return;
-                    }
+                        ui_state.menu_selected = 0;
                 }
                 else if(msg.keys & KEY_ESC)
                 {
