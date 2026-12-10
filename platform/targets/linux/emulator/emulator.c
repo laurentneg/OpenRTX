@@ -239,6 +239,20 @@ static pthread_mutex_t fake_call_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t fake_call_mode;
 static char fake_call_text[21];
 static char fake_ds[5][9];   /* my, sfx, ur, rpt1, rpt2 */
+static char fake_ds_msg[21];
+
+bool emulator_fakeDstarMsg(char msg[21])
+{
+    bool on;
+
+    pthread_mutex_lock(&fake_call_lock);
+    on = fake_call_text[0] != '\0' && fake_call_mode == OPMODE_DSTAR &&
+         fake_ds_msg[0] != '\0';
+    if (on)
+        snprintf(msg, 21, "%s", fake_ds_msg);
+    pthread_mutex_unlock(&fake_call_lock);
+    return on;
+}
 
 bool emulator_fakeDstar(char my[9], char sfx[5], char ur[9], char r1[9],
                         char r2[9])
@@ -279,8 +293,10 @@ bool emulator_fakeCall(uint8_t *mode, char *text, size_t len)
  * call DMR|NXDN|YSF|DSTAR|DPMR <peer text...> starts a call, as the
  * decoder would write it ("F4ALT > TG208", "1234>200 r1", "F4ALT dg0").
  * "call off" ends it. D-STAR takes the header fields too, as words
- * my=, sfx=, ur=, r1=, r2= ('_' for a space):
+ * my=, sfx=, ur=, r1=, r2= and the slow-data message msg= ('_' for a
+ * space):
  * call DSTAR F4NLD > CQCQCQ my=F4NLD sfx=ID52 ur=/XLX033C r1=DIRECT
+ *      msg=73's_de_Phil_JN13RK
  */
 static int fakeCall(void *_self, int _argc, char **_argv)
 {
@@ -292,6 +308,7 @@ static int fakeCall(void *_self, int _argc, char **_argv)
     static const char *const keys[5] = { "my=", "sfx=", "ur=", "r1=",
                                          "r2=" };
     char ds[5][9] = { { 0 } };
+    char msg[21] = { 0 };
     char text[21] = { 0 };
     uint8_t mode = 0;
     bool found = false;
@@ -327,6 +344,14 @@ static int fakeCall(void *_self, int _argc, char **_argv)
                     field = true;
                 }
             }
+            if (strncmp(_argv[i], "msg=", 4) == 0)
+            {
+                snprintf(msg, sizeof(msg), "%s", _argv[i] + 4);
+                for (char *p = msg; *p != '\0'; p++)
+                    if (*p == '_')
+                        *p = ' ';
+                field = true;
+            }
             if (field)
                 continue;
             snprintf(text + n, sizeof(text) - n, "%s%s",
@@ -338,6 +363,7 @@ static int fakeCall(void *_self, int _argc, char **_argv)
     fake_call_mode = mode;
     snprintf(fake_call_text, sizeof(fake_call_text), "%s", text);
     memcpy(fake_ds, ds, sizeof(fake_ds));
+    memcpy(fake_ds_msg, msg, sizeof(fake_ds_msg));
     pthread_mutex_unlock(&fake_call_lock);
     printf("call: %s\n", found ? text : "off");
     return SH_CONTINUE;

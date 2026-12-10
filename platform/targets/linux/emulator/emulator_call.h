@@ -38,6 +38,14 @@ bool emulator_fakeCall(uint8_t *mode, char *text, size_t len);
 bool emulator_fakeDstar(char my[9], char sfx[5], char ur[9], char r1[9],
                         char r2[9]);
 
+/**
+ * Slow-data message of the D-STAR call given with "call DSTAR ... msg=".
+ *
+ * @param msg: receives it, NUL-terminated.
+ * @return true while such a call is on and has one.
+ */
+bool emulator_fakeDstarMsg(char msg[21]);
+
 #ifdef __cplusplus
 }
 #endif
