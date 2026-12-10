@@ -2330,7 +2330,7 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     {
         fields[n++] = CE_NXDN_BW;
         fields[n++] = CE_NXDN_RAN;
-        fields[n++] = CE_NXDN_SRC;
+        /* The source is the identity's, below. */
         fields[n++] = CE_NXDN_DST;
     }
 #endif
@@ -2355,7 +2355,7 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
 #ifdef CONFIG_DPMR
     else if (ch->mode == OPMODE_DPMR)
     {
-        fields[n++] = CE_DPMR_OWN;
+        /* The own ID is the identity's, below. */
         fields[n++] = CE_DPMR_CALLED;
     }
 #endif
@@ -2525,27 +2525,17 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
 }
 
 /*
- * NXDN source or dPMR own ID of a channel, as sent: its own value, or
- * at 0 the one of its identity, shown as "Ident. 12152" so a channel
- * value that overrides the identity is seen.
+ * The identity a channel sends with: its label, "(default)" at 0 for
+ * whichever identity is the default at the time.
  */
-static void _ui_ownIdText(char *buf, size_t len, const channel_t *ch,
-                          bool nxdn)
+static void _ui_identityText(char *buf, size_t len, const channel_t *ch)
 {
-    identity_t id;
-    unsigned long v = nxdn ? ch->nxdn_src : ch->dpmr_own;
-
-    if (v != 0)
-    {
-        sniprintf(buf, len, "%lu", v);
-        return;
-    }
-    identity_resolve(&last_state.identities, ch->identity, &id);
-    v = nxdn ? id.nxdn_src : id.dpmr_own;
-    if (v != 0)
-        sniprintf(buf, len, "Ident. %lu", v);
+    if (ch->identity >= 1 && ch->identity <= IDENTITY_MAX &&
+        last_state.identities.ids[ch->identity - 1].used)
+        identity_label(&last_state.identities.ids[ch->identity - 1],
+                       buf, len);
     else
-        sniprintf(buf, len, "Ident.");
+        sniprintf(buf, len, "(default)");
 }
 
 static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
@@ -2656,8 +2646,8 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%u", ch->nxdn_ran);
             break;
         case CE_NXDN_SRC:
-            /* 0: the identity's source */
-            _ui_ownIdText(buf, max_len, ch, true);
+            /* Not shown any more: the identity's is sent. */
+            sniprintf(buf, max_len, "%u", ch->nxdn_src);
             break;
         case CE_NXDN_DST:
             sniprintf(buf, max_len, "%u", ch->nxdn_dst);
@@ -2690,7 +2680,8 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         }
         case CE_DPMR_OWN:
-            _ui_ownIdText(buf, max_len, ch, false);
+            /* Not shown any more: the identity's is sent. */
+            sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_own);
             break;
         case CE_DPMR_CALLED:
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
@@ -2741,13 +2732,7 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
                 sniprintf(buf, max_len, "List %u", ch->nxdn_ran);
             break;
         case CE_IDENTITY:
-            if (ch->identity >= 1 && ch->identity <= IDENTITY_MAX &&
-                last_state.identities.ids[ch->identity - 1].used)
-                identity_label(&last_state.identities.ids[ch->identity - 1],
-                               buf, max_len);
-            else
-                /* 0: whichever identity is the default at the time */
-                sniprintf(buf, max_len, "(default)");
+            _ui_identityText(buf, max_len, ch);
             break;
         case CE_BANKS:
             ui_bankMaskText(ui_bnk.ce_mask, buf, max_len);
@@ -2983,8 +2968,9 @@ static int dv_page_rows(uint8_t page)
 int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
 {
     static const char *dstar[] = { "UR", "RPT1", "RPT2" };
-    static const char *nxdn[] = { "RAN", "Src", "Dst" };
-    static const char *dpmr[] = { "Own", "Called" };
+    /* The own ID is the identity's: the row picks the identity. */
+    static const char *nxdn[] = { "RAN", "Identity", "Dst" };
+    static const char *dpmr[] = { "Identity", "Called" };
     static const char *ysf[] = { "DG RX", "DG TX", "Dest", "Dev", "DT" };
     const char *const *names = dstar;
 
@@ -3021,7 +3007,7 @@ int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
         if (index == 0)
             sniprintf(buf, max_len, "%u", ch->nxdn_ran);
         else if (index == 1)
-            _ui_ownIdText(buf, max_len, ch, true);
+            _ui_identityText(buf, max_len, ch);
         else
             sniprintf(buf, max_len, "%u", ch->nxdn_dst);
         return 0;
@@ -3030,7 +3016,7 @@ int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
         if (index)
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
         else
-            _ui_ownIdText(buf, max_len, ch, false);
+            _ui_identityText(buf, max_len, ch);
         return 0;
     }
     if (index == 0)
@@ -3081,7 +3067,8 @@ void _ui_drawSettingsDvPage(ui_state_t *ui_state)
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, title);
     if (ui_state->edit_mode &&
-        (dv_shown_page == 1 || dv_shown_page == 3 ||
+        (dv_shown_page == 1 ||
+         (dv_shown_page == 3 && ui_state->menu_selected == 1) ||
          (dv_shown_page == 4 && ui_state->menu_selected == 2)))
     {
         char name[16];

@@ -1728,10 +1728,7 @@ static void _ui_dvApplyText(ui_state_t *ui)
     else if (ui->dv_page == 3)
     {
         unsigned long id = _ui_parseU(ui->new_callsign, 16777215ul);
-        if (ui->menu_selected)
-            ch->dpmr_called = (uint32_t) id;
-        else
-            ch->dpmr_own = (uint32_t) id;
+        ch->dpmr_called = (uint32_t) id;
         return;
     }
     else if (ui->dv_page == 4 && ui->menu_selected == 2)
@@ -1752,9 +1749,24 @@ static void _ui_dvApplyText(ui_state_t *ui)
         dst[i] = ui->new_callsign[i];
 }
 
+/* Next or previous identity of a channel: default, then each in use. */
+static void _ui_identityStep(channel_t *ch, int dir)
+{
+    int v = (ch->identity <= IDENTITY_MAX) ? ch->identity : 0;
+
+    for (int i = 0; i <= IDENTITY_MAX; i++)
+    {
+        v = (v + (dir > 0 ? 1 : IDENTITY_MAX)) % (IDENTITY_MAX + 1);
+        if (v == 0 || state.identities.ids[v - 1].used)
+            break;
+    }
+    ch->identity = (uint8_t) v;
+}
+
 static bool _ui_dvTextField(const ui_state_t *ui)
 {
-    if (ui->dv_page == 1 || ui->dv_page == 3)
+    /* dPMR row 0 is the identity, picked with Up/Down. */
+    if (ui->dv_page == 1 || (ui->dv_page == 3 && ui->menu_selected == 1))
         return true;
     return ui->dv_page == 4 && ui->menu_selected == 2;
 }
@@ -1775,14 +1787,11 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
             v = 0;
         ch->nxdn_ran = (uint8_t) v;
     }
-    else if (ui->dv_page == 2 && ui->menu_selected == 1)
+    else if ((ui->dv_page == 2 && ui->menu_selected == 1) ||
+             (ui->dv_page == 3 && ui->menu_selected == 0))
     {
-        v = (int) ch->nxdn_src + dir;
-        if (v < 0)
-            v = 0;
-        if (v > 65519)
-            v = 65519;
-        ch->nxdn_src = (uint16_t) v;
+        /* NXDN source and dPMR own ID: those of the chosen identity. */
+        _ui_identityStep(ch, dir);
     }
     else if (ui->dv_page == 2 && ui->menu_selected == 2)
     {
@@ -1847,8 +1856,8 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
 
     if (ui_state.edit_mode)
     {
-        if (ui_state.dv_page == 2 && ui_state.menu_selected <= 2 &&
-            input_isNumberPressed(msg))
+        if (ui_state.dv_page == 2 && ui_state.menu_selected != 1 &&
+            ui_state.menu_selected <= 2 && input_isNumberPressed(msg))
         {
             channel_t *ch = dual_watch_focus_channel();
             unsigned digit = input_getPressedNumber(msg);
@@ -1893,7 +1902,7 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
         else if (msg.keys & KEY_ENTER || msg.keys & KEY_ESC)
             ui_state.edit_mode = false;
         if (dir != 0 && msg.long_press && ui_state.dv_page == 2 &&
-            (ui_state.menu_selected == 1 || ui_state.menu_selected == 2))
+            ui_state.menu_selected == 2)
             dir *= 100;
         if (dir != 0)
         {
@@ -1927,9 +1936,7 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
             if (ui_state.dv_page == 3)
                 sniprintf(ui_state.new_callsign,
                           sizeof(ui_state.new_callsign), "%lu",
-                          (unsigned long)(ui_state.menu_selected
-                                          ? ch->dpmr_called
-                                          : ch->dpmr_own));
+                          (unsigned long) ch->dpmr_called);
             else
             {
                 /*
@@ -2552,15 +2559,7 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             ch->nxdn_ran = (uint8_t) (v % (DMR_LIST_MAX + 1));
             break;
         case CE_IDENTITY:
-            /* Default, then each identity in use. */
-            v = (ch->identity <= IDENTITY_MAX) ? ch->identity : 0;
-            for (int i = 0; i <= IDENTITY_MAX; i++)
-            {
-                v = (v + (dir > 0 ? 1 : IDENTITY_MAX)) % (IDENTITY_MAX + 1);
-                if (v == 0 || state.identities.ids[v - 1].used)
-                    break;
-            }
-            ch->identity = (uint8_t) v;
+            _ui_identityStep(ch, dir);
             break;
         default:
             break;
