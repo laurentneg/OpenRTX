@@ -32,6 +32,7 @@ typedef struct
     uint16_t bank;
     uint16_t sel[MEM_LIST_MAX];
     freq_t   freq[MEM_LIST_MAX];
+    uint8_t  mode[MEM_LIST_MAX];    /**< operating mode of each channel */
 }
 memList_t;
 

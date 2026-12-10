@@ -146,6 +146,42 @@ bool scan_fsm_skipped(const scanFsm_t *f, uint16_t entry);
 int scan_fsm_pick(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
                   uint16_t first, int16_t threshold);
 
+/**
+ * As scan_fsm_pick, with one threshold per batch slot.
+ *
+ * @param thr: level each slot must exceed, in dBm.
+ */
+int scan_fsm_pick_each(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
+                       uint16_t first, const int16_t *thr);
+
+/**
+ * Noise floor of a probed batch: the reading a quarter of the way up the
+ * entries not excluded.
+ *
+ * @param min_n: fewest readings for an estimate.
+ * @param floor_dbm: the floor, in dBm, when there is one.
+ * @return false when the batch has fewer than min_n readings.
+ */
+bool scan_fsm_floor(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
+                    uint16_t first, uint16_t min_n, int16_t *floor_dbm);
+
+/**
+ * Probe threshold of a digital channel: floor + margin, kept between
+ * lowest and the FM threshold, or min(FM threshold, unknown) without a
+ * floor.
+ *
+ * @param fm: FM squelch threshold, in dBm.
+ * @param known: whether floor_dbm is measured.
+ * @param floor_dbm: noise floor, in dBm.
+ * @param margin: dB above the floor.
+ * @param lowest: lowest threshold allowed, in dBm.
+ * @param unknown: threshold used without a floor, in dBm.
+ * @return the threshold, in dBm.
+ */
+int16_t scan_fsm_dv_threshold(int16_t fm, bool known, int16_t floor_dbm,
+                              int16_t margin, int16_t lowest,
+                              int16_t unknown);
+
 #ifdef __cplusplus
 }
 #endif

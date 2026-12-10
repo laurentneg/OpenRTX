@@ -23,6 +23,7 @@ static void add(memList_t *list, uint16_t sel, const channel_t *ch,
         *pos = list->count;
     list->sel[list->count] = sel;
     list->freq[list->count] = ch->rx_frequency;
+    list->mode[list->count] = ch->mode;
     list->count++;
 }
 

@@ -187,6 +187,63 @@ scanAction_t scan_fsm_next(scanFsm_t *f, bool exclude)
     return sweep_on(f);
 }
 
+int scan_fsm_pick_each(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
+                       uint16_t first, const int16_t *thr)
+{
+    for (uint16_t i = 0; i < n; i++)
+    {
+        uint16_t entry = wrap(f, (uint32_t)first + i);
+
+        if (scan_fsm_skipped(f, entry))
+            continue;
+        if (dbm[i] > thr[i])
+            return entry;
+    }
+    return -1;
+}
+
+bool scan_fsm_floor(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
+                    uint16_t first, uint16_t min_n, int16_t *floor_dbm)
+{
+    int16_t v[64];
+    uint16_t k = 0;
+
+    for (uint16_t i = 0; i < n && k < 64; i++)
+    {
+        if (scan_fsm_skipped(f, wrap(f, (uint32_t)first + i)))
+            continue;
+        /* Insertion sort: a batch is a few readings. */
+        uint16_t j = k++;
+
+        while (j > 0 && v[j - 1] > dbm[i])
+        {
+            v[j] = v[j - 1];
+            j--;
+        }
+        v[j] = dbm[i];
+    }
+    if (k == 0 || k < min_n)
+        return false;
+    *floor_dbm = v[k / 4];
+    return true;
+}
+
+int16_t scan_fsm_dv_threshold(int16_t fm, bool known, int16_t floor_dbm,
+                              int16_t margin, int16_t lowest,
+                              int16_t unknown)
+{
+    int16_t t;
+
+    if (!known)
+        return (fm < unknown) ? fm : unknown;
+    t = (int16_t)(floor_dbm + margin);
+    if (t < lowest)
+        t = lowest;
+    if (t > fm)
+        t = fm;
+    return t;
+}
+
 int scan_fsm_pick(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
                   uint16_t first, int16_t threshold)
 {
