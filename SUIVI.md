@@ -1234,6 +1234,26 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**10/12 (27), retours sur le flash d1958d92 (non flashé).**
+- D-STAR en entrée tardive (633a5488) : avant l'en-tête, le décodeur
+  ne publie que le message des données lentes dans dv_rx. La carte en
+  prenait le premier mot pour l'indicatif (« 73's ») et affichait en
+  puces les RPT1/RPT2 réglés sur le poste comme s'ils étaient reçus.
+  Elle montre maintenant « --- », « No callsign yet » et le message sur
+  sa ligne, jusqu'à ce que l'en-tête (de l'air ou des données lentes)
+  donne l'indicatif. Avant le message ou l'en-tête, dv_rx est vide et
+  rien ne s'affiche : c'est le décodeur, non modifié.
+- NXDN émis en 12252 au lieu de 12152 (71e301ef) : le codeur NXDN fait
+  bien l'aller-retour (essai : 12152, 12252, 1, 65519 codés en SACCH
+  puis décodés à l'identique, 16 bits, ni BCD ni conversion). La règle
+  est : la valeur du canal ou du VFO d'abord, l'identité si elle est à
+  0. Cause la plus probable : un Src ID 12252 resté sur le VFO
+  (Settings > Digital > NXDN), qui passe avant l'identité. Ces champs
+  affichaient la valeur brute ; ils montrent maintenant la valeur
+  propre, ou « Ident. 12152 » quand c'est l'identité qui est émise.
+  Taper 0 revient à l'identité. Même chose pour l'ID dPMR.
+- Tests unitaires 6/6, émulateur, build C62 OK (FLASH 70,3 %).
+
 **10/12 (26), retours après le flash 3e4688a2 (non flashé).** Laurent :
 points 21 à 24, 27, 29 OK.
 - VFO2 ne passait plus en mode canal (23c9834c) : Esc recharge le
