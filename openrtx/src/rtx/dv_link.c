@@ -2872,6 +2872,32 @@ static const uint8_t dstar_null_ambe[9] = {
 static const uint8_t dstar_data_sync[3] = { 0x55, 0x2d, 0x16 };
 static const uint8_t dstar_slow_scramble[3] = { 0x70, 0x4f, 0x93 };
 
+/*
+ * D-STAR microphone gain, in eighths: +6 dB. At the level NXDN uses
+ * (validated on the AnyTone) D-STAR was heard weak on the hotspot
+ * (10/12/2026). The encoder is linear (PC loopback: same output level
+ * as AMBE+2 for the same input), so the level the far end hears is
+ * the microphone level. Above DS_MIC_KNEE the peaks are compressed
+ * instead of clipped.
+ */
+#define DS_MIC_GAIN8 16
+#define DS_MIC_KNEE  24000
+
+static int16_t dstar_mic_gain(int16_t x)
+{
+    int32_t v = ((int32_t) x * DS_MIC_GAIN8) / 8;
+    int32_t a = v < 0 ? -v : v;
+
+    if (a > DS_MIC_KNEE) {
+        const int32_t room = 32767 - DS_MIC_KNEE;
+        int32_t over = a - DS_MIC_KNEE;
+
+        a = DS_MIC_KNEE + (int32_t) (((int64_t) over * room) /
+                                     (over + room));
+    }
+    return (int16_t) (v < 0 ? -a : a);
+}
+
 /* One voice frame from the encoder thread; 0 when none is waiting. */
 static int dstar_prime_one(void)
 {
@@ -2894,7 +2920,7 @@ static int dstar_prime_one(void)
     pthread_mutex_unlock(&enc_lock);
 
     for (i = 0; i < MBE_PCM; i++)
-        pcm[i] = (int16_t) (pcm[i] / DV_MIC_DIV);
+        pcm[i] = dstar_mic_gain(pcm[i]);
     if (mbe_encode(MBE_DSTAR, pcm, v) != 0)
         return 1;
 
