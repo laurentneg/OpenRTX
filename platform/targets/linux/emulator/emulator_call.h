@@ -28,6 +28,16 @@ extern "C" {
  */
 bool emulator_fakeCall(uint8_t *mode, char *text, size_t len);
 
+/**
+ * \brief D-STAR header fields of the call set with "call DSTAR ...":
+ * my=, sfx=, ur=, r1=, r2= words ('_' for a space), as the decoder
+ * publishes them in rtxStatus_t.
+ *
+ * @return true while a D-STAR call with fields is set.
+ */
+bool emulator_fakeDstar(char my[9], char sfx[5], char ur[9], char r1[9],
+                        char r2[9]);
+
 #ifdef __cplusplus
 }
 #endif
