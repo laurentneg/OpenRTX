@@ -239,6 +239,16 @@ static void remember(rtxStatus_t *status, const char *text)
     }
 }
 
+/* End of call: the D-STAR header fields go with the call text. */
+static void dstar_clear_fields(rtxStatus_t *status)
+{
+    status->dstar_my[0] = '\0';
+    status->dstar_sfx[0] = '\0';
+    status->dstar_ur[0] = '\0';
+    status->dstar_rpt1[0] = '\0';
+    status->dstar_rpt2[0] = '\0';
+}
+
 static void call_text(char *dst, size_t cap, const char *a, const char *b)
 {
     char left[9];
@@ -762,10 +772,28 @@ static int dstar8_late_entry(void)
     return 0;
 }
 
+/* One header field as a string: printable only, no trailing spaces. */
+static void dstar_field(char *dst, const char *src, unsigned len)
+{
+    unsigned i;
+
+    for (i = 0; i < len; i++)
+        dst[i] = (src[i] > ' ' && src[i] < 0x7f) ? src[i] : ' ';
+    while (len > 0 && dst[len - 1] == ' ')
+        len--;
+    dst[len] = '\0';
+}
+
 /* A header, from the air or from the slow data: on screen, for Auto. */
 static void dstar_take_header(rtxStatus_t *status, const dstar_header_t *h)
 {
     char text[21];
+
+    dstar_field(status->dstar_my, h->my, 8);
+    dstar_field(status->dstar_sfx, h->sfx, 4);
+    dstar_field(status->dstar_ur, h->ur, 8);
+    dstar_field(status->dstar_rpt1, h->rpt1, 8);
+    dstar_field(status->dstar_rpt2, h->rpt2, 8);
 
     memcpy(ds_rpt1_rx, h->rpt1, 8);
     memcpy(ds_rpt2_rx, h->rpt2, 8);
@@ -2041,6 +2069,7 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
         && getTick() - meta_tick > 300) {
         status->dv_synced = 0;
         status->dv_rx[0] = '\0';
+        dstar_clear_fields(status);
         locked = 0;
         ds_in_voice = 0;
         ds_bn = 0;
@@ -2508,6 +2537,7 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
                 dmr_call_end("call lost");
             status->dv_synced = 0;
             status->dv_rx[0] = '\0';
+            dstar_clear_fields(status);
             /* Back to listening for every mode, from a clean state. */
             dv_link_reset(DV_KIND_AUTO, sym_rate);
             auto_fm_reset();
@@ -2549,6 +2579,7 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
             locked = 0;
             status->dv_synced = 0;
             status->dv_rx[0] = '\0';
+            dstar_clear_fields(status);
         }
     }
 

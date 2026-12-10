@@ -69,6 +69,11 @@ typedef struct
     uint8_t  dmr_moni;                 /**< Bit 0 any CC, bit 1 any TG */
     const dmrEntry_t *dmr_contacts;  /**< Names shown on receive     */
     char     dv_rx[21];                /**< Last decoded peer text     */
+    char     dstar_my[9];              /**< D-STAR header received:    */
+    char     dstar_sfx[5];             /**< no trailing spaces, empty  */
+    char     dstar_ur[9];              /**< outside a D-STAR call      */
+    char     dstar_rpt1[9];
+    char     dstar_rpt2[9];
     uint8_t  dv_synced;                /**< Header or frame locked     */
 }
 rtxStatus_t;
