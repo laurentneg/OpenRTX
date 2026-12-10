@@ -210,12 +210,35 @@ static int ysf_closing;
 static int ysf_done;
 static uint8_t ysf_fn;
 static int ysf_narrow_applied;
-static uint8_t ysf_hold[5][13];
+/* Five voice blocks: DN 13 bytes, V/D-1 9, VW 18 (IMBE 144 bits). */
+static uint8_t ysf_hold[5][18];
 static int ysf_hold_n;
 static int ysf_voice_ready;
 static int ysf_hdr_done;
 static int ysf_hdr_left;
 static char ysf_who[11];
+/* VW coded silence: the IMBE encode of zeros, made with the encoder. */
+static uint8_t ysf_vw_sil[18];
+
+/*
+ * The IMBE encoder takes too long to create at PTT (a create while
+ * transmitting hung the radio in D-STAR): made when C4FM or Auto is
+ * set, with the silence frame.
+ */
+static void ysf_vw_prepare(void)
+{
+    static int done;
+    int16_t z[160];
+
+    /* One try: a failed create is not repeated at every reset. */
+    if (done)
+        return;
+    done = 1;
+    if (mbe_prepare_imbe_vw() != 0)
+        return;
+    memset(z, 0, sizeof(z));
+    mbe_encode_imbe_vw(z, ysf_vw_sil);
+}
 #endif
 static const uint8_t dstar_fs[DSTAR_FS_BITS] = {
     1, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0
@@ -2022,6 +2045,8 @@ void dv_link_reset(int new_kind, int rate)
     ysf_narrow_applied = -1;
     ysf_hold_n = 0;
     ysf_voice_ready = 0;
+    if (new_kind == DV_KIND_YSF || new_kind == DV_KIND_AUTO)
+        ysf_vw_prepare();
     ysf_hdr_done = 0;
     ysf_hdr_left = 0;
     ysf_who[0] = '\0';
@@ -2835,6 +2860,14 @@ static void ysf_apply(uint8_t *packed, uint8_t dt)
     } else if (dt == YSF_DT_VD_MODE1) {
         for (b = 0; b < YSF_BLOCKS; b++)
             memcpy(payload + 18 * b + 9, ysf_hold[b], 9);
+    } else if (dt == YSF_DT_VOICE_FR) {
+        /*
+         * VW: five IMBE blocks fill the payload, no data channel, in
+         * every frame (FN 0..6, FT 6 as YSF2P25 sends to Yaesu
+         * radios; the shorter first frame of a Yaesu is optional).
+         */
+        for (b = 0; b < YSF_BLOCKS; b++)
+            memcpy(payload + 18 * b, ysf_hold[b], 18);
     }
 }
 
@@ -2847,7 +2880,7 @@ static int ysf_prime_one(rtxStatus_t *status)
 {
     uint8_t dt;
     int16_t pcm[MBE_PCM];
-    uint8_t block[13];
+    uint8_t block[18];
     unsigned gen;
     int have_mic = 0;
 
@@ -2860,7 +2893,8 @@ static int ysf_prime_one(rtxStatus_t *status)
         return 0;
     }
     dt = (uint8_t) (status->dv.ysf_dt & 3);
-    if (dt != YSF_DT_VD_MODE1 && dt != YSF_DT_VD_MODE2) {
+    if (dt != YSF_DT_VD_MODE1 && dt != YSF_DT_VD_MODE2 &&
+        dt != YSF_DT_VOICE_FR) {
         pthread_mutex_unlock(&enc_lock);
         return 0;
     }
@@ -2888,6 +2922,9 @@ static int ysf_prime_one(rtxStatus_t *status)
             soft[i] = (int16_t) (pcm[i] / DV_MIC_DIV);
         if (mbe_encode_ambe49(soft, parms) == 0)
             ysf_vd2_pack(parms, block);
+    } else if (dt == YSF_DT_VOICE_FR) {
+        if (mbe_encode_imbe_vw(pcm, block) != 0)
+            memcpy(block, ysf_vw_sil, sizeof(ysf_vw_sil));
     } else {
         voice_bits(MBE_PLUS, have_mic ? pcm : NULL, block, 9);
     }
@@ -3273,6 +3310,9 @@ static void ysf_put_silence(uint8_t *packed, uint8_t dt)
     } else if (dt == YSF_DT_VD_MODE1) {
         for (b = 0; b < YSF_BLOCKS; b++)
             memcpy(payload + 18 * b + 9, nxdn_silence, 9);
+    } else if (dt == YSF_DT_VOICE_FR) {
+        for (b = 0; b < YSF_BLOCKS; b++)
+            memcpy(payload + 18 * b, ysf_vw_sil, 18);
     }
 }
 #endif
