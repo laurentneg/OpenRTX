@@ -388,6 +388,14 @@ static bool      spec_fkey_long = false;
 static long long spec_fkey_tick = 0;
 static bool layout_ready = false;
 static bool redraw_needed = true;
+/*
+ * During a transmission or a reception the status refresh (10 Hz) is
+ * drawn at most every BUSY_REDRAW_MS: a full screen over SPI takes CPU
+ * from the voice codec. A key still redraws at once.
+ */
+#define BUSY_REDRAW_MS 200
+static bool      redraw_key;
+static long long last_draw_tick;
 
 static bool standby = false;
 static long long last_event_tick = 0;
@@ -5274,6 +5282,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
     // There is some event to process, we need an UI redraw.
     // UI redraw request is cancelled if we're in standby mode.
     redraw_needed = true;
+    if (event.type == EVENT_KBD)
+        redraw_key = true;
     if(standby) redraw_needed = false;
 
     // Check if battery has enough charge to operate.
@@ -8239,6 +8249,14 @@ bool ui_updateGUI()
 
     if(redraw_needed == false)
         return false;
+
+    /* Busy channel: status redraws at 5 Hz at most, keys at once. */
+    if (!redraw_key && last_state.ui_screen != MAIN_SPECTRUM &&
+        (getTick() - last_draw_tick) < BUSY_REDRAW_MS &&
+        (platform_getPttStatus() || dual_watch_rx_active()))
+        return false;
+    redraw_key = false;
+    last_draw_tick = getTick();
 
     if(!layout_ready)
     {
