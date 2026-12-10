@@ -1323,3 +1323,12 @@ thread UI après l'appel de F5PFL/5100 (« 73's de Phil JN13RK », via
 F1ZWS B/G) : `dstar_msg[21]` dans `rtxStatus_t`, sans espaces de fin,
 rempli quand les 4 blocs sont reçus, vidé en fin d'appel. Banc : message
 publié avec et sans entrée tardive, vidé en fin d'appel. Build OK.
+
+**10/12 (5), D-STAR : entrée tardive visible tout de suite.** Demande du
+thread UI (Laurent ne voyait rien en entrée tardive). À la resynchro, le
+texte « D-STAR » est publié tant qu'il n'y a ni message ni en-tête, la
+carte appelant apparaît avec la voix ; le message remplace « D-STAR »,
+l'en-tête remplace le message. La resynchro après un évanouissement
+(3 syncs manquées) ne vide plus l'en-tête des données lentes en cours
+de collecte : vidé seulement en fin d'appel (terminateur ou délai).
+Banc : « D-STAR » → message → « F4ABC > CQCQCQ ». Build OK.
