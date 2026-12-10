@@ -973,6 +973,44 @@ static uint16_t _ui_focusMemSlot(void)
     return (ch < 0) ? idx : (uint16_t)ch;
 }
 
+static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx);
+
+/*
+ * The memory index of a side may name no channel: deleted since, or a
+ * position past the end of the bank chosen since (a bank counts from
+ * its first channel, all the channels from channel 1). Load the next
+ * channel there is after it, or the first one.
+ */
+static int _ui_loadNearestChannel(uint16_t idx, bool *sync_rtx)
+{
+    uint16_t n;
+
+    if (state.bank_enabled)
+    {
+        bankHdr_t bank = { 0 };
+
+        if (mem_bankHeader(&bank, state.bank) == -1)
+            return -1;
+        n = bank.ch_count;
+    }
+    else
+    {
+#ifdef UI_OWN_BANKS
+        n = 64;
+#else
+        n = 1024;
+#endif
+    }
+    for (uint16_t k = 1; k <= n; k++)
+    {
+        uint16_t i = (uint16_t)((idx + k) % n);
+
+        if (_ui_fsm_loadChannel((int16_t)i, sync_rtx) != -1)
+            return 0;
+    }
+    return -1;
+}
+
 /**
  * Put the VFO snapshot back on the edit-focus side.
  */
@@ -5464,6 +5502,10 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         {
                             uint16_t idx = _ui_focusMemIndex();
                             int result = _ui_fsm_loadChannel(idx, sync_rtx);
+                            /* Its channel gone: the next one there is. */
+                            if (result == -1)
+                                result = _ui_loadNearestChannel(idx,
+                                                                sync_rtx);
                             if(result != -1)
                             {
                                 state.ui_screen = MAIN_MEM;
