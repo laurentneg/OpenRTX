@@ -310,7 +310,7 @@ void *ui_threadFunc(void *arg)
             memcpy(dv_snap.ysf_src, set_snap.callsign, 10);
             /*
              * Own addresses from the channel's identity: NXDN source and
-             * dPMR own ID when the channel leaves them at 0, DMR ID,
+             * dPMR own ID (the channel's own are no longer used), DMR ID,
              * D-STAR MY and suffix, C4FM source.
              */
             {
