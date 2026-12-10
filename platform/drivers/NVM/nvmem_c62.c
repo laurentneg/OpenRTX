@@ -6,6 +6,7 @@
 
 #include "c62_storage.h"
 #include "identities_c62.h"
+#include "scan_ranges_c62.h"
 #include "interfaces/nvmem.h"
 #include <string.h>
 
@@ -321,10 +322,12 @@ void nvm_poll(void)
 {
     c62_storage_poll();
     c62_identities_poll();
+    c62_scan_ranges_poll();
 }
 
 void nvm_flush(void)
 {
     c62_storage_save();
     c62_identities_flush();
+    c62_scan_ranges_flush();
 }

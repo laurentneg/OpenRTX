@@ -409,7 +409,8 @@ linux_mod17_def = linux_def + {'CONFIG_SCREEN_WIDTH': '128', 'CONFIG_SCREEN_HEIG
 #
 linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_status_stub.c',
                                      'platform/drivers/NVM/contacts_linux.c',
-                                     'platform/drivers/NVM/identities_linux.c']
+                                     'platform/drivers/NVM/identities_linux.c',
+                                     'platform/drivers/NVM/scan_ranges_linux.c']
 linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
                              'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': '',
                              'CONFIG_CONTACTS_DB': '', 'CONFIG_IDENTITIES': ''}
