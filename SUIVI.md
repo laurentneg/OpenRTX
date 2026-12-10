@@ -1173,6 +1173,67 @@ ajoutés au Scan Test (96 assertions, 17 cas).
 - Tests : Scan Test 105 assertions / 18 cas, Scan Ranges Test 28 / 4,
   YSF, Contacts, Identity OK. Build C62 OK (FLASH 69,8 %, RAM 83,8 %).
 
+**10/12 (24), retour P : banques et Skip scan (non flashé).**
+- Banques faites sur le poste (b8ce17ce, c55ebfb1, 23a36e34, f5bc3947,
+  bc801708) : jusqu'à 10 banques nommées (10 caractères). Un canal peut
+  être dans plusieurs banques. Stockées avec les plages (zone 0xE000,
+  688 octets avec CRC ; une zone de la version précédente se lit sans
+  banque).
+  - Menu > Banks : « All channels » puis les banques. OK utilise la
+    banque (comme avant), # l'édite (label, puis les canaux à cocher),
+    P1 en crée une, P2 la supprime (les canaux restent).
+  - Éditeur de canal : ligne Banks (liste de banques à cocher) et ligne
+    Skip scan (Yes/No), enregistrées avec Save.
+  - Skip scan : le canal est sauté par le scan mémoire et par le
+    spectre mémoire.
+  - Pendant un scan mémoire, P1 passe à la banque suivante (All channels
+    compris, banques vides sautées), avec une bulle ; elle devient la
+    banque de Menu > Banks. P2 exclut toujours le canal tenu.
+  - Dans une banque, la pastille montre le numéro du canal, plus la
+    position dans la banque, et les réglages changés sur l'écran
+    principal sont écrits sur le bon canal.
+  - Correction au passage : sur le C62, le scan « All channels »
+    s'arrêtait au premier emplacement vide (23a36e34).
+- CSV CHIRP (42403b8f) : colonnes Skip (« S » comme CHIRP) et Banks
+  (labels séparés par « ; »). À l'import, sans ces colonnes, les valeurs
+  du dump (--from) restent. Banques inconnues créées.
+- Tests : Scan Banks Test (24 assertions / 3 cas), aller-retour CSV
+  import/export avec et sans colonnes, émulateur (création, cases,
+  éditeur, P1 en scan). Build C62 OK (FLASH 70,3 %, RAM 84,3 %).
+
+**10/12 (25), Q : étude du scan TETRA (pas de code).**
+- Aujourd'hui le scan saute les canaux TETRA (`keep_for_scan`), et le
+  scan VFO refuse de démarrer en mode T : la porteuse de contrôle d'une
+  cellule TMO ne s'éteint jamais, un arrêt sur RSSI resterait bloqué.
+- Ce que TETRA expose déjà en lecture (`tetra_getStatus`) : sync, dmo,
+  cell (MCC, MNC, colour code), sysinfo (LA, fréquence descendante),
+  chiffrement air, call, callGroup, callEncrypted, voice (trafic vu
+  dans la dernière seconde), callId, callDst, talker, dernier SDS ;
+  `tetra_getDiag` : verrouillages, blocs CRC bons, salves DMO. Le dual
+  watch se sert déjà de `voice` seul.
+- Détection proposée :
+  - DMO : il n'y a de porteuse que pendant un appel. Le balayage RSSI
+    reste valable ; confirmation par sync + dmo + (call ou voice).
+  - TMO : ignorer le RSSI. Le scan passe en écoute de chaque canal T
+    pendant une fenêtre (1,5 à 2 s, le temps de se caler sur la
+    cellule), et ne s'arrête que si un appel démarre ou si du trafic
+    passe (call && voice), éventuellement limité aux groupes de la
+    liste du canal (callDst). Sinon canal suivant, sans exclusion. La
+    reprise suit le réglage Resume, mesuré sur la fin du trafic.
+- À ajouter côté décodeur :
+  - un compteur d'appels (incrémenté à chaque D-SETUP / D-CONNECT /
+    début d'appel DMO), pour ne pas rater un appel court entre deux
+    lectures ;
+  - le tick du dernier trafic (au lieu du seul booléen voice) ;
+  - la fréquence (ou un numéro de réglage) sur laquelle le statut a été
+    obtenu, ou un reset garanti à chaque changement de fréquence, pour
+    ne pas agir sur l'état du canal précédent ;
+  - la porteuse et le slot alloués à l'appel, et si le décodeur les
+    suit : sans cela, un appel sur une autre porteuse de la cellule se
+    voit à l'établissement mais pas en trafic ;
+  - « appel pour nous » (groupe de la liste du canal), calculé dans le
+    décodeur.
+
 **10/12 (1), C4FM : indicatif sans l'en-tête (relais faible).** Laurent
 reçoit bien le relais C4FM (il était juste trop faible), mais l'appelant
 restait en « --- ». L'indicatif ne venait que de la trame d'en-tête ; il
