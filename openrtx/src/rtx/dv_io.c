@@ -473,6 +473,27 @@ static void open_tx(rtxStatus_t *status)
 /* TX timing report on the console, one line every 50 halves. */
 static long long tm_enc_max;
 static long long tm_mic_max;
+/* Microphone level over the last second, raw from the codec. */
+static int tm_mic_peak;
+static unsigned tm_mic_clip;
+static unsigned long long tm_mic_sq;
+static unsigned tm_mic_n;
+
+static void mic_level(const int16_t *mic)
+{
+    unsigned i;
+
+    for (i = 0; i < MIC_FRAME; i++) {
+        int a = mic[i] < 0 ? -(int) mic[i] : mic[i];
+
+        if (a > tm_mic_peak)
+            tm_mic_peak = a;
+        if (a >= 32000)
+            tm_mic_clip++;
+        tm_mic_sq += (unsigned long long) ((long long) a * a);
+    }
+    tm_mic_n += MIC_FRAME;
+}
 static unsigned tm_late;
 static unsigned tm_halves;
 
@@ -495,6 +516,19 @@ static void tx_timing(long long enc, long long mic, int late)
                tm_enc_max, (long long) tm_thr_max, tm_mic_max, tm_late,
                tx_sf, tx_sil);
         tm_thr_max = 0;
+        if (tm_mic_n > 0) {
+            unsigned rms = 0;
+            unsigned long long ms = tm_mic_sq / tm_mic_n;
+
+            while ((unsigned long long) (rms + 1) * (rms + 1) <= ms)
+                rms++;
+            printf("dv tx: mic peak %d rms %u (full scale 32767),"
+                   " clipped %u\n", tm_mic_peak, rms, tm_mic_clip);
+        }
+        tm_mic_peak = 0;
+        tm_mic_clip = 0;
+        tm_mic_sq = 0;
+        tm_mic_n = 0;
     }
     tm_enc_max = 0;
     tm_mic_max = 0;
@@ -592,6 +626,9 @@ static void pump_tx(rtxStatus_t *status)
 
         if (block.data != NULL && block.len >= MIC_FRAME) {
             memcpy(mic_acc, block.data, sizeof(mic_acc));
+#if defined(DV_TX_TIMING)
+            mic_level(mic_acc);
+#endif
             dv_link_push_mic(mic_acc);
         }
     }
