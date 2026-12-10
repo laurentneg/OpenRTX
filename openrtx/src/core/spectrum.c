@@ -29,6 +29,7 @@ static uint8_t scan_index;
 static int16_t live_dbm[SPECTRUM_BINS_MAX];
 static int16_t peak_dbm[SPECTRUM_BINS_MAX];
 static bool list_mode;
+static uint8_t listen_mode = OPMODE_FM;
 static uint32_t sweeps;
 static freq_t list_freq[SPECTRUM_BINS_MAX];
 
@@ -581,6 +582,28 @@ void spectrum_hop(rtxStatus_t *st)
     write_sample(seen, index, sample);
 }
 
+void spectrum_set_listen_mode(uint8_t mode)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (mode == OPMODE_AM || mode == OPMODE_USB || mode == OPMODE_LSB)
+        listen_mode = mode;
+    else
+        listen_mode = OPMODE_FM;
+    pthread_mutex_unlock(&lock);
+}
+
+uint8_t spectrum_rx_mode(void)
+{
+    uint8_t m;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    m = holding ? listen_mode : OPMODE_FM;
+    pthread_mutex_unlock(&lock);
+    return m;
+}
+
 void spectrum_park(rtxStatus_t *st)
 {
     freq_t center;
@@ -605,7 +628,7 @@ void spectrum_park(rtxStatus_t *st)
     st->rxToneEn = 0;
     st->txToneEn = 0;
     st->toneEn = false;
-    st->opMode = OPMODE_FM;
+    st->opMode = spectrum_rx_mode();
     radio_enableRx();
     st->opStatus = RX;
 }

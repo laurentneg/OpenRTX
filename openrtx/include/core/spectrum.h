@@ -212,6 +212,20 @@ void spectrum_hop(rtxStatus_t *st);
  */
 void spectrum_park(rtxStatus_t *st);
 
+/**
+ * Mode heard while listening (HOLD): AM, USB or LSB as given, FM for
+ * any other mode. The sweep itself always runs in FM.
+ *
+ * @param mode: operating mode of the channel the spectrum came from.
+ */
+void spectrum_set_listen_mode(uint8_t mode);
+
+/**
+ * @return the mode to receive in: the listen mode while holding, FM
+ * while sweeping.
+ */
+uint8_t spectrum_rx_mode(void);
+
 #ifdef __cplusplus
 }
 #endif

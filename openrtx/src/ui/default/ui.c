@@ -3259,6 +3259,7 @@ static void _ui_specMemMove(int k)
     if (at < 0)
         at += total;
     ui_state.spec_mem_pos = (uint16_t)at;
+    spectrum_set_listen_mode(mem_list.mode[ui_state.spec_mem_pos]);
     _ui_specMemShow(false, k);
 }
 
@@ -3282,6 +3283,8 @@ static void _ui_enterSpectrum(void)
     spec_orig_tx = dst->tx_frequency;
     spec_orig_step = step;
     spec_orig_bins = state.settings.spectrum_bins;
+    /* HOLD listens in the mode of the VFO (AM, SSB or FM). */
+    spectrum_set_listen_mode(ch->mode);
 
     /* From a memory channel: one column per channel of the list. */
     if (_ui_focusIsMem())
@@ -3297,6 +3300,7 @@ static void _ui_enterSpectrum(void)
             ui_state.spec_mem_count = n;
             ui_state.spec_mem_pos = pos;
             spec_orig_pos = pos;
+            spectrum_set_listen_mode(mem_list.mode[pos]);
             _ui_specMemShow(true, 0);
             state.ui_screen = MAIN_SPECTRUM;
             return;
@@ -3479,6 +3483,7 @@ static void _ui_resetSpectrum(void)
     if (ui_state.spec_mem)
     {
         ui_state.spec_mem_pos = spec_orig_pos;
+        spectrum_set_listen_mode(mem_list.mode[spec_orig_pos]);
         _ui_specMemShow(true, 0);
         return;
     }
