@@ -76,6 +76,25 @@ int mbe_encode_ambe49(const int16_t *pcm, uint8_t *parms);
  */
 int mbe_decode_imbe_vw(const uint8_t *air, int16_t *pcm);
 
+/**
+ * \brief Create the YSF VW (IMBE 7200x4400) encoder, ahead of a transmit.
+ *
+ * Creating an encoder while transmitting is too slow: call this when
+ * the mode is set. Idempotent.
+ *
+ * @return 0 when the encoder is ready, -1 otherwise.
+ */
+int mbe_prepare_imbe_vw(void);
+
+/**
+ * \brief Encode one YSF voice full rate (VW) frame: IMBE 7200x4400.
+ *
+ * @param pcm: 160 samples at 8 kHz.
+ * @param air: 144 bits to send (18 bytes, MSB first).
+ * @return 0 on success, -1 when the encoder is not ready.
+ */
+int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air);
+
 #ifdef __cplusplus
 }
 #endif
