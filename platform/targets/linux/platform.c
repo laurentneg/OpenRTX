@@ -92,6 +92,11 @@ bool platform_getPttStatus()
         return false;
 }
 
+bool platform_isCharging(void)
+{
+    return emulator_state.charging != 0;
+}
+
 bool platform_pwrButtonStatus()
 {
     /* Suppose radio is always on */
