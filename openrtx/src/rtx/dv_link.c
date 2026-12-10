@@ -247,6 +247,7 @@ static void dstar_clear_fields(rtxStatus_t *status)
     status->dstar_ur[0] = '\0';
     status->dstar_rpt1[0] = '\0';
     status->dstar_rpt2[0] = '\0';
+    status->dstar_msg[0] = '\0';
 }
 
 static void call_text(char *dst, size_t cap, const char *a, const char *b)
@@ -555,6 +556,7 @@ static void dstar_slow_block(rtxStatus_t *status)
         show[20] = '\0';
         for (i = 20; i > 0 && show[i - 1] == ' '; i--)
             show[i - 1] = '\0';
+        memcpy(status->dstar_msg, show, sizeof(status->dstar_msg));
         if (status->dv_rx[0] == '\0' && show[0] != '\0')
             remember(status, show);
         ds_msg_have = 0;
