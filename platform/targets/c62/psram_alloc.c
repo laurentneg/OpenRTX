@@ -10,11 +10,11 @@
 #include <zephyr/kernel.h>
 
 /*
- * Codec2 and one vocoder encoder are live together. The encoder is
- * about 50 KB and Codec2 about 40 KB; the spare covers the FFT
- * scratch they allocate beside the objects.
+ * Codec2 (about 40 KB) and the vocoder encoders (about 50 KB each:
+ * D-STAR, AMBE+2, and IMBE for C4FM VW) are kept once created; the
+ * spare covers the FFT scratch they allocate beside the objects.
  */
-#define POOL_BYTES (120 * 1024)
+#define POOL_BYTES (224 * 1024)
 #define BIG_BYTES  1024
 
 struct blk {
