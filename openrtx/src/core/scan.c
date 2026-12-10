@@ -219,23 +219,31 @@ static uint16_t vfo_list(freq_t f, uint16_t *first)
     }
     else
     {
-        /* Steps on each side, on the VFO grid, inside what RX allows. */
+        /*
+         * Steps on each side inside what RX allows, on the grid of the
+         * step (multiples of 12.5 kHz for 12.5 kHz), not on the VFO
+         * frequency, which may be off the grid.
+         */
+        freq_t g = f - f % vfo_step;
         uint32_t below = 0;
         uint32_t above = 0;
 
-        while (below + above < 65534u && f > (below + 1) * vfo_step &&
-               freq_rx_allowed(f - (below + 1) * vfo_step, ext))
+        if (!freq_rx_allowed(g, ext))
+            g += vfo_step;
+        while (below + above < 65534u && g > (below + 1) * vfo_step &&
+               freq_rx_allowed(g - (below + 1) * vfo_step, ext))
             below++;
         while (below + above < 65534u &&
-               freq_rx_allowed(f + (above + 1) * vfo_step, ext))
+               freq_rx_allowed(g + (above + 1) * vfo_step, ext))
             above++;
-        lo = f - below * vfo_step;
-        hi = f + above * vfo_step;
+        lo = g - below * vfo_step;
+        hi = g + above * vfo_step;
     }
 
     vfo_lo = lo;
     total = scan_range_entries(lo, hi, vfo_step);
-    if (f >= lo && f <= hi && total > 0)
+    /* The first entry above f, the start after the end. */
+    if (f >= lo && f < hi && total > 0)
         *first = (uint16_t)(((f - lo) / vfo_step + 1) % total);
     else
         *first = 0;
