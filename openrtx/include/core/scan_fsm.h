@@ -14,8 +14,13 @@
 extern "C" {
 #endif
 
-/** Most entries a scan list holds (memory channels or VFO steps). */
+/*
+ * Exclusions: a bitmap for the first SCAN_LIST_MAX entries of a list
+ * (all the memory channels), and a few more entries past them, for a
+ * VFO scan over a whole band (up to 65535 steps).
+ */
 #define SCAN_LIST_MAX 1024
+#define SCAN_SKIP_FAR 16
 
 /** Phases of a scan. */
 typedef enum
@@ -71,6 +76,8 @@ typedef struct
     uint32_t    watch_ms;
     uint32_t    watch_hold_ms;
     uint8_t     skip[SCAN_LIST_MAX / 8];
+    uint16_t    skip_far[SCAN_SKIP_FAR];  /**< excluded, >= SCAN_LIST_MAX */
+    uint8_t     n_far;
 }
 scanFsm_t;
 

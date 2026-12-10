@@ -390,3 +390,27 @@ TEST_CASE("Weak digital channel is picked under the FM threshold",
     thr[1] = -109;
     REQUIRE(scan_fsm_pick_each(&f, dbm, 4, 0, thr) == -1);
 }
+
+TEST_CASE("Long VFO list: no cap, exclusions past the bitmap",
+          "[scan][range]")
+{
+    scanFsm_t f;
+    scanInput_t in;
+
+    /* 400 to 480 MHz in 12.5 kHz steps */
+    REQUIRE(scan_fsm_start(&f, 6401, 6400, 5000, true, 0) == SCAN_ACT_SWEEP);
+    REQUIRE(f.total == 6401);
+    REQUIRE(f.next == 6400);
+
+    /* A carrier on entry 5000: held, then P2 excludes it. */
+    in = batch(10, 16, 5000);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
+    REQUIRE(f.cur == 5000);
+    REQUIRE(scan_fsm_next(&f, true) == SCAN_ACT_SWEEP);
+    REQUIRE(scan_fsm_skipped(&f, 5000));
+    REQUIRE_FALSE(scan_fsm_skipped(&f, 5001));
+
+    /* Excluded entries past the bitmap are not picked. */
+    const int16_t dbm[2] = { -50, -50 };
+    REQUIRE(scan_fsm_pick(&f, dbm, 2, 5000, -100) == 5001);
+}

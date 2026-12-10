@@ -15,7 +15,12 @@ static uint16_t wrap(const scanFsm_t *f, uint32_t entry)
 bool scan_fsm_skipped(const scanFsm_t *f, uint16_t entry)
 {
     if (entry >= SCAN_LIST_MAX)
+    {
+        for (uint8_t i = 0; i < f->n_far; i++)
+            if (f->skip_far[i] == entry)
+                return true;
         return false;
+    }
     return (f->skip[entry / 8] & (1u << (entry % 8))) != 0;
 }
 
@@ -26,8 +31,6 @@ scanAction_t scan_fsm_start(scanFsm_t *f, uint16_t total, uint16_t first,
     memset(f, 0, sizeof(*f));
     if (total == 0)
         return SCAN_ACT_NONE;
-    if (total > SCAN_LIST_MAX)
-        total = SCAN_LIST_MAX;
     f->total = total;
     f->next = wrap(f, first);
     f->resume_ms = resume_ms;
@@ -182,8 +185,13 @@ scanAction_t scan_fsm_next(scanFsm_t *f, bool exclude)
         f->phase != SCAN_PAUSE)
         return SCAN_ACT_NONE;
     f->watching = false;
-    if (exclude && f->phase != SCAN_PAUSE && f->cur < SCAN_LIST_MAX)
-        f->skip[f->cur / 8] |= (uint8_t)(1u << (f->cur % 8));
+    if (exclude && f->phase != SCAN_PAUSE)
+    {
+        if (f->cur < SCAN_LIST_MAX)
+            f->skip[f->cur / 8] |= (uint8_t)(1u << (f->cur % 8));
+        else if (f->n_far < SCAN_SKIP_FAR && !scan_fsm_skipped(f, f->cur))
+            f->skip_far[f->n_far++] = f->cur;
+    }
     return sweep_on(f);
 }
 

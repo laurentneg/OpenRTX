@@ -10,6 +10,7 @@
 #include "core/cps.h"
 #include "core/scan_fsm.h"
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -18,12 +19,10 @@ extern "C" {
 
 /*
  * Values of the Menu > Scan settings (state.settings.scan_*): silence
- * before going on, and the span of a VFO scan around the VFO.
+ * before going on. The VFO scan covers a range of core/scan_ranges.h.
  */
 #define SCAN_RESUME_SHORT_MS  2000
 #define SCAN_RESUME_LONG_MS   5000
-#define SCAN_SPAN_SMALL_HZ    1000000u
-#define SCAN_SPAN_LARGE_HZ    5000000u
 #define SCAN_BATCH            16        /* RSSI probes between decisions */
 
 /* Confirmation windows: how long a candidate may take to show a valid
@@ -127,6 +126,18 @@ bool scan_home(const channel_t **ch, bool *is_mem, uint16_t *index);
  * dual watch), false while the other side has the receiver.
  */
 bool scan_on_scan_side(void);
+
+/**
+ * VFO scan: go on with the next or previous range (None included) of
+ * Menu > Scan > Ranges, from the start of the new list.
+ *
+ * @param up: true for the next range, false for the one before.
+ * @param name: receives the name of the new range ("None").
+ * @param len: size of name.
+ * @param sync_rtx: set when the radio must be reconfigured.
+ * @return false when no VFO scan is running.
+ */
+bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx);
 
 #ifdef __cplusplus
 }

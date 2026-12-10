@@ -171,19 +171,6 @@ static uint32_t watch_ms(uint8_t mode)
     }
 }
 
-/*
- * Amateur bands a VFO scan can cover whole (IARU region 1). Outside
- * them the band setting falls back to +-5 MHz.
- */
-static const struct { freq_t lo; freq_t hi; } ham_bands[] =
-{
-    {   28000000u,   29700000u },
-    {   50000000u,   52000000u },
-    {  144000000u,  146000000u },
-    {  430000000u,  440000000u },
-    { 1240000000u, 1300000000u },
-};
-
 static uint32_t resume_ms(void)
 {
     switch (state.settings.scan_resume)
@@ -197,30 +184,62 @@ static uint32_t resume_ms(void)
     }
 }
 
-/* Lowest and highest frequency of a VFO scan around f. */
-static void vfo_bounds(freq_t f, freq_t *lo, freq_t *hi)
+/* Range of the VFO scan: 0 = None, else slot + 1 of state.scan_ranges. */
+static uint8_t range_sel;
+
+/*
+ * Entries of a VFO scan: the selected range on its step (the VFO step
+ * when it has none), or with None the whole band the receiver covers
+ * around f. The scan starts after f when f is in the list, else at its
+ * start, and wraps from the end to the start.
+ */
+static uint16_t vfo_list(freq_t f, uint16_t *first)
 {
-    uint32_t span = SCAN_SPAN_SMALL_HZ;
+    bool ext = state.settings.extendedRx;
+    const scanRange_t *r = NULL;
+    freq_t lo;
+    freq_t hi;
+    uint16_t total;
 
-    if (state.settings.scan_range == SCAN_RANGE_BAND)
+    vfo_step = freq_steps[state.step_index];
+    if (vfo_step == 0)
+        vfo_step = 12500;
+    if (range_sel > 0 && range_sel <= SCAN_RANGE_MAX &&
+        scan_range_ok(&state.scan_ranges.r[range_sel - 1]))
+        r = &state.scan_ranges.r[range_sel - 1];
+    else
+        range_sel = 0;
+
+    if (r != NULL)
     {
-        for (size_t i = 0; i < sizeof(ham_bands) / sizeof(ham_bands[0]);
-             i++)
-        {
-            if (f >= ham_bands[i].lo && f <= ham_bands[i].hi)
-            {
-                *lo = ham_bands[i].lo;
-                *hi = ham_bands[i].hi;
-                return;
-            }
-        }
-        span = SCAN_SPAN_LARGE_HZ;
+        if (r->step != 0)
+            vfo_step = r->step;
+        lo = r->lo;
+        hi = r->hi;
     }
-    else if (state.settings.scan_range == SCAN_RANGE_5MHZ)
-        span = SCAN_SPAN_LARGE_HZ;
+    else
+    {
+        /* Steps on each side, on the VFO grid, inside what RX allows. */
+        uint32_t below = 0;
+        uint32_t above = 0;
 
-    *lo = (f > span) ? f - span : 0;
-    *hi = (f < 0xffffffffu - span) ? f + span : 0xffffffffu;
+        while (below + above < 65534u && f > (below + 1) * vfo_step &&
+               freq_rx_allowed(f - (below + 1) * vfo_step, ext))
+            below++;
+        while (below + above < 65534u &&
+               freq_rx_allowed(f + (above + 1) * vfo_step, ext))
+            above++;
+        lo = f - below * vfo_step;
+        hi = f + above * vfo_step;
+    }
+
+    vfo_lo = lo;
+    total = scan_range_entries(lo, hi, vfo_step);
+    if (f >= lo && f <= hi && total > 0)
+        *first = (uint16_t)(((f - lo) / vfo_step + 1) % total);
+    else
+        *first = 0;
+    return total;
 }
 
 static void go_home(void)
@@ -238,7 +257,13 @@ static void start_batch(void)
     {
         uint16_t e = wrap((uint32_t)fsm.next + i);
 
-        batch_freq[i] = scan_fsm_skipped(&fsm, e) ? 0 : entry_freq(e);
+        freq_t f = entry_freq(e);
+
+        /* Excluded, or out of what the receiver covers: not probed. */
+        if (scan_fsm_skipped(&fsm, e) ||
+            !freq_rx_allowed(f, state.settings.extendedRx))
+            f = 0;
+        batch_freq[i] = f;
     }
     batch_first = fsm.next;
     batch_len = n;
@@ -353,34 +378,8 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
     }
     else
     {
-        freq_t lo, hi, f = home.rx_frequency;
-        uint32_t below, above;
-        bool ext = state.settings.extendedRx;
-
-        vfo_step = freq_steps[state.step_index];
-        if (vfo_step == 0)
-            vfo_step = 12500;
-        vfo_bounds(f, &lo, &hi);
-
-        /* Steps on each side, on the VFO grid, inside what RX allows. */
-        below = (f - lo) / vfo_step;
-        above = (hi - f) / vfo_step;
-        while (below > 0 && !freq_rx_allowed(f - below * vfo_step, ext))
-            below--;
-        while (above > 0 && !freq_rx_allowed(f + above * vfo_step, ext))
-            above--;
-
-        /* A list too long keeps the part around the VFO. */
-        while (below + above + 1 > SCAN_LIST_MAX)
-        {
-            if (below > above)
-                below--;
-            else
-                above--;
-        }
-        vfo_lo = f - below * vfo_step;
-        total = (uint16_t)(below + above + 1);
-        first = (uint16_t)(below + 1);
+        range_sel = state.scan_ranges.def;
+        total = vfo_list(home.rx_frequency, &first);
     }
 
     if (scan_fsm_start(&fsm, total, first, resume_ms(),
@@ -394,6 +393,44 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
     floor_known = false;
     name_pos = 0xffff;
     start_batch();
+    return true;
+}
+
+bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx)
+{
+    uint16_t total;
+    uint16_t first = 0;
+
+    if (!on || mem_src)
+        return false;
+    spectrum_stop();
+    scan_side(sync_rtx);
+    go_home();
+    range_sel = scan_ranges_cycle(&state.scan_ranges, range_sel, up);
+    total = vfo_list(home.rx_frequency, &first);
+    if (scan_fsm_start(&fsm, total, first, resume_ms(),
+                       state.settings.scan_carrier != 0,
+                       getTick()) != SCAN_ACT_SWEEP)
+    {
+        scan_stop(false, sync_rtx);
+        return false;
+    }
+    if (dual)
+        scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),
+                          dual_watch_hold_ms());
+    floor_known = false;
+    start_batch();
+    *sync_rtx = true;
+    if (name != NULL && len > 0)
+    {
+        if (range_sel == 0)
+        {
+            strncpy(name, "None", len - 1);
+            name[len - 1] = '\0';
+        }
+        else
+            scan_range_label(&state.scan_ranges.r[range_sel - 1], name, len);
+    }
     return true;
 }
 
