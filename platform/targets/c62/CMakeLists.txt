@@ -55,13 +55,14 @@ target_compile_definitions(app PRIVATE CONFIG_C62_CODEPLUG_LINK)
 #
 # C62_WIDE_RX: widest BK4819 RX channel filter in M17 mode (REG_43 0x7e28).
 # C62_BASEBAND_DUMP: stream the raw 48 kHz RX audio over the console UART,
-#   muting the log. See platform/drivers/audio/baseband_dump_c62.h and
+#   muting the log. Off by default: its thread runs above the codec and
+#   took the time D-STAR needed (cuts in TX, receive as if at the limit). See platform/drivers/audio/baseband_dump_c62.h and
 #   scripts/c62_bbdump.py.
 # C62_REG43_SWEEP: in M17 RX, cycle REG_43 through test values, each for
 #   C62_REG43_SWEEP_MS. Use it with the dump to measure each setting.
 #
 option(C62_WIDE_RX "Widest BK4819 RX filter in M17 mode" ON)
-option(C62_BASEBAND_DUMP "Stream raw RX baseband over UART" ON)
+option(C62_BASEBAND_DUMP "Stream raw RX baseband over UART" OFF)
 # C62_REMOTE: remote control over the programming cable, for automated tests
 #   (scripts/c62_remote.py). The cable's TX line is the PTT pad, which
 #   becomes UART RX: PTT does not work in these builds.
@@ -73,7 +74,7 @@ set(C62_BASEBAND_DUMP_BAUD 115200 CACHE STRING "Baseband dump baud rate")
 set(C62_BASEBAND_DUMP_FORMAT 1 CACHE STRING
     "Baseband dump sample format: 1 = s16, 2 = 12-bit packed")
 option(C62_BASEBAND_DUMP_BURST
-       "Fill 1 MiB of PSRAM, send it, repeat (gapless at any baud rate)" ON)
+       "Fill 1 MiB of PSRAM, send it, repeat (gapless at any baud rate)" OFF)
 option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
 # C62_AM_DIAG: in AM, log four times a second the BK4819 AGC (REG_7E gain
 #   index and signal strength), the RSSI and the peak and clipped samples
