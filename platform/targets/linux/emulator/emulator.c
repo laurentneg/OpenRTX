@@ -238,6 +238,27 @@ static int holdKey(void *_self, int _argc, char **_argv)
 static pthread_mutex_t fake_call_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t fake_call_mode;
 static char fake_call_text[21];
+static char fake_ds[5][9];   /* my, sfx, ur, rpt1, rpt2 */
+
+bool emulator_fakeDstar(char my[9], char sfx[5], char ur[9], char r1[9],
+                        char r2[9])
+{
+    bool on;
+
+    pthread_mutex_lock(&fake_call_lock);
+    on = fake_call_text[0] != '\0' && fake_call_mode == OPMODE_DSTAR &&
+         fake_ds[0][0] != '\0';
+    if (on)
+    {
+        snprintf(my, 9, "%s", fake_ds[0]);
+        snprintf(sfx, 5, "%s", fake_ds[1]);
+        snprintf(ur, 9, "%s", fake_ds[2]);
+        snprintf(r1, 9, "%s", fake_ds[3]);
+        snprintf(r2, 9, "%s", fake_ds[4]);
+    }
+    pthread_mutex_unlock(&fake_call_lock);
+    return on;
+}
 
 bool emulator_fakeCall(uint8_t *mode, char *text, size_t len)
 {
@@ -257,7 +278,9 @@ bool emulator_fakeCall(uint8_t *mode, char *text, size_t len)
 /*
  * call DMR|NXDN|YSF|DSTAR|DPMR <peer text...> starts a call, as the
  * decoder would write it ("F4ALT > TG208", "1234>200 r1", "F4ALT dg0").
- * "call off" ends it.
+ * "call off" ends it. D-STAR takes the header fields too, as words
+ * my=, sfx=, ur=, r1=, r2= ('_' for a space):
+ * call DSTAR F4NLD > CQCQCQ my=F4NLD sfx=ID52 ur=/XLX033C r1=DIRECT
  */
 static int fakeCall(void *_self, int _argc, char **_argv)
 {
@@ -266,6 +289,9 @@ static int fakeCall(void *_self, int _argc, char **_argv)
         { "YSF", OPMODE_YSF },     { "DSTAR", OPMODE_DSTAR },
         { "DPMR", OPMODE_DPMR },
     };
+    static const char *const keys[5] = { "my=", "sfx=", "ur=", "r1=",
+                                         "r2=" };
+    char ds[5][9] = { { 0 } };
     char text[21] = { 0 };
     uint8_t mode = 0;
     bool found = false;
@@ -286,15 +312,32 @@ static int fakeCall(void *_self, int _argc, char **_argv)
         for (int i = 1; i < _argc && _argv[i] != NULL; i++)
         {
             size_t n = strlen(text);
+            bool field = false;
 
+            for (int k = 0; k < 5; k++)
+            {
+                size_t kl = strlen(keys[k]);
+
+                if (strncmp(_argv[i], keys[k], kl) == 0)
+                {
+                    snprintf(ds[k], (k == 1) ? 5 : 9, "%s", _argv[i] + kl);
+                    for (char *p = ds[k]; *p != '\0'; p++)
+                        if (*p == '_')
+                            *p = ' ';
+                    field = true;
+                }
+            }
+            if (field)
+                continue;
             snprintf(text + n, sizeof(text) - n, "%s%s",
-                     (i > 1) ? " " : "", _argv[i]);
+                     (n > 0) ? " " : "", _argv[i]);
         }
     }
 
     pthread_mutex_lock(&fake_call_lock);
     fake_call_mode = mode;
     snprintf(fake_call_text, sizeof(fake_call_text), "%s", text);
+    memcpy(fake_ds, ds, sizeof(fake_ds));
     pthread_mutex_unlock(&fake_call_lock);
     printf("call: %s\n", found ? text : "off");
     return SH_CONTINUE;
