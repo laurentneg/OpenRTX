@@ -2310,7 +2310,8 @@ static bool _ui_callCard(callCard_t *c)
 
             /*
              * No header yet (late entry): dv_rx holds "MY > UR" when the
-             * header came, or the slow-data message alone. The message
+             * header came, the slow-data message alone, or "D-STAR"
+             * from the resync until either comes. The message
              * is no callsign: it goes on its own line, under a caller
              * still unknown, and the receiver's own RPT1/RPT2 settings
              * are not shown as if heard.
@@ -2319,8 +2320,11 @@ static bool _ui_callCard(callCard_t *c)
             {
                 sniprintf(c->caller, sizeof(c->caller), "---");
                 sniprintf(c->name, sizeof(c->name), "No callsign yet");
-                sniprintf(c->msg, sizeof(c->msg), "%.20s",
-                          (dmsg[0] != '\0') ? dmsg : text);
+                /* "D-STAR": in sync, nothing heard yet but the voice. */
+                if (dmsg[0] != '\0')
+                    sniprintf(c->msg, sizeof(c->msg), "%s", dmsg);
+                else if (strcmp(text, "D-STAR") != 0)
+                    sniprintf(c->msg, sizeof(c->msg), "%.20s", text);
                 break;
             }
             sniprintf(c->caller, sizeof(c->caller), "%s", src);
@@ -2382,12 +2386,14 @@ static void _ui_callTrack(const callCard_t *c)
 
         if (!call_on)
             call_start = now;
-        if (_ui_callSource(&mode, text, sizeof(text)))
+        /* "D-STAR" names nobody: the last heard keeps its caller. */
+        if (_ui_callSource(&mode, text, sizeof(text)) &&
+            strcmp(text, "D-STAR") != 0)
         {
             sniprintf(lh_text, sizeof(lh_text), "%s", text);
             lh_mode = mode;
+            lh_end = now;
         }
-        lh_end = now;
     }
     call_on = (c != NULL);
 }
