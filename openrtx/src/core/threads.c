@@ -241,7 +241,11 @@ void *ui_threadFunc(void *arg)
             bool tone_en;
             bool tx_disable;
             char src_snap[9];
+            uint8_t app_mode;
+            int32_t app_offset;
             pthread_mutex_lock(&state_mutex);
+            app_mode   = state.app_opmode;
+            app_offset = state.app_rx_offset;
             /*
              * RX uses the current DW RX side (state.channel). TX uses the
              * edit-focus VFO when dual watch is on and focus differs.
@@ -386,6 +390,18 @@ void *ui_threadFunc(void *arg)
             }
 
             rtx_cfg.txDisable = tx_disable;
+
+            /* An app runs the receiver in its own mode, receive only. */
+            if (app_mode != OPMODE_NONE)
+            {
+                rtx_cfg.opMode      = app_mode;
+                rtx_cfg.rxFrequency = (freq_t) ((int64_t) rtx_cfg.rxFrequency
+                                                + app_offset);
+                rtx_cfg.txDisable   = 1;
+                rtx_cfg.rxToneEn    = 0;
+                rtx_cfg.txToneEn    = 0;
+                rtx_cfg.toneEn      = false;
+            }
 
             /*
              * CAN belongs to the channel on the air. The module letter

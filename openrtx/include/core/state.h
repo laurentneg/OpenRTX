@@ -65,6 +65,13 @@ typedef struct {
     bool dw_side_b;             // Dual watch RX side: false = A, true = B
     bool dw_focus_b;            // Dual watch edit/TX focus: false = A, true = B
     long long dw_last_activity; // Tick of last RX activity (dual watch)
+    /*
+     * An app (Menu > Apps) running the receiver in its own mode: the
+     * channel is not changed, the RTX is given app_opmode and the RX
+     * frequency moved by app_rx_offset. OPMODE_NONE (0) when no app runs.
+     */
+    uint8_t app_opmode;
+    int32_t app_rx_offset;
     tetraGroup_t tetra_groups[TETRA_GROUP_MAX];
     tetraGroupList_t tetra_lists[TETRA_LIST_MAX];
     dvConfig_t dv;          /* D-STAR, NXDN and dPMR addresses */
