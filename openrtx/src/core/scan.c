@@ -44,9 +44,10 @@ static uint32_t  batch_sweeps;
 static uint16_t  name_pos = 0xffff;
 static char      name_buf[CPS_STR_SIZE];
 
-static uint16_t wrap(uint32_t entry)
+/* Entry i of a batch, in the sweep direction. */
+static uint16_t wrap_from(uint16_t first, uint32_t i)
 {
-    return (uint16_t)(fsm.total ? entry % fsm.total : 0);
+    return scan_fsm_entry(&fsm, first, i);
 }
 
 static freq_t entry_freq(uint16_t e)
@@ -114,7 +115,7 @@ static void batch_thresholds(const int16_t *live, int16_t *thr)
     }
     for (uint16_t i = 0; i < batch_len; i++)
     {
-        uint16_t e = wrap((uint32_t)batch_first + i);
+        uint16_t e = wrap_from(batch_first, i);
 
         thr[i] = mode_is_dv(entry_mode(e))
                ? scan_fsm_dv_threshold(fm, floor_known, floor_dbm,
@@ -263,7 +264,7 @@ static void start_batch(void)
 
     for (uint16_t i = 0; i < n; i++)
     {
-        uint16_t e = wrap((uint32_t)fsm.next + i);
+        uint16_t e = wrap_from(fsm.next, i);
 
         freq_t f = entry_freq(e);
 
@@ -404,16 +405,30 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
     return true;
 }
 
+/*
+ * After scan_fsm_start on a new list, from the entry after the start:
+ * a scan going down starts from the entry before it instead.
+ */
+static void keep_direction(bool down)
+{
+    if (!down)
+        return;
+    scan_fsm_set_down(&fsm, true);
+    fsm.next = scan_fsm_entry(&fsm, fsm.next, 2);
+}
+
 bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx)
 {
     uint16_t total;
     uint16_t first = 0;
+    bool     down;
 
     if (!on || mem_src)
         return false;
     spectrum_stop();
     scan_side(sync_rtx);
     go_home();
+    down = fsm.down;
     range_sel = scan_ranges_cycle(&state.scan_ranges, range_sel, up);
     total = vfo_list(home.rx_frequency, &first);
     if (scan_fsm_start(&fsm, total, first, resume_ms(),
@@ -426,6 +441,7 @@ bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx)
     if (dual)
         scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),
                           dual_watch_hold_ms());
+    keep_direction(down);
     floor_known = false;
     start_batch();
     *sync_rtx = true;
@@ -450,6 +466,7 @@ bool scan_cycle_bank(bool up, char *name, size_t len, bool *sync_rtx)
     uint16_t pos = 0;
     uint16_t total = 0;
     int slot;
+    bool down;
 
     if (!on || !mem_src)
         return false;
@@ -518,6 +535,7 @@ bool scan_cycle_bank(bool up, char *name, size_t len, bool *sync_rtx)
     state.channel = home;
     state.channel_index = home_index;
 
+    down = fsm.down;
     if (scan_fsm_start(&fsm, total, (uint16_t)(pos + 1), resume_ms(),
                        state.settings.scan_carrier != 0,
                        getTick()) != SCAN_ACT_SWEEP)
@@ -528,6 +546,7 @@ bool scan_cycle_bank(bool up, char *name, size_t len, bool *sync_rtx)
     if (dual)
         scan_fsm_set_dual(&fsm, watch_ms(state.dw_channel.mode),
                           dual_watch_hold_ms());
+    keep_direction(down);
     floor_known = false;
     name_pos = 0xffff;
     start_batch();
@@ -575,6 +594,46 @@ void scan_stop(bool keep, bool *sync_rtx)
 bool scan_is_on(void)
 {
     return on;
+}
+
+void scan_direction(bool down, bool *sync_rtx)
+{
+    if (!on)
+        return;
+    switch (fsm.phase)
+    {
+        case SCAN_HOLD:
+        case SCAN_CONFIRM:
+            /* Leave the channel, the new way. */
+            scan_fsm_set_down(&fsm, down);
+            fsm.next = scan_fsm_entry(&fsm, fsm.cur, 1);
+            act(scan_fsm_next(&fsm, false), sync_rtx);
+            break;
+        case SCAN_PAUSE:
+            scan_fsm_set_down(&fsm, down);
+            act(scan_fsm_next(&fsm, false), sync_rtx);
+            break;
+        case SCAN_SWEEP:
+            if (fsm.down == down)
+                break;
+            {
+                /* Turn round where the sweep is. */
+                uint16_t e = fsm.watching
+                           ? fsm.next
+                           : wrap_from(batch_first, spectrum_scan_pos());
+
+                scan_fsm_set_down(&fsm, down);
+                fsm.next = scan_fsm_entry(&fsm, e, 1);
+                if (!fsm.watching)
+                {
+                    spectrum_stop();
+                    start_batch();
+                }
+            }
+            break;
+        default:
+            break;
+    }
 }
 
 void scan_next(bool exclude)
@@ -647,7 +706,7 @@ void scan_view(scanView_t *view)
     if (fsm.phase == SCAN_SWEEP && fsm.watching)
         e = fsm.next;
     else if (fsm.phase == SCAN_SWEEP)
-        e = wrap((uint32_t)batch_first + spectrum_scan_pos());
+        e = wrap_from(batch_first, spectrum_scan_pos());
     else
         e = fsm.cur;
     view->pos = e;

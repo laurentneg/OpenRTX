@@ -90,6 +90,15 @@ void scan_stop(bool keep, bool *sync_rtx);
 bool scan_is_on(void);
 
 /**
+ * Up / Down during a scan: sweep that way from now on, leaving the
+ * channel the scan stopped on; the sweep turns round where it is.
+ *
+ * @param down: true for lower frequencies (earlier channels).
+ * @param sync_rtx: set when the radio must be reconfigured.
+ */
+void scan_direction(bool down, bool *sync_rtx);
+
+/**
  * Leave the channel the scan stopped on and go on at once.
  *
  * @param exclude: skip that channel until the scan stops (nuisance).
