@@ -1234,6 +1234,17 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (37), CTCSS RX et TX séparés (non flashé).** Éditeur de canal
+(git log : « ui: channel editor sets the CTCSS for RX and TX apart ») :
+lignes CTCSS TX et CTCSS RX, chacune Off ou une tonalité (Entrée puis
+Haut/Bas, avec bouclage). La radio les appliquait déjà séparément
+(squelch sur tonalité RX, tonalité TX) et le CHIRP les lit et écrit
+déjà séparément (rToneFreq / cToneFreq, test_c62_chirp.py OK). Quick
+menu inchangé : 1 encodage/décodage, 2/3 une seule tonalité pour les
+deux sens. Pas de DCS : le pilote C62 ne gère que le CTCSS. Émulateur :
+TX Off → 69,3, RX Off → 254,1 → 250,3. Fichiers : c62/flash_ui_20261211-2047/, remplace
+c62/flash_ui_20261211-2018.
+
 **11/12 (36), scan en fond, identité M17 (non flashé).** 0ef02a81
 flashé : AM correct sur les stations normales (muet seulement avec un
 5 W à côté : laissé tel quel). Retours et corrections :
