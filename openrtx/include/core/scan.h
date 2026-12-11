@@ -131,6 +131,13 @@ void scan_view(scanView_t *view);
 bool scan_home(const channel_t **ch, bool *is_mem, uint16_t *index);
 
 /**
+ * @return true when the edit focus is on the scanned side (always
+ * outside dual watch), false while the user works on the other VFO and
+ * the scan goes on in the background.
+ */
+bool scan_focus_here(void);
+
+/**
  * @return true while state.channel is the scanned side (always outside
  * dual watch), false while the other side has the receiver.
  */

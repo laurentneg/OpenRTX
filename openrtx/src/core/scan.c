@@ -148,6 +148,12 @@ static uint32_t confirm_ms(uint8_t mode)
     }
 }
 
+bool scan_focus_here(void)
+{
+    return !on || !state.settings.dual_watch ||
+           state.dw_focus_b == scan_side_b;
+}
+
 bool scan_on_scan_side(void)
 {
     return !dual || state.dw_side_b == scan_side_b;
@@ -720,8 +726,10 @@ void scan_task(bool *sync_rtx)
      * the radio back home. The RTX sweep already blocks TX.
      */
     {
-        bool block = (fsm.phase == SCAN_CONFIRM);
-        bool want = block || !freq_mode_tx_allowed(state.channel.mode);
+        bool here = scan_focus_here();
+        bool block = here && (fsm.phase == SCAN_CONFIRM);
+        bool want = block ||
+                    !freq_mode_tx_allowed(dual_watch_focus_channel()->mode);
 
         if (state.txDisable != want)
         {
