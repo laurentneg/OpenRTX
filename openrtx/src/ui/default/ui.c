@@ -3231,9 +3231,9 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
         if (msg.keys == 0)
         {
             /*
-             * Short * released: stop, as any key does on most radios,
-             * and switch VFO. The channel heard is kept, otherwise the
-             * scan goes back to where it started.
+             * Short * released: switch VFO and carry the scan over to
+             * it. The VFO left keeps the channel it was stopped on,
+             * otherwise the one the scan started from.
              */
             if (star_armed)
             {
@@ -3243,6 +3243,8 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
                 scan_view(&v);
                 _ui_scanStopped(v.phase != SCAN_SWEEP, sync_rtx);
                 _ui_toggleVfo(sync_rtx);
+                if (scan_start(_ui_channelValidConst, sync_rtx))
+                    state.txDisable = false;
             }
             if (hash_armed)
             {
