@@ -1333,6 +1333,13 @@ spectrum_test = executable('spectrum_test',
                            sources : unit_test_src + ['tests/unit/spectrum.cpp'],
                            kwargs  : unit_test_opts)
 
+# The M20 radiosonde decoder and its serial frame (tests/unit/sonde_m20.cpp)
+sonde_m20_test = executable('sonde_m20_test',
+                            sources : ['openrtx/src/protocols/sonde/decm20.c',
+                                       'openrtx/src/protocols/sonde/sonde_frame.c',
+                                       'tests/unit/sonde_m20.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # The contacts database alone, with its storage in RAM (tests/unit/contacts.cpp)
 contacts_test = executable('contacts_test',
                            sources : ['openrtx/src/core/contacts.c',
@@ -1413,6 +1420,7 @@ test('Spectrum Bin Test',    spectrum_test)
 test('Frequency Limits Test', freq_limits_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
+test('Sonde M20 Test',       sonde_m20_test)
 test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Scan Banks Test',      scan_banks_test)
