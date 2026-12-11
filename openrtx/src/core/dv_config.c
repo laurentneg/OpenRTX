@@ -7,6 +7,46 @@
 #include "core/dv_config.h"
 #include <string.h>
 
+bool dv_text_clean(char *s, size_t n)
+{
+    bool end = false;
+    bool changed = false;
+    size_t i;
+
+    if (s == NULL)
+        return false;
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char) s[i];
+
+        if (c == '\0')
+            end = true;
+        if (end || c < 0x20 || c >= 0x7f) {
+            if (c != ' ')
+                changed = true;
+            s[i] = ' ';
+        }
+    }
+    return changed;
+}
+
+bool dv_config_clean(dvConfig_t *cfg)
+{
+    bool c = false;
+
+    if (cfg == NULL)
+        return false;
+    c |= dv_text_clean(cfg->dstar_my, sizeof(cfg->dstar_my));
+    c |= dv_text_clean(cfg->dstar_ur, sizeof(cfg->dstar_ur));
+    c |= dv_text_clean(cfg->dstar_rpt1, sizeof(cfg->dstar_rpt1));
+    c |= dv_text_clean(cfg->dstar_rpt2, sizeof(cfg->dstar_rpt2));
+    c |= dv_text_clean(cfg->dstar_sfx, sizeof(cfg->dstar_sfx));
+    c |= dv_text_clean(cfg->ysf_dest, sizeof(cfg->ysf_dest));
+    c |= dv_text_clean(cfg->ysf_src, sizeof(cfg->ysf_src));
+    c |= dv_text_clean(cfg->ysf_down, sizeof(cfg->ysf_down));
+    c |= dv_text_clean(cfg->ysf_up, sizeof(cfg->ysf_up));
+    return c;
+}
+
 void dv_config_defaults(dvConfig_t *cfg, const char *callsign)
 {
     size_t i;
