@@ -2776,14 +2776,28 @@ static void _ui_drawScanProgress(uint16_t x, uint16_t y, uint16_t w,
                  ui_theme()->focus, true);
 }
 
+/*
+ * True for the dual-watch panel the scan runs on: the side it started
+ * on, which keeps it while the focus moves to the other side.
+ */
+static bool _ui_scanSide(bool is_a)
+{
+    scanView_t v;
+
+    if (!scan_is_on())
+        return false;
+    scan_view(&v);
+    return v.side_b == !is_a;
+}
+
 /* Green RX or red TX chip at the right of a panel's first line. */
 static void _ui_drawPanelStatus(uint16_t y, const channel_t *ch,
-                                bool focused, bool rx_here, bool ptt)
+                                bool focused, bool rx_here, bool ptt,
+                                bool scanned)
 {
     const uint16_t pad = 4;
 
-    /* The focused side is the one scanned. */
-    if (scan_is_on() && focused && !ptt)
+    if (scanned && !(ptt && focused))
     {
         char txt[10];
         color_t c;
@@ -2863,7 +2877,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
               ui_theme()->mode_badges ? ui_modeColour(ch->mode) : color_white,
               "%s", mode);
     x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
-    if (scan_is_on() && focused && !ptt)
+    if (_ui_scanSide(is_a) && !(ptt && focused))
     {
         char txt[10];
         color_t c;
@@ -2880,7 +2894,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
         gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs,
                   TEXT_ALIGN_LEFT, yellow_fab413, "%s", fit);
     }
-    _ui_drawPanelStatus(y, ch, focused, rx_here, ptt);
+    _ui_drawPanelStatus(y, ch, focused, rx_here, ptt, _ui_scanSide(is_a));
 
     /* Line 3 only when the frequency keeps a readable size. */
     with_info = info[0] != '\0' && h >= (uint16_t)(3 * line_h + 16);
@@ -2927,8 +2941,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
     {
         _ui_drawVfoPanelCompact(y, h, ch, is_a, focused, rx_here, ptt, mem,
                                 index, ui);
-        /* The scanned side is the focused one. */
-        if (focused)
+        if (_ui_scanSide(is_a))
             _ui_drawScanProgress(DW_STRIPE_W + 3, (uint16_t)(y + h - 2),
                                  (uint16_t)(CONFIG_SCREEN_WIDTH -
                                             DW_STRIPE_W - 7), false);
@@ -2989,8 +3002,8 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 #endif
     }
 
-    _ui_drawPanelStatus(y, ch, focused, rx_here, ptt);
-    if (focused)
+    _ui_drawPanelStatus(y, ch, focused, rx_here, ptt, _ui_scanSide(is_a));
+    if (_ui_scanSide(is_a))
         _ui_drawScanProgress(DW_STRIPE_W + 3, (uint16_t)(y + h - 2),
                              (uint16_t)(CONFIG_SCREEN_WIDTH - DW_STRIPE_W -
                                         7), false);

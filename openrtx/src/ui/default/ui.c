@@ -3145,8 +3145,9 @@ static bool _ui_channelValidConst(const channel_t *ch);
 static void _ui_scanStopped(bool keep, bool *sync_rtx)
 {
     scan_stop(keep, sync_rtx);
-    state.ui_screen = state.channel_is_mem ? MAIN_MEM : MAIN_VFO;
-    state.tuner_mode = state.channel_is_mem ? CH : VFO;
+    /* The screen of the focused VFO, which may not be the one scanned. */
+    state.ui_screen = _ui_focusIsMem() ? MAIN_MEM : MAIN_VFO;
+    state.tuner_mode = _ui_focusIsMem() ? CH : VFO;
 }
 
 /* Name of the range a VFO scan went on with, shown for a while. */
@@ -3205,9 +3206,13 @@ static void _ui_hashShort(void)
 #endif
 }
 
+static bool _ui_numShown(void);
+
 /*
  * * and # on the main screens, before the other keys.
- *   * short: switch VFO (during a scan: stop, then switch VFO);
+ *   * short: switch VFO. During a scan in dual watch the scan stays on
+ *   its VFO and goes on in the background while the other VFO is used
+ *   as usual (Enter or Esc stop it); without dual watch: stop, switch;
  *   * long: keypad lock;
  *   # long: start the scan; during a scan, stop it back at the start;
  *   # short during a scan: skip the frequency or channel heard.
@@ -3226,25 +3231,58 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
         return true;
     }
 
+    /*
+     * Scan in the background, focus on the other VFO: that VFO works as
+     * usual (frequency, mode, menus), * comes back, Enter (OK) keeps the
+     * channel the scan is on and Esc goes back where it started. Long #
+     * does nothing there: one scan at a time.
+     */
+    if (scan_is_on() && !scan_focus_here())
+    {
+        bool typing = _ui_numShown();
+
+        if (msg.long_press && msg.keys == KEY_HASH)
+            return true;
+        if (!typing && (msg.keys & KEY_ESC) && !msg.long_press)
+        {
+            _ui_scanStopped(false, sync_rtx);
+            return true;
+        }
+        if (!typing && (msg.keys & KEY_ENTER) && !msg.long_press)
+        {
+            _ui_scanStopped(true, sync_rtx);
+            return true;
+        }
+        /* *, short #, and the release of a key: as outside a scan. */
+        goto no_scan;
+    }
+
     if (scan_is_on())
     {
         if (msg.keys == 0)
         {
             /*
-             * Short * released: switch VFO and carry the scan over to
-             * it. The VFO left keeps the channel it was stopped on,
-             * otherwise the one the scan started from.
+             * Short * released. Dual watch: the focus goes to the other
+             * VFO, the scan goes on on this one. Otherwise stop, as any
+             * key does on most radios, and switch VFO; the channel heard
+             * is kept, otherwise the scan goes back where it started.
              */
             if (star_armed)
             {
-                scanView_t v;
-
                 star_armed = false;
-                scan_view(&v);
-                _ui_scanStopped(v.phase != SCAN_SWEEP, sync_rtx);
-                _ui_toggleVfo(sync_rtx);
-                if (scan_start(_ui_channelValidConst, sync_rtx))
-                    state.txDisable = false;
+                if (state.settings.dual_watch)
+                {
+                    dual_watch_toggle_focus();
+                    *sync_rtx = true;
+                }
+                else
+                {
+                    scanView_t v;
+
+                    scan_view(&v);
+                    _ui_scanStopped(v.phase != SCAN_SWEEP, sync_rtx);
+                    _ui_toggleVfo(sync_rtx);
+                }
             }
             if (hash_armed)
             {
@@ -3295,6 +3333,7 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
         return true;
     }
 
+no_scan:
     if (msg.keys == KEY_HASH && !ptt)
     {
         if (msg.long_press)
