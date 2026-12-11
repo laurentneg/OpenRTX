@@ -2023,6 +2023,9 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
     (void) sync_rtx;
 }
 
+static void _ui_toggleLock(void);
+static void _ui_copyVfo(bool *sync_rtx);
+
 static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 {
     channel_t *mch = dual_watch_focus_channel();
@@ -2265,12 +2268,11 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             break;
 #endif
         case 9:
-            if (!ui_state.input_locked)
-                ui_state.input_locked = true;
-            else
-                ui_state.input_locked = false;
+            _ui_toggleLock();
             break;
     }
+    if (msg.keys & KEY_0)
+        _ui_copyVfo(sync_rtx);
 
     /*
      * The squelch is FM's (and Auto's): on a digital channel the arrows
@@ -3136,6 +3138,7 @@ static channel_t *_ui_spectrum_vfo(void)
  * at once, P2 skips the channel until the scan stops.
  */
 static bool star_armed = false;
+static bool hash_armed = false;
 
 static bool _ui_channelValidConst(const channel_t *ch);
 
@@ -3168,8 +3171,61 @@ static void _ui_toggleVfo(bool *sync_rtx)
         dual_watch_swap(sync_rtx);
 }
 
+/* A main-screen notice (lock, VFO copy, scan range or bank). */
+static void _ui_mainNotice(const char *text)
+{
+    sniprintf(range_bubble, sizeof(range_bubble), "%s", text);
+    range_bubble_end = getTick() + RANGE_BUBBLE_MS;
+}
+
+/* Keypad lock: long *, or MONI + 9. */
+static void _ui_toggleLock(void)
+{
+    ui_state.input_locked = !ui_state.input_locked;
+    _ui_mainNotice(ui_state.input_locked ? "Locked" : "Unlocked");
+}
+
+/*
+ * Short # released on a main screen, not transmitting: the destination
+ * of an M17 VFO. The 1750 Hz tone of # is sent only while transmitting
+ * (the main screens handle # then, at the press).
+ */
+static void _ui_hashShort(void)
+{
+#ifdef CONFIG_M17
+    if (dual_watch_focus_channel()->mode == OPMODE_M17 && !_ui_focusIsMem())
+    {
+        ui_state.edit_mode = true;
+        m17_hash_released = true;
+        _ui_textInputReset(ui_state.new_callsign,
+                           sizeof(ui_state.new_callsign));
+        vp_announceM17Info(NULL, ui_state.edit_mode,
+                           vp_getVoiceLevelQueueFlags());
+    }
+#endif
+}
+
+/*
+ * * and # on the main screens, before the other keys.
+ *   * short: switch VFO (during a scan: stop, then switch VFO);
+ *   * long: keypad lock;
+ *   # long: start the scan; during a scan, stop it back at the start;
+ *   # short during a scan: skip the frequency or channel heard.
+ * Short * and # act when released, so a long press does only its own
+ * action. While transmitting # is the 1750 Hz tone and nothing else:
+ * holding it for a repeater never starts a scan.
+ */
 static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
 {
+    bool ptt = platform_getPttStatus();
+
+    if (msg.long_press && msg.keys == KEY_STAR)
+    {
+        star_armed = false;
+        _ui_toggleLock();
+        return true;
+    }
+
     if (scan_is_on())
     {
         if (msg.keys == 0)
@@ -3188,6 +3244,11 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
                 _ui_scanStopped(v.phase != SCAN_SWEEP, sync_rtx);
                 _ui_toggleVfo(sync_rtx);
             }
+            if (hash_armed)
+            {
+                hash_armed = false;
+                scan_next(true);
+            }
             return true;
         }
         if (msg.keys == KEY_STAR && !msg.long_press)
@@ -3195,12 +3256,17 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
             star_armed = true;
             return true;
         }
+        if (msg.keys == KEY_HASH)
+        {
+            hash_armed = !msg.long_press;
+            if (msg.long_press)
+                _ui_scanStopped(false, sync_rtx);
+            return true;
+        }
         if (msg.keys & KEY_ESC)
             _ui_scanStopped(false, sync_rtx);
         else if (msg.keys & KEY_ENTER)
             _ui_scanStopped(true, sync_rtx);
-        else if ((msg.keys & KEY_STAR) && msg.long_press)
-            _ui_scanStopped(false, sync_rtx);
         else if (msg.long_press)
             return true;
         else if (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT))
@@ -3219,18 +3285,35 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
                                 sync_rtx))
                 range_bubble_end = getTick() + RANGE_BUBBLE_MS;
         }
-        else if (msg.keys & (KEY_F2 | KEY_HASH))
+        else if (msg.keys & KEY_F2)
             scan_next(true);
         star_armed = false;
+        hash_armed = false;
         return true;
     }
 
-    if (msg.long_press && msg.keys == KEY_STAR)
+    if (msg.keys == KEY_HASH && !ptt)
     {
-        star_armed = false;
-        if (scan_start(_ui_channelValidConst, sync_rtx))
-            state.txDisable = false;
+        if (msg.long_press)
+        {
+            hash_armed = false;
+            if (scan_start(_ui_channelValidConst, sync_rtx))
+                state.txDisable = false;
+        }
+        else
+        {
+            hash_armed = true;
+        }
         return true;
+    }
+    if (hash_armed && !(msg.keys & KEY_HASH))
+    {
+        hash_armed = false;
+        if (msg.keys == 0)
+        {
+            _ui_hashShort();
+            return true;
+        }
     }
     if (msg.keys == KEY_STAR && !msg.long_press)
     {
@@ -3252,6 +3335,48 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
         }
     }
     return false;
+}
+
+/*
+ * Keypad locked, main screens: long * unlocks, # in FM keeps the 1750 Hz
+ * tone (held while transmitting), every other key is dropped. PTT and
+ * MONI are not keypad keys here and keep working.
+ *
+ * @return true when the key was used or dropped.
+ */
+static bool _ui_lockedKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (msg.long_press && msg.keys == KEY_STAR)
+    {
+        _ui_toggleLock();
+        return true;
+    }
+    if (msg.keys == KEY_HASH && dual_watch_focus_channel()->mode == OPMODE_FM)
+    {
+        if (!state.tone_enabled)
+        {
+            state.tone_enabled = true;
+            *sync_rtx = true;
+        }
+    }
+    return true;
+}
+
+/* MONI + 0: copy the focus VFO onto the other one. */
+static void _ui_copyVfo(bool *sync_rtx)
+{
+    channel_t *fch = dual_watch_focus_channel();
+    /* state.channel is the side the receiver is on (dw_side_b). */
+    bool from_b = (fch == &state.channel) ? state.dw_side_b
+                                          : !state.dw_side_b;
+
+    if (fch == &state.channel)
+        state.dw_channel = state.channel;
+    else
+        state.channel = state.dw_channel;
+    nvm_writeDwChannelData(&state.dw_channel);
+    *sync_rtx = true;
+    _ui_mainNotice(from_b ? "B copied to A" : "A copied to B");
 }
 
 static void _ui_rangesOpen(void);
@@ -5578,12 +5703,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     *sync_rtx = true;
                 }
 
-                // Break out of the FSM if the keypad is locked but allow the
-                // use of the hash key in FM mode for the 1750Hz tone.
-                bool skipLock =  (state.channel.mode == OPMODE_FM)
-                              && (msg.keys == KEY_HASH);
-
-                if ((ui_state.input_locked == true) && (skipLock == false))
+                if (ui_state.input_locked && _ui_lockedKeys(msg, sync_rtx))
                     break;
                 if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
                     break;
@@ -5640,14 +5760,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 {
                     if (msg.long_press && (msg.keys & KEY_HASH))
                     {
-                        /* Long #: copy focus channel to the other DW VFO */
-                        channel_t *fch = dual_watch_focus_channel();
-                        if (fch == &state.channel)
-                            state.dw_channel = state.channel;
-                        else
-                            state.channel = state.dw_channel;
-                        nvm_writeDwChannelData(&state.dw_channel);
-                        *sync_rtx = true;
+                        /*
+                         * Long # starts the scan (_ui_scanKeys). Here only
+                         * while transmitting: # is the 1750 Hz tone then,
+                         * held for a repeater, and nothing else.
+                         */
                     }
 #ifdef CONFIG_CONTACTS_DB
                     else if (enter_armed && !(msg.keys & KEY_ENTER))
@@ -5854,7 +5971,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     state.txDisable = false;
                     *sync_rtx = true;
                 }
-                if (ui_state.input_locked)
+                if (ui_state.input_locked && _ui_lockedKeys(msg, sync_rtx))
                     break;
                 if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
                     break;
@@ -5951,13 +6068,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     }
                     else if (msg.long_press && (msg.keys & KEY_HASH))
                     {
-                        channel_t *fch = dual_watch_focus_channel();
-                        if (fch == &state.channel)
-                            state.dw_channel = state.channel;
-                        else
-                            state.channel = state.dw_channel;
-                        nvm_writeDwChannelData(&state.dw_channel);
-                        *sync_rtx = true;
+                        /*
+                         * Long # starts the scan (_ui_scanKeys). Here only
+                         * while transmitting: # is the 1750 Hz tone then,
+                         * held for a repeater, and nothing else.
+                         */
                     }
 #ifdef CONFIG_CONTACTS_DB
                     else if (enter_armed && !(msg.keys & KEY_ENTER))
@@ -8721,7 +8836,7 @@ bool ui_updateGUI()
     /* Channel number being typed. */
     if (_ui_numShown())
         _ui_drawNumEntry();
-    else if (_ui_isMainScreen(state.ui_screen) && scan_is_on() &&
+    else if (_ui_isMainScreen(state.ui_screen) &&
              getTick() < range_bubble_end)
         _ui_drawBubble(range_bubble);
 
