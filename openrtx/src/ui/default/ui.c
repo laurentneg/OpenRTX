@@ -77,6 +77,9 @@
 #ifdef CONFIG_SONDE
 #include "rtx/sonde_rx.h"
 #endif
+#ifdef CONFIG_KISS_TNC
+#include "rtx/kiss_tnc.h"
+#endif
 #include "core/mem_list.h"
 #include "core/scan.h"
 #ifdef CONFIG_DVAUTO
@@ -3277,6 +3280,23 @@ static void _ui_sondeEvent(kbd_msg_t msg, bool *sync_rtx)
 }
 #endif
 
+#ifdef CONFIG_KISS_TNC
+/* KISS TNC: 2 sends a test frame to the host, 3 RX only, Esc leaves. */
+static void _ui_kissEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (msg.keys & KEY_ESC)
+    {
+        _ui_appStop(sync_rtx);
+        state.ui_screen = MENU_APPS;
+        return;
+    }
+    if (msg.keys & KEY_2)
+        kiss_tnc_sendTest(state.settings.callsign);
+    else if (msg.keys & KEY_3)
+        kiss_tnc_setRxOnly(!kiss_tnc_rxOnly());
+}
+#endif
+
 static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
 {
     if (msg.keys & (KEY_UP | KNOB_LEFT))
@@ -3295,6 +3315,15 @@ static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
                 state.app_opmode = OPMODE_SONDE;
                 state.app_rx_offset = 0;
                 state.ui_screen = APP_SONDE;
+                *sync_rtx = true;
+                break;
+#endif
+#ifdef CONFIG_KISS_TNC
+            case APP_ITEM_KISS:
+                kiss_tnc_clear();
+                state.app_opmode = OPMODE_KISS;
+                state.app_rx_offset = 0;
+                state.ui_screen = APP_KISS;
                 *sync_rtx = true;
                 break;
 #endif
@@ -6942,6 +6971,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 _ui_sondeEvent(msg, sync_rtx);
                 break;
 #endif
+#ifdef CONFIG_KISS_TNC
+            case APP_KISS:
+                _ui_kissEvent(msg, sync_rtx);
+                break;
+#endif
 
             case SETTINGS_FM:
                 if (ui_state.edit_mode)
@@ -8552,6 +8586,11 @@ bool ui_updateGUI()
 #ifdef CONFIG_SONDE
         case APP_SONDE:
             ui_drawSonde();
+            break;
+#endif
+#ifdef CONFIG_KISS_TNC
+        case APP_KISS:
+            ui_drawKiss();
             break;
 #endif
         case MENU_RANGES:

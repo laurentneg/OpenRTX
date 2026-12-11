@@ -14,6 +14,9 @@
 #ifdef CONFIG_SONDE
 #include "rtx/sonde_rx.h"
 #endif
+#ifdef CONFIG_KISS_TNC
+#include "rtx/kiss_tnc.h"
+#endif
 
 #define grey (ui_theme()->text_soft)
 #define color_dim (ui_theme()->text_dim)
@@ -21,6 +24,9 @@
 static const char *const app_names[] = {
 #ifdef CONFIG_SONDE
     "Sonde M20",
+#endif
+#ifdef CONFIG_KISS_TNC
+    "KISS TNC",
 #endif
     ""
 };
@@ -33,7 +39,7 @@ int ui_appsEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-#ifdef CONFIG_SONDE
+#if defined(CONFIG_SONDE) || defined(CONFIG_KISS_TNC)
 
 static void textAt(int16_t x, int16_t base, fontSize_t fs, color_t col,
                    const char *s)
@@ -45,6 +51,25 @@ static void textRight(int16_t base, fontSize_t fs, color_t col, const char *s)
 {
     gfx_print((point_t){ 0, base }, fs, TEXT_ALIGN_RIGHT, col, "%s", s);
 }
+
+/* The RX frequency of the app, "430.0000 MHz". */
+static void freqText(char *buf, size_t len)
+{
+    uint32_t f = (uint32_t)((int64_t)last_state.channel.rx_frequency
+                            + last_state.app_rx_offset);
+
+    if (last_state.app_rx_offset != 0)
+        snprintf(buf, len, "%lu.%04lu %+ldk", (unsigned long)(f / 1000000u),
+                 (unsigned long)((f % 1000000u) / 100u),
+                 (long)(last_state.app_rx_offset / 1000));
+    else
+        snprintf(buf, len, "%lu.%04lu MHz", (unsigned long)(f / 1000000u),
+                 (unsigned long)((f % 1000000u) / 100u));
+}
+
+#endif
+
+#ifdef CONFIG_SONDE
 
 /* "48.8000N" from centi-arcseconds (360000 a degree), 4 decimals. */
 static void coord(char *buf, size_t len, int32_t cas, char pos, char neg)
@@ -70,7 +95,6 @@ void ui_drawSonde(void)
     sondeStatus_t st;
     char a[24], b[24];
     int16_t y;
-    uint32_t f;
 
     sonde_rx_get(&st);
     gfx_clearScreen();
@@ -135,15 +159,7 @@ void ui_drawSonde(void)
     y = (int16_t)(CONFIG_SCREEN_HEIGHT - 3 - gfx_getFontHeight(small) - 2);
     gfx_drawHLine((int16_t)(y - gfx_getFontAscent(small) - 3), 1,
                   ui_theme()->divider);
-    f = (uint32_t)((int64_t)last_state.channel.rx_frequency
-                   + last_state.app_rx_offset);
-    if (last_state.app_rx_offset != 0)
-        snprintf(a, sizeof(a), "%lu.%04lu %+ldk", (unsigned long)(f / 1000000u),
-                 (unsigned long)((f % 1000000u) / 100u),
-                 (long)(last_state.app_rx_offset / 1000));
-    else
-        snprintf(a, sizeof(a), "%lu.%04lu MHz", (unsigned long)(f / 1000000u),
-                 (unsigned long)((f % 1000000u) / 100u));
+    freqText(a, sizeof(a));
     textAt(3, y, small, color_white, a);
     snprintf(b, sizeof(b), "%d dBm", (int)rtx_getRssi());
     textRight(y, small, color_white, b);
@@ -163,3 +179,77 @@ void ui_drawSonde(void)
 }
 
 #endif /* CONFIG_SONDE */
+
+#ifdef CONFIG_KISS_TNC
+
+void ui_drawKiss(void)
+{
+    const fontSize_t big = FONT_SIZE_8PT;
+    const fontSize_t small = FONT_SIZE_6PT;
+    const int16_t lh = (int16_t)gfx_getFontHeight(big);
+    kissStatus_t st;
+    char a[28], b[16];
+    int16_t y;
+    const char *cap;
+    color_t capc;
+
+    kiss_tnc_get(&st);
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "KISS TNC");
+    if (st.sending) {
+        cap = "TX";
+        capc = color_red;
+    } else {
+        cap = "SER";
+        capc = color_green;
+    }
+    textAt(3, (int16_t)(layout.top_h - 4), small, capc, cap);
+    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
+
+    y = (int16_t)(layout.top_h + 2 + gfx_getFontAscent(big));
+    snprintf(a, sizeof(a), "RX %lu", (unsigned long)(st.rx % 100000u));
+    snprintf(b, sizeof(b), "TX %lu", (unsigned long)(st.tx % 100000u));
+    textAt(3, y, big, color_white, a);
+    textRight(y, big, color_white, b);
+    y = (int16_t)(y + lh);
+    if (st.call[0] != '\0') {
+        snprintf(b, sizeof(b), "%d dBm", (int)st.rssi);
+        textAt(3, y, big, color_white, st.call);
+        textRight(y, big, grey, b);
+    } else {
+        textAt(3, y, big, grey, "Nothing heard yet");
+    }
+    y = (int16_t)(y + lh);
+    if (kiss_tnc_rxOnly())
+        textAt(3, y, big, color_orange, "RX only");
+    if (st.dropped != 0) {
+        snprintf(b, sizeof(b), "Not sent %lu",
+                 (unsigned long)(st.dropped % 10000u));
+        textRight(y, big, color_orange, b);
+    }
+    y = (int16_t)(y + lh);
+    if (st.host_bytes == 0)
+        snprintf(a, sizeof(a), "Host: nothing yet");
+    else
+        snprintf(a, sizeof(a), "Host: %lu B",
+                 (unsigned long)(st.host_bytes % 10000000u));
+    textAt(3, y, small, grey, a);
+    if (st.line_err != 0) {
+        snprintf(b, sizeof(b), "err %lu",
+                 (unsigned long)(st.line_err % 10000u));
+        textRight(y, small, color_orange, b);
+    }
+
+    y = (int16_t)(CONFIG_SCREEN_HEIGHT - 3 - gfx_getFontHeight(small) - 2);
+    gfx_drawHLine((int16_t)(y - gfx_getFontAscent(small) - 3), 1,
+                  ui_theme()->divider);
+    freqText(a, sizeof(a));
+    textAt(3, y, small, color_white, a);
+    snprintf(b, sizeof(b), "%d dBm", (int)rtx_getRssi());
+    textRight(y, small, color_white, b);
+    y = (int16_t)(y + gfx_getFontHeight(small) + 2);
+    textAt(3, y, small, color_dim, "2:test to host  3:RX only");
+}
+
+#endif /* CONFIG_KISS_TNC */

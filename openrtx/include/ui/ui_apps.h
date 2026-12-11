@@ -20,6 +20,9 @@ enum appItems {
 #ifdef CONFIG_SONDE
     APP_ITEM_SONDE,
 #endif
+#ifdef CONFIG_KISS_TNC
+    APP_ITEM_KISS,
+#endif
     APP_ITEM_COUNT
 };
 
@@ -29,6 +32,11 @@ int ui_appsEntryName(char *buf, uint8_t max_len, uint8_t index);
 #ifdef CONFIG_SONDE
 /** The Sonde M20 screen. */
 void ui_drawSonde(void);
+#endif
+
+#ifdef CONFIG_KISS_TNC
+/** The KISS TNC screen. */
+void ui_drawKiss(void);
 #endif
 
 #endif /* UI_APPS_H */

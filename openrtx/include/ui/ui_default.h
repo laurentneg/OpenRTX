@@ -26,7 +26,7 @@
 #define MAX_NUM_EVENTS 16
 
 /* Menu > Apps, when the build has an app (ui/ui_apps.h). */
-#if defined(CONFIG_SONDE)
+#if defined(CONFIG_SONDE) || defined(CONFIG_KISS_TNC)
 #define UI_APPS
 #endif
 
@@ -101,6 +101,9 @@ enum uiScreen
 #endif
 #ifdef CONFIG_SONDE
     APP_SONDE,
+#endif
+#ifdef CONFIG_KISS_TNC
+    APP_KISS,
 #endif
 };
 
