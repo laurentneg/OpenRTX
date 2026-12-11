@@ -329,6 +329,9 @@ void radio_tuneVcxo(const int16_t vhfOffset, const int16_t uhfOffset)
 }
 
 extern "C" void csk6_set_voice_kind(int kind);
+#ifdef C62_AM_DIAG
+extern "C" void csk6_am_diag_take(int *peak, int *clips);
+#endif
 
 /*
  * 0 = FM or digital, 1 = AM low-pass, 2 = LSB (invert then attenuate),
@@ -674,6 +677,27 @@ rssi_t radio_getRssi()
             reg43SweepElapsed = 0;
             c62_rx_reg43 = reg43Sweep[reg43SweepIndex];
             BK4819_writeReg(&c62_bk4819, BK4819_REG_43, c62_rx_reg43);
+        }
+    }
+#endif
+#ifdef C62_AM_DIAG
+    /* Called by the rtx thread in RX: log the AM AGC and codec level. */
+    if (radioMode == OPMODE_AM && radioStatus == RX) {
+        static int64_t last;
+        int64_t now = k_uptime_get();
+
+        if (now - last >= 250) {
+            uint16_t r7e = BK4819_readReg(&c62_bk4819, BK4819_REG_7E);
+            int idx = (r7e >> 12) & 7;
+            int peak, clips;
+
+            last = now;
+            if (idx >= 4)
+                idx -= 8;
+            csk6_am_diag_take(&peak, &clips);
+            printk("am: rssi %d agc idx %d sig %u peak %d clip %d\n",
+                   bk4819_get_rssi(&c62_bk4819), idx,
+                   (unsigned)((r7e >> 5) & 0x7f), peak, clips);
         }
     }
 #endif

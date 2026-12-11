@@ -73,6 +73,10 @@ set(C62_BASEBAND_DUMP_FORMAT 1 CACHE STRING
 option(C62_BASEBAND_DUMP_BURST
        "Fill 1 MiB of PSRAM, send it, repeat (gapless at any baud rate)" ON)
 option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
+# C62_AM_DIAG: in AM, log four times a second the BK4819 AGC (REG_7E gain
+#   index and signal strength), the RSSI and the peak and clipped samples
+#   at the codec input. Changes nothing to the AM receive path.
+option(C62_AM_DIAG "Log the AM AGC and codec level" OFF)
 # C62_TETRA: TETRA TMO downlink and DMO receive mode ("T" under key 5), decoded with
 #   libtetra, which west fetches to modules/lib/libtetra.
 option(C62_TETRA "TETRA receive mode" ON)
@@ -86,6 +90,9 @@ set(C62_REG43_SWEEP_MS 1400 CACHE STRING "REG_43 sweep dwell time, ms")
 
 if(C62_WIDE_RX)
   target_compile_definitions(app PRIVATE C62_WIDE_RX)
+endif()
+if(C62_AM_DIAG)
+  target_compile_definitions(app PRIVATE C62_AM_DIAG)
 endif()
 if(C62_REG43_SWEEP)
   target_compile_definitions(app PRIVATE C62_REG43_SWEEP
