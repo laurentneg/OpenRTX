@@ -633,12 +633,43 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case M17_IDENTITY:
         {
+            /*
+             * The callsign the M17 VFO sends, a star for the default
+             * identity's. Not an M17 VFO: say where it is set.
+             */
             const channel_t *ch = _ui_focusChannel();
 
-            if (ch->mode == OPMODE_M17)
-                _ui_identityText(buf, max_len, ch);
-            else
-                sniprintf(buf, max_len, "-");
+            if (ch->mode != OPMODE_M17)
+            {
+                sniprintf(buf, max_len, "M17 VFO");
+                break;
+            }
+#ifdef CONFIG_IDENTITIES
+            {
+                identity_t id;
+                char       call[IDENTITY_CALL_LEN + 1];
+                size_t     n = 0;
+                bool       def = (ch->identity == 0 ||
+                                  ch->identity > IDENTITY_MAX ||
+                                  !last_state.identities
+                                       .ids[ch->identity - 1].used);
+
+                identity_resolve(&last_state.identities, ch->identity, &id);
+                while (n < IDENTITY_CALL_LEN && id.callsign[n] != '\0' &&
+                       id.callsign[n] != ' ')
+                {
+                    call[n] = id.callsign[n];
+                    n++;
+                }
+                call[n] = '\0';
+                if (n == 0)
+                    sniprintf(call, sizeof(call), "%s",
+                              last_state.settings.callsign);
+                sniprintf(buf, max_len, "%s%s", def ? "*" : "", call);
+            }
+#else
+            _ui_identityText(buf, max_len, ch);
+#endif
             break;
         }
     }
