@@ -1979,16 +1979,23 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
                  * D-STAR fields are 8 characters, not terminated:
                  * reading 10 took the first letters of the next
                  * field (RPT1 "F4ALT  B" came back as "...BF4").
-                 * A stray NUL inside reads as a space.
+                 * A stray NUL ends the text, as in the list.
                  */
                 size_t n = (ui_state.dv_page == 4)
                                ? sizeof(ui_state.new_callsign) - 1
                                : 8;
                 size_t i;
+                bool end = false;
 
+                /* As the list shows it: nothing after a NUL. */
                 for (i = 0; i < n; i++)
+                {
+                    if (src[i] == '\0')
+                        end = true;
                     ui_state.new_callsign[i] =
-                        src[i] != '\0' ? src[i] : ' ';
+                        (end || src[i] < ' ' || src[i] > '~') ? ' '
+                                                               : src[i];
+                }
                 ui_state.new_callsign[n] = '\0';
             }
             _ui_textInputResume(ui_state.new_callsign);
