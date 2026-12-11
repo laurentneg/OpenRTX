@@ -358,10 +358,14 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
     if (spectrum_is_active())
         return false;
 
-    /* Dual watch: scan the focused side, which takes the receiver. */
-    dual = state.settings.dual_watch;
+    /*
+     * Dual watch: scan the focused side, which takes the receiver. Only
+     * Recv shares it with the other side between batches; in Disp the
+     * other side is shown, never heard.
+     */
+    dual = (state.settings.dual_watch == DW_RECV);
     scan_side_b = state.dw_focus_b;
-    if (dual && !scan_on_scan_side())
+    if (state.settings.dual_watch && state.dw_side_b != scan_side_b)
     {
         dual_watch_swap(sync_rtx);
         *sync_rtx = true;
