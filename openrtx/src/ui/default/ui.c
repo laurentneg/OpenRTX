@@ -3109,12 +3109,42 @@ static bool _ui_scanIsVfo(void)
     return !v.mem;
 }
 
+/* Focus A/B (or VFO 1/2) toggle after the scan stopped on a short *. */
+static void _ui_toggleVfo(bool *sync_rtx)
+{
+    if (state.settings.dual_watch)
+        dual_watch_toggle_focus();
+    else
+        dual_watch_swap(sync_rtx);
+}
+
 static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
 {
     if (scan_is_on())
     {
         if (msg.keys == 0)
+        {
+            /*
+             * Short * released: stop, as any key does on most radios,
+             * and switch VFO. The channel heard is kept, otherwise the
+             * scan goes back to where it started.
+             */
+            if (star_armed)
+            {
+                scanView_t v;
+
+                star_armed = false;
+                scan_view(&v);
+                _ui_scanStopped(v.phase != SCAN_SWEEP, sync_rtx);
+                _ui_toggleVfo(sync_rtx);
+            }
             return true;
+        }
+        if (msg.keys == KEY_STAR && !msg.long_press)
+        {
+            star_armed = true;
+            return true;
+        }
         if (msg.keys & KEY_ESC)
             _ui_scanStopped(false, sync_rtx);
         else if (msg.keys & KEY_ENTER)
@@ -3167,10 +3197,7 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
              * Dual watch off: swap the two stored VFOs so the
              * second memory stays reachable as VFO 1 / VFO 2.
              */
-            if (state.settings.dual_watch)
-                dual_watch_toggle_focus();
-            else
-                dual_watch_swap(sync_rtx);
+            _ui_toggleVfo(sync_rtx);
             return true;
         }
     }
