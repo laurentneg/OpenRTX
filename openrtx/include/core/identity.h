@@ -68,13 +68,14 @@ __attribute__((packed)) identityTable_t;  /* 388 bytes */
 
 /**
  * \brief Make identity 1 "Default" from the global values, when the table
- * was never set up. Does nothing to a valid table.
+ * was never set up. In a valid table, a default identity without a
+ * callsign or a DMR ID takes the global ones.
  *
  * @param t: identity table.
  * @param callsign: radio callsign (settings).
  * @param dv: global digital settings (D-STAR suffix, NXDN, dPMR).
  * @param dmr_id: DMR radio ID.
- * @return true when the table was migrated.
+ * @return true when the table was migrated or filled in.
  */
 bool identity_migrate(identityTable_t *t, const char *callsign,
                       const dvConfig_t *dv, uint32_t dmr_id);

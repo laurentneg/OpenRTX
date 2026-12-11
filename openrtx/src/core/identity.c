@@ -38,8 +38,26 @@ bool identity_migrate(identityTable_t *t, const char *callsign,
     identity_t *id = &t->ids[0];
 
     if (t->flags & IDENTITY_TABLE_VALID) {
+        identity_t *d;
+        bool        filled = false;
+
         identity_sanitize(t);
-        return false;
+        /*
+         * The settings no longer edit a global callsign or DMR ID: a
+         * default identity without one takes them, so nothing is lost.
+         */
+        d = &t->ids[(t->def < IDENTITY_MAX) ? t->def : 0];
+        if (!textSet(d->callsign, IDENTITY_CALL_LEN) && callsign != NULL &&
+            callsign[0] != '\0') {
+            memset(d->callsign, 0, IDENTITY_CALL_LEN);
+            strncpy(d->callsign, callsign, IDENTITY_CALL_LEN);
+            filled = true;
+        }
+        if (d->dmr_id == 0 && (dmr_id & DMR_ID_MAX) != 0) {
+            d->dmr_id = dmr_id & DMR_ID_MAX;
+            filled = true;
+        }
+        return filled;
     }
 
     memset(t->ids, 0, sizeof(t->ids));

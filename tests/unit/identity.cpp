@@ -77,6 +77,14 @@ TEST_CASE("Migration makes the global values identity 1 Default",
     strcpy(t.ids[0].callsign, "F4XYZ");
     REQUIRE_FALSE(identity_migrate(&t, "F4ABC", &dv, 1));
     REQUIRE(std::string(t.ids[0].callsign) == "F4XYZ");
+
+    /* A default identity left empty takes the global callsign and ID. */
+    memset(t.ids[0].callsign, 0, sizeof(t.ids[0].callsign));
+    t.ids[0].dmr_id = 0;
+    REQUIRE(identity_migrate(&t, "F4ABC", &dv, 2087777));
+    REQUIRE(std::string(t.ids[0].callsign) == "F4ABC");
+    REQUIRE(t.ids[0].dmr_id == 2087777);
+    REQUIRE_FALSE(identity_migrate(&t, "F4ABC", &dv, 2087777));
 }
 
 TEST_CASE("One identity changes nothing on the air", "[identity]")
