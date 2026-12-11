@@ -12,6 +12,21 @@ static uint16_t wrap(const scanFsm_t *f, uint32_t entry)
     return (uint16_t)(f->total ? entry % f->total : 0);
 }
 
+uint16_t scan_fsm_entry(const scanFsm_t *f, uint16_t first, uint32_t k)
+{
+    if (f->total == 0)
+        return 0;
+    k %= f->total;
+    if (f->down)
+        return wrap(f, (uint32_t)first + f->total - k);
+    return wrap(f, (uint32_t)first + k);
+}
+
+void scan_fsm_set_down(scanFsm_t *f, bool down)
+{
+    f->down = down;
+}
+
 bool scan_fsm_skipped(const scanFsm_t *f, uint16_t entry)
 {
     if (entry >= SCAN_LIST_MAX)
@@ -116,14 +131,14 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
             if (in->hit >= 0)
             {
                 f->cur = wrap(f, (uint32_t)in->hit);
-                f->next = wrap(f, (uint32_t)f->cur + 1);
+                f->next = scan_fsm_entry(f, f->cur, 1);
                 f->since = in->now;
                 f->quiet_since = in->now;
                 f->listen_since = in->now;
                 f->phase = f->carrier_only ? SCAN_HOLD : SCAN_CONFIRM;
                 return SCAN_ACT_LISTEN;
             }
-            f->next = wrap(f, (uint32_t)f->next + in->batch_len);
+            f->next = scan_fsm_entry(f, f->next, in->batch_len);
             if (f->dual)
                 return watch(f, in->now);
             return SCAN_ACT_SWEEP;
@@ -200,7 +215,7 @@ int scan_fsm_pick_each(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
 {
     for (uint16_t i = 0; i < n; i++)
     {
-        uint16_t entry = wrap(f, (uint32_t)first + i);
+        uint16_t entry = scan_fsm_entry(f, first, i);
 
         if (scan_fsm_skipped(f, entry))
             continue;
@@ -218,7 +233,7 @@ bool scan_fsm_floor(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
 
     for (uint16_t i = 0; i < n && k < 64; i++)
     {
-        if (scan_fsm_skipped(f, wrap(f, (uint32_t)first + i)))
+        if (scan_fsm_skipped(f, scan_fsm_entry(f, first, i)))
             continue;
         /* Insertion sort: a batch is a few readings. */
         uint16_t j = k++;
@@ -257,7 +272,7 @@ int scan_fsm_pick(const scanFsm_t *f, const int16_t *dbm, uint16_t n,
 {
     for (uint16_t i = 0; i < n; i++)
     {
-        uint16_t entry = wrap(f, (uint32_t)first + i);
+        uint16_t entry = scan_fsm_entry(f, first, i);
 
         if (scan_fsm_skipped(f, entry))
             continue;

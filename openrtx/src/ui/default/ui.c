@@ -3270,7 +3270,8 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
         else if (msg.long_press)
             return true;
         else if (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT))
-            scan_next(false);
+            scan_direction((msg.keys & (KEY_DOWN | KNOB_LEFT)) != 0,
+                           sync_rtx);
         else if ((msg.keys & (KEY_F1 | KEY_F2)) && _ui_scanIsVfo())
         {
             /* VFO scan: P1/P2 = previous/next range, None included. */

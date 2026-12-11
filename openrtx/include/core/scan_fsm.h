@@ -78,6 +78,7 @@ typedef struct
     uint8_t     skip[SCAN_LIST_MAX / 8];
     uint16_t    skip_far[SCAN_SKIP_FAR];  /**< excluded, >= SCAN_LIST_MAX */
     uint8_t     n_far;
+    bool        down;           /**< sweep towards lower entries       */
 }
 scanFsm_t;
 
@@ -135,6 +136,25 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in);
  * @return SCAN_ACT_SWEEP, or SCAN_ACT_NONE when not stopped on a channel.
  */
 scanAction_t scan_fsm_next(scanFsm_t *f, bool exclude);
+
+/**
+ * List entry k steps from first in the sweep direction, wrapping.
+ *
+ * @param f: scan state.
+ * @param first: entry to count from.
+ * @param k: steps.
+ * @return the entry.
+ */
+uint16_t scan_fsm_entry(const scanFsm_t *f, uint16_t first, uint32_t k);
+
+/**
+ * Sweep upwards or downwards from now on. Batches start at fsm->next and
+ * go the new way.
+ *
+ * @param f: scan state.
+ * @param down: true for lower entries first.
+ */
+void scan_fsm_set_down(scanFsm_t *f, bool down);
 
 /** @return true when the entry is excluded. */
 bool scan_fsm_skipped(const scanFsm_t *f, uint16_t entry);

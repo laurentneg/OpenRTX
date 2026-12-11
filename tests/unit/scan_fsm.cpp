@@ -414,3 +414,31 @@ TEST_CASE("Long VFO list: no cap, exclusions past the bitmap",
     const int16_t dbm[2] = { -50, -50 };
     REQUIRE(scan_fsm_pick(&f, dbm, 2, 5000, -100) == 5001);
 }
+
+TEST_CASE("Scan sweeps down after a Down press", "[scan]")
+{
+    scanFsm_t f;
+
+    REQUIRE(scan_fsm_start(&f, 10, 2, 5000, false, 0) == SCAN_ACT_SWEEP);
+    scan_fsm_set_down(&f, true);
+    REQUIRE(scan_fsm_entry(&f, 2, 0) == 2);
+    REQUIRE(scan_fsm_entry(&f, 2, 1) == 1);
+    REQUIRE(scan_fsm_entry(&f, 2, 3) == 9);     /* wraps below 0 */
+
+    scanInput_t in = batch(20, 4, -1);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_SWEEP);
+    REQUIRE(f.next == 8);               /* 2 - 4 wraps to 8 */
+
+    /* A hit at entry 6: the scan goes on from 5 afterwards. */
+    in = batch(40, 4, 6);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
+    REQUIRE(f.cur == 6);
+    REQUIRE(f.next == 5);
+
+    /* Batch slots are picked the same way down. */
+    int16_t dbm[4] = { -130, -130, -60, -130 };
+    REQUIRE(scan_fsm_pick(&f, dbm, 4, 1, -100) == 9);
+
+    scan_fsm_set_down(&f, false);
+    REQUIRE(scan_fsm_entry(&f, 9, 2) == 1);
+}
