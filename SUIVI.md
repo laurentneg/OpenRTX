@@ -1234,6 +1234,22 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (40), C4FM Dest « vide » qui s'éditait en « hm » (non flashé).**
+2e65dd4f flashé : OK. NXDN : le label venait de l'option « PTT call » de
+l'AnyTone, rien à changer (le code NXDN reste).
+- Cause : les champs C4FM Dest et D-STAR UR/RPT1/RPT2 sont complétés
+  par des espaces, sans \0. La liste les affiche jusqu'au premier \0,
+  l'éditeur montrait tous les octets : un champ « \0hm... » paraissait
+  vide et s'éditait en « hm ». D'où viennent ces octets n'est pas
+  établi (champ jamais écrit depuis : la disposition n'a pas changé
+  depuis le 07/12 ; probablement une image plus ancienne).
+- Correction : dv_text_clean (tout après le premier \0 et tout octet
+  non imprimable devient espace) à la lecture de chaque canal, VFO et
+  de la config numérique globale ; l'éditeur s'arrête au premier \0
+  comme la liste. Test unitaire « DV Text Test ».
+- Indicatifs/labels d'identité, noms de canaux et de banques, M17 Dst :
+  chaînes terminées par \0, affichées et éditées pareil : pas touchés.
+
 **11/12 (39), NXDN : label (alias) de l'AnyTone affiché (non flashé).**
 Laurent : l'ID NXDN arrive bien, mais le label envoyé en plus (réglé
 dans « Optional Signal ») ne s'affichait pas.
