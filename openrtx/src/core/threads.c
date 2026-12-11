@@ -241,6 +241,8 @@ void *ui_threadFunc(void *arg)
             bool tone_en;
             bool tx_disable;
             char src_snap[9];
+            bool snap_mem;
+            uint8_t snap_identity;
             uint8_t app_mode;
             int32_t app_offset;
             pthread_mutex_lock(&state_mutex);
@@ -252,9 +254,21 @@ void *ui_threadFunc(void *arg)
              */
             if (state.settings.dual_watch && platform_getPttStatus() &&
                 (state.dw_focus_b != state.dw_side_b))
+            {
                 ch_snap = state.dw_channel;
+                snap_mem = state.dw_is_mem;
+            }
             else
+            {
                 ch_snap = state.channel;
+                snap_mem = state.channel_is_mem;
+            }
+            /*
+             * Own callsign and IDs: a memory channel's identity, the
+             * default identity (the star) on a VFO, in every mode.
+             */
+            snap_identity = snap_mem ? ch_snap.identity : 0;
+            (void) snap_identity;
 #ifdef CONFIG_DVAUTO
             /*
              * Auto mode answers in the mode it heard, with what it
@@ -321,7 +335,7 @@ void *ui_threadFunc(void *arg)
             {
                 identity_t id;
 
-                identity_resolve(&state.identities, ch_snap.identity, &id);
+                identity_resolve(&state.identities, snap_identity, &id);
                 identity_applyDv(&dv_snap, &id, ch_snap.mode == OPMODE_DMR);
             }
             state.dv = dv_snap;
@@ -349,7 +363,7 @@ void *ui_threadFunc(void *arg)
                 identity_t id;
                 size_t     n = 0;
 
-                identity_resolve(&state.identities, ch_snap.identity, &id);
+                identity_resolve(&state.identities, snap_identity, &id);
                 while (n < sizeof(src_snap) && id.callsign[n] != '\0' &&
                        id.callsign[n] != ' ')
                     n++;
