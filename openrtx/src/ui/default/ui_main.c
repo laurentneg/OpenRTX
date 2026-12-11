@@ -2366,6 +2366,25 @@ static bool _ui_callCard(callCard_t *c)
 #ifdef CONFIG_CONTACTS_DB
     _ui_callContacts(c, src, dst);
 #endif
+#ifdef CONFIG_NXDN
+    /*
+     * The talker alias the station sends goes before its ID and before
+     * the contact's name; the ID moves to the line below.
+     */
+    if (mode == OPMODE_NXDN)
+    {
+        rtxStatus_t nx = rtx_getCurrentStatus();
+
+        if (nx.nxdn_alias[0] != '\0')
+        {
+            sniprintf(c->caller, sizeof(c->caller), "%.14s", nx.nxdn_alias);
+            if (gt != NULL && _ui_allDigits(src))
+                sniprintf(c->name, sizeof(c->name), "ID %s", src);
+            else
+                c->name[0] = '\0';
+        }
+    }
+#endif
     if (c->caller[0] == '\0')
         sniprintf(c->caller, sizeof(c->caller), "---");
     return true;
