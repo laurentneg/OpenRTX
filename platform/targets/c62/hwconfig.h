@@ -29,6 +29,12 @@ extern "C" {
 #define CONFIG_SCREEN_HEIGHT DT_PROP(DISPLAY, height)
 
 #define CONFIG_PIX_FMT_RGB565
+/*
+ * The 40 KiB frame buffer lives in PSRAM (cached), not in the SRAM
+ * the heap and the stacks need. Only the CPU touches it: the panel is
+ * sent a copy (display_c62.c).
+ */
+#define CONFIG_GFX_FB_SECTION ".psram_section"
 
 /* Screen has adjustable brightness */
 #define CONFIG_SCREEN_BRIGHTNESS
