@@ -2365,7 +2365,7 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_DMR_TS || field == CE_NXDN_BW ||
            field == CE_FM_BW ||
            field == CE_DMR_TG || field == CE_DMR_LIST ||
-           field == CE_IDENTITY;
+           field == CE_IDENTITY || field == CE_POWER;
 }
 
 
@@ -2609,6 +2609,27 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
         case CE_IDENTITY:
             _ui_identityStep(ch, dir);
             break;
+        case CE_POWER:
+        {
+            /* The quick menu levels; a CHIRP value goes to the next one
+             * in the key's direction, past the ends round. */
+            static const uint32_t levels[] = { 1000, 2500, 5000 };
+            int i;
+
+            if (dir > 0) {
+                for (i = 0; i < 3 && levels[i] <= ch->power; i++)
+                    ;
+                if (i == 3)
+                    i = 0;
+            } else {
+                for (i = 2; i >= 0 && levels[i] >= ch->power; i--)
+                    ;
+                if (i < 0)
+                    i = 2;
+            }
+            ch->power = levels[i];
+            break;
+        }
         default:
             break;
     }

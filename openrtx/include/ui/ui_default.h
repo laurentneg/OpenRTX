@@ -147,6 +147,7 @@ enum channelEditItems
     CE_DMR_TG,
     CE_DMR_LIST,
     CE_IDENTITY,
+    CE_POWER,
     CE_BANKS,
     CE_SKIP,
     CE_SAVE,

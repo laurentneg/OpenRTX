@@ -2323,6 +2323,8 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     fields[n++] = CE_RX_FREQ;
     fields[n++] = CE_TX_FREQ;
     fields[n++] = CE_MODE;
+    /* TX power, every mode: the levels of the quick menu (key 6). */
+    fields[n++] = CE_POWER;
     if (ch->mode == OPMODE_FM)
     {
         fields[n++] = CE_FM_CTCSS;
@@ -2525,6 +2527,9 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_IDENTITY:
             sniprintf(buf, max_len, "Identity");
+            break;
+        case CE_POWER:
+            sniprintf(buf, max_len, "Power");
             break;
         case CE_BANKS:
             sniprintf(buf, max_len, "Banks");
@@ -2750,6 +2755,15 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_IDENTITY:
             _ui_identityText(buf, max_len, ch);
+            break;
+        case CE_POWER:
+            if (ch->power % 1000 == 0)
+                sniprintf(buf, max_len, "%luW",
+                          (unsigned long)(ch->power / 1000));
+            else
+                sniprintf(buf, max_len, "%lu.%luW",
+                          (unsigned long)(ch->power / 1000),
+                          (unsigned long)((ch->power % 1000) / 100));
             break;
         case CE_BANKS:
             ui_bankMaskText(ui_bnk.ce_mask, buf, max_len);
