@@ -1234,6 +1234,21 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (33), Dual Watch OFF/Disp/Recv, puissance des canaux (non
+flashé).**
+- Dual Watch (453769f0) : Settings > Radio > Dual Watch prend OFF, Disp
+  ou Recv. Disp (dual standby) : les deux VFO affichés, le récepteur
+  reste sur le VFO qui a le focus, * déplace le focus et le récepteur.
+  Recv : l'alternance d'avant. Ancien « on » (1) = Recv, Disp = 2 : pas
+  de migration des réglages. Émulateur : cycle OFF → Disp → Recv → OFF,
+  en Disp aucune bascule en 3,5 s, * passe sur B et y reste.
+- Puissance (f456c487) : ligne Power dans l'éditeur de canal, tous
+  modes, niveaux du quick menu (1 / 2,5 / 5 W). Champ power déjà stocké
+  avec le canal et exporté par CHIRP (test_c62_chirp.py OK). Émulateur :
+  5 W enregistré, relu à la réouverture.
+- Fichiers prêts : c62/flash_ui_20261211-1149/ (f456c487, dump OFF, C62_AM_DIAG ON),
+  remplace c62/flash_ui_20261211-1042. FLASH 71,50 %, RAM 67,24 %.
+
 **11/12 (32), lot du 11/12 : scan, M17, PSRAM, AM, sonde M20, KISS TNC
 (non flashé).**
 - Scan en dual watch (82b9ea8b) : un appui court sur * pendant le scan
