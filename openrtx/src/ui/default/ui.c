@@ -229,7 +229,8 @@ const char * settings_m17_items[] =
 {
     "Meta Txt",
     "CAN",
-    "CAN RX Check"
+    "CAN RX Check",
+    "Identity"
 };
 
 #if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
@@ -1781,6 +1782,21 @@ static void _ui_identityStep(channel_t *ch, int dir)
     }
     ch->identity = (uint8_t) v;
 }
+
+#ifdef CONFIG_M17
+/* Settings > M17 > Identity: the callsign the M17 channel sends. */
+static void _ui_changeM17Identity(int dir, bool *sync_rtx)
+{
+    channel_t *fch = dual_watch_focus_channel();
+
+    if (fch->mode != OPMODE_M17)
+        return;
+    _ui_identityStep(fch, dir);
+    _ui_storeFocusM17(fch, sync_rtx);
+    /* A memory keeps it until reloaded: the RTX sends it at once. */
+    *sync_rtx = true;
+}
+#endif
 
 static bool _ui_dvTextField(const ui_state_t *ui)
 {
@@ -6738,6 +6754,15 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 ui_state.edit_mode = !ui_state.edit_mode;
                             else if(msg.keys & KEY_ESC)
                                 ui_state.edit_mode = false;
+                            break;
+                        case M17_IDENTITY:
+                            if(msg.keys & (KEY_DOWN | KNOB_LEFT | KEY_LEFT))
+                                _ui_changeM17Identity(-1, sync_rtx);
+                            else if(msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
+                                _ui_changeM17Identity(+1, sync_rtx);
+                            else if(msg.keys & (KEY_ENTER | KEY_ESC))
+                                ui_state.edit_mode = false;
+                            break;
                     }
                 }
                 else
@@ -6765,6 +6790,10 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             _ui_changeM17Can(+1, sync_rtx);
                     else if((msg.keys & KEY_LEFT)  && (ui_state.menu_selected == M17_CAN))
                             _ui_changeM17Can(-1, sync_rtx);
+                    else if((msg.keys & KEY_RIGHT) && (ui_state.menu_selected == M17_IDENTITY))
+                            _ui_changeM17Identity(+1, sync_rtx);
+                    else if((msg.keys & KEY_LEFT)  && (ui_state.menu_selected == M17_IDENTITY))
+                            _ui_changeM17Identity(-1, sync_rtx);
                     else if(msg.keys & KEY_ESC)
                     {
                         *sync_rtx = true;

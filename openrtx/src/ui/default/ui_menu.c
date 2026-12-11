@@ -591,6 +591,8 @@ int _ui_getM17EntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
+static void _ui_identityText(char *buf, size_t len, const channel_t *ch);
+
 int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= settings_m17_num)
@@ -627,6 +629,16 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
                                                            currentLanguage->on :
                                                            currentLanguage->off);
             break;
+        case M17_IDENTITY:
+        {
+            const channel_t *ch = _ui_focusChannel();
+
+            if (ch->mode == OPMODE_M17)
+                _ui_identityText(buf, max_len, ch);
+            else
+                sniprintf(buf, max_len, "-");
+            break;
+        }
     }
 
     return 0;
@@ -2270,6 +2282,9 @@ static bool _ui_ceUsesIdentity(uint8_t mode)
 {
     switch (mode)
     {
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+#endif
 #ifdef CONFIG_DSTAR
         case OPMODE_DSTAR:
 #endif
