@@ -1433,6 +1433,107 @@ void _ui_drawMacroTop()
     }
 }
 
+/*
+ * One of the three cells of a quick menu row: the key in yellow, then
+ * its value, cut to the cell so it never runs into the next one.
+ */
+static void _ui_macroCell(point_t row, uint8_t col, char key,
+                          const char *val)
+{
+    const uint16_t cell = CONFIG_SCREEN_WIDTH / 3;
+    point_t  p = { (int16_t)(layout.line1_pos.x + col * cell), row.y };
+    char     buf[12];
+    char     k[2] = { key, '\0' };
+    uint16_t kw = gfx_getTextWidth(layout.top_font, k);
+    uint16_t room = (uint16_t)(cell - kw - 2);
+    size_t   n;
+
+    gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413, "%s", k);
+    sniprintf(buf, sizeof(buf), "%s", val);
+    n = strlen(buf);
+    while (n > 0 && gfx_getTextWidth(layout.top_font, buf) > room)
+        buf[--n] = '\0';
+    p.x = (int16_t)(p.x + kw + 1);
+    gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, color_white, "%s", buf);
+}
+
+/* Short name of a mode, for the quick menu. */
+static const char *_ui_macroModeName(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_FM:    return "FM";
+        case OPMODE_AM:    return "AM";
+        case OPMODE_USB:   return "USB";
+        case OPMODE_LSB:   return "LSB";
+        case OPMODE_DMR:   return "DMR";
+        case OPMODE_M17:   return "M17";
+        case OPMODE_TETRA: return "TETRA";
+        case OPMODE_AUTO:  return "Auto";
+        case OPMODE_DSTAR: return "DSTAR";
+        case OPMODE_NXDN:  return "NXDN";
+        case OPMODE_DPMR:  return "dPMR";
+        case OPMODE_YSF:   return "C4FM";
+        default:           return "";
+    }
+}
+
+/*
+ * Rows 1 and 2 of the quick menu outside FM, three fixed cells a row:
+ * the keys of the mode, then 4, 5 mode, 6 power. A value too long for
+ * its cell is cut (a DMR talkgroup used to cover the power).
+ */
+static void _ui_macroRowsOther(const channel_t *ch, point_t row2)
+{
+    point_t row1 = layout.line1_pos;
+    char    v[12];
+    char    pw[16];
+
+    switch (ch->mode)
+    {
+        case OPMODE_DMR:
+            _ui_macroCell(row1, 0, '1', ((ch->nxdn_96 & 0x90u) == 0x90u)
+                                            ? "Priv" : "Grp");
+            _ui_macroCell(row1, 1, '2', "CC-");
+            _ui_macroCell(row1, 2, '3', "CC+");
+            sniprintf(v, sizeof(v), "TS%u",
+                      ((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u);
+            _ui_macroCell(row2, 0, '4', v);
+            break;
+        case OPMODE_NXDN:
+            sniprintf(v, sizeof(v), "RAN%u", ch->nxdn_ran);
+            _ui_macroCell(row1, 0, '1', v);
+            _ui_macroCell(row1, 1, '2', "TG+");
+            _ui_macroCell(row2, 0, '4',
+                          (ch->nxdn_96 & 0x40u) ? "12.5k" : "6.25k");
+            break;
+        case OPMODE_YSF:
+        {
+            static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+
+            _ui_macroCell(row1, 0, '1', dt[ch->ysf_dt & 3]);
+            _ui_macroCell(row1, 1, '2', "DG-");
+            _ui_macroCell(row1, 2, '3', "DG+");
+            _ui_macroCell(row2, 0, '4', ch->ysf_narrow ? "Narr" : "Wide");
+            break;
+        }
+        case OPMODE_DPMR:
+            _ui_macroCell(row1, 1, '2', "ID+");
+            _ui_macroCell(row2, 0, '4', "");
+            break;
+        default:
+            _ui_macroCell(row2, 0, '4', "");
+            break;
+    }
+    _ui_macroCell(row2, 1, '5', _ui_macroModeName(ch->mode));
+    if ((ch->power % 1000) / 100 == 0)
+        sniprintf(pw, sizeof(pw), "%uW", (unsigned)(ch->power / 1000));
+    else
+        sniprintf(pw, sizeof(pw), "%u.%uW", (unsigned)(ch->power / 1000),
+                  (unsigned)((ch->power % 1000) / 100));
+    _ui_macroCell(row2, 2, '6', pw);
+}
+
 bool _ui_drawMacroMenu(ui_state_t* ui_state)
 {
     const channel_t *ch = _ui_focusChannel();
@@ -1445,6 +1546,16 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   last_state.dw_focus_b ? color_orange : color_blue,
                   "%s", last_state.dw_focus_b ? "B" : "A");
     }
+#if !defined(CONFIG_UI_NO_KEYBOARD)
+    if (ch->mode != OPMODE_FM)
+    {
+        point_t row2 = {layout.line1_pos.x, layout.line1_pos.y +
+                        (layout.line3_large_pos.y - layout.line1_pos.y)/2};
+
+        _ui_macroRowsOther(ch, row2);
+        goto third_row;
+    }
+#endif
     // First row
     if (ch->mode == OPMODE_FM)
     {
@@ -1701,6 +1812,9 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                   color_white, "%d.%dW", power_int, power_dec);
     }
 
+#if !defined(CONFIG_UI_NO_KEYBOARD)
+third_row:
+#endif
     // Third row
 #if defined(CONFIG_UI_NO_KEYBOARD)
         if (ui_state->macro_menu_selected == 6)
