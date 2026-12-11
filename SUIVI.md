@@ -1234,6 +1234,29 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (36), scan en fond, identité M17 (non flashé).** 0ef02a81
+flashé : AM correct sur les stations normales (muet seulement avec un
+5 W à côté : laissé tel quel). Retours et corrections :
+- Scan en dual watch (beeca724) : * court ne fait plus que déplacer le
+  focus ; le scan reste sur son VFO et continue en fond, l'autre VFO
+  s'utilise normalement (fréquence, mode). Entrée garde le canal du
+  scan, Échap revient au départ, depuis les deux VFO ; # long ne fait
+  rien sur l'autre VFO (un seul scan), arrête sur le VFO scanné. PTT :
+  émission sur le VFO actif, scan en pause puis reprise. Puce SCAN et
+  barre de progression sur le panneau scanné. Sans dual watch, * court
+  arrête et change de VFO comme avant.
+- Recv (01f63048) : l'autre VFO n'a plus de fenêtre de 150/400 ms après
+  chaque lot ; il est sondé comme un pas de scan dans chaque lot RSSI et
+  ne prend le récepteur que s'il dépasse son seuil.
+- Identité M17 (cef8d806) : la ligne affiche l'indicatif envoyé (étoile
+  si celui de l'identité par défaut), « M17 VFO » hors VFO M17.
+  Émulateur, 2 identités : *N0CALL → N0CALL → F8KXX → *N0CALL.
+- Émulateur : scan banque sur A, * → B modifié (145,500 puis Haut)
+  sans arrêt, * retour sur A, Échap depuis B arrête ; en Disp et Recv.
+  8 tests unitaires OK (scan : sonde de l'autre VFO).
+- Fichiers prêts : c62/flash_ui_20261211-2018/ (C62_AM_DIAG OFF), remplace
+  c62/flash_ui_20261211-1956.
+
 **11/12 (35), retours du flash c677368c (non flashé).** c677368c
 démarre. Retours de Laurent et corrections :
 - AM nettement dégradé (buzzer sur signal très fort, son moins bon
