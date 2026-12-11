@@ -2594,10 +2594,10 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", currentLanguage->mode);
             break;
         case CE_FM_CTCSS:
-            sniprintf(buf, max_len, "%s", currentLanguage->CTCSSTone);
+            sniprintf(buf, max_len, "CTCSS TX");
             break;
         case CE_FM_CTCSS_EN:
-            sniprintf(buf, max_len, "%s", currentLanguage->CTCSSEn);
+            sniprintf(buf, max_len, "CTCSS RX");
             break;
         case CE_M17_CAN:
             sniprintf(buf, max_len, "%s", currentLanguage->CAN);
@@ -2772,16 +2772,19 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
                 sniprintf(buf, max_len, "?");
             break;
         case CE_FM_CTCSS:
+        case CE_FM_CTCSS_EN:
         {
-            uint16_t tone = ctcss_tone[ch->fm.txTone];
-            sniprintf(buf, max_len, "%u.%u", tone / 10, tone % 10);
+            bool tx = (_ui_ceFieldAt(ch, index) == CE_FM_CTCSS);
+            bool en = tx ? ch->fm.txToneEn : ch->fm.rxToneEn;
+            uint8_t i = tx ? ch->fm.txTone : ch->fm.rxTone;
+            uint16_t tone = ctcss_tone[(i < CTCSS_FREQ_NUM) ? i : 0];
+
+            if (!en)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                sniprintf(buf, max_len, "%u.%u", tone / 10, tone % 10);
             break;
         }
-        case CE_FM_CTCSS_EN:
-            sniprintf(buf, max_len, "%s",
-                      (ch->fm.txToneEn || ch->fm.rxToneEn) ?
-                      currentLanguage->on : currentLanguage->off);
-            break;
         case CE_M17_CAN:
             sniprintf(buf, max_len, "%u", ch->m17.txCan);
             break;

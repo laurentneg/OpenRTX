@@ -2367,7 +2367,24 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_DMR_TS || field == CE_NXDN_BW ||
            field == CE_FM_BW ||
            field == CE_DMR_TG || field == CE_DMR_LIST ||
-           field == CE_IDENTITY || field == CE_POWER;
+           field == CE_IDENTITY || field == CE_POWER ||
+           field == CE_FM_CTCSS || field == CE_FM_CTCSS_EN;
+}
+
+/*
+ * CTCSS TX (CE_FM_CTCSS) or RX (CE_FM_CTCSS_EN) of a channel: Off, then
+ * each tone, round. RX and TX are set apart (a repeater that sends no
+ * tone, or another one, is heard).
+ */
+static void _ui_ceToneStep(bool *en, uint8_t *tone, int dir)
+{
+    int v = *en ? (int)*tone + 1 : 0;   /* 0: Off */
+
+    v += (dir > 0) ? 1 : CTCSS_FREQ_NUM;
+    v %= CTCSS_FREQ_NUM + 1;
+    *en = (v != 0);
+    if (v != 0)
+        *tone = (uint8_t)(v - 1);
 }
 
 
@@ -2611,6 +2628,37 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
         case CE_IDENTITY:
             _ui_identityStep(ch, dir);
             break;
+        case CE_FM_CTCSS:
+        case CE_FM_CTCSS_EN:
+        {
+            bool    en;
+            uint8_t tone;
+
+            if (field == CE_FM_CTCSS)
+            {
+                en = ch->fm.txToneEn;
+                tone = ch->fm.txTone;
+            }
+            else
+            {
+                en = ch->fm.rxToneEn;
+                tone = ch->fm.rxTone;
+            }
+            if (tone >= CTCSS_FREQ_NUM)
+                tone = 0;
+            _ui_ceToneStep(&en, &tone, dir);
+            if (field == CE_FM_CTCSS)
+            {
+                ch->fm.txToneEn = en;
+                ch->fm.txTone = tone;
+            }
+            else
+            {
+                ch->fm.rxToneEn = en;
+                ch->fm.rxTone = tone;
+            }
+            break;
+        }
         case CE_POWER:
         {
             /* The quick menu levels; a CHIRP value goes to the next one
@@ -8132,13 +8180,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                     ech->tx_frequency = tx;
                                 break;
                             }
-                            case CE_FM_CTCSS:
-                                if (ech->fm.txTone == 0)
-                                    ech->fm.txTone = CTCSS_FREQ_NUM - 1;
-                                else
-                                    ech->fm.txTone--;
-                                ech->fm.rxTone = ech->fm.txTone;
-                                break;
                             case CE_M17_CAN:
                                 ech->m17.txCan = (ech->m17.txCan + 15) % 16;
                                 ech->m17.rxCan = ech->m17.txCan;
@@ -8188,11 +8229,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                     ech->tx_frequency = tx;
                                 break;
                             }
-                            case CE_FM_CTCSS:
-                                ech->fm.txTone =
-                                    (ech->fm.txTone + 1) % CTCSS_FREQ_NUM;
-                                ech->fm.rxTone = ech->fm.txTone;
-                                break;
                             case CE_M17_CAN:
                                 ech->m17.txCan = (ech->m17.txCan + 1) % 16;
                                 ech->m17.rxCan = ech->m17.txCan;
@@ -8233,16 +8269,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             ui_state.input_number = 0;
                             ui_state.new_rx_frequency = 0;
                             break;
-                        case CE_FM_CTCSS:
                         case CE_M17_CAN:
                         case CE_M17_DEST:
                         case CE_TETRA_LIST:
                         case CE_MODE:
                             ui_state.edit_mode = !ui_state.edit_mode;
-                            break;
-                        case CE_FM_CTCSS_EN:
-                            ech->fm.txToneEn = !ech->fm.txToneEn;
-                            ech->fm.rxToneEn = ech->fm.txToneEn;
                             break;
                         case CE_BANKS:
                             ui_bnk.chk_pos = 0;
