@@ -1234,6 +1234,46 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (32), lot du 11/12 : scan, M17, PSRAM, AM, sonde M20, KISS TNC
+(non flashé).**
+- Scan en dual watch (82b9ea8b) : un appui court sur * pendant le scan
+  arrête le scan et bascule de VFO ; l'appui long arrête seulement.
+- M17 (073e79c1, 6571c359) : l'indicatif source vient de l'identité du
+  canal (sinon celui des réglages) ; ligne Identity dans Settings > M17
+  et dans l'éditeur de canal M17.
+- Image d'écran en PSRAM (2c5090b7) : RAM interne 82,7 → 67,1 %. Durée
+  copie / écriture des 4 premières images dans le log au démarrage
+  (983abbf9), à lire au prochain flash.
+- AM (d1dc4f70) : log de diagnostic C62_AM_DIAG (index et niveau AGC
+  du REG_7E, RSSI, crête et écrêtages à l'entrée du codec, 4 fois par
+  seconde en AM). Choix de Laurent : diagnostic d'abord, puis une seule
+  correction d'après le log d'une station forte. Code AM inchangé.
+- Sonde M20 (3cae2c39, 74ba9371, a8affa97, 3561d095, 85304615) :
+  décodeur de l'app sondem20 du firmware UV-K1/K5 v3 (Armel F4HWN,
+  Apache-2.0), à 48 kHz sur le discriminateur plat. Menu > Apps > Sonde
+  M20 : ID, position, altitude, VS, HS, cap, T, RH ; Haut/Bas ±5 kHz,
+  4 recentre, 6 sortie série, Esc. Trame série identique au K5 (29
+  octets, AA 55 08 … xor) sur le câble à 115200 bauds, console muette
+  pendant la sortie. Tests unitaires : champs, trame octet par octet,
+  décodage audio 48 kHz (9580-9620 chips/s, inversé, bruit).
+- KISS TNC (c00b37b1, afebf01d, 12d03633, 8722d232) : app kisstnc du
+  firmware UV-K1/K5 v3 (Johan Denoyer F4WAT, démodulateur d'Armel F4HWN,
+  Apache-2.0), mêmes règles (DCD, p-persistence, TXDELAY, P). Le
+  modulateur écrit les tons en échantillons 48 kHz, environ 2,8 kHz
+  d'excursion (mot M17). Lien KISS : câble de programmation, 115200
+  bauds ; pendant l'app, GPIOA_15 passe en RX UART (le PTT ne fait rien),
+  console muette, retour au PTT en sortie. Une trame de l'hôte n'est
+  émise que si son champ d'adresse est AX.25. Menu > Apps > KISS TNC :
+  2 trame de test vers l'hôte, 3 RX seul, Esc. Tests unitaires : FCS,
+  KISS, salve, trames à travers un modèle de la réception C62 (bruit,
+  préaccentuation).
+- Mémoire (build du flash) : FLASH 71,47 %, RAM 67,24 %, PSRAM 50,92 %.
+- Fichiers prêts : c62/flash_ui_20261211-1042/ (8722d232, dump OFF,
+  C62_AM_DIAG ON).
+- À vérifier sur le poste : bande passante du BK4819 pour le M20 (9600
+  chips/s), excursion et niveau AFSK réels, APRSdroid avec un CH340 à
+  115200 bauds, l'app Android de la sonde avec un CH340.
+
 **11/12 (31), état au 11/12.**
 - 7cb024f7 flashé le 11/12 au matin (c62/flash_ui_20261210-2251_fix) :
   le poste démarre, corrections validées par Laurent.
