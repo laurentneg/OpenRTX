@@ -270,6 +270,7 @@ int nvm_readDvConfig(dvConfig_t *cfg)
     c62_storage_lock();
     *cfg = s->dv;
     c62_storage_unlock();
+    dv_config_clean(cfg);
     return 0;
 }
 
