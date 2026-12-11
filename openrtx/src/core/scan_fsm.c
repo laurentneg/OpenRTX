@@ -139,7 +139,8 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
                 return SCAN_ACT_LISTEN;
             }
             f->next = scan_fsm_entry(f, f->next, in->batch_len);
-            if (f->dual)
+            /* The other side is heard only when something is there. */
+            if (f->dual && in->w_hit)
                 return watch(f, in->now);
             return SCAN_ACT_SWEEP;
 
