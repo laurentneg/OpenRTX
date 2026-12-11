@@ -240,6 +240,7 @@ void *ui_threadFunc(void *arg)
 #endif
             bool tone_en;
             bool tx_disable;
+            char src_snap[9];
             pthread_mutex_lock(&state_mutex);
             /*
              * RX uses the current DW RX side (state.channel). TX uses the
@@ -332,6 +333,29 @@ void *ui_threadFunc(void *arg)
             memcpy(ui_grp_snap, state.tetra_groups, sizeof(ui_grp_snap));
             memcpy(ui_list_snap, state.tetra_lists, sizeof(ui_list_snap));
 #endif
+            /*
+             * Source callsign (M17, at most 9 characters): that of the
+             * channel's identity, then the default identity's, then the
+             * callsign of the settings.
+             */
+            memset(src_snap, 0, sizeof(src_snap));
+            strncpy(src_snap, set_snap.callsign, sizeof(src_snap));
+#ifdef CONFIG_IDENTITIES
+            {
+                identity_t id;
+                size_t     n = 0;
+
+                identity_resolve(&state.identities, ch_snap.identity, &id);
+                while (n < sizeof(src_snap) && id.callsign[n] != '\0' &&
+                       id.callsign[n] != ' ')
+                    n++;
+                if (n > 0)
+                {
+                    memset(src_snap, 0, sizeof(src_snap));
+                    memcpy(src_snap, id.callsign, n);
+                }
+            }
+#endif
             pthread_mutex_unlock(&state_mutex);
 
             pthread_mutex_lock(&rtx_mutex);
@@ -378,7 +402,9 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.dmr_moni = dmr_moni;
             rtx_cfg.dmr_contacts = state.dmr.contacts;
 #endif
-            strncpy(rtx_cfg.source_address, set_snap.callsign, 10);
+            memset(rtx_cfg.source_address, 0,
+                   sizeof(rtx_cfg.source_address));
+            memcpy(rtx_cfg.source_address, src_snap, sizeof(src_snap));
             memset(rtx_cfg.destination_address, 0,
                    sizeof(rtx_cfg.destination_address));
             if (ch_snap.mode == OPMODE_M17)
