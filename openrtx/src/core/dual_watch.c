@@ -203,6 +203,19 @@ void dual_watch_swap(bool *sync_rtx)
         *sync_rtx = true;
 }
 
+uint8_t dual_watch_next_mode(uint8_t mode, int dir)
+{
+    static const uint8_t order[] = { DW_OFF, DW_DISP, DW_RECV };
+    unsigned i;
+
+    for (i = 0; i < sizeof(order) && order[i] != mode; i++)
+        ;
+    if (i >= sizeof(order))
+        i = 0;
+    i = (i + sizeof(order) + (dir < 0 ? -1 : 1)) % sizeof(order);
+    return order[i];
+}
+
 __attribute__((weak)) bool dual_watch_paused(void)
 {
     return false;
@@ -238,9 +251,10 @@ void dual_watch_task(bool *sync_rtx)
     /*
      * Editing (quick menu, menus, editors): the receiver goes to the
      * edited VFO and stays there, so what is shown and changed is the
-     * VFO heard, and no swap moves it under the user's keys.
+     * VFO heard, and no swap moves it under the user's keys. Dual
+     * standby (Disp) always works this way: only the focus VFO hears.
      */
-    if (dual_watch_paused())
+    if (state.settings.dual_watch == DW_DISP || dual_watch_paused())
     {
         if (state.dw_focus_b != state.dw_side_b)
             dual_watch_swap(sync_rtx);
