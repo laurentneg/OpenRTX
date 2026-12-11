@@ -1234,6 +1234,17 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (31), état au 11/12.**
+- 7cb024f7 flashé le 11/12 au matin (c62/flash_ui_20261210-2251_fix) :
+  le poste démarre, corrections validées par Laurent.
+- Fonctionne : FM, AM, USB/LSB, D-STAR, C4FM DN, NXDN 6.25, mode
+  Auto, dual watch, scan (plages, banques), quick menu, identités,
+  carte d'appel plein écran.
+- DMR non fonctionnel en l'état.
+- À améliorer : scan TETRA mis de côté, détection AM en mode Auto,
+  limite de 64 canaux, C4FM VW/V1 sans audio côté OpenWebRX, D-STAR
+  instable (coupures), NXDN 12.5.
+
 **10/12 (30), 708f0735 bloqué sur le logo, corrigé (non flashé).**
 - Log série (c62/boot_fail_708f0735.log) : USAGE FAULT à 0,9 s,
   nvm_poll ← state_task (main_thread). Cause : fcb6166f demande
