@@ -36,6 +36,9 @@
 #ifdef CONFIG_SONDE
 #include "rtx/OpMode_SONDE.hpp"
 #endif
+#ifdef CONFIG_KISS_TNC
+#include "rtx/OpMode_KISS.hpp"
+#endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
 static const rtxStatus_t *newCnf;       // Pointer for incoming config messages
@@ -86,6 +89,9 @@ static OpMode_AUTO autoMode;
 #endif
 #ifdef CONFIG_SONDE
 static OpMode_SONDE sondeMode;
+#endif
+#ifdef CONFIG_KISS_TNC
+static OpMode_KISS kissMode;
 #endif
 
 
@@ -277,6 +283,9 @@ void rtx_task()
 #endif
 #ifdef CONFIG_SONDE
                 case OPMODE_SONDE: currMode = &sondeMode; break;
+#endif
+#ifdef CONFIG_KISS_TNC
+                case OPMODE_KISS: currMode = &kissMode; break;
 #endif
                 default:   currMode = &noMode;
             }

@@ -418,11 +418,15 @@ linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_stat
                                      'openrtx/src/protocols/sonde/decm20.c',
                                      'openrtx/src/protocols/sonde/sonde_frame.c',
                                      'openrtx/src/rtx/sonde_rx.c',
-                                     'openrtx/src/rtx/OpMode_SONDE.cpp']
+                                     'openrtx/src/rtx/OpMode_SONDE.cpp',
+                                     'openrtx/src/protocols/aprs/afsk1200.c',
+                                     'openrtx/src/protocols/aprs/kiss.c',
+                                     'openrtx/src/rtx/kiss_tnc.c',
+                                     'openrtx/src/rtx/OpMode_KISS.cpp']
 linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
                              'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': '',
                              'CONFIG_CONTACTS_DB': '', 'CONFIG_IDENTITIES': '',
-                             'CONFIG_SONDE': ''}
+                             'CONFIG_SONDE': '', 'CONFIG_KISS_TNC': ''}
 
 linux_c_args   = ['-ffunction-sections', '-fdata-sections', '-std=gnu17']
 linux_cpp_args = ['-ffunction-sections', '-fdata-sections', '-std=c++14']

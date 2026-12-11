@@ -391,13 +391,16 @@ void *ui_threadFunc(void *arg)
 
             rtx_cfg.txDisable = tx_disable;
 
-            /* An app runs the receiver in its own mode, receive only. */
+            /*
+             * An app runs the radio in its own mode, without CTCSS/DCS.
+             * PTT is not read there: an app that transmits keys up by
+             * itself, where the channel allows it (txDisable kept).
+             */
             if (app_mode != OPMODE_NONE)
             {
                 rtx_cfg.opMode      = app_mode;
                 rtx_cfg.rxFrequency = (freq_t) ((int64_t) rtx_cfg.rxFrequency
                                                 + app_offset);
-                rtx_cfg.txDisable   = 1;
                 rtx_cfg.rxToneEn    = 0;
                 rtx_cfg.txToneEn    = 0;
                 rtx_cfg.toneEn      = false;
