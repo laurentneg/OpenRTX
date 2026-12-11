@@ -1234,6 +1234,35 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (35), retours du flash c677368c (non flashé).** c677368c
+démarre. Retours de Laurent et corrections :
+- AM nettement dégradé (buzzer sur signal très fort, son moins bon
+  sinon). Aucun changement du chemin AM depuis 708f0735, hormis le log
+  de diagnostic C62_AM_DIAG (d1dc4f70), actif dans le build flashé : en
+  AM il écrit une ligne de ~60 caractères 4 fois par seconde sur la
+  console, en attente active sur l'UART (~5 ms à 115200 bauds) dans le
+  thread RTX. Cause probable : l'audio prend du retard à chaque ligne.
+  Le nouveau build est fait sans ce diagnostic (code AM inchangé). Si
+  l'AM reste mauvais, piste suivante : le framebuffer en PSRAM
+  (2c5090b7).
+- Quick menu hors FM (29addf20) : trois cases fixes par ligne, valeur
+  coupée à la case. Le TG DMR, qui recouvrait la puissance, n'y est plus
+  (il reste sur l'écran principal). Vu à l'émulateur en DMR, NXDN, C4FM,
+  dPMR, D-STAR, M17, Auto, TETRA, 2,5 W.
+- Scan (8f8f27e9) : Haut / Bas fixent le sens (liste parcourue dans les
+  deux sens, avec bouclage) ; sur un canal entendu le scan repart dans
+  ce sens, en balayage il fait demi-tour sur place. Test unitaire ajouté.
+- Disp (8b6fef9f) : le scan n'écoute plus l'autre VFO entre les lots
+  (seul Recv le fait).
+- * court en scan (0ef02a81) : change de VFO et relance le scan sur le
+  nouveau VFO (plage ou banque), au lieu de l'arrêter. Le VFO quitté
+  garde le canal où il était arrêté. Repli choisi plutôt qu'un scan en
+  arrière-plan sur l'autre VFO.
+- Émulateur : Bas / Haut en scan VFO, * court en Off, Disp et Recv
+  (scan repris sur B), # long arrête. 8 tests unitaires OK.
+- Fichiers prêts : c62/flash_ui_20261211-1956/ (C62_AM_DIAG OFF), remplace
+  c62/flash_ui_20261211-1500.
+
 **11/12 (34), * long verrouille, # long scanne (non flashé).** Choix
 de Laurent (c677368c), écrans principaux :
 - * court : change de VFO (inchangé ; en scan : arrêt puis bascule).
