@@ -1346,6 +1346,13 @@ sonde_m20_test = executable('sonde_m20_test',
                                        'tests/unit/sonde_m20.cpp'],
                             kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# AFSK 1200 modem and KISS framing of the KISS TNC app (tests/unit/afsk_kiss.cpp)
+afsk_kiss_test = executable('afsk_kiss_test',
+                            sources : ['openrtx/src/protocols/aprs/afsk1200.c',
+                                       'openrtx/src/protocols/aprs/kiss.c',
+                                       'tests/unit/afsk_kiss.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # The contacts database alone, with its storage in RAM (tests/unit/contacts.cpp)
 contacts_test = executable('contacts_test',
                            sources : ['openrtx/src/core/contacts.c',
@@ -1427,6 +1434,7 @@ test('Frequency Limits Test', freq_limits_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
 test('Sonde M20 Test',       sonde_m20_test)
+test('AFSK KISS Test',       afsk_kiss_test)
 test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Scan Banks Test',      scan_banks_test)
