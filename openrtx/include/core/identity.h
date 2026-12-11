@@ -27,9 +27,10 @@ extern "C" {
  * - the identity of the channel;
  * - the default identity.
  *
- * The callsign is used for D-STAR (MY, 8 characters) and C4FM (source,
- * 10 characters). M17 keeps the callsign of the settings and TETRA the
- * ISSI of the channel: their code is left as it is.
+ * The callsign is used for D-STAR (MY, 8 characters), C4FM (source,
+ * 10 characters) and M17 (source, 9 characters), then the callsign of
+ * the settings when no identity has one. TETRA keeps the ISSI of the
+ * channel: its code is left as it is.
  */
 
 #define IDENTITY_MAX       8
