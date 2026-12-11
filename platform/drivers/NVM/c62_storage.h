@@ -129,6 +129,11 @@ static inline void c62_channel_load(channel_t *dst,
     memset(dst, 0, sizeof(*dst));
     memcpy(dst, prefix->raw, sizeof(prefix->raw));
     memcpy(&dst->nxdn_ran, dv, sizeof(*dv));
+    /* Text fields as the editor will show them (no NUL, no junk). */
+    dv_text_clean(dst->ysf_dest, sizeof(dst->ysf_dest));
+    dv_text_clean(dst->dstar_ur, sizeof(dst->dstar_ur));
+    dv_text_clean(dst->dstar_rpt1, sizeof(dst->dstar_rpt1));
+    dv_text_clean(dst->dstar_rpt2, sizeof(dst->dstar_rpt2));
 }
 
 static inline void c62_channel_store(c62_channel_prefix_t *prefix,
