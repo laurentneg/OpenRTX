@@ -85,10 +85,16 @@ void display_renderRows(uint8_t startRow, uint8_t endRow, void *fb)
     display_write(displayDev, 0, startRow, &bufDesc, shadowBuffer);
 }
 
+/* The first full frames log how long the copy and the transfer take. */
+#define RENDER_TIMED 4
+
 void display_render(void *fb)
 {
+    static unsigned timed;
     uint16_t *frameBuffer = (uint16_t *)fb;
     uint16_t *shadowBuffer16 = (uint16_t *)shadowBuffer;
+    uint32_t t0 = k_cycle_get_32();
+    uint32_t t1;
 
     // Process each 16-bit pixel
     for (size_t i = 0; i < FB_SIZE / sizeof(uint16_t); i++) {
@@ -98,7 +104,16 @@ void display_render(void *fb)
         shadowBuffer16[i] = __builtin_bswap16(frameBuffer[i]);
     }
 
+    t1 = k_cycle_get_32();
     display_write(displayDev, 0, 0, &displayBufDesc, shadowBuffer);
+    if (timed < RENDER_TIMED) {
+        uint32_t t2 = k_cycle_get_32();
+
+        timed++;
+        LOG_INF("render: copy %u us, write %u us",
+                (unsigned)k_cyc_to_us_floor32(t1 - t0),
+                (unsigned)k_cyc_to_us_floor32(t2 - t1));
+    }
 }
 
 void display_setBacklightLevel(uint8_t level)
