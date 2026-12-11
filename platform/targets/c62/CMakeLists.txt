@@ -77,6 +77,9 @@ option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
 #   index and signal strength), the RSSI and the peak and clipped samples
 #   at the codec input. Changes nothing to the AM receive path.
 option(C62_AM_DIAG "Log the AM AGC and codec level" OFF)
+# C62_NXDN_DIAG: print the NXDN messages heard other than VCALL (talker
+#   alias, unknown types) from a lowest-priority thread. NXDN builds only.
+option(C62_NXDN_DIAG "Log NXDN messages other than VCALL" OFF)
 # C62_TETRA: TETRA TMO downlink and DMO receive mode ("T" under key 5), decoded with
 #   libtetra, which west fetches to modules/lib/libtetra.
 option(C62_TETRA "TETRA receive mode" ON)
@@ -219,6 +222,9 @@ endif()
 if(C62_NXDN)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_NXDN.cpp)
+  if(C62_NXDN_DIAG)
+    target_sources(app PRIVATE ${OPENRTX_ROOT}/platform/targets/c62/nxdn_diag.c)
+  endif()
   target_compile_definitions(app PRIVATE CONFIG_NXDN)
 endif()
 if(C62_DPMR)
