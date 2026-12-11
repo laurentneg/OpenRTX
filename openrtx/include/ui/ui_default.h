@@ -167,9 +167,6 @@ enum menuItems
     M_BANK = 0,
     M_CHANNEL,
     M_CONTACTS,
-#ifdef CONFIG_IDENTITIES
-    M_IDENTITIES,
-#endif
 #ifdef CONFIG_GPS
     M_GPS,
 #endif
@@ -218,7 +215,7 @@ enum settingsTetraItems
 };
 
 /* Settings > Digital > DMR */
-#define DMR_S_NUM 5
+#define DMR_S_NUM 4   /* the DMR ID is the identity's */
 
 enum settingsTetraListsItems
 {
@@ -298,8 +295,7 @@ enum settingsM17Items
 {
     M17_METATEXT = 0,
     M17_CAN,
-    M17_CAN_RX,
-    M17_IDENTITY
+    M17_CAN_RX
 };
 
 enum settingsFMItems

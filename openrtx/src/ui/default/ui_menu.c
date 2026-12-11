@@ -631,47 +631,6 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
                                                            currentLanguage->on :
                                                            currentLanguage->off);
             break;
-        case M17_IDENTITY:
-        {
-            /*
-             * The callsign the M17 VFO sends, a star for the default
-             * identity's. Not an M17 VFO: say where it is set.
-             */
-            const channel_t *ch = _ui_focusChannel();
-
-            if (ch->mode != OPMODE_M17)
-            {
-                sniprintf(buf, max_len, "M17 VFO");
-                break;
-            }
-#ifdef CONFIG_IDENTITIES
-            {
-                identity_t id;
-                char       call[IDENTITY_CALL_LEN + 1];
-                size_t     n = 0;
-                bool       def = (ch->identity == 0 ||
-                                  ch->identity > IDENTITY_MAX ||
-                                  !last_state.identities
-                                       .ids[ch->identity - 1].used);
-
-                identity_resolve(&last_state.identities, ch->identity, &id);
-                while (n < IDENTITY_CALL_LEN && id.callsign[n] != '\0' &&
-                       id.callsign[n] != ' ')
-                {
-                    call[n] = id.callsign[n];
-                    n++;
-                }
-                call[n] = '\0';
-                if (n == 0)
-                    sniprintf(call, sizeof(call), "%s",
-                              last_state.settings.callsign);
-                sniprintf(buf, max_len, "%s%s", def ? "*" : "", call);
-            }
-#else
-            _ui_identityText(buf, max_len, ch);
-#endif
-            break;
-        }
     }
 
     return 0;
@@ -2173,7 +2132,7 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     static const char *const names[DMR_S_NUM] =
     {
-        "DMR ID", "Moni CC", "Moni TG", "Contacts", "RX lists"
+        "Moni CC", "Moni TG", "Contacts", "RX lists"
     };
 
     if (index >= DMR_S_NUM)
@@ -2189,15 +2148,11 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
     switch (index)
     {
         case 0:
-            sniprintf(buf, max_len, "%lu",
-                      (unsigned long) last_state.dmr.my_id);
-            break;
-        case 1:
             sniprintf(buf, max_len, "%s",
                       last_state.dmr.moni_cc ? currentLanguage->on
                                              : currentLanguage->off);
             break;
-        case 2:
+        case 1:
             sniprintf(buf, max_len, "%s",
                       last_state.dmr.moni_tg ? currentLanguage->on
                                              : currentLanguage->off);
@@ -2362,11 +2317,8 @@ static void _ui_dmrNumber(const char *label, uint32_t v)
 void _ui_drawSettingsDmr(ui_state_t *ui_state)
 {
     _ui_dmrTitle("DMR");
-    if (ui_state->edit_mode && ui_state->menu_selected == 0)
-        _ui_dmrNumber("DMR ID", ui_state->new_offset);
-    else
-        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
-                              _ui_getDmrEntryName, _ui_getDmrValueName);
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getDmrEntryName, _ui_getDmrValueName);
 }
 
 void _ui_drawSettingsDmrContacts(ui_state_t *ui_state)
@@ -3088,7 +3040,11 @@ int _ui_getDvEntryName(char *buf, uint8_t max_len, uint8_t index)
     switch (_ui_dvMenuKind(index))
     {
         case DV_KIND_CALL:
+#ifdef CONFIG_IDENTITIES
+            sniprintf(buf, max_len, "Identities");
+#else
             sniprintf(buf, max_len, "%s", currentLanguage->callsign);
+#endif
             break;
         case DV_KIND_M17:
             sniprintf(buf, max_len, "M17");
@@ -3123,7 +3079,24 @@ int _ui_getDvValueName(char *buf, uint8_t max_len, uint8_t index)
     if (index >= (uint8_t) _ui_dvMenuCount())
         return -1;
     if (_ui_dvMenuKind(index) == DV_KIND_CALL)
-        sniprintf(buf, max_len, "%.9s", state.settings.callsign);
+    {
+#ifdef CONFIG_IDENTITIES
+        /* The default identity's callsign, sent by the VFOs. */
+        identity_t id;
+        size_t     n = 0;
+
+        identity_resolve(&last_state.identities, 0, &id);
+        while (n < IDENTITY_CALL_LEN && n + 1 < max_len &&
+               id.callsign[n] != '\0' && id.callsign[n] != ' ')
+        {
+            buf[n] = id.callsign[n];
+            n++;
+        }
+        buf[n] = '\0';
+        if (n == 0)
+#endif
+            sniprintf(buf, max_len, "%.9s", state.settings.callsign);
+    }
     else
         buf[0] = '\0';
     return 0;
@@ -3131,17 +3104,46 @@ int _ui_getDvValueName(char *buf, uint8_t max_len, uint8_t index)
 
 static uint8_t dv_shown_page;
 
-static int dv_page_rows(uint8_t page)
+/*
+ * Rows of a Digital page. The own IDs (NXDN identity row 1, dPMR
+ * identity row 0) are not shown: they are the identity's, the default
+ * one on a VFO and the channel's in the channel editor. Rows keep their
+ * numbers inside; these map the rows shown to them and back.
+ */
+uint8_t _ui_dvRowMap(uint8_t page, uint8_t shown)
+{
+    if (page == 2)
+        return (shown == 0) ? 0 : 2;
+    if (page == 3)
+        return 1;
+    return shown;
+}
+
+uint8_t _ui_dvRowUnmap(uint8_t page, uint8_t row)
+{
+    if (page == 2)
+        return (row == 0) ? 0 : 1;
+    if (page == 3)
+        return 0;
+    return row;
+}
+
+int _ui_dvPageRows(uint8_t page)
 {
     if (page == 1)
         return 3;
     if (page == 2)
-        return 3;
-    if (page == 3)
         return 2;
+    if (page == 3)
+        return 1;
     if (page == 4)
         return 5;
     return 1;
+}
+
+static int dv_page_rows(uint8_t page)
+{
+    return _ui_dvPageRows(page);
 }
 
 int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
@@ -3155,6 +3157,7 @@ int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
 
     if (index >= dv_page_rows(dv_shown_page))
         return -1;
+    index = _ui_dvRowMap(dv_shown_page, index);
     if (dv_shown_page == 2)
         names = nxdn;
     else if (dv_shown_page == 3)
@@ -3171,6 +3174,7 @@ int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
 
     if (index >= dv_page_rows(dv_shown_page))
         return -1;
+    index = _ui_dvRowMap(dv_shown_page, index);
     const channel_t *ch = _ui_focusChannel();
 
     if (dv_shown_page == 1) {
@@ -3253,7 +3257,9 @@ void _ui_drawSettingsDvPage(ui_state_t *ui_state)
         char name[16];
 
         name[0] = '\0';
-        _ui_getDvPageName(name, sizeof(name), ui_state->menu_selected);
+        _ui_getDvPageName(name, sizeof(name),
+                          _ui_dvRowUnmap(dv_shown_page,
+                                         ui_state->menu_selected));
         gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
                   color_white, "%s", name);
         gfx_print(layout.line3_large_pos, layout.input_font,
@@ -3261,6 +3267,13 @@ void _ui_drawSettingsDvPage(ui_state_t *ui_state)
                   ui_state->new_callsign);
         return;
     }
-    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
-                          _ui_getDvPageName, _ui_getDvPageValue);
+    {
+        /* The list counts the rows shown: draw with that index. */
+        uint8_t row = ui_state->menu_selected;
+
+        ui_state->menu_selected = _ui_dvRowUnmap(dv_shown_page, row);
+        _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                              _ui_getDvPageName, _ui_getDvPageValue);
+        ui_state->menu_selected = row;
+    }
 }

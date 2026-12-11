@@ -164,9 +164,6 @@ const char *menu_items[] =
     "Banks",
     "Channels",
     "Contacts",
-#ifdef CONFIG_IDENTITIES
-    "Identities",
-#endif
 #ifdef CONFIG_GPS
     "GPS",
 #endif
@@ -242,8 +239,7 @@ const char * settings_m17_items[] =
 {
     "Meta Txt",
     "CAN",
-    "CAN RX Check",
-    "Identity"
+    "CAN RX Check"
 };
 
 #if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
@@ -1120,6 +1116,9 @@ static unsigned long _ui_parseU(const char *s, unsigned long maxv);
 int _ui_dvMenuCount(void);
 int _ui_dvMenuKind(uint8_t index);
 int _ui_dvMenuIndex(int kind);
+uint8_t _ui_dvRowMap(uint8_t page, uint8_t shown);
+uint8_t _ui_dvRowUnmap(uint8_t page, uint8_t row);
+int _ui_dvPageRows(uint8_t page);
 static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
                                 bool callsign);
 static void _ui_textInputDel(char *buf);
@@ -1796,20 +1795,6 @@ static void _ui_identityStep(channel_t *ch, int dir)
     ch->identity = (uint8_t) v;
 }
 
-#ifdef CONFIG_M17
-/* Settings > M17 > Identity: the callsign the M17 channel sends. */
-static void _ui_changeM17Identity(int dir, bool *sync_rtx)
-{
-    channel_t *fch = dual_watch_focus_channel();
-
-    if (fch->mode != OPMODE_M17)
-        return;
-    _ui_identityStep(fch, dir);
-    _ui_storeFocusM17(fch, sync_rtx);
-    /* A memory keeps it until reloaded: the RTX sends it at once. */
-    *sync_rtx = true;
-}
-#endif
 
 static bool _ui_dvTextField(const ui_state_t *ui)
 {
@@ -1870,13 +1855,8 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
 
 static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
 {
-    int rows = 3;
+    int rows = _ui_dvPageRows(ui_state.dv_page);
     int dir = 0;
-
-    if (ui_state.dv_page == 3)
-        rows = 2;
-    else if (ui_state.dv_page == 4)
-        rows = 5;
 
     if (ui_state.edit_mode && _ui_dvTextField(&ui_state))
     {
@@ -1960,10 +1940,18 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
         return;
     }
 
-    if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        _ui_menuUp((uint8_t) rows);
-    else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        _ui_menuDown((uint8_t) rows);
+    if (msg.keys & (KEY_UP | KNOB_LEFT | KEY_DOWN | KNOB_RIGHT))
+    {
+        /* Through the rows shown (the own IDs are the identity's). */
+        uint8_t shown = _ui_dvRowUnmap(ui_state.dv_page,
+                                       ui_state.menu_selected);
+
+        if (msg.keys & (KEY_UP | KNOB_LEFT))
+            shown = (uint8_t) ((shown + rows - 1) % rows);
+        else
+            shown = (uint8_t) ((shown + 1) % rows);
+        ui_state.menu_selected = _ui_dvRowMap(ui_state.dv_page, shown);
+    }
     else if (msg.keys & KEY_ENTER)
     {
         ui_state.edit_mode = true;
@@ -4582,8 +4570,9 @@ static void _ui_identitiesListEvent(kbd_msg_t msg, bool *f1Handled,
     }
     else if (msg.keys & KEY_ESC)
     {
-        state.ui_screen = MENU_TOP;
-        ui_state.menu_selected = M_IDENTITIES;
+        /* Settings > Digital > Identities */
+        state.ui_screen = SETTINGS_DIGITAL;
+        ui_state.menu_selected = (uint8_t) _ui_dvMenuIndex(DV_KIND_CALL);
     }
 }
 
@@ -6304,11 +6293,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             state.ui_screen = MENU_GPS;
                             break;
 #endif
-#ifdef CONFIG_IDENTITIES
-                        case M_IDENTITIES:
-                            _ui_identitiesOpen();
-                            break;
-#endif
                         case M_SETTINGS:
                             state.ui_screen = MENU_SETTINGS;
                             break;
@@ -7104,14 +7088,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             else if(msg.keys & KEY_ESC)
                                 ui_state.edit_mode = false;
                             break;
-                        case M17_IDENTITY:
-                            if(msg.keys & (KEY_DOWN | KNOB_LEFT | KEY_LEFT))
-                                _ui_changeM17Identity(-1, sync_rtx);
-                            else if(msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
-                                _ui_changeM17Identity(+1, sync_rtx);
-                            else if(msg.keys & (KEY_ENTER | KEY_ESC))
-                                ui_state.edit_mode = false;
-                            break;
                     }
                 }
                 else
@@ -7139,10 +7115,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             _ui_changeM17Can(+1, sync_rtx);
                     else if((msg.keys & KEY_LEFT)  && (ui_state.menu_selected == M17_CAN))
                             _ui_changeM17Can(-1, sync_rtx);
-                    else if((msg.keys & KEY_RIGHT) && (ui_state.menu_selected == M17_IDENTITY))
-                            _ui_changeM17Identity(+1, sync_rtx);
-                    else if((msg.keys & KEY_LEFT)  && (ui_state.menu_selected == M17_IDENTITY))
-                            _ui_changeM17Identity(-1, sync_rtx);
                     else if(msg.keys & KEY_ESC)
                     {
                         *sync_rtx = true;
@@ -7319,6 +7291,16 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 {
                     int kind = _ui_dvMenuKind(ui_state.menu_selected);
 
+#ifdef CONFIG_IDENTITIES
+                    /*
+                     * Identities: every own callsign and ID. The default
+                     * one (the star) is what a VFO sends in every mode;
+                     * a channel may pick another in its editor.
+                     */
+                    if (kind == DV_KIND_CALL)
+                        _ui_identitiesOpen();
+                    else
+#endif
                     if (kind == DV_KIND_CALL)
                     {
                         ui_state.edit_mode = true;
@@ -7357,7 +7339,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             ui_state.dv_page = 3;
                         else if (kind == DV_KIND_YSF)
                             ui_state.dv_page = 4;
-                        ui_state.menu_selected = 0;
+                        ui_state.menu_selected =
+                            _ui_dvRowMap(ui_state.dv_page, 0);
                         ui_state.edit_mode = false;
                         state.ui_screen = SETTINGS_DV_PAGE;
                     }
@@ -7698,30 +7681,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #endif
 #ifdef CONFIG_DMR
             case SETTINGS_DMR:
-                if (ui_state.edit_mode && ui_state.menu_selected == 0)
-                {
-                    if (msg.keys & KEY_ESC)
-                        ui_state.edit_mode = false;
-                    else if (msg.keys & KEY_F2)
-                        ui_state.new_offset /= 10;
-                    else if (msg.keys & KEY_ENTER)
-                    {
-                        if (ui_state.new_offset != 0)
-                        {
-                            state.dmr.my_id = ui_state.new_offset;
-                            nvm_writeDmrConfig(&state.dmr);
-                            /* And the default identity's DMR ID. */
-                            state.identities.ids[state.identities.def]
-                                .dmr_id = state.dmr.my_id;
-                            nvm_writeIdentities(&state.identities);
-                            *sync_rtx = true;
-                        }
-                        ui_state.edit_mode = false;
-                    }
-                    else if (input_isNumberPressed(msg))
-                        _ui_dmrIdDigit(msg);
-                }
-                else if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                /* The DMR ID is the identity's (Settings > Digital). */
+                if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(DMR_S_NUM);
                 else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                     _ui_menuDown(DMR_S_NUM);
@@ -7730,24 +7691,20 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     switch (ui_state.menu_selected)
                     {
                         case 0:
-                            ui_state.edit_mode = true;
-                            ui_state.new_offset = 0;
-                            break;
-                        case 1:
                             state.dmr.moni_cc = !state.dmr.moni_cc;
                             nvm_writeDmrConfig(&state.dmr);
                             *sync_rtx = true;
                             break;
-                        case 2:
+                        case 1:
                             state.dmr.moni_tg = !state.dmr.moni_tg;
                             nvm_writeDmrConfig(&state.dmr);
                             *sync_rtx = true;
                             break;
-                        case 3:
+                        case 2:
                             ui_state.menu_selected = 0;
                             state.ui_screen = SETTINGS_DMR_CONTACTS;
                             break;
-                        case 4:
+                        case 3:
                             ui_state.menu_selected = 0;
                             state.ui_screen = SETTINGS_DMR_LISTS;
                             break;
