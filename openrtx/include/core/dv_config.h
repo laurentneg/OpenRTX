@@ -8,6 +8,7 @@
 #define DV_CONFIG_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -121,6 +122,26 @@ int nvm_writeDmrConfig(const dmrConfig_t *cfg);
  * D-STAR fields are space padded to 8 characters. callsign may be NULL.
  */
 void dv_config_defaults(dvConfig_t *cfg, const char *callsign);
+
+/**
+ * \brief Make a space-padded text field read the same everywhere.
+ *
+ * The lists print such a field up to its first NUL, the editor showed
+ * every byte: "\0hm" read as empty in the list and "hm" in the editor.
+ * Everything from the first NUL on, and any byte that is not printable
+ * ASCII, becomes a space.
+ *
+ * @param s: the field, not NUL terminated.
+ * @param n: its size.
+ * @return true when the field changed.
+ */
+bool dv_text_clean(char *s, size_t n);
+
+/**
+ * \brief dv_text_clean on every padded text field of a configuration.
+ * @return true when one changed.
+ */
+bool dv_config_clean(dvConfig_t *cfg);
 
 /**
  * \brief Read the saved digital-voice addresses.

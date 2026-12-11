@@ -1429,6 +1429,13 @@ nxdn_l3_test = executable('nxdn_l3_test',
     dependencies : catch2_dep)
 
 test('NXDN L3 Test', nxdn_l3_test)
+
+dv_text_test = executable('dv_text_test',
+    sources : ['openrtx/src/core/dv_config.c', 'tests/unit/dv_text.cpp'],
+    include_directories : linux_inc,
+    dependencies : catch2_dep)
+
+test('DV Text Test', dv_text_test)
 test('M17 Golay Unit Test',   m17_golay_test)
 test('M17 Viterbi Unit Test', m17_viterbi_test)
 test('M17 Demodulator Test',  m17_demodulator_test)
