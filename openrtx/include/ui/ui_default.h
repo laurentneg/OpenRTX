@@ -25,6 +25,11 @@
 // Max number of UI events
 #define MAX_NUM_EVENTS 16
 
+/* Menu > Apps, when the build has an app (ui/ui_apps.h). */
+#if defined(CONFIG_SONDE)
+#define UI_APPS
+#endif
+
 enum uiScreen
 {
     MAIN_VFO = 0,
@@ -91,6 +96,12 @@ enum uiScreen
     MENU_BANK_EDIT,
     MENU_BANK_CHANNELS,
     MENU_CE_BANKS,
+#ifdef UI_APPS
+    MENU_APPS,
+#endif
+#ifdef CONFIG_SONDE
+    APP_SONDE,
+#endif
 };
 
 /* Banks made on the radio (core/scan_banks.h), and Skip scan. */
@@ -161,6 +172,9 @@ enum menuItems
     M_SETTINGS,
     M_SPECTRUM,
     M_SCAN,
+#ifdef UI_APPS
+    M_APPS,
+#endif
     M_INFO,             /* Info and About stay last */
     M_ABOUT
 };

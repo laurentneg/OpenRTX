@@ -73,6 +73,10 @@
 #include "ui/ui_ranges.h"
 #include "ui/ui_banks.h"
 #include "ui/ui_theme.h"
+#include "ui/ui_apps.h"
+#ifdef CONFIG_SONDE
+#include "rtx/sonde_rx.h"
+#endif
 #include "core/mem_list.h"
 #include "core/scan.h"
 #ifdef CONFIG_DVAUTO
@@ -117,6 +121,9 @@ extern void _ui_drawSettingsDisplay(ui_state_t* ui_state);
 extern void _ui_drawSettingsM17(ui_state_t* ui_state);
 extern void _ui_drawSettingsFM(ui_state_t* ui_state);
 extern void _ui_drawMenuScan(ui_state_t* ui_state);
+extern void _ui_drawMenuList(uint8_t selected,
+                             int (*getCurrentEntry)(char *buf, uint8_t max_len,
+                                                    uint8_t index));
 extern void _ui_drawSettingsDigital(ui_state_t* ui_state);
 extern void _ui_drawSettingsDvPage(ui_state_t* ui_state);
 #if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
@@ -163,6 +170,9 @@ const char *menu_items[] =
     "Settings",
     "Spectrum",
     "Scan",
+#ifdef UI_APPS
+    "Apps",
+#endif
     "Info",             /* Info and About stay last */
     "About"
 };
@@ -3222,6 +3232,79 @@ static bool _ui_scanKeys(kbd_msg_t msg, bool *sync_rtx)
 
 static void _ui_rangesOpen(void);
 
+#ifdef UI_APPS
+/* Leave an app: the receiver goes back to the channel. */
+static void _ui_appStop(bool *sync_rtx)
+{
+    state.app_opmode = OPMODE_NONE;
+    state.app_rx_offset = 0;
+    *sync_rtx = true;
+}
+
+#ifdef CONFIG_SONDE
+/* Sonde M20: Up/Down move the receiver 5 kHz, 4 back to the channel
+ * frequency, 6 the serial output, Esc leaves. */
+#define SONDE_STEP   5000
+#define SONDE_OFFSET 50000
+
+static void _ui_sondeEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    int32_t off = state.app_rx_offset;
+
+    if (msg.keys & KEY_ESC)
+    {
+        _ui_appStop(sync_rtx);
+        state.ui_screen = MENU_APPS;
+        return;
+    }
+    if (msg.keys & (KEY_UP | KNOB_RIGHT))
+        off += SONDE_STEP;
+    else if (msg.keys & (KEY_DOWN | KNOB_LEFT))
+        off -= SONDE_STEP;
+    else if (msg.keys & KEY_4)
+        off = 0;
+    else if (msg.keys & KEY_6)
+        sonde_rx_setSerial(!sonde_rx_serial());
+    if (off > SONDE_OFFSET)
+        off = SONDE_OFFSET;
+    if (off < -SONDE_OFFSET)
+        off = -SONDE_OFFSET;
+    if (off != state.app_rx_offset)
+    {
+        state.app_rx_offset = off;
+        *sync_rtx = true;
+    }
+}
+#endif
+
+static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (msg.keys & (KEY_UP | KNOB_LEFT))
+        _ui_menuUp(APP_ITEM_COUNT);
+    else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        _ui_menuDown(APP_ITEM_COUNT);
+    else if (msg.keys & KEY_ESC)
+        _ui_menuBack(MENU_TOP);
+    else if (msg.keys & KEY_ENTER)
+    {
+        switch (ui_state.menu_selected)
+        {
+#ifdef CONFIG_SONDE
+            case APP_ITEM_SONDE:
+                sonde_rx_clear();
+                state.app_opmode = OPMODE_SONDE;
+                state.app_rx_offset = 0;
+                state.ui_screen = APP_SONDE;
+                *sync_rtx = true;
+                break;
+#endif
+            default:
+                break;
+        }
+    }
+}
+#endif
+
 /*
  * Menu > Scan: start, and the settings. Up/Down/knob change the value
  * while editing (OK), as in the other settings pages.
@@ -5986,6 +6069,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         case M_SCAN:
                             state.ui_screen = MENU_SCAN;
                             break;
+#ifdef UI_APPS
+                        case M_APPS:
+                            state.ui_screen = MENU_APPS;
+                            break;
+#endif
                     }
                     // Reset menu selection
                     ui_state.menu_selected = 0;
@@ -6844,6 +6932,16 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             case MENU_SCAN:
                 _ui_menuScanEvent(msg, sync_rtx);
                 break;
+#ifdef UI_APPS
+            case MENU_APPS:
+                _ui_menuAppsEvent(msg, sync_rtx);
+                break;
+#endif
+#ifdef CONFIG_SONDE
+            case APP_SONDE:
+                _ui_sondeEvent(msg, sync_rtx);
+                break;
+#endif
 
             case SETTINGS_FM:
                 if (ui_state.edit_mode)
@@ -8443,6 +8541,19 @@ bool ui_updateGUI()
         case MENU_SCAN:
             _ui_drawMenuScan(&ui_state);
             break;
+#ifdef UI_APPS
+        case MENU_APPS:
+            gfx_clearScreen();
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      color_white, "Apps");
+            _ui_drawMenuList(ui_state.menu_selected, ui_appsEntryName);
+            break;
+#endif
+#ifdef CONFIG_SONDE
+        case APP_SONDE:
+            ui_drawSonde();
+            break;
+#endif
         case MENU_RANGES:
             ui_drawRangesList();
             break;
