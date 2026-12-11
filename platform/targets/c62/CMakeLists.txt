@@ -254,6 +254,18 @@ if(C62_SONDE)
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_SONDE.cpp)
   target_compile_definitions(app PRIVATE CONFIG_SONDE)
 endif()
+# KISS TNC (Menu > Apps > KISS TNC): AFSK 1200 on the air, KISS on the
+#   programming cable, after the KISS TNC app of the UV-K1/K5 v3 firmware.
+option(C62_KISS_TNC "KISS TNC app" ON)
+if(C62_KISS_TNC)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/protocols/aprs/afsk1200.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/aprs/kiss.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/kiss_tnc.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_KISS.cpp
+    ${OPENRTX_ROOT}/platform/targets/c62/kiss_serial_c62.c)
+  target_compile_definitions(app PRIVATE CONFIG_KISS_TNC)
+endif()
 # Auto: FM and the 8 kHz digital receivers listened to at once.
 if(C62_DSTAR AND C62_NXDN AND C62_YSF AND C62_DMR)
   target_sources(app PRIVATE

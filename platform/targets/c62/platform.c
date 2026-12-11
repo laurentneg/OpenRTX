@@ -347,28 +347,37 @@ const hwInfo_t *platform_getHwInfo()
     return &hwInfo;
 }
 
-#ifdef CONFIG_SONDE
 #include <zephyr/logging/log_backend.h>
 #include <zephyr/logging/log_ctrl.h>
 
 /*
- * Sonde position frames go out on the programming cable, the console
- * UART (115200 baud; the UV-K5 sends them on USB CDC, where the baud
- * rate does not matter, so the console rate stays for cskburn). While
- * the frames have the cable the console is silent: the log backend on
- * the UART is stopped, and printk goes through it (LOG_PRINTK). It is
- * started again when the app leaves or the output is switched off.
+ * The console UART is the programming cable. An app that sends data on
+ * it (sonde frames, KISS) silences the console meanwhile: the log
+ * backend on the UART is stopped, and printk goes through it
+ * (LOG_PRINTK). It is started again when the app gives the cable back.
  */
-void sonde_serial_open(bool open)
+void c62_consoleMute(bool mute)
 {
     const struct log_backend *be = log_backend_get_by_name("log_backend_uart");
 
     if (be == NULL)
         return;
-    if (open)
+    if (mute)
         log_backend_deactivate(be);
     else
         log_backend_activate(be, be->cb->ctx);
+}
+
+#ifdef CONFIG_SONDE
+/*
+ * Sonde position frames go out on the programming cable at 115200 baud
+ * (the UV-K5 sends them on USB CDC, where the baud rate does not
+ * matter, so the console rate stays for cskburn), alone on it while the
+ * serial output is on.
+ */
+void sonde_serial_open(bool open)
+{
+    c62_consoleMute(open);
 }
 
 /* The scheduler is held for the 2.5 ms of a frame so no other write
