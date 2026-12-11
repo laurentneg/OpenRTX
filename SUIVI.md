@@ -1234,6 +1234,28 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (38), identités dans Digital, VFO = identité par défaut (non
+flashé).** 5a89d583 flashé, OK sauf les identités. Choix de Laurent :
+- Settings > Digital commence par Identities (liste, création,
+  édition, # = défaut), à la place de Callsign ; la valeur affichée est
+  l'indicatif de l'identité par défaut. L'entrée Identities quitte le
+  menu principal. Retirés : DMR ID (page DMR), Identity NXDN, Identity
+  dPMR, Identity M17 (plus de « M17 VFO »). Le reste des pages reste.
+- VFO : toujours l'identité par défaut, tous modes (indicatif M17,
+  D-STAR, C4FM, DMR ID, ID NXDN et dPMR). Canal mémoire : son identité,
+  sinon la défaut ; la ligne Identity de l'éditeur couvre tous les modes
+  numériques.
+- Migration : une identité par défaut sans indicatif ou sans DMR ID
+  reprend l'indicatif et le DMR ID globaux au démarrage (test unitaire).
+- TETRA (ISSI) laissé tel quel (mode non touché).
+- NXDN, ID de l'Anytone non affiché : la carte d'appel affiche bien
+  « SRC » et « TG » quand le décodeur les donne. Le décodeur ne lit les
+  ID que dans le VCALL du SACCH en supertrame (4 parties, sans CRC sur
+  l'ensemble, masque jamais remis à zéro entre appels), pas dans le
+  FACCH1 du début d'appel. Pas de capture NXDN sur le disque pour
+  vérifier. Transmis au fil numérique, décodeur non modifié.
+- Fichiers : c62/flash_ui_20261211-2122/, remplace c62/flash_ui_20261211-2047.
+
 **11/12 (37), CTCSS RX et TX séparés (non flashé).** Éditeur de canal
 (git log : « ui: channel editor sets the CTCSS for RX and TX apart ») :
 lignes CTCSS TX et CTCSS RX, chacune Off ou une tonalité (Entrée puis
