@@ -194,13 +194,36 @@ static void dual_start(scanFsm_t *f, bool carrier_only, uint32_t resume)
     f->confirm_ms = 150;
 }
 
-TEST_CASE("Dual watch: each batch is followed by a window on the other "
-          "side", "[scan][dual]")
+static scanInput_t w_batch(long long now, uint16_t len, int hit)
+{
+    scanInput_t in = batch(now, len, hit);
+
+    in.w_hit = true;
+    return in;
+}
+
+TEST_CASE("Dual watch: the other side, quiet, does not slow the sweep",
+          "[scan][dual]")
 {
     scanFsm_t f;
 
     dual_start(&f, false, 5000);
     scanInput_t in = batch(100, 16, -1);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_SWEEP);
+    REQUIRE_FALSE(f.watching);
+    REQUIRE(f.next == 16);
+    in = batch(150, 16, -1);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_SWEEP);
+    REQUIRE(f.next == 32);
+}
+
+TEST_CASE("Dual watch: the other side over its threshold gets a window",
+          "[scan][dual]")
+{
+    scanFsm_t f;
+
+    dual_start(&f, false, 5000);
+    scanInput_t in = w_batch(100, 16, -1);
     REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
     REQUIRE(f.watching);
     REQUIRE(f.next == 16);
@@ -213,8 +236,8 @@ TEST_CASE("Dual watch: each batch is followed by a window on the other "
     REQUIRE_FALSE(f.watching);
     REQUIRE(f.phase == SCAN_SWEEP);
 
-    /* A hit goes straight to the candidate, no window in between. */
-    in = batch(400, 16, 20);
+    /* A hit goes straight to the candidate, before the other side. */
+    in = w_batch(400, 16, 20);
     REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
     REQUIRE(f.phase == SCAN_CONFIRM);
     REQUIRE_FALSE(f.watching);
@@ -226,7 +249,7 @@ TEST_CASE("Dual watch: the other side keeps the receiver while active",
     scanFsm_t f;
 
     dual_start(&f, false, 5000);
-    scanInput_t in = batch(0, 16, -1);
+    scanInput_t in = w_batch(0, 16, -1);
     REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_WATCH);
 
     in = quiet(100);
@@ -283,7 +306,7 @@ TEST_CASE("Dual watch: PTT during a window", "[scan][dual]")
 
     /* From the sweep: back to the starting channel. */
     dual_start(&f, false, 5000);
-    scanInput_t in = batch(0, 16, -1);
+    scanInput_t in = w_batch(0, 16, -1);
     scan_fsm_step(&f, &in);
     in = quiet(50);
     in.ptt = true;

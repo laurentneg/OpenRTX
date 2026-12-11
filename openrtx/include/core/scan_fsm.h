@@ -63,9 +63,11 @@ typedef struct
     bool        carrier_only;   /**< stop on RSSI, no confirmation     */
 
     /*
-     * Dual watch: the other side gets a window of watch_ms after every
-     * batch, and after watch_hold_ms of silence on a held channel. It
-     * keeps the receiver while active and for watch_hold_ms after.
+     * Dual watch: the other side is probed with every batch, at the
+     * speed of the scan, and gets a window of watch_ms when it is over
+     * its threshold, or after watch_hold_ms of silence on a held
+     * channel. It keeps the receiver while active and for watch_hold_ms
+     * after.
      */
     bool        dual;
     bool        watching;       /**< the radio is on the other side    */
@@ -92,6 +94,8 @@ typedef struct
     bool      batch_done;   /**< the batch from fsm->next was probed   */
     uint16_t  batch_len;    /**< its length                            */
     int       hit;          /**< list entry over the threshold, or -1  */
+    bool      w_hit;        /**< the other side, probed with the batch,
+                                 is over its threshold                 */
 }
 scanInput_t;
 

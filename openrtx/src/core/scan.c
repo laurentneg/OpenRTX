@@ -36,13 +36,17 @@ static uint16_t  home_index;
 static freq_t    vfo_lo;
 static freq_t    vfo_step;
 
-static freq_t    batch_freq[SCAN_BATCH];
+static freq_t    batch_freq[SCAN_BATCH + 1];
+static bool      batch_w;       /* last slot: the other dual-watch side */
 static uint16_t  batch_first;
 static uint16_t  batch_len;
 static uint32_t  batch_sweeps;
 
 static uint16_t  name_pos = 0xffff;
 static char      name_buf[CPS_STR_SIZE];
+
+/* Batch slot being probed, the other side's slot shown as the last. */
+static uint16_t scan_pos(void);
 
 /* Entry i of a batch, in the sweep direction. */
 static uint16_t wrap_from(uint16_t first, uint32_t i)
@@ -276,8 +280,29 @@ static void start_batch(void)
     }
     batch_first = fsm.next;
     batch_len = n;
-    spectrum_start_list(batch_freq, (uint8_t)n);
+
+    /*
+     * Dual watch (Recv): the other side is one more slot of the batch,
+     * probed at the speed of the scan. It gets the receiver only when
+     * over its threshold (scan_fsm_step).
+     */
+    batch_w = false;
+    if (dual && scan_on_scan_side() &&
+        freq_rx_allowed(state.dw_channel.rx_frequency,
+                        state.settings.extendedRx))
+    {
+        batch_freq[n] = state.dw_channel.rx_frequency;
+        batch_w = true;
+    }
+    spectrum_start_list(batch_freq, (uint8_t)(n + (batch_w ? 1 : 0)));
     batch_sweeps = spectrum_sweeps();
+}
+
+static uint16_t scan_pos(void)
+{
+    uint16_t p = spectrum_scan_pos();
+
+    return (batch_len > 0 && p >= batch_len) ? (uint16_t)(batch_len - 1) : p;
 }
 
 static void listen(void)
@@ -624,7 +649,7 @@ void scan_direction(bool down, bool *sync_rtx)
                 /* Turn round where the sweep is. */
                 uint16_t e = fsm.watching
                            ? fsm.next
-                           : wrap_from(batch_first, spectrum_scan_pos());
+                           : wrap_from(batch_first, scan_pos());
 
                 scan_fsm_set_down(&fsm, down);
                 fsm.next = scan_fsm_entry(&fsm, e, 1);
@@ -652,7 +677,7 @@ void scan_next(bool exclude)
 void scan_task(bool *sync_rtx)
 {
     scanInput_t in;
-    static int16_t live[SCAN_BATCH];
+    static int16_t live[SCAN_BATCH + 1];
     static int16_t thr[SCAN_BATCH];
 
     if (!on)
@@ -669,10 +694,22 @@ void scan_task(bool *sync_rtx)
     if (fsm.phase == SCAN_SWEEP && !fsm.watching &&
         spectrum_sweeps() != batch_sweeps)
     {
-        spectrum_copy(live, NULL, (uint8_t)batch_len);
+        spectrum_copy(live, NULL, (uint8_t)(batch_len + (batch_w ? 1 : 0)));
         in.batch_done = true;
         in.batch_len = batch_len;
         batch_thresholds(live, thr);
+        if (batch_w)
+        {
+            int16_t fm = threshold();
+            int16_t w_thr = mode_is_dv(state.dw_channel.mode)
+                          ? scan_fsm_dv_threshold(fm, floor_known, floor_dbm,
+                                                  SCAN_DV_FLOOR_MARGIN_DB,
+                                                  SCAN_DV_LOWEST_DBM,
+                                                  SCAN_DV_DEFAULT_DBM)
+                          : fm;
+
+            in.w_hit = live[batch_len] > w_thr;
+        }
         in.hit = scan_fsm_pick_each(&fsm, live, batch_len, batch_first,
                                     thr);
     }
@@ -710,7 +747,7 @@ void scan_view(scanView_t *view)
     if (fsm.phase == SCAN_SWEEP && fsm.watching)
         e = fsm.next;
     else if (fsm.phase == SCAN_SWEEP)
-        e = wrap_from(batch_first, spectrum_scan_pos());
+        e = wrap_from(batch_first, scan_pos());
     else
         e = fsm.cur;
     view->pos = e;
