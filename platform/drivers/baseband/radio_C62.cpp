@@ -170,6 +170,10 @@ static bool flatMode(enum opmode mode)
         /* M20 chips at 9600/s need the unfiltered, wide receive. */
         || (mode == OPMODE_SONDE)
 #endif
+#ifdef CONFIG_KISS_TNC
+        /* AFSK in and out as samples, flat, M17 deviation word. */
+        || (mode == OPMODE_KISS)
+#endif
         ;
 }
 
