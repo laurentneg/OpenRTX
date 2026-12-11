@@ -346,3 +346,23 @@ const hwInfo_t *platform_getHwInfo()
 {
     return &hwInfo;
 }
+
+#ifdef CONFIG_SONDE
+/*
+ * Sonde position frames go out on the programming cable, the console
+ * UART (115200 baud). The scheduler is held for the 2.5 ms of a frame so
+ * no log line lands inside it; the map application finds the frame by
+ * its AA 55 08 head and its xor, the log text around it is skipped.
+ */
+void sonde_serial_write(const uint8_t *buf, size_t len)
+{
+    const struct device *uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+
+    if (!device_is_ready(uart))
+        return;
+    k_sched_lock();
+    for (size_t i = 0; i < len; i++)
+        uart_poll_out(uart, buf[i]);
+    k_sched_unlock();
+}
+#endif

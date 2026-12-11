@@ -243,6 +243,17 @@ if(C62_DMR)
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)
   target_compile_definitions(app PRIVATE CONFIG_DMR)
 endif()
+# Radiosonde receive (Menu > Apps > Sonde M20): the M20 decoder of the
+#   UV-K1/K5 v3 sonde overlay on the flat 48 kHz discriminator.
+option(C62_SONDE "M20 radiosonde receive app" ON)
+if(C62_SONDE)
+  target_sources(app PRIVATE
+    ${OPENRTX_ROOT}/openrtx/src/protocols/sonde/decm20.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/sonde/sonde_frame.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/sonde_rx.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_SONDE.cpp)
+  target_compile_definitions(app PRIVATE CONFIG_SONDE)
+endif()
 # Auto: FM and the 8 kHz digital receivers listened to at once.
 if(C62_DSTAR AND C62_NXDN AND C62_YSF AND C62_DMR)
   target_sources(app PRIVATE

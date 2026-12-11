@@ -33,6 +33,9 @@
 #ifdef CONFIG_DVAUTO
 #include "rtx/OpMode_AUTO.hpp"
 #endif
+#ifdef CONFIG_SONDE
+#include "rtx/OpMode_SONDE.hpp"
+#endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
 static const rtxStatus_t *newCnf;       // Pointer for incoming config messages
@@ -80,6 +83,9 @@ static OpMode_DMR dmrMode;
 #endif
 #ifdef CONFIG_DVAUTO
 static OpMode_AUTO autoMode;
+#endif
+#ifdef CONFIG_SONDE
+static OpMode_SONDE sondeMode;
 #endif
 
 
@@ -268,6 +274,9 @@ void rtx_task()
 #endif
 #ifdef CONFIG_DVAUTO
                 case OPMODE_AUTO:  currMode = &autoMode;  break;
+#endif
+#ifdef CONFIG_SONDE
+                case OPMODE_SONDE: currMode = &sondeMode; break;
 #endif
                 default:   currMode = &noMode;
             }
