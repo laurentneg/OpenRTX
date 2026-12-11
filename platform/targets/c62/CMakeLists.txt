@@ -204,6 +204,7 @@ if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF OR C62_DMR)
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/gmsk.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DSTAR/dstar.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/nxdn.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/nxdn_l3.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/nxdn_modem.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/dpmr.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/mbe_codec.c

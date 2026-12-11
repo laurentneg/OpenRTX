@@ -118,7 +118,7 @@ static void conv_encode(const uint8_t *in, uint8_t *out, unsigned nbits)
 }
 
 static uint16_t vit_old[16];
-static uint64_t vit_dec[48];
+static uint64_t vit_dec[96];   /* SACCH 40 steps, FACCH1 96 */
 
 static void vit_start(void)
 {
@@ -159,7 +159,7 @@ static void vit_chain(uint8_t *out, unsigned nbits, unsigned steps)
     unsigned left = nbits;
     unsigned step = steps;
 
-    memset(out, 0, 5);
+    memset(out, 0, (nbits + 7u) / 8u);
     while (left-- > 0) {
         uint32_t i;
         uint8_t bit;
@@ -381,6 +381,58 @@ static void facch1_put(uint8_t *frame, const uint8_t *l3,
     base = 96u + which * 144u;
     for (i = 0; i < 144; i++)
         bit_set(frame, base + facch_at(i), bit_get(punct, i));
+}
+
+/*
+ * One FACCH1 half of a frame back to its 80-bit layer 3 message: the
+ * inverse of facch1_put (de-interleave, depuncture, Viterbi), checked
+ * with its CRC-12.
+ */
+static int facch1_get(const uint8_t *frame, unsigned which, uint8_t l3[10])
+{
+    uint8_t punct[18];
+    uint8_t sym[192];
+    uint8_t out[12];
+    uint16_t c = 0;
+    unsigned base = 96u + which * 144u;
+    unsigned n = 0;
+    unsigned i;
+
+    memset(punct, 0, sizeof(punct));
+    for (i = 0; i < 144; i++)
+        bit_set(punct, i, bit_get(frame, base + facch_at(i)));
+    for (i = 0; i < 192; i++) {
+        if ((i % 4u) == 1u)
+            sym[i] = 1;                         /* punctured: erasure */
+        else
+            sym[i] = bit_get(punct, n++) ? 2 : 0;
+    }
+    vit_start();
+    for (i = 0; i < 96; i++)
+        vit_pair(i, sym[2 * i], sym[2 * i + 1]);
+    /* The traceback lags four steps: the last four are the zero tail. */
+    memset(out, 0, sizeof(out));
+    vit_chain(out, 92, 96);
+    for (i = 0; i < 12; i++)
+        c = (uint16_t) ((c << 1) | (bit_get(out, 80 + i) ? 1u : 0u));
+    if (crc12(out, 80) != c)
+        return -1;
+    memcpy(l3, out, 10);
+    return 0;
+}
+
+int nxdn_facch1_decode(const uint8_t in[48], uint8_t l3[10])
+{
+    uint8_t lich;
+
+    if (in == NULL || l3 == NULL || !lich_read(in, &lich))
+        return -1;
+    /* Option 3 is four voice slots: no FACCH1 in that frame. */
+    if (((lich >> 2) & 3) == 3)
+        return -1;
+    if (facch1_get(in, 0, l3) == 0)
+        return 0;
+    return facch1_get(in, 1, l3);
 }
 
 int nxdn_header_encode(uint8_t ran, uint16_t src, uint16_t dst,

@@ -1420,6 +1420,15 @@ ysf_frame_test = executable('ysf_frame_test',
     dependencies : catch2_dep)
 
 test('YSF Frame Test', ysf_frame_test)
+
+nxdn_l3_test = executable('nxdn_l3_test',
+    sources : ['openrtx/src/protocols/NXDN/nxdn.c',
+               'openrtx/src/protocols/NXDN/nxdn_l3.c',
+               'tests/unit/nxdn_l3.cpp'],
+    include_directories : linux_inc,
+    dependencies : catch2_dep)
+
+test('NXDN L3 Test', nxdn_l3_test)
 test('M17 Golay Unit Test',   m17_golay_test)
 test('M17 Viterbi Unit Test', m17_viterbi_test)
 test('M17 Demodulator Test',  m17_demodulator_test)

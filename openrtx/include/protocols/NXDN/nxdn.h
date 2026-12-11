@@ -56,6 +56,16 @@ int nxdn_frame_decode(const uint8_t in[48], nxdn_frame_t *frame);
 int nxdn_header_encode(uint8_t ran, uint16_t src, uint16_t dst,
                        int release, uint8_t out[48]);
 
+/**
+ * Layer 3 message (80 bits) of a frame whose payload is FACCH1 (header,
+ * TX_REL, or a stolen voice half): the first half with a good CRC-12.
+ *
+ * @param in: frame bits, after the PN descrambler.
+ * @param l3: receives the 10 bytes of the message.
+ * @return 0 when a FACCH1 half decoded, -1 otherwise.
+ */
+int nxdn_facch1_decode(const uint8_t in[48], uint8_t l3[10]);
+
 /** Expand 384 bits to 192 dibits, MSB pair first. */
 void nxdn_bits_to_dibits(const uint8_t in[48], uint8_t dibits[192]);
 void nxdn_dibits_to_bits(const uint8_t dibits[192], uint8_t out[48]);
