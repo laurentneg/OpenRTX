@@ -1234,6 +1234,29 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (34), * long verrouille, # long scanne (non flashé).** Choix
+de Laurent (c677368c), écrans principaux :
+- * court : change de VFO (inchangé ; en scan : arrêt puis bascule).
+- * long : verrouille / déverrouille (bulle Locked / Unlocked, cadenas) ;
+  MONI + 9 aussi. Verrouillé : seuls * long, # en FM (1750 Hz), PTT et
+  MONI passent.
+- # long : lance le scan (VFO : plage, canal : banque) ; en scan, arrête
+  et revient au départ (avant : * long). # court en scan : saute, au
+  relâchement.
+- # court hors scan : destination M17, au relâchement. En émission, #
+  n'est que le 1750 Hz (à l'appui) : le tenir ne copie plus le VFO et
+  ne lance pas de scan (conflit corrigé).
+- Copie de VFO (avant # long) : MONI + 0, bulle « A copied to B ».
+- Émulateur : verrouillage (5 et Entrée ignorés), déverrouillage, scan
+  par # long, saut par # court (430,0125 → 430,025), arrêt par # long
+  (retour 430,000), * court, MONI + 0 (145,000 recopié sur B). Le 1750
+  en émission n'est pas testable à l'émulateur (pas de PTT).
+- Guide utilisateur (docs/, fil documentation) à corriger : spectre
+  « # cycles the number of columns » (# gèle l'affichage), verrouillage,
+  scan, copie de VFO.
+- Fichiers prêts : c62/flash_ui_20261211-1500/ (c677368c, dump OFF, C62_AM_DIAG ON),
+  remplace c62/flash_ui_20261211-1149.
+
 **11/12 (33), Dual Watch OFF/Disp/Recv, puissance des canaux (non
 flashé).**
 - Dual Watch (453769f0) : Settings > Radio > Dual Watch prend OFF, Disp
