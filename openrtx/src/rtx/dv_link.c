@@ -10,6 +10,7 @@
 #include "protocols/DSTAR/dstar.h"
 #include "protocols/NXDN/nxdn.h"
 #include "protocols/NXDN/nxdn_modem.h"
+#include "protocols/NXDN/nxdn_l3.h"
 #ifdef CONFIG_YSF
 #include "protocols/YSF/ysf.h"
 #endif
@@ -45,8 +46,41 @@ static int      nxdn_part;
 static uint16_t nxdn_src_rx;
 static uint16_t nxdn_dst_rx;
 static uint8_t  nxdn_ran_rx;   /* for the Auto mode's answer */
-static uint32_t nxdn_sf[4];
-static uint8_t  nxdn_sf_mask;
+static nxdn_l3_rx_t nx_l3;      /* IDs and alias of the call heard */
+
+/*
+ * NXDN messages other than VCALL, kept for a debug log: no I/O here,
+ * a low-priority reader (C62_NXDN_DIAG) pops them. Byte 0 is the
+ * channel (0 SACCH, 1 FACCH1), then the 10 message bytes.
+ */
+#define NX_DIAG_N 8
+static uint8_t nx_diag[NX_DIAG_N][11];
+static volatile uint8_t nx_diag_w;
+static volatile uint8_t nx_diag_r;
+
+static void nx_diag_put(uint8_t chan, const uint8_t *l3, size_t len)
+{
+    uint8_t w = nx_diag_w;
+    uint8_t next = (uint8_t) ((w + 1u) % NX_DIAG_N);
+
+    if (next == nx_diag_r)
+        return;                                 /* full: drop */
+    memset(nx_diag[w], 0, sizeof(nx_diag[w]));
+    nx_diag[w][0] = chan;
+    memcpy(nx_diag[w] + 1, l3, len > 10 ? 10 : len);
+    nx_diag_w = next;
+}
+
+int dv_link_nxdn_diag(uint8_t out[11])
+{
+    uint8_t r = nx_diag_r;
+
+    if (r == nx_diag_w)
+        return 0;
+    memcpy(out, nx_diag[r], 11);
+    nx_diag_r = (uint8_t) ((r + 1u) % NX_DIAG_N);
+    return 1;
+}
 static int16_t  pcm_q[4][MBE_PCM];
 static int      pcm_n;
 static int      pcm_r;
@@ -919,19 +953,6 @@ static void dstar8_rx(rtxStatus_t *status)
         ds_drop(ds_bn - (need + 64));
 }
 
-static uint32_t nxdn_load18(const uint8_t *p)
-{
-    uint32_t v = 0;
-    unsigned i;
-
-    for (i = 0; i < 18; i++) {
-        v <<= 1;
-        if (p[i >> 3] & (uint8_t) (0x80u >> (i & 7)))
-            v |= 1u;
-    }
-    return v;
-}
-
 static void nxdn_store_bit(uint8_t *p, unsigned i, int bit)
 {
     uint8_t mask = (uint8_t) (0x80u >> (i & 7));
@@ -942,37 +963,45 @@ static void nxdn_store_bit(uint8_t *p, unsigned i, int bit)
         p[i >> 3] = (uint8_t) (p[i >> 3] & (uint8_t) ~mask);
 }
 
-/*
- * Four SACCH parts carry one VCALL. Structure counts 3,2,1,0.
- * The numeric IDs are in that message, not in a single part.
- */
-static void nxdn_take_part(const nxdn_frame_t *frame, char *text, size_t cap)
+static void nxdn_took(int r, uint8_t chan, const uint8_t *l3, size_t len)
 {
-    unsigned part = 3u - (frame->structure & 3u);
-    uint8_t l3[9];
-    unsigned p;
-    unsigned b;
+    if ((r & NXDN_L3_MSG) && (l3[0] & 0x3f) != NXDN_MSG_VCALL)
+        nx_diag_put(chan, l3, len);
+}
+
+/*
+ * Layer 3 of one frame: the SACCH superframe (four parts, structure
+ * 3,2,1,0, in superframe frames only) and the FACCH1 of header,
+ * TX_REL and stolen voice halves. They give the IDs (VCALL, TX_REL)
+ * and the talker alias.
+ */
+static void nxdn_take_part(const nxdn_frame_t *frame,
+                           const uint8_t packed[48],
+                           rtxStatus_t *status, char *text, size_t cap)
+{
+    uint8_t l3[10];
+    int r;
 
     nxdn_ran_rx = frame->ran;
-    nxdn_sf[part] = nxdn_load18(frame->payload);
-    nxdn_sf_mask = (uint8_t) (nxdn_sf_mask | (uint8_t) (1u << part));
-    if (nxdn_sf_mask == 0x0f) {
-        memset(l3, 0, sizeof(l3));
-        for (p = 0; p < 4; p++) {
-            for (b = 0; b < 18; b++) {
-                nxdn_store_bit(l3, p * 18u + b,
-                               (nxdn_sf[p] & (1u << (17u - b))) != 0);
-            }
-        }
-        nxdn_sf_mask = 0;
-        if ((l3[0] & 0x3f) == 0x01) {
-            nxdn_src_rx = (uint16_t) ((l3[3] << 8) | l3[4]);
-            nxdn_dst_rx = (uint16_t) ((l3[5] << 8) | l3[6]);
-        }
+    if (frame->fct == 2 || frame->fct == 3) {
+        r = nxdn_l3_sacch(&nx_l3, frame->structure, frame->payload);
+        nxdn_took(r, 0, nx_l3.sf, sizeof(nx_l3.sf));
     }
-    if (nxdn_src_rx != 0 || nxdn_dst_rx != 0)
+    if (frame->option != 3 && nxdn_facch1_decode(packed, l3) == 0) {
+        r = nxdn_l3_message(&nx_l3, l3, sizeof(l3));
+        nxdn_took(r, 1, l3, sizeof(l3));
+    }
+    if (nx_l3.ids) {
+        nxdn_src_rx = nx_l3.src;
+        nxdn_dst_rx = nx_l3.dst;
+    }
+    if (strncmp(status->nxdn_alias, nx_l3.alias,
+                sizeof(status->nxdn_alias)) != 0)
+        sniprintf(status->nxdn_alias, sizeof(status->nxdn_alias), "%s",
+                  nx_l3.alias);
+    if (nx_l3.ids)
         sniprintf(text, cap, "%u>%u r%u",
-                  nxdn_src_rx, nxdn_dst_rx, frame->ran);
+                  nx_l3.src, nx_l3.dst, frame->ran);
     else
         sniprintf(text, cap, "r%u", frame->ran);
 }
@@ -1055,7 +1084,7 @@ static int pull_nxdn(rtxStatus_t *status)
         return 1;
     }
 
-    nxdn_take_part(&frame, text, sizeof(text));
+    nxdn_take_part(&frame, packed, status, text, sizeof(text));
     remember(status, text);
     /* Stop restarting the clock on every noisy symbol. */
     nx_rxm.onset_reacquire = false;
@@ -1938,8 +1967,7 @@ void dv_link_reset(int new_kind, int rate)
     nxdn_part = 0;
     nxdn_src_rx = 0;
     nxdn_dst_rx = 0;
-    nxdn_sf_mask = 0;
-    memset(nxdn_sf, 0, sizeof(nxdn_sf));
+    nxdn_l3_reset(&nx_l3);
     pcm_n = 0;
     pcm_r = 0;
     nxdn_hdr_left = 0;
@@ -2108,6 +2136,9 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
         status->dv_synced = 0;
         status->dv_rx[0] = '\0';
         dstar_clear_fields(status);
+        /* The next frames are another call: no ID or alias kept. */
+        nxdn_l3_reset(&nx_l3);
+        status->nxdn_alias[0] = '\0';
         locked = 0;
         ds_in_voice = 0;
         ds_shdr_n = 0;
