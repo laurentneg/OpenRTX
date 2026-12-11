@@ -15,6 +15,21 @@ extern "C" {
 #endif
 
 /**
+ * Settings > Radio > Dual Watch (settings.dual_watch). Any value but
+ * DW_OFF shows both VFOs. DW_RECV is the dual watch that was "on"
+ * before (same stored value): the receiver alternates between A and B.
+ * DW_DISP is dual standby: the receiver stays on the focus VFO, * moves
+ * the focus and the receiver with it.
+ */
+typedef enum
+{
+    DW_OFF  = 0,
+    DW_RECV = 1,
+    DW_DISP = 2,
+    DW_MODES
+} dw_mode_t;
+
+/**
  * True when the current RX side has usable audio: FM, AM or SSB
  * squelch open, or digital voice (M17 LSF / TETRA voice).
  * Ignores PTT / TX.
@@ -32,6 +47,13 @@ bool dual_watch_rx_active(void);
  *                  focus requires a reconfigure.
  */
 void dual_watch_task(bool *sync_rtx);
+
+/**
+ * \brief Next Dual Watch setting, in the menu order OFF, Disp, Recv.
+ *
+ * @param dir: +1 or -1.
+ */
+uint8_t dual_watch_next_mode(uint8_t mode, int dir);
 
 /** @return the dual-watch hold time (Settings > Dual watch), in ms. */
 uint32_t dual_watch_hold_ms(void);

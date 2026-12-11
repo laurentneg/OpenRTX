@@ -12,6 +12,7 @@
 #include "core/mem_list.h"
 #include "core/utils.h"
 #include "ui/ui_default.h"
+#include "core/dual_watch.h"
 #include "ui/ui_theme.h"
 #include "interfaces/nvmem.h"
 #include "interfaces/cps_io.h"
@@ -516,8 +517,9 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 
         case R_DUAL_WATCH:
             sniprintf(buf, max_len, "%s",
-                      last_state.settings.dual_watch ?
-                      currentLanguage->on : currentLanguage->off);
+                      last_state.settings.dual_watch == DW_RECV ? "Recv" :
+                      last_state.settings.dual_watch == DW_DISP ? "Disp" :
+                      currentLanguage->off);
             return 0;
 
         case R_DW_HOLD:

@@ -125,7 +125,7 @@ typedef struct
     char    M17_meta_text[53];    // M17 Meta Text to send
     int16_t tetraAfcOffset;       // TETRA frequency correction learned, Hz
     uint8_t ch_display;           // ch_display_t
-    uint8_t dual_watch;           // 0 = off, 1 = on
+    uint8_t dual_watch;           // dw_mode_t: 0 off, 1 Recv, 2 Disp
     uint8_t dw_hold;              // dw_hold_t
     uint8_t kbd_timer       : 4,  // Keypad light, same scale as display_timer
             tone_burst      : 3,  // FM tone burst, index in tone_burst_hz

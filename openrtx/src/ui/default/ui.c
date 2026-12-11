@@ -6687,7 +6687,13 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                 msg.keys & KNOB_LEFT || msg.keys & KNOB_RIGHT)
                             {
-                                bool enable = !state.settings.dual_watch;
+                                int dir = (msg.keys & (KEY_LEFT | KEY_DOWN |
+                                                       KNOB_LEFT))
+                                              ? -1
+                                              : 1;
+                                uint8_t mode = dual_watch_next_mode(
+                                    state.settings.dual_watch, dir);
+                                bool enable = mode != DW_OFF;
 
                                 /*
                                  * Leaving dual watch keeps the focused side.
@@ -6696,7 +6702,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 if (!enable &&
                                     state.dw_focus_b != state.dw_side_b)
                                     dual_watch_swap(sync_rtx);
-                                state.settings.dual_watch = enable;
+                                state.settings.dual_watch = mode;
                                 state.dw_last_activity = getTick();
                                 if (!enable)
                                 {
