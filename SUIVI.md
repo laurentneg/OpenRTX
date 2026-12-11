@@ -1234,6 +1234,23 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**11/12 (39), NXDN : label (alias) de l'AnyTone affiché (non flashé).**
+Laurent : l'ID NXDN arrive bien, mais le label envoyé en plus (réglé
+dans « Optional Signal ») ne s'affichait pas.
+- Format retenu : alias façon Kenwood, message PROP_FORM 0x3F,
+  MFID 0x68, octets 82 04, segment/nombre, 4 caractères par segment,
+  14 caractères au plus (format décodé par DSD-FME sur Kenwood NX).
+  Non vérifié sur une capture AnyTone : confiance moyenne.
+- Réception : FACCH1 décodé (en-tête, TX_REL), superframe SACCH
+  réassemblée dans l'ordre (une partie perdue ne mélange plus deux
+  messages), ID et alias oubliés en fin d'appel.
+- Carte d'appel : le label passe avant l'ID et le nom du contact,
+  « ID nnnn » en dessous. Sans label : comme avant.
+- -DC62_NXDN_DIAG=ON (off au flash) affiche sur la console les messages
+  NXDN autres que VCALL, depuis un thread de plus basse priorité.
+- Fins de ligne CRLF de threads.c et ui_menu.c rétablies dans les
+  commits identités (ancienne pointe : ui-refonte-avant-crlf-20261211).
+
 **11/12 (38), identités dans Digital, VFO = identité par défaut (non
 flashé).** 5a89d583 flashé, OK sauf les identités. Choix de Laurent :
 - Settings > Digital commence par Identities (liste, création,
