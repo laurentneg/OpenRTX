@@ -74,6 +74,14 @@ bool sonde_rx_serial(void);
  */
 void sonde_serial_write(const uint8_t *buf, size_t len);
 
+/**
+ * \brief Give the serial link to the position frames (open) or back to
+ * its usual use. Called from the RTX thread when the serial output is
+ * switched while the mode runs, and closed when the mode stops. Weak,
+ * does nothing.
+ */
+void sonde_serial_open(bool open);
+
 #ifdef __cplusplus
 }
 #endif

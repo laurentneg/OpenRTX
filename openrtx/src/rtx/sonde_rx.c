@@ -35,11 +35,26 @@ static pathId bb_path = -1;
 static streamId bb_id = -1;
 static bool start_rx;
 static volatile bool serial_on;
+static bool link_open; /* serial link given to the frames (RTX thread) */
 
 __attribute__((weak)) void sonde_serial_write(const uint8_t *buf, size_t len)
 {
     (void)buf;
     (void)len;
+}
+
+__attribute__((weak)) void sonde_serial_open(bool open)
+{
+    (void)open;
+}
+
+/* The link follows the serial switch while the mode runs, closed after. */
+static void link_set(bool open)
+{
+    if (open == link_open)
+        return;
+    link_open = open;
+    sonde_serial_open(open);
 }
 
 static void stop_stream(void)
@@ -119,6 +134,7 @@ void sonde_rx_begin(void)
 void sonde_rx_end(void)
 {
     start_rx = false;
+    link_set(false);
     stop_stream();
     radio_disableRtx();
     platform_ledOff(GREEN);
@@ -141,6 +157,7 @@ void sonde_rx_update(rtxStatus_t *status)
         return;
     }
 
+    link_set(serial_on);
     if (start_rx || bb_id < 0)
         open_rx();
     if (bb_id < 0 || audioPath_getStatus(bb_path) != PATH_OPEN) {
