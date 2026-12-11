@@ -101,6 +101,15 @@ void dv_link_stats(unsigned *rx_sf, unsigned *rx_drop,
 int dv_link_synced(void);
 
 /**
+ * Pop one NXDN message other than VCALL heard (alias, unknown types),
+ * for a debug log read outside the audio path.
+ *
+ * @param out: channel (0 SACCH, 1 FACCH1), then the 10 message bytes.
+ * @return 1 when a message was popped, 0 when none is waiting.
+ */
+int dv_link_nxdn_diag(uint8_t out[11]);
+
+/**
  * \brief Take one decoded 20 ms PCM frame, if the vocoder produced one.
  *
  * @return 0 on success.

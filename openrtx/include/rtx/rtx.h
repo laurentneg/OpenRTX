@@ -75,6 +75,7 @@ typedef struct
     char     dstar_rpt1[9];
     char     dstar_rpt2[9];
     char     dstar_msg[21];            /**< D-STAR slow data message   */
+    char     nxdn_alias[15];           /**< NXDN talker alias heard    */
     uint8_t  dv_synced;                /**< Header or frame locked     */
 }
 rtxStatus_t;
