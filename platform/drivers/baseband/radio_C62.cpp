@@ -166,6 +166,10 @@ static bool flatMode(enum opmode mode)
 #ifdef CONFIG_DVAUTO
         || (mode == OPMODE_AUTO)
 #endif
+#ifdef CONFIG_SONDE
+        /* M20 chips at 9600/s need the unfiltered, wide receive. */
+        || (mode == OPMODE_SONDE)
+#endif
         ;
 }
 
