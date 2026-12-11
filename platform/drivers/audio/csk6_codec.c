@@ -512,14 +512,37 @@ static int16_t am_lowpass(int16_t sample)
     return (int16_t) x;
 }
 
+#ifdef C62_AM_DIAG
+/* AM receive level at the codec input, read and cleared by the radio. */
+static volatile int am_diag_peak;
+static volatile int am_diag_clips;
+
+void csk6_am_diag_take(int *peak, int *clips)
+{
+    *peak = am_diag_peak;
+    *clips = am_diag_clips;
+    am_diag_peak = 0;
+    am_diag_clips = 0;
+}
+#endif
+
 static int16_t shape_voice(int16_t sample)
 {
     static uint8_t phase;
     int kind = voice_kind;
     int32_t y = sample;
 
-    if (kind == 1)
+    if (kind == 1) {
+#ifdef C62_AM_DIAG
+        int a = (sample < 0) ? -(int)sample : sample;
+
+        if (a > am_diag_peak)
+            am_diag_peak = a;
+        if (a >= 32000)
+            am_diag_clips++;
+#endif
         return am_lowpass(sample);
+    }
     if (kind == 2) {
         static int32_t lsb_lp1;
         static int32_t lsb_lp2;
