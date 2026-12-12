@@ -61,6 +61,7 @@ typedef struct
     bool        dual;       /**< scanning one side of dual watch  */
     bool        side_b;     /**< the scanned side is B            */
     bool        watching;   /**< the other side has the receiver  */
+    bool        down;       /**< sweeping toward lower entries    */
     char        name[CPS_STR_SIZE];
 }
 scanView_t;
