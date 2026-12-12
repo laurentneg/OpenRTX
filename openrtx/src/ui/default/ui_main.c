@@ -1614,6 +1614,20 @@ static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
  * Side slot: channel number on a memory, "VFO A/B" on a VFO.
  * dw_side_b tracks which stored VFO is currently in state.channel.
  */
+/*
+ * A memory scan sweeping on this panel: the channel numbers go by too
+ * fast to read, "MEM" stands in for them until the scan holds or stops.
+ */
+static bool _ui_scanHidesNumber(bool scanned)
+{
+    scanView_t v;
+
+    if (!scanned || !scan_is_on())
+        return false;
+    scan_view(&v);
+    return v.mem && (v.phase == SCAN_SWEEP || v.phase == SCAN_CONFIRM);
+}
+
 static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
                           int side)
 {
@@ -1654,7 +1668,7 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
  * The dots and the frequency follow the clock, not the scan steps.
  */
 #define SCAN_DOT_MS   350
-#define SCAN_FLASH_MS 700
+#define SCAN_FLASH_MS 500
 
 static bool      info_scan;           /* panel drawn is the scanned one */
 static bool      scan_prev_valid;
@@ -3023,7 +3037,9 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
      */
     disp = last_state.settings.ch_display;
     label_big = mem && disp == CH_DISPLAY_LABEL && ch->name[0] != '\0';
-    if (mem && ch->name[0] != '\0' && disp == CH_DISPLAY_LABEL_FREQ)
+    if (mem && _ui_scanHidesNumber(_ui_scanSide(is_a)))
+        sniprintf(name, sizeof(name), "MEM");
+    else if (mem && ch->name[0] != '\0' && disp == CH_DISPLAY_LABEL_FREQ)
         sniprintf(name, sizeof(name), "%u %s", (unsigned)(index + 1),
                   ch->name);
     else if (mem)
@@ -3136,6 +3152,8 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 
         _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
         _ui_sideMark(mark, sizeof(mark), mem, index, is_a ? 0 : 1);
+        if (mem && _ui_scanHidesNumber(_ui_scanSide(is_a)))
+            sniprintf(mark, sizeof(mark), "MEM");
         gfx_print((point_t){ pad, by }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   side_col, "%s", mark);
         side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
@@ -3256,6 +3274,8 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
 
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, true, ui);
     _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
+    if (mem_mode && _ui_scanHidesNumber(true))
+        sniprintf(mark, sizeof(mark), "MEM");
 
     if (mem_mode)
         x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_mem,
