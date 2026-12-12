@@ -5,6 +5,7 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <vector>
 
 extern "C" {
 #include "core/scan.h"
@@ -464,4 +465,70 @@ TEST_CASE("Scan sweeps down after a Down press", "[scan]")
 
     scan_fsm_set_down(&f, false);
     REQUIRE(scan_fsm_entry(&f, 9, 2) == 1);
+}
+
+/*
+ * Laurent saw 155.0125 and 160.025 MHz at the MHz changes and asked
+ * whether every step is probed. Follow the batches as scan.c builds
+ * them (16 entries from f.next, in the sweep direction) and count each
+ * entry probed in one lap.
+ */
+static void sweep_laps(scanFsm_t *f, uint16_t total, int laps,
+                       std::vector<int> &seen)
+{
+    uint32_t probed = 0;
+
+    seen.assign(total, 0);
+    while (probed < (uint32_t)total * (uint32_t)laps)
+    {
+        uint16_t n = (total < SCAN_BATCH) ? total : SCAN_BATCH;
+
+        for (uint16_t i = 0; i < n; i++)
+            seen[scan_fsm_entry(f, f->next, i)]++;
+        probed += n;
+        scanInput_t in = batch(probed, n, -1);
+        REQUIRE(scan_fsm_step(f, &in) == SCAN_ACT_SWEEP);
+    }
+}
+
+TEST_CASE("Scan probes every step of a range, up and down", "[scan]")
+{
+    /* 144-146 MHz: 161 steps at 12.5 kHz, 81 at 25 kHz; odd starts. */
+    const uint16_t totals[] = { 161, 81, 16, 17, 200 };
+
+    for (uint16_t total : totals)
+    {
+        for (int down = 0; down < 2; down++)
+        {
+            scanFsm_t f;
+            std::vector<int> seen;
+            int laps = SCAN_BATCH;  /* a whole number of laps */
+
+            scan_fsm_start(&f, total, 7 % total, 5000, false, 0);
+            scan_fsm_set_down(&f, down != 0);
+            sweep_laps(&f, total, laps, seen);
+            for (uint16_t e = 0; e < total; e++)
+                REQUIRE(seen[e] == laps);
+        }
+    }
+}
+
+TEST_CASE("Scan after a hit or a turn misses no step", "[scan]")
+{
+    scanFsm_t f;
+    std::vector<int> seen(40, 0);
+
+    scan_fsm_start(&f, 40, 0, 5000, true, 0);
+    /* Batch 0..15 hits entry 5: held, then on from 6. */
+    scanInput_t in = batch(10, 16, 5);
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
+    REQUIRE(f.next == 6);
+    /* Turned round at 6: back down from 5, nothing between skipped. */
+    scan_fsm_set_down(&f, true);
+    f.next = scan_fsm_entry(&f, f.cur, 1);
+    REQUIRE(f.next == 4);
+    for (uint16_t i = 0; i < 40; i++)
+        seen[scan_fsm_entry(&f, f.next, i)]++;
+    for (uint16_t e = 0; e < 40; e++)
+        REQUIRE(seen[e] == 1);
 }

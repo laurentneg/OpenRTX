@@ -753,6 +753,11 @@ void scan_view(scanView_t *view)
     view->side_b = scan_side_b;
     view->watching = fsm.watching;
     view->down = fsm.down;
+    if (!mem_src)
+    {
+        view->lo = vfo_lo;
+        view->step = vfo_step;
+    }
     if (fsm.phase == SCAN_SWEEP && fsm.watching)
         e = fsm.next;
     else if (fsm.phase == SCAN_SWEEP)
