@@ -1234,6 +1234,22 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**12/12 (41), scan : « Scanning » animé (non flashé).** Demande de
+Laurent : ne plus faire défiler fréquences et labels pendant le scan.
+- Panneau scanné (simple, double, compact) : « Scanning » + 1 à 3
+  points (350 ms), barre de progression gardée ; la place du mot ne
+  bouge pas.
+- Scan VFO : la fréquence atteinte 0,7 s au départ, à chaque nouveau
+  MHz dans le sens du scan, au retour à l'autre bout de la plage et au
+  changement de sens (Haut/Bas). Suivi par position (pas de faux
+  « retour » quand le scan revient sur un candidat).
+- Arrêt sur un signal : affichage normal du canal. Animation sur
+  l'horloge (redessin à chaque point), pas sur les pas du scan.
+- Émulateur : points, 431.000 au passage du MHz, changement de sens,
+  double veille (A scanne, B éditable normalement). Retour en bout de
+  plage non vu à l'émulateur (plage trop longue), même code.
+- Scan mémoire : le numéro du canal en haut du panneau change encore.
+
 **11/12 (40), C4FM Dest « vide » qui s'éditait en « hm » (non flashé).**
 2e65dd4f flashé : OK. NXDN : le label venait de l'option « PTT call » de
 l'AnyTone, rien à changer (le code NXDN reste).
