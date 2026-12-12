@@ -100,14 +100,22 @@ void dv_link_stats(unsigned *rx_sf, unsigned *rx_drop,
 
 int dv_link_synced(void);
 
+/* NXDN debug log entries: kind, LICH byte, then up to 14 data bytes. */
+#define DV_NXDN_DIAG_LEN        16
+#define DV_NXDN_DIAG_SACCH      0   /* superframe message, 9 bytes */
+#define DV_NXDN_DIAG_FACCH1     1   /* FACCH1 message, 10 bytes */
+#define DV_NXDN_DIAG_FACCH1_BAD 2   /* FACCH1 CRC failed: raw bits */
+#define DV_NXDN_DIAG_SACCH_NS   3   /* structure + 18-bit SACCH part */
+#define DV_NXDN_DIAG_UDCH       4   /* UDCH frame: raw bits */
+
 /**
- * Pop one NXDN message other than VCALL heard (alias, unknown types),
- * for a debug log read outside the audio path.
+ * Pop one NXDN entry for a debug log read outside the audio path.
  *
- * @param out: channel (0 SACCH, 1 FACCH1), then the 10 message bytes.
- * @return 1 when a message was popped, 0 when none is waiting.
+ * @param out: kind, LICH, data (see DV_NXDN_DIAG_*).
+ * @param lost: if not NULL, entries dropped since the last call.
+ * @return 1 when an entry was popped, 0 when none is waiting.
  */
-int dv_link_nxdn_diag(uint8_t out[11]);
+int dv_link_nxdn_diag(uint8_t out[DV_NXDN_DIAG_LEN], unsigned *lost);
 
 /**
  * \brief Take one decoded 20 ms PCM frame, if the vocoder produced one.

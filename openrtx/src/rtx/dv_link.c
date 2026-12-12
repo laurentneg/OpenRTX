@@ -49,35 +49,54 @@ static uint8_t  nxdn_ran_rx;   /* for the Auto mode's answer */
 static nxdn_l3_rx_t nx_l3;      /* IDs and alias of the call heard */
 
 /*
- * NXDN messages other than VCALL, kept for a debug log: no I/O here,
- * a low-priority reader (C62_NXDN_DIAG) pops them. Byte 0 is the
- * channel (0 SACCH, 1 FACCH1), then the 10 message bytes.
+ * NXDN messages for a debug log: no I/O here, a low-priority reader
+ * (C62_NXDN_DIAG) pops them. Without C62_NXDN_DIAG only messages
+ * other than VCALL are kept (nobody reads them); with it, everything
+ * a call carries: every layer 3 message, FACCH1 halves that fail
+ * their CRC, non-superframe SACCH and UDCH frames.
  */
-#define NX_DIAG_N 8
-static uint8_t nx_diag[NX_DIAG_N][11];
+#define NX_DIAG_N 32
+static uint8_t nx_diag[NX_DIAG_N][DV_NXDN_DIAG_LEN];
 static volatile uint8_t nx_diag_w;
 static volatile uint8_t nx_diag_r;
+static volatile uint16_t nx_diag_lost;
 
-static void nx_diag_put(uint8_t chan, const uint8_t *l3, size_t len)
+static uint8_t nx_lich(const nxdn_frame_t *f)
+{
+    return (uint8_t) (((f->rfct & 3) << 6) | ((f->fct & 3) << 4) |
+                      ((f->option & 3) << 2) | ((f->direction & 1) << 1));
+}
+
+static void nx_diag_put(uint8_t kind, uint8_t lich, const uint8_t *data,
+                        size_t len)
 {
     uint8_t w = nx_diag_w;
     uint8_t next = (uint8_t) ((w + 1u) % NX_DIAG_N);
 
-    if (next == nx_diag_r)
-        return;                                 /* full: drop */
+    if (next == nx_diag_r) {
+        nx_diag_lost++;                         /* full: drop */
+        return;
+    }
     memset(nx_diag[w], 0, sizeof(nx_diag[w]));
-    nx_diag[w][0] = chan;
-    memcpy(nx_diag[w] + 1, l3, len > 10 ? 10 : len);
+    nx_diag[w][0] = kind;
+    nx_diag[w][1] = lich;
+    if (data != NULL)
+        memcpy(nx_diag[w] + 2, data,
+               len > DV_NXDN_DIAG_LEN - 2 ? DV_NXDN_DIAG_LEN - 2 : len);
     nx_diag_w = next;
 }
 
-int dv_link_nxdn_diag(uint8_t out[11])
+int dv_link_nxdn_diag(uint8_t out[DV_NXDN_DIAG_LEN], unsigned *lost)
 {
     uint8_t r = nx_diag_r;
 
+    if (lost != NULL) {
+        *lost = nx_diag_lost;
+        nx_diag_lost = 0;
+    }
     if (r == nx_diag_w)
         return 0;
-    memcpy(out, nx_diag[r], 11);
+    memcpy(out, nx_diag[r], DV_NXDN_DIAG_LEN);
     nx_diag_r = (uint8_t) ((r + 1u) % NX_DIAG_N);
     return 1;
 }
@@ -963,10 +982,16 @@ static void nxdn_store_bit(uint8_t *p, unsigned i, int bit)
         p[i >> 3] = (uint8_t) (p[i >> 3] & (uint8_t) ~mask);
 }
 
-static void nxdn_took(int r, uint8_t chan, const uint8_t *l3, size_t len)
+static void nxdn_took(int r, uint8_t kind, uint8_t lich, const uint8_t *l3,
+                      size_t len)
 {
+#ifdef C62_NXDN_DIAG
+    if (r & NXDN_L3_MSG)
+        nx_diag_put(kind, lich, l3, len);
+#else
     if ((r & NXDN_L3_MSG) && (l3[0] & 0x3f) != NXDN_MSG_VCALL)
-        nx_diag_put(chan, l3, len);
+        nx_diag_put(kind, lich, l3, len);
+#endif
 }
 
 /*
@@ -980,16 +1005,36 @@ static void nxdn_take_part(const nxdn_frame_t *frame,
                            rtxStatus_t *status, char *text, size_t cap)
 {
     uint8_t l3[10];
+    uint8_t lich = nx_lich(frame);
     int r;
 
     nxdn_ran_rx = frame->ran;
     if (frame->fct == 2 || frame->fct == 3) {
         r = nxdn_l3_sacch(&nx_l3, frame->structure, frame->payload);
-        nxdn_took(r, 0, nx_l3.sf, sizeof(nx_l3.sf));
+        nxdn_took(r, DV_NXDN_DIAG_SACCH, lich, nx_l3.sf, sizeof(nx_l3.sf));
     }
-    if (frame->option != 3 && nxdn_facch1_decode(packed, l3) == 0) {
-        r = nxdn_l3_message(&nx_l3, l3, sizeof(l3));
-        nxdn_took(r, 1, l3, sizeof(l3));
+#ifdef C62_NXDN_DIAG
+    else {
+        uint8_t part[4];
+
+        /* SACCH outside a superframe (fct 0) or of a UDCH frame. */
+        part[0] = frame->structure;
+        memcpy(part + 1, frame->payload, 3);
+        nx_diag_put(DV_NXDN_DIAG_SACCH_NS, lich, part, sizeof(part));
+    }
+    if (frame->fct == 1)
+        nx_diag_put(DV_NXDN_DIAG_UDCH, lich, packed + 12, 14);
+#endif
+    if (frame->option != 3) {
+        if (nxdn_facch1_decode(packed, l3) == 0) {
+            r = nxdn_l3_message(&nx_l3, l3, sizeof(l3));
+            nxdn_took(r, DV_NXDN_DIAG_FACCH1, lich, l3, sizeof(l3));
+        }
+#ifdef C62_NXDN_DIAG
+        else {
+            nx_diag_put(DV_NXDN_DIAG_FACCH1_BAD, lich, packed + 12, 14);
+        }
+#endif
     }
     if (nx_l3.ids) {
         nxdn_src_rx = nx_l3.src;

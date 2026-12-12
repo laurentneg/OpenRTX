@@ -1,0 +1,447 @@
+# OpenRTX on the Retevis C62: user guide
+
+This guide covers the OpenRTX firmware for the Retevis C62 as built from the
+`ui-refonte` branch (December 2026, up to commit `c677368c`). It describes the keys, the screens and
+every operating mode. Build and flash steps are in
+`scripts/c62/README.md`; the day-to-day test log is `SUIVI.md` (French).
+
+> Status labels used below: **Validated** = tested on the air and frozen
+> (no change without an explicit request); **Working** = used on the air,
+> minor issues; **Open** = known problem still being worked on;
+> **Untested** = built, never tried on the air.
+
+| Mode | RX | TX | Status |
+|---|---|---|---|
+| FM (wide / narrow) | yes | yes | Working |
+| AM (airband) | yes | no | Working; *muffled audio on strong stations under diagnosis* |
+| USB / LSB | yes | no | Validated 8 Dec |
+| D-STAR | yes | yes | Working with an MMDVM hotspot; *some cut-outs open* |
+| NXDN 6.25 kHz (4800 bit/s) | yes | yes | Validated |
+| NXDN 12.5 kHz (9600 bit/s EHR) | yes | yes | Validated 8 Dec; *to be improved* |
+| dPMR | yes | yes | Untested |
+| C4FM (YSF) | yes | yes | DN working; repeater RX works on a strong enough signal; *VW/V1 without audio on OpenWebRX* |
+| DMR Tier I/II (direct) | yes | yes | *Not working in the current build* |
+| M17 | yes | yes | Working (frozen) |
+| TETRA (TMO and DMO) | yes | no | Working (frozen) |
+| Auto (multi-mode detect) | yes | in the detected mode | Validated |
+
+---
+
+## 1. Keys
+
+| Key | Short press | Long press |
+|---|---|---|
+| **PTT** | Transmit (not in RX-only modes: AM, USB/LSB, TETRA, Auto with nothing detected) | |
+| **MONI** (side key) | Hold + another key: quick menu (section 3) | Latches the quick menu if *Macro Latch* is on |
+| **P1** (F1) | Repeat last voice prompt; in lists: add | Channel summary (voice) |
+| **P2** (F2) | Delete character; in lists: delete | |
+| **Enter** | Open the menu; confirm | On a "last heard" line: create/open the contact |
+| **Esc** | Toggle the focused side between VFO and memory; back | |
+| **Up / Down** | Step frequency (VFO) or channel (memory) | In lists (Channels, Banks, Contacts): jump 15 lines, repeated while held |
+| **0-9** | VFO: direct frequency entry. Memory: channel number entry (`CH n_`, loads 1.5 s after the last digit or on Enter; Esc cancels) | **5** long: spectrum analyser |
+| **\*** | Change VFO: dual watch, move the PTT/edit focus A ↔ B; single watch, swap VFO 1 / VFO 2. During a scan: stop the scan, then change VFO | **Lock / unlock the keypad** (padlock, "Locked" / "Unlocked") |
+| **#** | FM: send the 1750 Hz tone while held. M17: edit destination (on release). During a scan: skip the current frequency or channel | **Start the scan** (VFO: range; memory: bank). During a scan: stop and return to the start |
+
+**Keypad lock**: long `*`, or MONI + 9. While locked only long `*`, PTT,
+MONI and, in FM, `#` (1750 Hz tone) work. While transmitting, `#` only sends
+the 1750 Hz tone: holding it neither starts a scan nor copies a VFO.
+
+**Copy a VFO** onto the other one: MONI + 0 ("A copied to B").
+
+## 2. Main screen
+
+### Header
+
+*Settings > Display > Header*:
+
+- **Full** (default): the original layout, S-meter at the bottom.
+- **Compact**: an 11-pixel bar at the top with the mode badge (FM, NFM, AM,
+  USB, LSB, DMR, NXDN, C4FM, DSTR, dPMR, M17, TETRA, AUTO), an 8-bar
+  S-meter (white up to S9, red above), the value (S0…S9, S9+10…), the
+  squelch level as a yellow line under the bars, the lock and the battery.
+  The frequency gets the freed space.
+
+*Settings > Display > Style*: **Classic** (default) or **Modern**. Modern
+uses the compact header, colours each mode (DMR purple, NXDN green, C4FM
+cyan, D-STAR yellow, M17 pink, dPMR blue, TETRA brick, FM grey), orange for
+the PTT side and the selected line, red for TX.
+
+### Long channel labels
+
+A label that does not fit first switches to a smaller font (down to 8 pt),
+then scrolls one character every 350 ms with a pause at each end.
+
+### Dual watch
+
+*Settings > Radio > Dual Watch* has three values:
+
+- **OFF**: one VFO on screen.
+- **Disp** (dual standby): both VFOs shown, the receiver stays on the side
+  that has the focus; `*` moves the focus and the receiver.
+- **Recv**: both VFOs shown, the receiver alternates between A and B.
+
+With Disp or Recv the screen shows two panels, A and B.
+
+- The **PTT side** (the one you edit and transmit on) has a 3-pixel orange
+  bar on the left and an orange letter. `*` moves the focus.
+- The **side being received** has a dark green background and an RX chip.
+- In compact header, a small A/B square next to the mode badge shows which
+  side the receiver is listening to (green while receiving).
+- *DW Hold* sets how long the scan stays on a side after activity. Digital
+  modes (D-STAR, NXDN, C4FM, DMR, dPMR) hold the side while frames decode.
+
+### Caller card (digital calls)
+
+During a D-STAR, NXDN, C4FM, dPMR or DMR call (also in Auto), the screen
+shows a card with a border in the mode colour: callsign or ID in large
+type with the call duration, the name (from the contacts), the destination
+(`> TG 208`, `> ID 5678`, `> CQCQCQ`) and a row of chips: DMR TS/CC/ID,
+NXDN RAN/48-96/SRC, C4FM DG-ID, D-STAR UR/R1/R2, dPMR called ID. In dual
+watch the card takes the whole screen, with a `VFO A/B` chip, and the panels
+come back at the end of the call. While a menu, an editor or the quick menu
+is open, the receiver stays on the side being edited.
+
+A yellow lightning bolt left of the battery shows that the charger is
+connected.
+M17 and TETRA keep their own call screens.
+
+After the call, a **last heard** line (decoder text and age) stays under
+the frequency for one hour (single VFO view). Long press **Enter** on it to
+create the contact for that station, or open it if it exists.
+
+## 3. Quick menu (MONI + key)
+
+Hold MONI and press a digit. What the digit does depends on the mode of the
+focused side.
+
+| Key | FM | NXDN | C4FM | DMR | dPMR | Others |
+|---|---|---|---|---|---|---|
+| 1 | CTCSS: off → RX → TX → both | RAN +1 | Data type V/D1 → Data → DN → VW | Group / Private | | |
+| 2 | CTCSS tone − | Destination +1 | DG-ID − (RX and TX) | Colour code − | Called ID +1 | |
+| 3 | CTCSS tone + | | DG-ID + | Colour code + | | |
+| 4 | Wide / narrow | 6.25 / 12.5 kHz | Wide / narrow (TX deviation) | Timeslot 1 / 2 | | |
+| 5 | Next mode | Next mode | Next mode | Next mode | Next mode | Next mode |
+| 6 | Power 1 / 2.5 / 5 W | same | same | same | same | |
+| 7 / 8 | Brightness − / + | | | | | |
+| 9 | Keypad lock | | | | | |
+| 0 | Copy the focused VFO to the other one | | | | | |
+| Up / Down | Squelch + / − (FM, AM, USB/LSB, Auto only) | | | | | |
+
+Mode cycle (key 5): FM → AM → USB → LSB → D-STAR → NXDN → dPMR → C4FM →
+DMR → M17 → TETRA → Auto → FM.
+
+**PTT + MONI in FM** sends the repeater tone burst while MONI is held. The
+frequency is set in *Settings > Radio > Tone Burst*: 1750 Hz (default),
+2100, 1000 or 1450 Hz.
+
+## 4. Menu (Enter)
+
+| Entry | Contents |
+|---|---|
+| Banks | "All channels" then up to 10 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks |
+| Channels | The 64 channels. Enter loads, edit, P2 deletes. Digits jump to a channel number |
+| Contacts | Contact database (section 6) |
+| Identities | Named identities (section 7) |
+| GPS | If fitted |
+| Settings | Display, Radio, FM, Digital, M17, Accessibility, Default Settings |
+| Spectrum | Spectrum analyser (section 8) |
+| Scan | Start scan and scan settings (section 9) |
+| Apps | Sonde M20, KISS TNC (section 10) |
+| Info, About | Battery, RSSI, heap, band, hardware version |
+
+**Settings > Radio**: Offset, Direction, Step, Dual Watch (OFF / Disp /
+Recv), DW Hold,
+Extended RX (wider receive coverage; when on, frequency stepping jumps
+the 620-840 MHz gap), Tone Burst, Spectrum Cols, Spectrum Jump.
+
+**Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Narrow 12.5 /
+Wide 25 kHz).
+
+**Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
+(RAN, Identity, Dst), dPMR (Identity, Called), C4FM (DG RX, DG TX, Dest,
+Dev, DT), DMR (DMR ID, Moni CC, Moni TG, Contacts, RX lists), callsign.
+
+**Settings > M17**: Meta text, CAN, CAN RX check, Identity.
+
+### Channel editor
+
+Fields appear according to the mode: label, RX and TX frequency, mode,
+**Power** (1 / 2.5 / 5 W, every mode), the mode's own fields (listed in
+section 5), the **Identity** for digital modes and M17, **Banks** (tick
+list), **Skip scan** (Yes / No), and Save.
+
+Text entry: the cursor starts after the last character. A key appends,
+P2 deletes one character. Frequencies: Enter accepts the digits typed so
+far and fills the missing zeros.
+
+Saving the Auto VFO into a channel stores the detected mode and its
+settings.
+
+## 5. Modes
+
+### FM
+
+Wide (25 kHz) or narrow (12.5 kHz), CTCSS encode/decode, repeater offset
+(*Settings > Radio > Offset / Direction*). Tone burst with PTT + MONI, or
+hold `#`.
+
+### AM (airband)
+
+Receive only. The BK4819 hardware AGC is used with a low-gain table so
+strong carriers do not saturate, and a 4th-order 2.8 kHz low-pass removes
+hiss above the voice band. Set the squelch low for weak stations.
+*Known report (9 Dec): audio sounds muffled on some signals; under study.*
+
+### USB / LSB
+
+Receive only. Set the squelch to 0 or low: SSB has no carrier, the meter
+only moves with the voice. Same AGC as AM, AF gain 6 dB lower. Use a 100 Hz
+or smaller step to tune voices in.
+
+### D-STAR
+
+Fields: UR (usually `CQCQCQ`), RPT1, RPT2; your callsign and suffix come
+from the identity. Through an MMDVM hotspot:
+
+- RPT1 = hotspot callsign with the module in the **8th** position
+  (`F4XXX  B`), RPT2 = same callsign with `G` (`F4XXX  G`). The firmware
+  re-places the module in 8th position if you type it earlier.
+- The header is sent with the repeater flag whenever RPT1 is neither empty
+  nor `DIRECT`.
+
+Receive: header, late entry on the data sync, slow-data text message,
+end-of-call pattern. RX polarity is detected by itself.
+
+### NXDN
+
+Fields: RAN, Dst (group), BW (6.25 / 12.5 kHz), Identity. The source ID
+always comes from the channel's identity (or the default identity).
+
+- **6.25 kHz** (NXDN48, AMBE+2 EHR): validated RX and TX against an
+  AnyTone 890.
+- **12.5 kHz** (NXDN96, 9600 bit/s): same vocoder, validated RX and TX.
+  Display shows `NXDN 12.5 R..`.
+
+### C4FM (YSF)
+
+Fields: DG RX, DG TX, Dest, Dev (W/N, TX deviation only), DT (data type).
+
+| Data type | TX | RX |
+|---|---|---|
+| V/D1 (DN-like half rate, AMBE+2) | yes | yes |
+| DN | yes | yes |
+| VW (voice full rate, IMBE) | yes (new, to be checked) | yes |
+| Data FR | keys up, no voice (normal) | no voice |
+
+Validated simplex with a Yaesu FT5D, narrow and wide. Repeater RX works
+when the signal is strong enough; the callsign is also read from the
+communication frames, so a late entry shows it (before that the card shows
+`DG-ID n` and "No callsign yet"). The quick menu key 2/3 sets RX and TX
+DG-ID together.
+
+### DMR (Tier I/II direct)
+
+Settings > Digital > DMR:
+
+- **DMR ID**: your radio ID (source of every DMR call).
+- **Moni CC**: on = accept any colour code.
+- **Moni TG**: on = hear every talkgroup (default on).
+- **Contacts**: 32 entries (ID, Group/Private, name).
+- **RX lists**: 8 lists of talkgroups.
+
+Channel fields: TG/ID (Up/Down picks from contacts, digits type an ID),
+Call (Group/Private), CC (default 1), TS (default 2, as an MMDVM simplex
+hotspot), RX list.
+
+The radio transmits with direct-mode syncs for the chosen timeslot and a
+continuous carrier (like MMDVM_HS in DMO). With Moni TG off you only hear
+the channel TG, the TGs of its RX list, and private calls to your ID.
+*Known issue: DMR does not work in the current build.*
+
+### dPMR
+
+Fields: Called ID, Identity (the own ID comes from the identity). Built and
+present, not tested on the air yet.
+
+### M17
+
+Destination edited with `#` in VFO mode, CAN in the channel and
+*Settings > M17*. The source callsign comes from the channel's identity
+(Identity line in the channel editor and in *Settings > M17*), otherwise
+from the settings callsign.
+
+### TETRA (receive only)
+
+Receives a TETRA TMO downlink (base station) and DMO (direct mode), and
+plays clear speech. Line 1 shows the demodulator figures (`e11% -234Hz o0
+r1`: phase error, carrier offset, overruns, restarts), line 2 the cell
+(`T <MCC>-<MNC> LA <n>`). The green LED means locked to a cell. Details in
+`scripts/c62/README.md` section 5.
+
+### Auto
+
+Receive-only scanner of modes on one frequency: D-STAR, NXDN 6.25, C4FM,
+DMR and FM run on the same samples. The first mode with a confirmed call
+takes over until 300 ms after the end of the call.
+
+- FM is opened only after 500 ms of carrier with no digital sync.
+- The last mode heard on the frequency opens on its first sync next time.
+- The detected settings are kept until another mode or a frequency change
+  (D-STAR RPT1/RPT2 swapped for a repeater output, NXDN RAN and group,
+  C4FM DG-ID, DMR CC/TS/TG or the caller of a private call).
+- **PTT** transmits in the detected mode with those settings. With nothing
+  detected, PTT is refused with a beep.
+- RAN, DG-ID and DMR slot filters are ignored. NXDN 12.5, M17 and dPMR are
+  not part of Auto.
+
+## 6. Contacts
+
+Menu > Contacts. The database holds up to 13,032 contacts imported from a
+computer, plus up to 96 changes made on the radio (added, edited or deleted
+entries, kept in a journal that survives reboots and re-imports done with
+`--keep-journal`).
+
+- List (edited contacts first), search by callsign with the keypad.
+- Contact card: Enter edits, P2 deletes (with confirmation), Up/Down moves
+  to the next one, P1 adds.
+- The caller card uses the database for callsign, "name, city" and the
+  TG or correspondent name. The 32 DMR contacts of *Settings > Digital >
+  DMR* have priority.
+
+Import (computer, radio in burn mode):
+
+```bash
+python3 scripts/c62_contacts.py build contacts.csv contacts.bin
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v 0x2c0000 contacts.bin
+```
+
+The CSV is AnyTone's "Digital Contact List", with an optional `Mode` column
+(DMR by default, NXDN, dPMR, YSF, DSTAR, M17, TETRA).
+`c62_contacts.py export` reads a dump back with the radio's changes.
+Warning: `c62_chirp.py import` without `--from` erases the contacts.
+
+## 7. Identities
+
+Menu > Identities. An identity groups a label, callsign (D-STAR MY, C4FM
+source), D-STAR suffix, DMR ID, NXDN source, dPMR ID and TETRA ISSI. Up to
+8; one is the default (star). On first boot the old global values become
+identity 1 "Default", so nothing changes on the air.
+
+- Enter opens an identity, `#` makes it the default, P1 adds, P2 deletes
+  (refused for the default and for an identity still used by channels).
+- Each digital channel has an *Identity* field (0 = default). A value set
+  directly in the channel (NXDN source, dPMR ID) wins over the identity.
+- M17 uses the callsign of the default identity; TETRA uses the channel
+  ISSI.
+
+## 8. Spectrum analyser
+
+Long press **5** on the main screen, or Menu > Spectrum. Started from a
+memory channel, each column is one valid channel of the bank (channels
+marked *Skip scan* left out), centred and cyclic.
+
+| Key | Action |
+|---|---|
+| Enter / Menu | Leave with the VFO (or channel) on the centre column |
+| Esc | Leave and go back to the starting frequency |
+| 5 | Undo everything since the analyser was opened |
+| P1 / P2 | Fewer / more columns (19, 39, 79, 159) |
+| 1 / 3, Up / Down, Left / Right | Move one column |
+| 4 / 6 | Jump N columns (*Spectrum Jump*, 2-50, default 15); held: repeats every 400 ms, stops at the band edge |
+| 7 / 9 | Finer / wider step (VFO only) |
+| 2 / 8 | Vertical range 80 / 60 / 40 / 20 dB |
+| # | **Freeze (HOLD)** and listen to the centre column, in the mode of the starting VFO or channel (AM, USB, LSB, otherwise FM); press again to resume the sweep |
+
+The bottom line shows the step, the column count (x19…x159) and SCAN/HOLD
+(HOLD AM / USB / LSB when listening in those modes).
+
+## 9. Scan
+
+Long press **#** on the main screen, or Menu > Scan > Start scan. In VFO
+the radio scans a frequency range; on a memory channel it scans the
+current bank. TETRA channels are skipped.
+
+| Key during a scan | Action |
+|---|---|
+| # short | Skip the current frequency or channel until the end of the scan |
+| # long | Stop and return to the start |
+| Esc | Return to the start |
+| Enter | Stop and keep the current frequency or channel |
+| Up / Down | Next / previous |
+| P1 / P2 (VFO scan) | Previous / next range (None included), name shown 1.5 s |
+| P1 (memory scan) | Next bank (All channels included); it becomes the bank of Menu > Banks |
+| P2 (memory scan) | Exclude the channel held |
+| * short | Stop the scan and change VFO |
+| PTT | Back to the starting channel (or the stopped one), transmit, resume 5 s after |
+
+A SCAN chip (orange: sweeping, green: signal, grey: confirming or
+countdown) and a progress bar show the scan. In dual watch the scan runs on
+the focused side; the other side is still checked between batches.
+
+Menu > Scan:
+
+- **Stop on**: Signal (squelch, tone, digital sync; default) or Carrier.
+- **Resume**: 5 s (default), 2 s or Never.
+- **Ranges**: up to 16 named ranges (10 characters, low and high edge,
+  step = VFO step or a fixed one). Preset: 2 m, 70 cm, Air (118-137),
+  PMR446, Marine VHF. Enter edits, P1 adds, P2 deletes, `#` makes it the
+  default.
+- **Default range**: None (the whole band the receiver accepts around the
+  VFO) or one of the ranges.
+
+Channels with *Skip scan* = Yes are left out of the memory scan and of the
+memory spectrum. Digital channels are probed with a lower threshold (noise
+floor + 6 dB) so weak digital signals still stop the scan.
+
+## 10. Apps (Menu > Apps)
+
+### Sonde M20
+
+Receives Meteomodem M20 radiosondes (decoder from the UV-K1/K5 firmware by
+F4HWN). Shows ID, position, altitude, vertical and horizontal speed,
+heading, temperature and humidity.
+
+- Up / Down: ±5 kHz. 4: re-centre. 6: serial output on the programming
+  cable (115200 baud, same 29-byte frame as the K5 app; the console is
+  muted meanwhile). Esc: leave.
+
+### KISS TNC
+
+1200 baud AFSK packet TNC (from the UV-K1/K5 app by F4WAT and F4HWN) over
+the programming cable at 115200 baud, for APRSdroid or any KISS client.
+While the app runs, the cable line used for PTT becomes the serial input:
+**the PTT key does nothing** until you leave. Only AX.25 frames from the
+host are transmitted (DCD, p-persistence, TXDELAY apply).
+
+- 2: send a test frame to the host. 3: receive only. Esc: leave.
+
+## 11. Storage, codeplug and backup
+
+- Settings, VFOs and channels: `0x2B0000` (two copies, written about one
+  second after a change, never while transmitting or receiving). Scan
+  ranges and banks: offset `0xE000` of the partition. Identities:
+  `0x2BC000`. Contacts journal and
+  image: `0x2C0000`.
+- Never write `0x3B0000` or `0x3C0000` (calibration, unique per radio).
+- Back up the full 4 MiB flash before any first flash and keep it: a radio
+  can only be restored from **its own** backup.
+- Channels as CSV (CHIRP-like columns, plus `OpenMode`, `Identity`, `Skip`,
+  `Banks` separated by `;`):
+  `scripts/c62_chirp.py export|import`, with `--from` to keep the rest of
+  the dump.
+
+## 12. Console
+
+`picocom -b 115200 /dev/ttyUSB0` shows the log. Useful lines while testing
+digital modes:
+
+- `dv tx: superframes N, silence N, thread N ms`: encoder health. `silence`
+  should be 0 and `thread` under the frame time (20 ms).
+- `dv rx: ... decode max N ms, speaker gaps N, input late N`: decoder
+  health; `decode max` under 20 ms, gaps near 0.
+- `dv tx: mic peak … rms … clipped …`: microphone level in digital TX
+  (full scale 32767).
+- `dv rx: D-STAR header, polarity normal|inverted`, `D-STAR end of call
+  after N frames`, `C4FM call end: ...`, `DMR end of call ...`.
+- `dv auto: locked on N` (0 D-STAR, 1 NXDN, 3 C4FM, 4 DMR), `dv auto: end
+  of N`, `dv auto: FM peak in … out …`.
