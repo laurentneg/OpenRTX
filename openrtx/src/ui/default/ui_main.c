@@ -1680,6 +1680,32 @@ static long long scan_flash_until;
 static long long scan_dot_drawn = -1;
 static bool      scan_flash_drawn;
 
+/*
+ * The first step of a new MHz in the sweep direction: the one that was
+ * probed when the MHz changed. The screen samples the sweep less often
+ * than it steps, so v.freq is often a few steps past it (155.0125 or
+ * 160.025 shown for 155.000 and 160.000 probed).
+ */
+static freq_t _ui_scanMhzStep(const scanView_t *v, uint32_t mhz)
+{
+    uint64_t edge;
+
+    if (v->step == 0 || v->freq < v->lo)
+        return v->freq;
+    if (!v->down)
+    {
+        edge = (uint64_t)mhz * 1000000u;
+        if (edge <= v->lo)
+            return v->lo;
+        return (freq_t)(v->lo + ((edge - v->lo + v->step - 1) / v->step) *
+                                    v->step);
+    }
+    edge = (uint64_t)(mhz + 1u) * 1000000u - 1u;
+    if (edge < v->lo)
+        return v->freq;
+    return (freq_t)(v->lo + ((edge - v->lo) / v->step) * v->step);
+}
+
 static void _ui_scanFlash(freq_t f, long long now)
 {
     scan_flash_freq = f;
@@ -1722,10 +1748,14 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
         bool further = v.down ? (mhz < scan_flash_mhz)
                               : (mhz > scan_flash_mhz);
 
-        if (!scan_prev_valid || v.down != scan_prev_down || wrap ||
-            further)
+        if (!scan_prev_valid || v.down != scan_prev_down || wrap)
         {
             _ui_scanFlash(v.freq, now);
+            scan_flash_mhz = mhz;
+        }
+        else if (further)
+        {
+            _ui_scanFlash(_ui_scanMhzStep(&v, mhz), now);
             scan_flash_mhz = mhz;
         }
         scan_prev_valid = true;

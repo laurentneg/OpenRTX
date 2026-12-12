@@ -62,6 +62,8 @@ typedef struct
     bool        side_b;     /**< the scanned side is B            */
     bool        watching;   /**< the other side has the receiver  */
     bool        down;       /**< sweeping toward lower entries    */
+    freq_t      lo;         /**< VFO scan: first entry, and the   */
+    uint32_t    step;       /**< step of the grid                 */
     char        name[CPS_STR_SIZE];
 }
 scanView_t;
