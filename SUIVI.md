@@ -1234,6 +1234,13 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**12/12 (42), scan mémoire sans numéro, fréquence 0,5 s (non flashé).**
+Laurent : le numéro de canal défile trop vite pour être lu. En scan
+mémoire, « MEM » le remplace (puce, panneaux double veille et compact)
+jusqu'à l'arrêt sur un signal ou la fin du scan. La fréquence affichée
+en scan VFO dure 0,5 s au lieu de 0,7 s. Vu à l'émulateur (double
+veille, A en scan mémoire : « MEM FM »).
+
 **12/12 (41), scan : « Scanning » animé (non flashé).** Demande de
 Laurent : ne plus faire défiler fréquences et labels pendant le scan.
 - Panneau scanné (simple, double, compact) : « Scanning » + 1 à 3
