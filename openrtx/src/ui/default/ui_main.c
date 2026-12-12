@@ -1646,6 +1646,129 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
  *   LABEL      — label
  *   LABEL_FREQ — label, then frequency
  */
+/*
+ * While a scan sweeps, the scanned panel shows "Scanning" with one to
+ * three dots instead of the frequencies or labels going by, so the
+ * scan reads as alive. A VFO scan briefly shows the frequency reached
+ * at each new MHz, at the start, and when it wraps to the other end.
+ * The dots and the frequency follow the clock, not the scan steps.
+ */
+#define SCAN_DOT_MS   350
+#define SCAN_FLASH_MS 700
+
+static bool      info_scan;           /* panel drawn is the scanned one */
+static bool      scan_prev_valid;
+static uint16_t  scan_prev_pos;
+static bool      scan_prev_down;
+static uint32_t  scan_flash_mhz;      /* MHz last shown */
+static freq_t    scan_flash_freq;
+static long long scan_flash_until;
+static long long scan_dot_drawn = -1;
+static bool      scan_flash_drawn;
+
+static void _ui_scanFlash(freq_t f, long long now)
+{
+    scan_flash_freq = f;
+    scan_flash_until = now + SCAN_FLASH_MS;
+}
+
+/*
+ * What the scanned panel shows. @return false to draw the channel as
+ * usual (no scan, or holding on a signal), else true with *flash set
+ * when *f is to be shown, or "Scanning" and its dots in txt.
+ */
+static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
+{
+    long long now = getTick();
+    scanView_t v;
+    unsigned dots;
+
+    if (!scan_is_on())
+    {
+        scan_prev_valid = false;
+        return false;
+    }
+    scan_view(&v);
+    /* Holding: the channel as usual; going on shows no frequency. */
+    if (v.phase != SCAN_SWEEP && v.phase != SCAN_CONFIRM)
+        return false;
+
+    /*
+     * Follow the sweep only: a candidate being confirmed, or the sweep
+     * going on after it, may sit behind the furthest entry probed.
+     */
+    if (!v.mem && v.freq != 0 && v.phase == SCAN_SWEEP)
+    {
+        uint32_t mhz = (uint32_t)(v.freq / 1000000u);
+        uint16_t jump = (v.pos > scan_prev_pos)
+                            ? (uint16_t)(v.pos - scan_prev_pos)
+                            : (uint16_t)(scan_prev_pos - v.pos);
+        /* Half the list in one go: back to the other end. */
+        bool wrap = scan_prev_valid && v.total > 2 && jump > v.total / 2;
+        bool further = v.down ? (mhz < scan_flash_mhz)
+                              : (mhz > scan_flash_mhz);
+
+        if (!scan_prev_valid || v.down != scan_prev_down || wrap ||
+            further)
+        {
+            _ui_scanFlash(v.freq, now);
+            scan_flash_mhz = mhz;
+        }
+        scan_prev_valid = true;
+        scan_prev_pos = v.pos;
+        scan_prev_down = v.down;
+    }
+
+    scan_dot_drawn = now / SCAN_DOT_MS;
+    scan_flash_drawn = now < scan_flash_until;
+    *flash = scan_flash_drawn && !v.mem;
+    *f = scan_flash_freq;
+    dots = (unsigned)(scan_dot_drawn % 4);
+    sniprintf(txt, len, "Scanning%.*s", (int)dots, "...");
+    return true;
+}
+
+/* A new dot, or the end of a frequency shown: the screen must redraw. */
+bool _ui_scanAnimDue(void)
+{
+    long long now = getTick();
+    scanView_t v;
+
+    if (!scan_is_on() || scan_dot_drawn < 0)
+        return false;
+    scan_view(&v);
+    if (v.phase != SCAN_SWEEP && v.phase != SCAN_CONFIRM)
+        return false;
+    return now / SCAN_DOT_MS != scan_dot_drawn ||
+           (now < scan_flash_until) != scan_flash_drawn;
+}
+
+/* "Scanning" and its dots, the word kept in place as the dots change. */
+static void _ui_drawScanning(uint16_t y, uint16_t h, const char *txt)
+{
+    const char *full = "Scanning...";
+    const char *text[1] = { full };
+    bool is_freq[1] = { false };
+    fontSize_t fs[1];
+    uint16_t w;
+    uint16_t x;
+    uint8_t asc;
+    uint8_t desc;
+    uint16_t base;
+
+    _ui_fitInfoFonts(fs, 1, h, text, is_freq, 0, FONT_SIZE_12PT);
+    w = gfx_getTextWidth(fs[0], full);
+    x = (CONFIG_SCREEN_WIDTH > w) ? (uint16_t)((CONFIG_SCREEN_WIDTH - w) / 2)
+                                  : 0;
+    asc = gfx_getFontAscent(fs[0]);
+    desc = gfx_getFontDescent(fs[0]);
+    base = (uint16_t)(y + asc);
+    if (h > asc + desc)
+        base = (uint16_t)(y + (h - asc - desc) / 2 + asc);
+    gfx_print((point_t){ (int16_t)x, (int16_t)base }, fs[0], TEXT_ALIGN_LEFT,
+              ui_theme()->focus, "%s", txt);
+}
+
 static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
                                 bool mem, bool ptt)
 {
@@ -1660,6 +1783,27 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     int n = 0;
     freq_t freq = ptt ? ch->tx_frequency : ch->rx_frequency;
     const uint16_t gap = 1;
+
+    if (info_scan && !ptt && h >= 8)
+    {
+        char txt[16];
+        bool flash;
+        freq_t ff;
+
+        if (_ui_scanShown(&flash, &ff, txt, sizeof(txt)))
+        {
+            if (!flash)
+            {
+                _ui_drawScanning(y, h, txt);
+                return;
+            }
+            /* The frequency reached, alone, as a VFO shows it. */
+            mem = false;
+            want_title = false;
+            want_freq = true;
+            freq = ff;
+        }
+    }
 
     label[0] = '\0';
     if (want_title && ch->name[0] != '\0')
@@ -2933,7 +3077,9 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
         uint16_t fb = (uint16_t)(y + h - (with_info ? line_h : 1));
         uint16_t fh = (fb > fy) ? (uint16_t)(fb - fy) : 0;
 
+        info_scan = _ui_scanSide(is_a);
         _ui_drawChannelInfo(fy, fh, ch, label_big, ptt && focused);
+        info_scan = false;
     }
 }
 
@@ -2976,7 +3122,9 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
         uint8_t tag_h = (uint8_t)(gfx_getFontAscent(FONT_SIZE_6PT) + 1);
         uint16_t info_y = (uint16_t)(y + tag_h);
         uint16_t info_h = (h > tag_h) ? (uint16_t)(h - tag_h) : 0;
+        info_scan = _ui_scanSide(is_a);
         _ui_drawChannelInfo(info_y, info_h, ch, mem, ptt && focused);
+        info_scan = false;
     }
 
     /* Side, mode, and RX/TX. Mode is always drawn. */
@@ -3170,7 +3318,9 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
             _ui_drawLastHeard((uint16_t)(info_bot - 2 -
                               gfx_getFontDescent(FONT_SIZE_6PT))))
             info_h = (uint16_t)(info_h - lh_h);
+        info_scan = scan_is_on();
         _ui_drawChannelInfo(info_y, info_h, ch, mem_mode, ptt);
+        info_scan = false;
     }
 }
 

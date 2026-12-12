@@ -157,6 +157,7 @@ extern void _ui_drawSettingsDmrListEdit(ui_state_t* ui_state);
 #endif
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern bool _ui_callCardDue(void);
+extern bool _ui_scanAnimDue(void);
 extern void _ui_reset_menu_anouncement_tracking();
 // TODO: get these from ui strings / currentLanguage
 const char *menu_items[] =
@@ -8612,6 +8613,12 @@ bool ui_updateGUI()
         (last_state.ui_screen == MAIN_VFO ||
          last_state.ui_screen == MAIN_MEM) &&
         _ui_callCardDue())
+        redraw_needed = true;
+    /* Scanning dots and the frequency shown at each MHz. */
+    if (!redraw_needed && !standby &&
+        (last_state.ui_screen == MAIN_VFO ||
+         last_state.ui_screen == MAIN_MEM) &&
+        _ui_scanAnimDue())
         redraw_needed = true;
 
     if(redraw_needed == false)
