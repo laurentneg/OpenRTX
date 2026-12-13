@@ -263,6 +263,18 @@ static void votePolarity(struct dmrLink *l, int vote)
 }
 
 /**
+ * The TACT of a CACH (AT, TC, LCSS, spread over bits 0, 4, 8, 12 and
+ * the Hamming(7,4) parity over 14, 18, 22) passes its parity
+ */
+static bool tactValid(const uint8_t *cach)
+{
+    uint8_t at = cach[0], tc = cach[CACH_TC], ls1 = cach[8], ls0 = cach[12];
+
+    return cach[14] == (at ^ tc ^ ls1) && cach[18] == (tc ^ ls1 ^ ls0) &&
+           cach[22] == (at ^ tc ^ ls0);
+}
+
+/**
  * The timeslot of a burst: from the CACH of a base station's downlink, kept
  * alternating when a CACH is misread; from the sync in direct mode.
  *
@@ -270,7 +282,17 @@ static void votePolarity(struct dmrLink *l, int vote)
  */
 static int slotOf(struct dmrLink *l, const struct dmrBurst *b)
 {
-    if (b->cachValid) {
+    /*
+     * A base station sync with a CACH whose TACT fails its parity (a
+     * simplex hotspot's filler, noise) says nothing of the slot: once
+     * the phase is known it keeps alternating, else the slot is unknown.
+     * Taking its TC bit as it came put a hotspot's calls on a slot at
+     * random, and the timeslot filter with them.
+     */
+    if (b->cachValid && !tactValid(b->cach)) {
+        if (l->phaseKnown)
+            return (int)((b->index + l->slotPhase) & 1);
+    } else if (b->cachValid) {
         uint8_t tc = b->cach[CACH_TC];
         if (!l->phaseKnown) {
             l->slotPhase = (uint8_t)(tc ^ (b->index & 1));
