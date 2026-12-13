@@ -860,6 +860,11 @@ class Codeplug {
             this.img[b + 89] = 0;
             this.img[b + 90] = 0;
         }
+        // P25 keeps its NAC where NXDN keeps its source ID: a channel
+        // that becomes P25 starts on $293, not on a stale NXDN ID
+        const d = CH_DV + i * CH_DV_SIZE;
+        if (mode === "P25" && this.img.length >= d + CH_DV_SIZE)
+            put16(this.img, d + 2, 0x293);
     }
 
     setNarrow(i, narrow) {

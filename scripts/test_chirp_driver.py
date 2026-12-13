@@ -469,6 +469,20 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(str(extra(mem, "p25_nac").value), "3F7")
         self.assertEqual(int(extra(mem, "p25_tg").value), 10200)
         self.assertEqual(bytes(r._img[d + 2:d + 4]), b"\xf7\x03")
+        # An NXDN channel with its source ID becomes P25: NAC $293, not
+        # the old ID; a NAC typed in the same edit wins
+        for typed, want in ((None, b"\x93\x02"), ("2A5", b"\xa5\x02")):
+            mem = r.get_memory(1)
+            extra(mem, "openmode").value.set_value("NXDN")
+            r.set_memory(mem)
+            d1 = cf.CH_DV
+            r._img[d1 + 2:d1 + 4] = (1234).to_bytes(2, "little")
+            mem = r.get_memory(1)
+            extra(mem, "openmode").value.set_value("P25")
+            if typed:
+                extra(mem, "p25_nac").value.set_value(typed)
+            r.set_memory(mem)
+            self.assertEqual(bytes(r._img[d1 + 2:d1 + 4]), want)
         # The description CHIRP does not show is still there
         p = cf.CHANNELS + (y - 1) * cf.CH_SIZE
         self.assertEqual(bytes(r._img[p + 48:p + 59]), b"description")

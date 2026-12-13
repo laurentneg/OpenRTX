@@ -112,6 +112,14 @@ if (cp.hasDv()) {
        "DMR channel");
     const nac = C.channelFields(62).find(([f]) => f.key === "p25_nac")[0];
     ok(nac.get(cp.img) === "293" || nac.get(cp.img).length === 3, "hex NAC");
+    cp.setMode(62, "NXDN");
+    C.put16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2, 1234);  // source ID
+    cp.setMode(62, "P25");
+    ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0x293,
+       "NXDN -> P25: NAC $293, not the NXDN ID");
+    nac.set(cp.img, "2A5");
+    cp.setMode(62, "P25");
+    ok(nac.get(cp.img).toUpperCase() === "2A5", "P25 -> P25 keeps the NAC");
 }
 
 // Swap keeps everything
