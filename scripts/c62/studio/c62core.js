@@ -1251,6 +1251,7 @@ class Ocpl {
             if (b.length < need) return null;
             const got = b[5 + plen] | (b[6 + plen] << 8);
             if (crcCcitt(b, 2, 5 + plen) !== got) {
+                this.badFrames = (this.badFrames || 0) + 1;
                 this.buf = b.slice(1);
                 continue;
             }
@@ -1337,6 +1338,7 @@ class Ocpl {
         this.span = span;
         this.maxRead = ver >= 2 ? 1024 : 512;
         if (pay.length >= 11) this.maxRead = u16(pay, 9) || 1024;
+        if (this.shrunk) this.maxRead = Math.min(this.maxRead, this.shrunk);
         this.maxWrite = ver >= 2 ? 4096 : 256;
         return {version: ver, size: size, page: page, span: span};
     }
@@ -1345,22 +1347,53 @@ class Ocpl {
         if (offset < 0 || length < 0 || offset + length > PART_SIZE)
             throw new RangeError("plage hors de la partition");
         const out = new Uint8Array(length);
-        let done = 0;
+        let done = 0, fails = 0;
         while (done < length) {
             const n = Math.min(this.maxRead, length - done);
             const off = offset + done;
             const p = new Uint8Array(6);
             put32(p, 0, off); put16(p, 4, n);
             const tmo = 500 + (n + 16) * 10000 / this.baud * 2;
-            const pay = await this.ask(ch("R"), p, ch("r"), tmo,
-                                       "lecture à 0x" + off.toString(16),
-                                       (q) => q.length >= 4 + n &&
-                                       u32(q, 0) === off);
+            await this.send(ch("R"), p);
+            let pay = null;
+            try {
+                pay = await this.waitFor(ch("r"), tmo, (q) =>
+                    q.length >= 4 + n && u32(q, 0) === off);
+            } catch (e) {
+                if (!(e instanceof LinkError)) throw e;
+                this.lastError = e.message;
+            }
+            if (!pay) {
+                // Silence: again, with smaller replies (a long reply the
+                // cable lost does not come back by itself)
+                this.flush();
+                this.misses = (this.misses || 0) + 1;
+                if (this.maxRead > 256) {
+                    this.maxRead >>= 1;
+                    this.shrunk = this.maxRead;
+                    continue;
+                }
+                if (++fails < this.retries) continue;
+                throw new LinkError("lecture à 0x" + off.toString(16) +
+                    " : pas de réponse, même par blocs de " + this.maxRead +
+                    " octets" + this.stats());
+            }
+            fails = 0;
             out.set(pay.subarray(4, 4 + n), done);
             done += n;
             if (progress) progress(done, length);
         }
         return out;
+    }
+
+    /* What went wrong on the line, for an error message. */
+    stats() {
+        const t = [];
+        if (this.badFrames) t.push(this.badFrames + " trame(s) reçue(s) " +
+                                   "corrompue(s)");
+        if (this.misses) t.push(this.misses + " réponse(s) manquée(s)");
+        if (this.lastError) t.push("dernière erreur : " + this.lastError);
+        return t.length ? " (" + t.join(", ") + ")" : "";
     }
 
     async writeRange(offset, data, progress) {
