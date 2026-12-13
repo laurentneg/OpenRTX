@@ -39,6 +39,9 @@
 /* Name of what the Auto mode is receiving now, or NULL. */
 static const char *_ui_autoHeard(void)
 {
+    /* A DMR call handed to the DMR receiver */
+    if (rtx_autoDmr())
+        return "DMR";
     switch (dv_link_auto_heard())
     {
         case DV_HEARD_DSTAR:
@@ -2197,7 +2200,9 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
         if (!st.dv_synced || st.dv_rx[0] == '\0')
             return false;
 #ifdef CONFIG_DVAUTO
-        if (m == OPMODE_AUTO)
+        if (m == OPMODE_AUTO && rtx_autoDmr())
+            m = OPMODE_DMR;
+        else if (m == OPMODE_AUTO)
         {
             switch (dv_link_auto_heard())
             {

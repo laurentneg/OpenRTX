@@ -93,6 +93,48 @@ static OpMode_P25 p25Mode;
 #ifdef CONFIG_DVAUTO
 static OpMode_AUTO autoMode;
 #endif
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_DMR_RX)
+#include "rtx/dv_auto.h"
+#include "protocols/DMR/DmrStatus.h"
+#include "interfaces/delays.h"
+/*
+ * Auto mode finds DMR with dv_link's 8 kHz receiver, which tells the
+ * mode but decodes DMR voice badly. Once it has found DMR, the DMR
+ * mode's receiver takes over the frequency, every colour code, slot and
+ * talkgroup heard, until the signal has been gone AUTO_DMR_QUIET_MS.
+ */
+#define AUTO_DMR_QUIET_MS 2000
+static volatile bool autoDmr;
+static long long autoDmrHeard;
+
+static void autoDmrEnter()
+{
+    autoMode.disable();
+    rtxStatus.opStatus = OFF;
+    currMode = &dmrMode;
+    dmrMode.enable();
+    autoDmr = true;
+    autoDmrHeard = getTick();
+}
+
+static void autoDmrLeave()
+{
+    autoDmr = false;
+    dmrMode.disable();
+    rtxStatus.opStatus = OFF;
+    currMode = &autoMode;
+    autoMode.enable();
+}
+#endif
+
+bool rtx_autoDmr()
+{
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_DMR_RX)
+    return autoDmr;
+#else
+    return false;
+#endif
+}
 #ifdef CONFIG_SONDE
 static OpMode_SONDE sondeMode;
 #endif
@@ -214,6 +256,21 @@ void rtx_task()
             reconfigure = true;
         }
     }
+
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_DMR_RX)
+    /*
+     * A new configuration ends the hand-over: back to Auto if it is
+     * still Auto (a new frequency is a new signal), else the switch below
+     * leaves the DMR receiver for the mode asked (or keeps it for DMR).
+     */
+    if(reconfigure && autoDmr)
+    {
+        if(rtxStatus.opMode == OPMODE_AUTO)
+            autoDmrLeave();
+        else
+            autoDmr = false;
+    }
+#endif
 
     if(reconfigure)
     {
@@ -390,6 +447,29 @@ void rtx_task()
      * Call is placed after RSSI update to allow handler's code have a fresh
      * version of the RSSI level.
      */
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_DMR_RX)
+    if(!spectrum_is_active() && rtxStatus.opMode == OPMODE_AUTO)
+    {
+        if(!autoDmr && currMode == &autoMode && rtxStatus.opStatus == RX &&
+           dv_link_auto_heard() == DV_HEARD_DMR)
+            autoDmrEnter();
+        else if(autoDmr)
+        {
+            struct dmrStatus ds;
+
+            dmr_getStatus(&ds);
+            if(ds.locked || ds.slot[0].active || ds.slot[1].active ||
+               ds.slot[2].active)
+                autoDmrHeard = getTick();
+            else if(getTick() - autoDmrHeard > AUTO_DMR_QUIET_MS)
+                autoDmrLeave();
+        }
+        /* Every colour code, talkgroup and slot: Auto is a monitor */
+        if(autoDmr)
+            rtxStatus.dmr_moni = 3;
+    }
+#endif
+
     currMode->update(&rtxStatus, reconfigure);
 
     /*

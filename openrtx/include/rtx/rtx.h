@@ -169,6 +169,14 @@ rssi_t rtx_getRssi();
  */
 bool rtx_rxSquelchOpen();
 
+/**
+ * Auto mode handed a DMR call to the DMR receiver (the one of the DMR
+ * mode): the call, its card and its voice are DMR's until it ends.
+ *
+ * @return true while Auto listens with the DMR receiver.
+ */
+bool rtx_autoDmr();
+
 #ifdef __cplusplus
 }
 #endif
