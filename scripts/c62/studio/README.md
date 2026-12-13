@@ -25,11 +25,18 @@ then open http://localhost:8000. Any static host over HTTPS works too.
 - **Ouvrir / Enregistrer .bin**: storage partition image (to flash at
   0x2B0000 only), a PC link read, or a full 4 MiB backup.
 - **Exporter / Importer CSV**: the columns of `scripts/c62_chirp.py`.
+- **Firmware** tab: flashes `zephyr.bin` at 0x0 and `dsp_firmware.bin`
+  at 0x100000 over the cskburn serial protocol (`csk.js`), radio in burn
+  mode. It checks the headers and SHA256SUMS, offers a verified 4 MiB
+  backup first, asks for confirmation, then checks each image by MD5 on
+  the radio. Nothing at or above 0x2B0000 can be written (`checkWrite`).
+  `burner.js` embeds cskburn's CSK6 RAM loader (Apache-2.0, see NOTICE).
 
 ## Tests
 
     node scripts/c62/studio/test_core.js [dump.bin]
     python3 scripts/c62/studio/test_studio.py dump.bin
+    node scripts/c62/studio/test_csk.js [firmware_dir]
 
 The second one checks the page's sealed image byte for byte against the
 Python tools, and that they read the page's edits back.
