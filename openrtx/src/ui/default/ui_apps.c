@@ -237,9 +237,11 @@ void ui_drawKiss(void)
     }
     y = (int16_t)(y + lh);
     if (st.host_bytes == 0)
-        snprintf(a, sizeof(a), "Host: nothing yet");
+        snprintf(a, sizeof(a), "%lu Bd  host: nothing yet",
+                 (unsigned long)kiss_tnc_baud());
     else
-        snprintf(a, sizeof(a), "Host: %lu B",
+        snprintf(a, sizeof(a), "%lu Bd  host: %lu B",
+                 (unsigned long)kiss_tnc_baud(),
                  (unsigned long)(st.host_bytes % 10000000u));
     textAt(3, y, small, grey, a);
     if (st.line_err != 0) {
@@ -256,7 +258,7 @@ void ui_drawKiss(void)
     snprintf(b, sizeof(b), "%d dBm", (int)rtx_getRssi());
     textRight(y, small, color_white, b);
     y = (int16_t)(y + gfx_getFontHeight(small) + 2);
-    textAt(3, y, small, color_dim, "2:test to host  3:RX only");
+    textAt(3, y, small, color_dim, "2:test 3:RX only 4:baud");
 }
 
 #endif /* CONFIG_KISS_TNC */

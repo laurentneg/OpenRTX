@@ -3792,6 +3792,8 @@ static void _ui_kissEvent(kbd_msg_t msg, bool *sync_rtx)
         kiss_tnc_sendTest(state.settings.callsign);
     else if (msg.keys & KEY_3)
         kiss_tnc_setRxOnly(!kiss_tnc_rxOnly());
+    else if (msg.keys & KEY_4)
+        kiss_tnc_nextBaud();
 }
 #endif
 
