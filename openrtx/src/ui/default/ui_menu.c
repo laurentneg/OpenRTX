@@ -1458,8 +1458,8 @@ static void _ui_macroCell(point_t row, uint8_t col, char key,
     gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, color_white, "%s", buf);
 }
 
-/* Short name of a mode, for the quick menu. */
-static const char *_ui_macroModeName(uint8_t mode)
+/* Short name of a mode, for the quick menu and its notices. */
+const char *_ui_macroModeName(uint8_t mode)
 {
     switch (mode)
     {
@@ -1505,9 +1505,11 @@ static void _ui_macroRowsOther(const channel_t *ch, point_t row2)
             _ui_macroCell(row2, 0, '4', v);
             break;
         case OPMODE_NXDN:
+            /* RAN: 1 up, the arrows down / up. */
             sniprintf(v, sizeof(v), "RAN%u", ch->nxdn_ran);
             _ui_macroCell(row1, 0, '1', v);
-            _ui_macroCell(row1, 1, '2', "TG+");
+            _ui_macroCell(row1, 1, '2', "TG-");
+            _ui_macroCell(row1, 2, '3', "TG+");
             _ui_macroCell(row2, 0, '4',
                           (ch->nxdn_96 & 0x40u) ? "12.5k" : "6.25k");
             break;
@@ -1522,7 +1524,8 @@ static void _ui_macroRowsOther(const channel_t *ch, point_t row2)
             break;
         }
         case OPMODE_DPMR:
-            _ui_macroCell(row1, 1, '2', "ID+");
+            _ui_macroCell(row1, 1, '2', "ID-");
+            _ui_macroCell(row1, 2, '3', "ID+");
             _ui_macroCell(row2, 0, '4', "");
             break;
         default:

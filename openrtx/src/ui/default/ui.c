@@ -2093,6 +2093,122 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
 static void _ui_toggleLock(void);
 static void _ui_copyVfo(bool *sync_rtx);
 
+static void _ui_quickNotice(const char *text);
+extern const char *_ui_macroModeName(uint8_t mode);
+
+/*
+ * The value a quick menu key just set, in the notice bubble: the
+ * operator sees what was chosen (a talkgroup and its contact name, a
+ * RAN, a DG-ID, a tone...).
+ */
+static void _ui_quickValue(const channel_t *ch, uint8_t key)
+{
+    char t[28];
+
+    t[0] = '\0';
+    switch (ch->mode)
+    {
+#ifdef CONFIG_DMR
+        case OPMODE_DMR:
+        {
+            bool priv = (ch->nxdn_96 & 0x90u) == 0x90u;
+
+            if (key == 1)
+                sniprintf(t, sizeof(t), "%s call", priv ? "Private"
+                                                         : "Group");
+            else if (key == 2 || key == 3)
+            {
+                uint32_t id = ch->dpmr_called & DMR_ID_MAX;
+                const char *n = dmr_contact_name(state.dmr.contacts, id,
+                                                 priv);
+
+                sniprintf(t, sizeof(t), "%s %lu%s%s", priv ? "ID" : "TG",
+                          (unsigned long)id, n != NULL ? " " : "",
+                          n != NULL ? n : "");
+            }
+            else if (key == 4)
+                sniprintf(t, sizeof(t), "Timeslot %u",
+                          ((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u);
+            break;
+        }
+#endif
+#ifdef CONFIG_NXDN
+        case OPMODE_NXDN:
+            if (key == 1)
+                sniprintf(t, sizeof(t), "RAN %u", ch->nxdn_ran);
+            else if (key == 2 || key == 3)
+                sniprintf(t, sizeof(t), "TG %u", ch->nxdn_dst);
+            else if (key == 4)
+                sniprintf(t, sizeof(t), "%s",
+                          (ch->nxdn_96 & 0x40u) ? "12.5 kHz" : "6.25 kHz");
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            if (key == 2 || key == 3)
+                sniprintf(t, sizeof(t), "ID %lu",
+                          (unsigned long)ch->dpmr_called);
+            break;
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+        {
+            static const char *dt[] = { "V/D1", "Data FR", "DN", "VW" };
+
+            if (key == 1)
+                sniprintf(t, sizeof(t), "%s", dt[ch->ysf_dt & 3]);
+            else if (key == 2 || key == 3)
+                sniprintf(t, sizeof(t), "DG-ID %u", ch->ysf_tx_dgid);
+            else if (key == 4)
+                sniprintf(t, sizeof(t), "%s",
+                          ch->ysf_narrow ? "Narrow" : "Wide");
+            break;
+        }
+#endif
+        case OPMODE_FM:
+        {
+            uint16_t tone = ctcss_tone[ch->fm.txTone];
+
+            if (key == 1)
+            {
+                static const char *tm[] = { "Tone off", "Tone RX",
+                                            "Tone TX", "Tone TX+RX" };
+
+                sniprintf(t, sizeof(t), "%s",
+                          tm[(ch->fm.txToneEn << 1) | ch->fm.rxToneEn]);
+            }
+            else if (key == 2 || key == 3)
+                sniprintf(t, sizeof(t), "CTCSS %u.%u", tone / 10,
+                          tone % 10);
+            else if (key == 4)
+                sniprintf(t, sizeof(t), "BW %s",
+                          ch->bandwidth == BW_25 ? "25 kHz" : "12.5 kHz");
+            break;
+        }
+        default:
+            break;
+    }
+    if (key == 5)
+        sniprintf(t, sizeof(t), "%s", _ui_macroModeName(ch->mode));
+    else if (key == 6)
+    {
+        if ((ch->power % 1000) / 100 == 0)
+            sniprintf(t, sizeof(t), "Power %uW",
+                      (unsigned)(ch->power / 1000));
+        else
+            sniprintf(t, sizeof(t), "Power %u.%uW",
+                      (unsigned)(ch->power / 1000),
+                      (unsigned)((ch->power % 1000) / 100));
+    }
+#ifdef CONFIG_SCREEN_BRIGHTNESS
+    else if (key == 7 || key == 8)
+        sniprintf(t, sizeof(t), "Brightness %u",
+                  (unsigned)state.settings.brightness);
+#endif
+    if (t[0] != '\0')
+        _ui_quickNotice(t);
+}
+
 static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 {
     channel_t *mch = dual_watch_focus_channel();
@@ -2165,10 +2281,11 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             break;
         case 2:
 #ifdef CONFIG_NXDN
+            /* NXDN: talkgroup down (2) / up (3), as DMR and C4FM. */
             if (mch->mode == OPMODE_NXDN)
             {
-                if (mch->nxdn_dst < 65519)
-                    mch->nxdn_dst++;
+                if (mch->nxdn_dst > 1)
+                    mch->nxdn_dst--;
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -2176,8 +2293,8 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #ifdef CONFIG_DPMR
             if (mch->mode == OPMODE_DPMR)
             {
-                if (mch->dpmr_called < 16777215u)
-                    mch->dpmr_called++;
+                if (mch->dpmr_called > 1u)
+                    mch->dpmr_called--;
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -2225,6 +2342,24 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             break;
 
         case 3:
+#ifdef CONFIG_NXDN
+            if (mch->mode == OPMODE_NXDN)
+            {
+                if (mch->nxdn_dst < 65519)
+                    mch->nxdn_dst++;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
+#ifdef CONFIG_DPMR
+            if (mch->mode == OPMODE_DPMR)
+            {
+                if (mch->dpmr_called < 16777215u)
+                    mch->dpmr_called++;
+                _ui_focusChannelChanged(mch, sync_rtx);
+                break;
+            }
+#endif
 #ifdef CONFIG_YSF
             /* C4FM: DG-ID up, receive and transmit together. */
             if (mch->mode == OPMODE_YSF)
@@ -2334,8 +2469,25 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             _ui_toggleLock();
             break;
     }
+    if (ui_state.input_number >= 1 && ui_state.input_number <= 8)
+        _ui_quickValue(mch, ui_state.input_number);
     if (msg.keys & KEY_0)
         _ui_copyVfo(sync_rtx);
+
+#ifdef CONFIG_NXDN
+    /* NXDN: the arrows take the RAN down / up (1 also takes it up). */
+    if (mch->mode == OPMODE_NXDN &&
+        (msg.keys & (KEY_LEFT | KEY_DOWN | KNOB_LEFT |
+                     KEY_RIGHT | KEY_UP | KNOB_RIGHT)))
+    {
+        bool down = (msg.keys & (KEY_LEFT | KEY_DOWN | KNOB_LEFT)) != 0;
+
+        mch->nxdn_ran = (uint8_t) ((mch->nxdn_ran + (down ? 63 : 1)) & 63);
+        _ui_focusChannelChanged(mch, sync_rtx);
+        _ui_quickValue(mch, 1);
+        return;
+    }
+#endif
 
     /*
      * The squelch is FM's (and Auto's): on a digital channel the arrows
@@ -2359,6 +2511,13 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             *sync_rtx = true;
             vp_announceSquelch(state.settings.sqlLevel, queueFlags);
         }
+        {
+            char t[16];
+
+            sniprintf(t, sizeof(t), "Squelch %u",
+                      (unsigned)state.settings.sqlLevel);
+            _ui_quickNotice(t);
+        }
     }
 
 #if defined(PLATFORM_TTWRPLUS)
@@ -2375,6 +2534,13 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             state.settings.sqlLevel += 1;
             *sync_rtx = true;
             vp_announceSquelch(state.settings.sqlLevel, queueFlags);
+        }
+        {
+            char t[16];
+
+            sniprintf(t, sizeof(t), "Squelch %u",
+                      (unsigned)state.settings.sqlLevel);
+            _ui_quickNotice(t);
         }
     }
 }
@@ -3286,7 +3452,8 @@ static void _ui_scanStopped(bool keep, bool *sync_rtx)
 
 /* Name of the range a VFO scan went on with, shown for a while. */
 #define RANGE_BUBBLE_MS 1500
-static char      range_bubble[16];
+#define QUICK_BUBBLE_MS 1000
+static char      range_bubble[28];
 static long long range_bubble_end;
 
 static bool _ui_scanIsVfo(void)
@@ -3311,6 +3478,13 @@ static void _ui_mainNotice(const char *text)
 {
     sniprintf(range_bubble, sizeof(range_bubble), "%s", text);
     range_bubble_end = getTick() + RANGE_BUBBLE_MS;
+}
+
+/* The value a quick menu key set, about a second, over the menu. */
+static void _ui_quickNotice(const char *text)
+{
+    sniprintf(range_bubble, sizeof(range_bubble), "%s", text);
+    range_bubble_end = getTick() + QUICK_BUBBLE_MS;
 }
 
 /* Keypad lock: long *, or MONI + 9. */
@@ -9059,15 +9233,17 @@ bool ui_updateGUI()
     /* Channel number being typed. */
     if (_ui_numShown())
         _ui_drawNumEntry();
-    else if (_ui_isMainScreen(state.ui_screen) &&
+    else if (!macro_menu && _ui_isMainScreen(state.ui_screen) &&
              getTick() < range_bubble_end)
         _ui_drawBubble(range_bubble);
 
-    // If MACRO menu is active draw it
+    // If MACRO menu is active draw it, the value just set over it
     if(macro_menu)
     {
         _ui_drawDarkOverlay();
         _ui_drawMacroMenu(&ui_state);
+        if (getTick() < range_bubble_end)
+            _ui_drawBubble(range_bubble);
     }
 
     if (ui_state.tx_prohibit_until != 0 &&
