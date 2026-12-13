@@ -303,7 +303,10 @@ static int fakeCall(void *_self, int _argc, char **_argv)
     static const struct { const char *name; uint8_t mode; } modes[] = {
         { "DMR", OPMODE_DMR },     { "NXDN", OPMODE_NXDN },
         { "YSF", OPMODE_YSF },     { "DSTAR", OPMODE_DSTAR },
-        { "DPMR", OPMODE_DPMR },
+        { "DPMR", OPMODE_DPMR },   { "M17", OPMODE_M17 },
+#ifdef CONFIG_TETRA
+        { "TETRA", OPMODE_TETRA },
+#endif
     };
     static const char *const keys[5] = { "my=", "sfx=", "ur=", "r1=",
                                          "r2=" };

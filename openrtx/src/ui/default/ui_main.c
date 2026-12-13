@@ -182,12 +182,8 @@ static void _ui_drawTetraInfo(void)
             _ui_printWithSymbol(layout.line4_pos, layout.line4_symbol_size,
                                 SYMBOL_LOCK, layout.line4_font, enc, 1);
         } else {
-            const char *voice = ts.voice ? "Voice" : "Idle";
-            snprintf(a, sizeof(a), "%s, call %u", voice, ts.callId);
-            const char *state[] = { a, voice };
-            _ui_printFit(layout.line4_pos, layout.line4_font, pad,
-                         ts.callId != 0 ? state : state + 1,
-                         ts.callId != 0 ? 2 : 1);
+            const char *voice[] = { ts.voice ? "Voice" : "Idle" };
+            _ui_printFit(layout.line4_pos, layout.line4_font, pad, voice, 1);
         }
         return;
     }
@@ -261,18 +257,8 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
         return;
     }
 
-    /* Phase error, carrier offset, lost blocks, resyncs. Small, so
-     * the VFO or channel chip above this line stays readable. */
+    /* The demodulator figures are in the log, not on the screen. */
     ui_state->m17_meta_text_scroll_position = 0;
-    char a[40], b[40], c[24], d[8];
-    snprintf(a, sizeof(a), "e%u%% %+dHz o%u r%u", ts.phaseErr, ts.carrierHz,
-             ts.overruns, ts.resyncs);
-    snprintf(b, sizeof(b), "e%u%% %+d o%u r%u", ts.phaseErr, ts.carrierHz,
-             ts.overruns, ts.resyncs);
-    snprintf(c, sizeof(c), "e%u%% %+dHz", ts.phaseErr, ts.carrierHz);
-    snprintf(d, sizeof(d), "e%u%%", ts.phaseErr);
-    const char *demod[] = { a, b, c, d };
-    _ui_printFit(layout.line1_pos, FONT_SIZE_5PT, pad, demod, 4);
 }
 #endif
 
@@ -2053,6 +2039,12 @@ static const char *_ui_modeShortName(uint8_t mode)
             return "D-STAR";
         case OPMODE_DPMR:
             return "dPMR";
+        case OPMODE_M17:
+            return "M17";
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+            return "TETRA";
+#endif
         default:
             return "";
     }
@@ -2067,6 +2059,44 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
 #ifdef PLATFORM_LINUX
     if (emulator_fakeCall(mode, text, len))
         return true;
+#endif
+#ifdef CONFIG_M17
+    /* M17: the LSF heard, "SRC > DST" */
+    if (last_state.channel.mode == OPMODE_M17)
+    {
+        rtxStatus_t st = rtx_getCurrentStatus();
+
+        if (st.opMode != OPMODE_M17 || !st.lsfOk)
+            return false;
+        *mode = OPMODE_M17;
+        sniprintf(text, len, "%.9s > %.9s",
+                  (st.M17_src[0] != '\0') ? st.M17_src : "---",
+                  st.M17_dst);
+        return true;
+    }
+#endif
+#ifdef CONFIG_TETRA
+    /* TETRA: talking party and called group ("G" GSSI) or ISSI */
+    if (last_state.channel.mode == OPMODE_TETRA)
+    {
+        struct tetraStatus ts;
+        char who[12];
+
+        tetra_getStatus(&ts);
+        if (!_ui_tetraCallShown(&ts))
+            return false;
+        *mode = OPMODE_TETRA;
+        if (ts.talker != 0)
+            sniprintf(who, sizeof(who), "%lu", (unsigned long)ts.talker);
+        else
+            sniprintf(who, sizeof(who), "---");
+        if (ts.callDst != 0)
+            sniprintf(text, len, "%s > %s%lu", who, ts.callGroup ? "G" : "",
+                      (unsigned long)ts.callDst);
+        else
+            sniprintf(text, len, "%s", who);
+        return true;
+    }
 #endif
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
     {
@@ -2402,6 +2432,21 @@ static bool _ui_dstarFields(callCard_t *c, const char *my, const char *sfx,
 }
 
 /* Fill the card from the decoder text, the channel and Auto. */
+#ifdef CONFIG_TETRA
+/* Label of a group of the TETRA directory, NULL if it has none. */
+static const char *_ui_tetraGroupLabel(uint32_t gssi)
+{
+    for (int i = 0; i < TETRA_GROUP_MAX; i++)
+    {
+        const tetraGroup_t *g = &last_state.tetra_groups[i];
+
+        if (g->gssi == gssi && gssi != 0 && g->name[0] != '\0')
+            return g->name;
+    }
+    return NULL;
+}
+#endif
+
 static bool _ui_callCard(callCard_t *c)
 {
     char text[24];
@@ -2429,7 +2474,12 @@ static bool _ui_callCard(callCard_t *c)
         while (*rest == ' ')
             rest++;
         sp = strchr(rest, ' ');
-        if (sp == NULL || mode == OPMODE_DMR || mode == OPMODE_DSTAR)
+        if (sp == NULL || mode == OPMODE_DMR || mode == OPMODE_DSTAR ||
+            mode == OPMODE_M17
+#ifdef CONFIG_TETRA
+            || mode == OPMODE_TETRA
+#endif
+            )
             sp = rest + strlen(rest);
         _ui_copyTrim(dst, sizeof(dst), rest, sp);
         _ui_copyTrim(extra, sizeof(extra), sp, sp + strlen(sp));
@@ -2644,6 +2694,79 @@ static bool _ui_callCard(callCard_t *c)
 #endif
             break;
         }
+
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+        {
+            rtxStatus_t st = rtx_getCurrentStatus();
+            char mod = _ui_rxModuleLetter(dst);
+
+            sniprintf(c->caller, sizeof(c->caller), "%s", src);
+            if (dst[0] == '\0' || strcmp(dst, "ALL") == 0)
+                sniprintf(c->dest, sizeof(c->dest), "ALL");
+            else
+                sniprintf(c->dest, sizeof(c->dest), "%s", dst);
+            if (st.opMode == OPMODE_M17 && st.lsfOk)
+            {
+                _ui_addChip(c, "CAN %u", (unsigned)st.M17_can_rx);
+                if (mod == 0)
+                    mod = _ui_rxModuleLetter(st.M17_refl);
+                if (st.M17_link[0] != '\0')
+                    sniprintf(c->name, sizeof(c->name), "via %.9s",
+                              st.M17_link);
+                if (st.M17_meta_text[0] != '\0')
+                    sniprintf(c->msg, sizeof(c->msg), "%.21s",
+                              st.M17_meta_text);
+            }
+            if (mod != 0)
+                _ui_addChip(c, "Module %c", mod);
+            /* A callsign: not looked up as a number */
+            dst[0] = '\0';
+            break;
+        }
+#endif
+
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+        {
+            struct tetraStatus ts;
+            bool grp = (dst[0] == 'G');
+            const char *num = grp ? dst + 1 : dst;
+
+            tetra_getStatus(&ts);
+            sniprintf(c->caller, sizeof(c->caller), "%s", src);
+            if (num[0] != '\0' && _ui_allDigits(num))
+            {
+                uint32_t id = (uint32_t)strtoul(num, NULL, 10);
+                const char *label = grp ? _ui_tetraGroupLabel(id) : NULL;
+
+                if (label != NULL)
+                {
+                    /* The label set in Settings > TETRA > Groups */
+                    sniprintf(c->dest, sizeof(c->dest), "%.16s", label);
+                    _ui_addChip(c, "GSSI %lu", (unsigned long)id);
+                }
+                else
+                {
+                    sniprintf(c->dest, sizeof(c->dest), "%s %lu",
+                              grp ? "GSSI" : "ISSI", (unsigned long)id);
+                }
+                /* Contacts: the database looks up the bare number */
+                memmove(dst, num, strlen(num) + 1);
+                if (label != NULL)
+                    dst[0] = '\0';
+            }
+            if (ts.sync && ts.dmo)
+                _ui_addChip(c, "DMO");
+            else if (ts.sync && ts.cell)
+                _ui_addChip(c, "%u-%u", (unsigned)ts.mcc, (unsigned)ts.mnc);
+            if (ts.callEncrypted)
+                _ui_addChip(c, "Encrypted");
+            else if (ts.sync && !ts.voice)
+                _ui_addChip(c, "Idle");
+            break;
+        }
+#endif
 
         default:
             /* dPMR: own and called IDs */
