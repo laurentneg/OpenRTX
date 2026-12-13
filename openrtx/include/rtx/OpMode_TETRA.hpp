@@ -34,10 +34,11 @@ public:
         return OPMODE_TETRA;
     }
 
-    virtual bool rxSquelchOpen() override
-    {
-        return false;
-    }
+    /**
+     * A DMO transmission is locked, or voice is heard on a TMO cell (its
+     * control channel alone never goes quiet).
+     */
+    virtual bool rxSquelchOpen() override;
 
 private:
     void reset();
