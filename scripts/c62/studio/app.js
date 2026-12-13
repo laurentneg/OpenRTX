@@ -229,6 +229,9 @@ async function readRadio() {
                 ((Date.now() - t0) / 1000).toFixed(1) + " s");
         }
         if (what !== "cfg") got = await readContacts(link);
+        if (link.misses || link.badFrames)
+            log("ligne série" + link.stats() + " ; lecture finie par blocs " +
+                "de " + link.maxRead + " octets");
         if (data) {
             const part = new Uint8Array(C.PART_SIZE).fill(0xFF);
             part.set(data);
