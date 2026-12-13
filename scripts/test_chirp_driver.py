@@ -453,13 +453,14 @@ class DriverTest(unittest.TestCase):
         mem = r.get_memory(y)
         self.assertEqual(str(extra(mem, "ysf_dest").value), "F1ZXX")
         self.assertEqual(str(extra(mem, "ysf_dt").value), "DN")
-        # P25: NAC in hexadecimal (0 shows the default, $293), talkgroup
+        # P25: NAC in hexadecimal (000 is the default: any NAC, sends
+        # $293), talkgroup
         q = cf.OPEN_MODES.index("P25") + 1
         mem = r.get_memory(q)
         d = cf.CH_DV + (q - 1) * cf.CH_DV_SIZE
         r._img[d + 2:d + 4] = b"\x00\x00"
         mem = r.get_memory(q)
-        self.assertEqual(str(extra(mem, "p25_nac").value), "293")
+        self.assertEqual(str(extra(mem, "p25_nac").value), "000")
         r.set_memory(mem)
         self.assertEqual(bytes(r._img[d + 2:d + 4]), b"\x00\x00")
         extra(mem, "p25_nac").value.set_value("3F7")
@@ -469,9 +470,9 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(str(extra(mem, "p25_nac").value), "3F7")
         self.assertEqual(int(extra(mem, "p25_tg").value), 10200)
         self.assertEqual(bytes(r._img[d + 2:d + 4]), b"\xf7\x03")
-        # An NXDN channel with its source ID becomes P25: NAC $293, not
+        # An NXDN channel with its source ID becomes P25: default NAC, not
         # the old ID; a NAC typed in the same edit wins
-        for typed, want in ((None, b"\x93\x02"), ("2A5", b"\xa5\x02")):
+        for typed, want in ((None, b"\x00\x00"), ("293", b"\x93\x02")):
             mem = r.get_memory(1)
             extra(mem, "openmode").value.set_value("NXDN")
             r.set_memory(mem)

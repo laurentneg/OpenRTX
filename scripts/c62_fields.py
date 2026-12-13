@@ -67,7 +67,7 @@ class Field:
 
     def __init__(self, key, label, area, off, kind, fmt="B", shift=0,
                  width=None, lo=0, hi=None, options=None, size=0,
-                 pad=b"\x00", values=None, default=None):
+                 pad=b"\x00", values=None, default=None, zero=None):
         self.key = key
         self.label = label
         self.area = area
@@ -82,6 +82,7 @@ class Field:
         self.size = size
         self.pad = pad
         self.default = default
+        self.zero = zero
         nbits = 8 * struct.calcsize(fmt)
         if width is None:
             width = nbits
@@ -131,9 +132,12 @@ class Field:
             return ";".join(str(i + 1) for i in range(self.width)
                             if raw & (1 << i))
         if self.kind == "hex":
+            # zero: the text of 0, also shown for a value past hi
+            if self.zero is not None and (raw == 0 or raw > self.hi):
+                return self.zero
             if raw == 0 and self.default is not None:
                 raw = self.default
-            return "%0*X" % ((self.width + 3) // 4, raw)
+            return "%0*X" % ((self.hi.bit_length() + 3) // 4, raw)
         return raw
 
     def set(self, buf, value):
@@ -452,8 +456,9 @@ def channel_fields(index):
         (F("tetra_issi", "TETRA ISSI", "img", p + 94, "int", fmt="I",
            hi=16777215), ("T",)),
         # P25 keeps its NAC in the NXDN source, its talkgroup in dPMR's
-        (F("p25_nac", "P25 NAC (hex; 293 default, F7E any)", "img", d + 2,
-           "hex", fmt="H", width=12, default=0x293), ("P25",)),
+        (F("p25_nac", "P25 NAC (hex; 000 = default: any RX, TX 293; "
+           "F7E any)", "img", d + 2, "hex", fmt="H", hi=0xFFF,
+           zero="000"), ("P25",)),
         (F("p25_tg", "P25 talkgroup", "img", d + 48, "int", fmt="I",
            hi=65535), ("P25",)),
     ]
