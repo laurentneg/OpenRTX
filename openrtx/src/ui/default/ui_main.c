@@ -3699,10 +3699,6 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
         _ui_drawChip((uint16_t)(CONFIG_SCREEN_WIDTH - pad - sw), y,
                      ui_theme()->rx, "RX");
     }
-    /* Between the chips and the channel text. */
-    _ui_drawScanProgress(pad, (uint16_t)(y + (quiet ? 2 : 15)),
-                         (uint16_t)(CONFIG_SCREEN_WIDTH - 2 * pad), true);
-
     /*
      * Everything under the status chips is for the channel text.
      * Label takes the largest font, then frequency, then the number.
@@ -3720,6 +3716,17 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
             _ui_drawLastHeard((uint16_t)(info_bot - 2 -
                               gfx_getFontDescent(FONT_SIZE_6PT))))
             info_h = (uint16_t)(info_h - lh_h);
+        /*
+         * Scan progress under the channel text (and above the last
+         * call): at the top it covered the SCAN chip and "Scanning".
+         */
+        if (scan_is_on() && info_h >= 30)
+        {
+            info_h = (uint16_t)(info_h - 9);
+            _ui_drawScanProgress(pad, (uint16_t)(info_y + info_h + 2),
+                                 (uint16_t)(CONFIG_SCREEN_WIDTH - 2 * pad),
+                                 true);
+        }
         info_scan = scan_is_on();
         _ui_drawChannelInfo(info_y, info_h, ch, mem_mode,
                             last_state.channel_index, ptt);
