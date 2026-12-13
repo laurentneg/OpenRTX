@@ -64,8 +64,9 @@ bool dual_watch_rx_active(void)
     {
         struct tetraStatus ts;
         tetra_getStatus(&ts);
-        /* Voice traffic only — cell sync must not pin the dwell. */
-        return ts.voice;
+        /* Voice traffic only — cell sync must not pin the dwell. A DMO
+         * channel is locked only while someone transmits. */
+        return ts.voice || (ts.sync && ts.dmo);
     }
 #endif
 
@@ -78,9 +79,23 @@ bool dual_watch_rx_active(void)
     if (state.channel.mode == OPMODE_DSTAR ||
         state.channel.mode == OPMODE_NXDN ||
         state.channel.mode == OPMODE_DPMR ||
-        state.channel.mode == OPMODE_YSF ||
-        state.channel.mode == OPMODE_DMR)
+        state.channel.mode == OPMODE_YSF)
         return dv_io_synced();
+#endif
+#if defined(CONFIG_DMR_RX)
+    /*
+     * DMR receives with its own receiver (OpMode_DMR), not dv_link:
+     * dv_io_synced() stayed false and scan never stopped on DMR.
+     */
+    if (state.channel.mode == OPMODE_DMR)
+        return rtx_rxSquelchOpen();
+#elif defined(DW_DV)
+    if (state.channel.mode == OPMODE_DMR)
+        return dv_io_synced();
+#endif
+#ifdef CONFIG_P25_RX
+    if (state.channel.mode == OPMODE_P25)
+        return rtx_rxSquelchOpen();
 #endif
 #ifdef CONFIG_DVAUTO
     /* Auto: a digital call or FM audio holds the side. */

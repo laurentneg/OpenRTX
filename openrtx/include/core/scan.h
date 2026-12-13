@@ -30,6 +30,9 @@ extern "C" {
 #define SCAN_CONFIRM_ANALOG_MS 150
 #define SCAN_CONFIRM_M17_MS    300
 #define SCAN_CONFIRM_DV_MS     600
+/* TETRA: burst sync on DMO, and on a TMO cell the time for its voice
+ * (traffic seen within a second) to show */
+#define SCAN_CONFIRM_TETRA_MS  1500
 
 /*
  * Probe threshold of a digital channel (not Auto). The digital modes have

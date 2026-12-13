@@ -63,11 +63,8 @@ static freq_t entry_freq(uint16_t e)
 
 static bool keep_for_scan(const channel_t *ch)
 {
-#ifdef CONFIG_TETRA
-    /* The TETRA control channel never goes quiet: not scanned yet. */
-    if (ch->mode == OPMODE_TETRA)
-        return false;
-#endif
+    /* TETRA: a DMO channel stops the scan while locked, a TMO cell only
+     * on voice (OpMode_TETRA::rxSquelchOpen), within SCAN_CONFIRM_TETRA_MS */
     return (valid_ch == NULL) || valid_ch(ch);
 }
 
@@ -92,6 +89,8 @@ static bool mode_is_dv(uint8_t mode)
         case OPMODE_NXDN:
         case OPMODE_DPMR:
         case OPMODE_YSF:
+        case OPMODE_P25:
+        case OPMODE_TETRA:
             return true;
         default:
             return false;
@@ -142,6 +141,10 @@ static uint32_t confirm_ms(uint8_t mode)
 #ifdef CONFIG_M17
         case OPMODE_M17:
             return SCAN_CONFIRM_M17_MS;
+#endif
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+            return SCAN_CONFIRM_TETRA_MS;
 #endif
         default:
             return SCAN_CONFIRM_DV_MS;
@@ -401,11 +404,6 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
         dual_watch_swap(sync_rtx);
         *sync_rtx = true;
     }
-#ifdef CONFIG_TETRA
-    if (!state.channel_is_mem && state.channel.mode == OPMODE_TETRA)
-        return false;
-#endif
-
     valid_ch = valid;
     home = state.channel;
     home_is_mem = state.channel_is_mem;
