@@ -1,0 +1,1399 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+/*
+ * C62 Studio core: the storage partition layout (port of
+ * scripts/c62_chirp.py and scripts/c62_fields.py) and the OCPL PC link
+ * protocol (port of scripts/c62_codeplug.py). No DOM here, so Node can
+ * run it for the tests (test_core.js).
+ */
+(function (root) {
+"use strict";
+
+const MAGIC = 0x584E504F;
+const PART_OFF = 0x2B0000;
+const PART_SIZE = 0xA0000;
+const PAGE = 4096;
+const CH_COUNT = 64;
+const CH_SIZE = 100;
+const HDR_SIZE = 16;
+const VERSION_SIZES = {4: 7232, 5: 7348, 6: 10780, 7: 11428, 8: 11460};
+const SLOTS_OFF = 0x4000;
+const SLOT_SPAN = 12288;
+const SLOTS_END = 0xA000;
+const CH_DV = 7452;
+const CH_DV_SIZE = 52;
+const ID_OFF = 0xC000;
+const ID_MAGIC = [0x4F, 0x49, 0x44, 0x31];   // "OID1"
+const ID_REC = 48;
+const ID_MAX = 8;
+const ID_TABLE = ID_REC * ID_MAX + 4;
+const ID_AREA = ID_TABLE + CH_COUNT + 4;
+const SL_OFF = 0xE000;
+const SL_MAGIC = [0x4F, 0x53, 0x4C, 0x31];   // "OSL1"
+const RANGES_SIZE = 388;
+const BANK_REC = 28;
+const BANK_MAX = 10;
+const BANK_LABEL = 10;
+const BANKS_OFF = RANGES_SIZE;
+const SKIP_OFF = BANKS_OFF + BANK_REC * BANK_MAX;
+const BANKS_FLAGS = SKIP_OFF + 16;
+const SL_AREA = RANGES_SIZE + BANK_REC * BANK_MAX + 20;
+const SETTINGS = 8;
+const CH_USED = 768;
+const CHANNELS = 832;
+const CALLSIGN = SETTINGS + 6;
+const CODEPLUG_SPAN = 0x10000;
+
+// c62_fields.py
+const SETTINGS_PREFIX = 90;
+const SETTINGS_TAIL = 11428;
+const TETRA_GROUPS = 304;
+const TETRA_LISTS = 624;
+const DV = 7232;
+const DMR = 10780;
+const TETRA_GROUP_MAX = 16;
+const TETRA_LIST_MAX = 8;
+const DMR_CONTACT_MAX = 32;
+const DMR_LIST_MAX = 8;
+const SCAN_RANGE_MAX = 16;
+
+const OPEN_MODES = {FM: 1, DMR: 2, M17: 3, T: 4, AM: 5, DSTAR: 6, NXDN: 7,
+                    DPMR: 8, USB: 9, LSB: 10, YSF: 11, AUTO: 12, P25: 15};
+const OPEN_NAME = {};
+for (const k in OPEN_MODES) OPEN_NAME[OPEN_MODES[k]] = k;
+const MODE_LIST = ["FM", "AM", "USB", "LSB", "DMR", "M17", "T", "DSTAR",
+                   "NXDN", "DPMR", "YSF", "P25", "AUTO"];
+const MODE_LABEL = {FM: "FM", AM: "AM", USB: "USB", LSB: "LSB", DMR: "DMR",
+                    M17: "M17", T: "TETRA", DSTAR: "D-STAR", NXDN: "NXDN",
+                    DPMR: "dPMR", YSF: "C4FM", P25: "P25", AUTO: "Auto"};
+const CHIRP_MODE = {AM: "AM", USB: "USB", LSB: "LSB", DMR: "DMR",
+                    DSTAR: "DV", YSF: "DN", NXDN: "NXDN", P25: "P25",
+                    AUTO: "Auto", M17: "DIG", T: "DIG", DPMR: "DIG"};
+const FROM_CHIRP = {FM: "FM", NFM: "FM", WFM: "FM", AM: "AM", NAM: "AM",
+                    USB: "USB", LSB: "LSB", DMR: "DMR", DV: "DSTAR",
+                    DN: "YSF", NXDN: "NXDN", P25: "P25", AUTO: "AUTO"};
+const TONES = [
+    67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8,
+    97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8, 123.0, 127.3, 131.8,
+    136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9, 171.3,
+    173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5,
+    206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
+];
+const TIMERS = ["Off", "5 s", "10 s", "15 s", "20 s", "25 s", "30 s",
+                "1 min", "2 min", "3 min", "4 min", "5 min", "15 min",
+                "30 min", "45 min", "1 h"];
+const CSV_COLUMNS = ["Location", "Name", "Frequency", "Duplex", "Offset",
+                     "Tone", "rToneFreq", "cToneFreq", "Mode", "Power",
+                     "OpenMode", "Can", "Module", "Identity", "Skip",
+                     "Banks"];
+
+// ------------------------------------------------------------ helpers
+
+function crcCcitt(data, start, end) {
+    let crc = 0;
+    start = start || 0;
+    end = end === undefined ? data.length : end;
+    for (let i = start; i < end; i++) {
+        let x = ((crc >> 8) ^ data[i]) & 0xFF;
+        x ^= x >> 4;
+        crc = ((crc << 8) ^ (x << 12) ^ (x << 5) ^ x) & 0xFFFF;
+    }
+    return crc;
+}
+
+function u16(b, o) { return b[o] | (b[o + 1] << 8); }
+function u32(b, o) {
+    return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+}
+function put16(b, o, v) { b[o] = v & 0xFF; b[o + 1] = (v >> 8) & 0xFF; }
+function put32(b, o, v) {
+    v = v >>> 0;
+    b[o] = v & 0xFF; b[o + 1] = (v >>> 8) & 0xFF;
+    b[o + 2] = (v >>> 16) & 0xFF; b[o + 3] = (v >>> 24) & 0xFF;
+}
+function eqBytes(b, o, arr) {
+    for (let i = 0; i < arr.length; i++) if (b[o + i] !== arr[i]) return false;
+    return true;
+}
+
+function cstr(b, o, size) {
+    let s = "";
+    for (let i = 0; i < size; i++) {
+        const c = b[o + i];
+        if (c === 0) break;
+        s += String.fromCharCode(c);
+    }
+    return s;
+}
+
+function putCstr(b, o, size, text) {
+    const n = Math.min(size, text.length);
+    for (let i = 0; i < size; i++)
+        b[o + i] = i < n ? (text.charCodeAt(i) & 0xFF) : 0;
+}
+
+function concat(a, b) {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+}
+
+// ------------------------------------------------------------ fields
+
+const FMT = {B: [1, false], b: [1, true], H: [2, false], I: [4, false]};
+
+/*
+ * A value in one area ("img", "ids", "sl"), as in c62_fields.Field:
+ * written back only when it changes, so unchanged bytes stay.
+ */
+class Field {
+    constructor(key, label, area, off, kind, o) {
+        o = o || {};
+        this.key = key;
+        this.label = label;
+        this.area = area;
+        this.off = off;
+        this.kind = kind;
+        this.fmt = o.fmt || "B";
+        this.shift = o.shift || 0;
+        this.lo = o.lo || 0;
+        this.options = o.options || null;
+        this.values = o.values || null;
+        this.size = o.size || 0;
+        this.padSpace = !!o.padSpace;
+        this.def = o.def;
+        const nbits = 8 * FMT[this.fmt][0];
+        this.nbits = nbits;
+        this.width = o.width === undefined ? nbits : o.width;
+        if (o.hi !== undefined) this.hi = o.hi;
+        else if (this.options) this.hi = this.options.length - 1;
+        else this.hi = Math.pow(2, this.width) - 1;
+    }
+
+    fits(buf) {
+        if (!buf) return false;
+        const n = this.kind === "str" ? this.size : FMT[this.fmt][0];
+        return this.off + n <= buf.length;
+    }
+
+    word(buf) {
+        const o = this.off;
+        switch (this.fmt) {
+        case "B": return buf[o];
+        case "b": return buf[o] > 127 ? buf[o] - 256 : buf[o];
+        case "H": return u16(buf, o);
+        default: return u32(buf, o);
+        }
+    }
+
+    putWord(buf, v) {
+        const o = this.off;
+        switch (this.fmt) {
+        case "B": case "b": buf[o] = v & 0xFF; break;
+        case "H": put16(buf, o, v); break;
+        default: put32(buf, o, v);
+        }
+    }
+
+    raw(buf) {
+        const w = this.word(buf);
+        if (this.fmt === "b" || this.width >= this.nbits) return w;
+        return Math.floor(w / Math.pow(2, this.shift)) %
+               Math.pow(2, this.width);
+    }
+
+    putRaw(buf, value) {
+        if (this.fmt === "b" || this.width >= this.nbits) {
+            this.putWord(buf, value);
+            return;
+        }
+        const w = this.word(buf);
+        const mask = (((Math.pow(2, this.width) - 1) * Math.pow(2, this.shift))
+                      >>> 0);
+        const v = ((value * Math.pow(2, this.shift)) >>> 0) & mask;
+        this.putWord(buf, ((w & ~mask) | v) >>> 0);
+    }
+
+    get(buf) {
+        if (this.kind === "str") {
+            let t = "";
+            for (let i = 0; i < this.size; i++) {
+                const c = buf[this.off + i];
+                if (c === 0) break;
+                t += (c >= 32 && c < 127) ? String.fromCharCode(c) : " ";
+            }
+            return this.padSpace ? t.replace(/ +$/, "") : t;
+        }
+        let raw = this.raw(buf);
+        switch (this.kind) {
+        case "bool": return raw !== 0;
+        case "list":
+            if (this.values) {
+                const i = this.values.indexOf(raw);
+                return i < 0 ? 0 : i;
+            }
+            return Math.min(raw, this.options.length - 1);
+        case "mask": {
+            const out = [];
+            for (let i = 0; i < this.width; i++)
+                if (Math.floor(raw / Math.pow(2, i)) % 2) out.push(i + 1);
+            return out.join(";");
+        }
+        case "hex":
+            if (raw === 0 && this.def !== undefined) raw = this.def;
+            return raw.toString(16).toUpperCase()
+                .padStart(Math.ceil(this.width / 4), "0");
+        default: return raw;
+        }
+    }
+
+    /* Write value if it differs from what the bytes say. Throws on a
+     * value out of range. */
+    set(buf, value) {
+        if (this.kind === "int" || this.kind === "list") {
+            if (typeof value === "string" && value.trim() !== "")
+                value = Number(value.trim());
+        }
+        if (this.get(buf) === value) return false;
+        if (this.kind === "str") {
+            let t = String(value).slice(0, this.size);
+            if (this.padSpace) t = t.padEnd(this.size, " ");
+            putCstr(buf, this.off, this.size, t);
+            return true;
+        }
+        if (this.kind === "bool") {
+            this.putRaw(buf, value ? 1 : 0);
+        } else if (this.kind === "list") {
+            const i = Number(value);
+            this.putRaw(buf, this.values ? this.values[i] : i);
+        } else if (this.kind === "mask") {
+            let m = 0;
+            for (let part of String(value).replace(/,/g, ";").split(";")) {
+                part = part.trim();
+                if (!part) continue;
+                const n = Number(part);
+                if (!Number.isInteger(n) || n < 1 || n > this.width)
+                    throw new RangeError(this.label + " : " + part +
+                                         " hors de 1.." + this.width);
+                m += Math.pow(2, n - 1);
+            }
+            this.putRaw(buf, m);
+        } else if (this.kind === "hex") {
+            const t = String(value).trim().replace(/^\$/, "") || "0";
+            if (!/^[0-9a-fA-F]+$/.test(t))
+                throw new RangeError(this.label + " : " + value +
+                                     " n'est pas hexadécimal");
+            const v = parseInt(t, 16);
+            if (v < this.lo || v > this.hi)
+                throw new RangeError(this.label + " : hors plage");
+            this.putRaw(buf, v);
+        } else {
+            const v = Number(value);
+            if (!Number.isInteger(v) || v < this.lo || v > this.hi)
+                throw new RangeError(this.label + " : " + value +
+                                     " hors de " + this.lo + ".." + this.hi);
+            this.putRaw(buf, v);
+        }
+        return true;
+    }
+}
+
+function S(off) {
+    return off < SETTINGS_PREFIX ? SETTINGS + off
+        : SETTINGS_TAIL + off - SETTINGS_PREFIX;
+}
+
+function radioFields() {
+    const F = (k, l, ar, o, kd, opt) => new Field(k, l, ar, o, kd, opt);
+    return [
+        F("callsign", "Indicatif", "img", S(6), "str", {size: 9}),
+        F("brightness", "Luminosité (%)", "img", S(0), "int", {hi: 100}),
+        F("sql", "Niveau de squelch", "img", S(2), "int", {hi: 15}),
+        F("vox", "Niveau VOX", "img", S(3), "int", {hi: 15}),
+        F("tz", "Décalage UTC (demi-heures)", "img", S(4), "int",
+          {fmt: "b", lo: -24, hi: 28}),
+        F("display_timer", "Minuterie rétroéclairage", "img", S(16), "list",
+          {width: 4, options: TIMERS}),
+        F("kbd_timer", "Minuterie éclairage clavier", "img", S(89), "list",
+          {width: 4, options: TIMERS}),
+        F("macro_latch", "Menu rapide verrouillé", "img", S(17), "bool",
+          {shift: 4, width: 1}),
+        F("battery_icon", "Batterie en icône", "img", S(29), "bool"),
+        F("ch_display", "Affichage canal", "img", S(86), "list",
+          {options: ["Fréquence", "Nom", "Nom + fréquence", "Numéro",
+                     "Nom + numéro", "Nom + fréquence + numéro"]}),
+        F("dual_watch", "Double veille", "img", S(87), "list",
+          {options: ["Off", "Recv", "Disp"]}),
+        F("dw_hold", "Maintien double veille", "img", S(88), "list",
+          {options: ["0,5 s", "1 s", "2 s"]}),
+        F("header", "En-tête", "img", S(92), "list",
+          {options: ["Complet", "Compact"]}),
+        F("ui_style", "Style", "img", S(93), "list",
+          {width: 2, options: ["Classique", "Moderne"]}),
+        F("header_set", "En-tête choisi (pas celui du style)", "img", S(93),
+          "bool", {shift: 2, width: 1}),
+        F("scan_carrier", "Le scan s'arrête sur une porteuse", "img", S(93),
+          "bool", {shift: 3, width: 1}),
+        F("scan_resume", "Reprise du scan", "img", S(93), "list",
+          {shift: 4, width: 2, options: ["5 s", "2 s", "Jamais"]}),
+        F("scan_range", "Plage de scan VFO", "img", S(93), "list",
+          {shift: 6, width: 2,
+           options: ["VFO ±1 MHz", "VFO ±5 MHz", "Bande"]}),
+        F("extended_rx", "RX étendue (18-620, 840-1300 MHz)", "img", S(17),
+          "bool", {shift: 6, width: 1}),
+    ];
+}
+
+function digitalFields() {
+    const F = (k, l, ar, o, kd, opt) => new Field(k, l, ar, o, kd, opt);
+    return [
+        F("m17_can", "M17 CAN", "img", S(16), "int", {shift: 4, width: 4}),
+        F("m17_can_rx", "M17 vérifier le CAN en RX", "img", S(18), "bool"),
+        F("m17_dest", "M17 destination", "img", S(19), "str", {size: 9}),
+        F("m17_meta", "M17 texte meta", "img", S(31), "str", {size: 52}),
+        F("tetra_afc_off", "TETRA correction de fréquence coupée", "img",
+          S(17), "bool", {shift: 5, width: 1}),
+        F("dstar_msg", "D-STAR message", "img", DV + 36, "str",
+          {size: 20, padSpace: true}),
+        F("dmr_id", "DMR ID radio", "img", DMR, "int",
+          {fmt: "I", hi: 16777215}),
+        F("dmr_moni_cc", "DMR Moni CC (tout code couleur)", "img", DMR + 4,
+          "bool"),
+        F("dmr_moni_tg", "DMR Moni TG (tout groupe)", "img", DMR + 5, "bool"),
+        F("dmr_slots", "DMR timeslot reçu", "img", S(94), "list",
+          {options: ["Les deux", "TS1", "TS2"]}),
+        F("p25_nofollow", "P25 rester sur le canal de contrôle", "img",
+          S(104), "bool", {shift: 0, width: 1}),
+        F("p25_hide_enc", "P25 masquer les appels chiffrés", "img", S(104),
+          "bool", {shift: 1, width: 1}),
+        F("p25_listed", "P25 groupes listés seulement", "img", S(104), "bool",
+          {shift: 2, width: 1}),
+    ];
+}
+
+/* Tables: one row per record, one column per field. */
+const TABLES = [
+    {key: "dmr_contacts", title: "Contacts DMR", area: "img",
+     count: DMR_CONTACT_MAX, cols: (i) => {
+        const o = DMR + 8 + 16 * i;
+        return [
+            new Field("id", "ID (0 = vide)", "img", o, "int",
+                      {fmt: "I", width: 24, hi: 16777215}),
+            new Field("priv", "Privé", "img", o, "bool",
+                      {fmt: "I", shift: 31, width: 1}),
+            new Field("name", "Nom", "img", o + 4, "str", {size: 12}),
+        ];
+    }},
+    {key: "dmr_lists", title: "Listes RX DMR", area: "img",
+     count: DMR_LIST_MAX, cols: (i) => {
+        const o = DMR + 520 + 16 * i;
+        return [
+            new Field("name", "Nom", "img", o, "str", {size: 12}),
+            new Field("mask", "Contacts (1;5;7)", "img", o + 12, "mask",
+                      {fmt: "I"}),
+        ];
+    }},
+    {key: "tetra_groups", title: "Groupes TETRA", area: "img",
+     count: TETRA_GROUP_MAX, cols: (i) => {
+        const o = TETRA_GROUPS + 20 * i;
+        return [
+            new Field("gssi", "GSSI (0 = vide)", "img", o, "int", {fmt: "I"}),
+            new Field("name", "Nom", "img", o + 4, "str", {size: 15}),
+        ];
+    }},
+    {key: "tetra_lists", title: "Listes de groupes TETRA", area: "img",
+     count: TETRA_LIST_MAX, cols: (i) => {
+        const o = TETRA_LISTS + 18 * i;
+        return [
+            new Field("name", "Nom", "img", o, "str", {size: 15}),
+            new Field("mask", "Groupes (1;2;5)", "img", o + 16, "mask",
+                      {fmt: "H"}),
+        ];
+    }},
+    {key: "identities", title: "Identités", area: "ids", count: ID_MAX,
+     cols: (i) => {
+        const o = 48 * i;
+        return [
+            new Field("used", "Active", "ids", o + 26, "bool"),
+            new Field("label", "Nom", "ids", o, "str", {size: 12}),
+            new Field("call", "Indicatif", "ids", o + 12, "str", {size: 10}),
+            new Field("sfx", "Suffixe D-STAR", "ids", o + 22, "str",
+                      {size: 4}),
+            new Field("dmr", "DMR ID", "ids", o + 28, "int",
+                      {fmt: "I", hi: 16777215}),
+            new Field("nxdn", "NXDN ID", "ids", o + 32, "int", {fmt: "H"}),
+            new Field("dpmr", "dPMR ID", "ids", o + 36, "int",
+                      {fmt: "I", hi: 16777215}),
+            new Field("issi", "TETRA ISSI", "ids", o + 40, "int",
+                      {fmt: "I", hi: 16777215}),
+        ];
+    },
+     extra: () => [new Field("id_default", "Identité par défaut", "ids",
+                             48 * 8, "list",
+                             {options: ["1", "2", "3", "4", "5", "6", "7",
+                                        "8"]})]},
+    {key: "banks", title: "Banques", area: "sl", count: BANK_MAX,
+     cols: (i) => {
+        const o = BANKS_OFF + BANK_REC * i;
+        return [
+            new Field("used", "Active", "sl", o + 10, "bool"),
+            new Field("label", "Nom", "sl", o, "str", {size: 10}),
+        ];
+    }},
+    {key: "ranges", title: "Plages de scan", area: "sl",
+     count: SCAN_RANGE_MAX, cols: (i) => {
+        const o = 24 * i;
+        return [
+            new Field("used", "Active", "sl", o + 10, "bool"),
+            new Field("label", "Nom", "sl", o, "str", {size: 10}),
+            new Field("lo", "De (Hz)", "sl", o + 12, "int", {fmt: "I"}),
+            new Field("hi", "À (Hz)", "sl", o + 16, "int", {fmt: "I"}),
+            new Field("step", "Pas (Hz, 0 = VFO)", "sl", o + 20, "int",
+                      {fmt: "I"}),
+        ];
+    },
+     extra: () => {
+        const opts = ["Aucune"];
+        for (let n = 1; n <= SCAN_RANGE_MAX; n++) opts.push(String(n));
+        return [new Field("sr_default", "Plage de scan VFO", "sl", 24 * 16,
+                          "list", {options: opts})];
+    }},
+];
+
+/* Digital fields of channel index, as [field, modes]. */
+function channelFields(index) {
+    const p = CHANNELS + index * CH_SIZE;
+    const d = CH_DV + index * CH_DV_SIZE;
+    const F = (k, l, o, kd, opt) => new Field(k, l, "img", o, kd, opt);
+    const lists = ["Aucune"];
+    for (let n = 1; n <= 8; n++) lists.push(String(n));
+    return [
+        [F("dmr_tg", "TG / ID", d + 48, "int", {fmt: "I", hi: 16777215}),
+         ["DMR"]],
+        [F("dmr_list", "Liste RX", d, "list", {options: lists}), ["DMR"]],
+        [F("nxdn_ran", "RAN", d, "int", {hi: 63}), ["NXDN"]],
+        [F("nxdn_bw", "Largeur", d + 1, "list",
+           {shift: 6, width: 1, options: ["6,25 kHz", "12,5 kHz"]}),
+         ["NXDN"]],
+        [F("nxdn_dst", "TG / destination", d + 4, "int", {fmt: "H"}),
+         ["NXDN"]],
+        [F("ysf_rx", "DG-ID RX (0 = tous)", d + 6, "int", {hi: 99}),
+         ["YSF"]],
+        [F("ysf_tx", "DG-ID TX", d + 7, "int", {hi: 99}), ["YSF"]],
+        [F("ysf_dest", "Destination", d + 10, "str",
+           {size: 10, padSpace: true}), ["YSF"]],
+        [F("ysf_dev", "Déviation", d + 8, "list",
+           {options: ["Large", "Étroite"]}), ["YSF"]],
+        [F("ysf_dt", "Type de données", d + 9, "list",
+           {options: ["V/D-1", "Data FR", "DN", "VW"]}), ["YSF"]],
+        [F("dstar_ur", "UR", d + 20, "str", {size: 8, padSpace: true}),
+         ["DSTAR"]],
+        [F("dstar_rpt1", "RPT1", d + 28, "str", {size: 8, padSpace: true}),
+         ["DSTAR"]],
+        [F("dstar_rpt2", "RPT2", d + 36, "str", {size: 8, padSpace: true}),
+         ["DSTAR"]],
+        [F("dpmr_called", "ID appelé", d + 48, "int",
+           {fmt: "I", hi: 16777215}), ["DPMR"]],
+        [F("tetra_issi", "ISSI", p + 94, "int", {fmt: "I", hi: 16777215}),
+         ["T"]],
+        [F("p25_nac", "NAC (hex ; 293 défaut, F7E tous)", d + 2, "hex",
+           {fmt: "H", width: 12, def: 0x293}), ["P25"]],
+        [F("p25_tg", "Groupe", d + 48, "int", {fmt: "I", hi: 65535}),
+         ["P25"]],
+    ];
+}
+
+function dmrFlagsGet(img, index) {
+    const f = img[CH_DV + index * CH_DV_SIZE + 1];
+    return {cc: (f & 0x80) ? (f & 15) : 1,
+            ts: (f & 0xA0) === 0xA0 ? 1 : 2,
+            priv: (f & 0x90) === 0x90};
+}
+
+function dmrFlagsSet(img, index, cc, ts, priv) {
+    const cur = dmrFlagsGet(img, index);
+    if (cur.cc === cc && cur.ts === ts && cur.priv === !!priv) return false;
+    const off = CH_DV + index * CH_DV_SIZE + 1;
+    img[off] = 0x80 | (cc & 15) | (ts === 1 ? 0x20 : 0) |
+               (priv ? 0x10 : 0) | (img[off] & 0x40);
+    return true;
+}
+
+function tetraListGet(img, index) {
+    const p = CHANNELS + index * CH_SIZE;
+    if (img[p + 98] || img[p + 99] === 0 || img[p + 99] > TETRA_LIST_MAX)
+        return 0;
+    return img[p + 99];
+}
+
+function tetraListSet(img, index, value) {
+    if (tetraListGet(img, index) === value) return false;
+    const p = CHANNELS + index * CH_SIZE;
+    img[p + 98] = value ? 0 : 1;
+    img[p + 99] = value;
+    return true;
+}
+
+// ------------------------------------------------------------ partition
+
+function partitionBytes(blob) {
+    if (blob.length >= PART_OFF + PART_SIZE)
+        return blob.slice(PART_OFF, PART_OFF + PART_SIZE);
+    if (blob.length >= HDR_SIZE + VERSION_SIZES[4]) {
+        const part = new Uint8Array(PART_SIZE).fill(0xFF);
+        part.set(blob.subarray(0, Math.min(blob.length, PART_SIZE)));
+        return part;
+    }
+    throw new Error("fichier trop petit pour contenir un codeplug");
+}
+
+function parseSlot(part, off) {
+    if (off + HDR_SIZE > part.length) return null;
+    const magic = u32(part, off), seq = u32(part, off + 4);
+    const ver = u16(part, off + 8), len = u16(part, off + 10);
+    const crc = u16(part, off + 12);
+    if (magic !== MAGIC || VERSION_SIZES[ver] !== len || seq === 0)
+        return null;
+    if (off + HDR_SIZE + len > part.length) return null;
+    const img = part.slice(off + HDR_SIZE, off + HDR_SIZE + len);
+    if (crcCcitt(img) !== crc) return null;
+    if (crcCcitt(img, SETTINGS) !== u16(img, 6)) return null;
+    if (u32(img, 0) !== MAGIC || u16(img, 4) !== ver) return null;
+    return {seq: seq, img: img};
+}
+
+function bestImage(part) {
+    let found = [];
+    for (const off of [SLOTS_OFF, SLOTS_OFF + SLOT_SPAN]) {
+        const s = parseSlot(part, off);
+        if (s) found.push(s);
+    }
+    if (!found.length) {
+        for (const off of [0, 8192]) {
+            const s = parseSlot(part, off);
+            if (s) found.push(s);
+        }
+    }
+    if (!found.length) return null;
+    found.sort((a, b) => a.seq - b.seq);
+    return found[found.length - 1].img;
+}
+
+function readArea(part, base, magicBytes, minLen, maxLen) {
+    let best = null;
+    for (let page = 0; page < 2; page++) {
+        const off = base + page * PAGE;
+        if (off + HDR_SIZE > part.length) continue;
+        if (!eqBytes(part, off, magicBytes)) continue;
+        const seq = u32(part, off + 4), len = u16(part, off + 8);
+        const crc = u16(part, off + 10);
+        if (len < minLen || len > maxLen) continue;
+        if (seq === 0 || seq === 0xFFFFFFFF) continue;
+        if (off + HDR_SIZE + len > part.length) continue;
+        const area = part.slice(off + HDR_SIZE, off + HDR_SIZE + len);
+        if (crcCcitt(area) !== crc) continue;
+        if (!best || seq > best.seq) {
+            const full = new Uint8Array(maxLen);
+            full.set(area);
+            best = {seq: seq, area: full};
+        }
+    }
+    return best;
+}
+
+function writeArea(part, base, magicBytes, area, seq) {
+    const page = new Uint8Array(PAGE).fill(0xFF);
+    page.set(magicBytes, 0);
+    put32(page, 4, seq);
+    put16(page, 8, area.length);
+    put16(page, 10, crcCcitt(area));
+    put32(page, 12, 0);
+    page.set(area, HDR_SIZE);
+    part.set(page, base);
+    part.fill(0xFF, base + PAGE, base + 2 * PAGE);
+}
+
+function blankImage() {
+    const img = new Uint8Array(VERSION_SIZES[4]);
+    put32(img, 0, MAGIC);
+    put16(img, 4, 4);
+    img[SETTINGS] = 100;
+    img[SETTINGS + 1] = 255;
+    img[SETTINGS + 2] = 4;
+    putCstr(img, CALLSIGN, 10, "N0CALL");
+    img[SETTINGS + 16] = 6;
+    img[SETTINGS + 17] = 0x10;
+    putCstr(img, SETTINGS + 31, 53, "OpenRTX");
+    img[SETTINGS + 86] = 2;
+    img[SETTINGS + 88] = 1;
+    img[SETTINGS + 89] = 6;
+    return img;
+}
+
+/*
+ * A loaded codeplug: the partition, its newest image and the identity
+ * and scan list areas (null when the radio never made them).
+ */
+class Codeplug {
+    constructor(part) {
+        this.part = part;
+        this.img = bestImage(part);
+        if (!this.img) throw new Error("aucun codeplug OpenRTX valide");
+        const ids = readArea(part, ID_OFF, ID_MAGIC, ID_AREA, ID_AREA);
+        this.ids = ids ? ids.area : null;
+        this.idSeq = ids ? ids.seq : 0;
+        const sl = readArea(part, SL_OFF, SL_MAGIC, RANGES_SIZE, SL_AREA);
+        this.sl = sl ? sl.area : null;
+        this.slSeq = sl ? sl.seq : 0;
+    }
+
+    static fromBlob(blob) { return new Codeplug(partitionBytes(blob)); }
+
+    static blank() {
+        const part = new Uint8Array(PART_SIZE).fill(0xFF);
+        const cp = Object.create(Codeplug.prototype);
+        cp.part = part;
+        cp.img = blankImage();
+        cp.ids = null; cp.idSeq = 0;
+        cp.sl = null; cp.slSeq = 0;
+        return cp;
+    }
+
+    version() { return u16(this.img, 4); }
+    hasDv() { return this.img.length >= CH_DV + CH_COUNT * CH_DV_SIZE; }
+    area(name) {
+        return name === "img" ? this.img : name === "ids" ? this.ids
+            : this.sl;
+    }
+
+    ensureIds() {
+        if (!this.ids) this.ids = new Uint8Array(ID_AREA);
+        return this.ids;
+    }
+
+    ensureSl() {
+        if (!this.sl) this.sl = new Uint8Array(SL_AREA);
+        this.sl[BANKS_FLAGS] |= 1;
+        return this.sl;
+    }
+
+    /* The partition to send: image sealed in the first slot (sequence
+     * after the newest), the areas with their next sequence. */
+    seal() {
+        const part = this.part.slice();
+        let seq = 1;
+        for (const off of [SLOTS_OFF, SLOTS_OFF + SLOT_SPAN]) {
+            const s = parseSlot(part, off);
+            if (s) seq = Math.max(seq, s.seq + 1);
+        }
+        if (this.ids) writeArea(part, ID_OFF, ID_MAGIC, this.ids,
+                                this.idSeq + 1);
+        if (this.sl) writeArea(part, SL_OFF, SL_MAGIC, this.sl,
+                               this.slSeq + 1);
+        const img = this.img;
+        const ver = u16(img, 4);
+        if (VERSION_SIZES[ver] !== img.length)
+            throw new Error("image de version " + ver + " de " +
+                            img.length + " octets");
+        put16(img, 6, crcCcitt(img, SETTINGS));
+        part.fill(0xFF, SLOTS_OFF, SLOTS_END);
+        put32(part, SLOTS_OFF, MAGIC);
+        put32(part, SLOTS_OFF + 4, seq);
+        put16(part, SLOTS_OFF + 8, ver);
+        put16(part, SLOTS_OFF + 10, img.length);
+        put16(part, SLOTS_OFF + 12, crcCcitt(img));
+        put16(part, SLOTS_OFF + 14, 0);
+        part.set(img, SLOTS_OFF + HDR_SIZE);
+        return part;
+    }
+
+    /* After a successful upload the sealed partition is the radio's. */
+    adopt(part) {
+        const cp = new Codeplug(part);
+        Object.assign(this, cp);
+    }
+
+    // -- channels
+
+    used(i) { return this.img[CH_USED + i] !== 0; }
+
+    channel(i) {
+        if (!this.used(i)) return null;
+        const img = this.img, b = CHANNELS + i * CH_SIZE;
+        const flags = img[b + 1];
+        const rx = u32(img, b + 6), tx = u32(img, b + 10);
+        const mode = OPEN_NAME[img[b]] || "FM";
+        const t = (v) => ((v & 1) && (v >> 1) < TONES.length) ? (v >> 1) : -1;
+        const mod = (flags >> 3) & 0x1F;
+        return {
+            index: i,
+            name: cstr(img, b + 16, 32).slice(0, 16),
+            rx: rx, tx: tx,
+            mode: mode,
+            narrow: (flags & 3) === 0,
+            power: u32(img, b + 2),
+            rxTone: mode === "FM" ? t(img[b + 89]) : -1,
+            txTone: mode === "FM" ? t(img[b + 90]) : -1,
+            can: img[b + 89] & 0x0F,
+            module: (mod >= 1 && mod <= 26) ? String.fromCharCode(64 + mod)
+                : "",
+            identity: this.ids && this.ids[ID_TABLE + i] <= ID_MAX
+                ? this.ids[ID_TABLE + i] : 0,
+            skip: this.skip(i),
+            banks: this.banks(i),
+        };
+    }
+
+    /* A new channel: zeroed, used, TETRA listens to all. */
+    create(i, rx) {
+        const img = this.img, b = CHANNELS + i * CH_SIZE;
+        img.fill(0, b, b + CH_SIZE);
+        if (this.hasDv())
+            img.fill(0, CH_DV + i * CH_DV_SIZE, CH_DV + (i + 1) * CH_DV_SIZE);
+        img[b] = OPEN_MODES.FM;
+        img[b + 1] = 1;
+        put32(img, b + 2, 5000);
+        put32(img, b + 6, rx || 145500000);
+        put32(img, b + 10, rx || 145500000);
+        img[b + 98] = 1;
+        img[CH_USED + i] = 1;
+    }
+
+    remove(i) {
+        const img = this.img, b = CHANNELS + i * CH_SIZE;
+        img[CH_USED + i] = 0;
+        img.fill(0, b, b + CH_SIZE);
+        if (this.ids) this.ids[ID_TABLE + i] = 0;
+        if (this.sl && (this.sl[BANKS_FLAGS] & 1)) {
+            setBit(this.sl, SKIP_OFF, i, false);
+            for (let k = 0; k < BANK_MAX; k++)
+                setBit(this.sl, BANKS_OFF + k * BANK_REC + 12, i, false);
+        }
+    }
+
+    /* Copy channel src over dst (prefix, digital record, identity,
+     * skip and banks). */
+    copy(src, dst) {
+        const img = this.img;
+        img.copyWithin(CHANNELS + dst * CH_SIZE, CHANNELS + src * CH_SIZE,
+                       CHANNELS + (src + 1) * CH_SIZE);
+        if (this.hasDv())
+            img.copyWithin(CH_DV + dst * CH_DV_SIZE, CH_DV + src * CH_DV_SIZE,
+                           CH_DV + (src + 1) * CH_DV_SIZE);
+        img[CH_USED + dst] = img[CH_USED + src];
+        if (this.ids) this.ids[ID_TABLE + dst] = this.ids[ID_TABLE + src];
+        if (this.sl && (this.sl[BANKS_FLAGS] & 1)) {
+            setBit(this.sl, SKIP_OFF, dst, this.skip(src) === "S");
+            for (let k = 0; k < BANK_MAX; k++) {
+                const o = BANKS_OFF + k * BANK_REC + 12;
+                setBit(this.sl, o, dst, bitOf(this.sl, o, src));
+            }
+        }
+    }
+
+    swap(a, b) {
+        if (a === b) return;
+        const tmp = Codeplug.prototype.snapshot.call(this, a);
+        this.copy(b, a);
+        this.restore(b, tmp);
+    }
+
+    snapshot(i) {
+        const s = {
+            prefix: this.img.slice(CHANNELS + i * CH_SIZE,
+                                   CHANNELS + (i + 1) * CH_SIZE),
+            dv: this.hasDv() ? this.img.slice(CH_DV + i * CH_DV_SIZE,
+                                              CH_DV + (i + 1) * CH_DV_SIZE)
+                : null,
+            used: this.img[CH_USED + i],
+            id: this.ids ? this.ids[ID_TABLE + i] : 0,
+            skip: this.skip(i) === "S",
+            banks: [],
+        };
+        if (this.sl && (this.sl[BANKS_FLAGS] & 1))
+            for (let k = 0; k < BANK_MAX; k++)
+                s.banks.push(bitOf(this.sl, BANKS_OFF + k * BANK_REC + 12, i));
+        return s;
+    }
+
+    restore(i, s) {
+        this.img.set(s.prefix, CHANNELS + i * CH_SIZE);
+        if (s.dv) this.img.set(s.dv, CH_DV + i * CH_DV_SIZE);
+        this.img[CH_USED + i] = s.used;
+        if (this.ids) this.ids[ID_TABLE + i] = s.id;
+        if (this.sl && (this.sl[BANKS_FLAGS] & 1)) {
+            setBit(this.sl, SKIP_OFF, i, s.skip);
+            for (let k = 0; k < BANK_MAX; k++)
+                setBit(this.sl, BANKS_OFF + k * BANK_REC + 12, i,
+                       !!s.banks[k]);
+        }
+    }
+
+    setName(i, name) {
+        const b = CHANNELS + i * CH_SIZE;
+        if (cstr(this.img, b + 16, 32).slice(0, 16) === name.slice(0, 16))
+            return;
+        putCstr(this.img, b + 16, 32, name.slice(0, 16));
+    }
+
+    setFreqs(i, rx, tx) {
+        const b = CHANNELS + i * CH_SIZE;
+        put32(this.img, b + 6, rx);
+        put32(this.img, b + 10, tx);
+    }
+
+    setMode(i, mode) {
+        const b = CHANNELS + i * CH_SIZE;
+        if (this.img[b] === OPEN_MODES[mode]) return;
+        this.img[b] = OPEN_MODES[mode];
+        // The byte shared by tones and the CAN: no stale tone or CAN
+        if (mode === "M17") {
+            const can = this.img[b + 89] & 0x0F;
+            this.img[b + 89] = 0;
+            this.img[b + 90] = 0;
+            this.setCan(i, can);
+        } else if (mode !== "FM") {
+            this.img[b + 89] = 0;
+            this.img[b + 90] = 0;
+        }
+    }
+
+    setNarrow(i, narrow) {
+        const b = CHANNELS + i * CH_SIZE;
+        this.img[b + 1] = (this.img[b + 1] & ~0x03) | (narrow ? 0 : 1);
+    }
+
+    setPower(i, mw) { put32(this.img, CHANNELS + i * CH_SIZE + 2, mw); }
+
+    setTone(i, which, idx) {
+        const o = CHANNELS + i * CH_SIZE + (which === "rx" ? 89 : 90);
+        this.img[o] = idx < 0 ? 0 : ((idx << 1) | 1);
+    }
+
+    setCan(i, can) {
+        can &= 0x0F;
+        this.img[CHANNELS + i * CH_SIZE + 89] = can | (can << 4);
+    }
+
+    setModule(i, letter) {
+        const b = CHANNELS + i * CH_SIZE;
+        letter = (letter || "").toUpperCase();
+        const m = (letter >= "A" && letter <= "Z")
+            ? letter.charCodeAt(0) - 64 : 0;
+        this.img[b + 1] = (this.img[b + 1] & 0x07) | (m << 3);
+    }
+
+    setIdentity(i, n) {
+        if (!this.ids && !n) return;
+        this.ensureIds()[ID_TABLE + i] = n;
+    }
+
+    skip(i) {
+        if (!this.sl || !(this.sl[BANKS_FLAGS] & 1)) return "";
+        return bitOf(this.sl, SKIP_OFF, i) ? "S" : "";
+    }
+
+    setSkip(i, on) {
+        if (!this.sl && !on) return;
+        setBit(this.ensureSl(), SKIP_OFF, i, on);
+    }
+
+    bankLabels() {
+        const out = [];
+        if (!this.sl) return out;
+        for (let k = 0; k < BANK_MAX; k++)
+            if (this.sl[BANKS_OFF + k * BANK_REC + BANK_LABEL] === 1)
+                out.push(cstr(this.sl, BANKS_OFF + k * BANK_REC, BANK_LABEL));
+        return out;
+    }
+
+    banks(i) {
+        if (!this.sl || !(this.sl[BANKS_FLAGS] & 1)) return "";
+        const out = [];
+        for (let k = 0; k < BANK_MAX; k++) {
+            const o = BANKS_OFF + k * BANK_REC;
+            if (this.sl[o + BANK_LABEL] === 1 && bitOf(this.sl, o + 12, i))
+                out.push(cstr(this.sl, o, BANK_LABEL));
+        }
+        return out.join(";");
+    }
+
+    setBanks(i, text) {
+        const labels = String(text).split(";").map((s) => s.trim())
+            .filter((s) => s);
+        if (!this.sl && !labels.length) return;
+        const sl = this.ensureSl();
+        for (let k = 0; k < BANK_MAX; k++)
+            setBit(sl, BANKS_OFF + k * BANK_REC + 12, i, false);
+        for (const l of labels)
+            setBit(sl, BANKS_OFF + this.bankSlot(l) * BANK_REC + 12, i, true);
+    }
+
+    bankSlot(label) {
+        const sl = this.ensureSl();
+        label = label.slice(0, BANK_LABEL);
+        for (let k = 0; k < BANK_MAX; k++) {
+            const o = BANKS_OFF + k * BANK_REC;
+            if (sl[o + BANK_LABEL] === 1 && cstr(sl, o, BANK_LABEL) === label)
+                return k;
+        }
+        for (let k = 0; k < BANK_MAX; k++) {
+            const o = BANKS_OFF + k * BANK_REC;
+            if (sl[o + BANK_LABEL] !== 1) {
+                sl.fill(0, o, o + BANK_REC);
+                putCstr(sl, o, BANK_LABEL, label);
+                sl[o + BANK_LABEL] = 1;
+                return k;
+            }
+        }
+        throw new Error(BANK_MAX + " banques au plus : " + label);
+    }
+
+    // -- CSV (same columns as scripts/c62_chirp.py)
+
+    csvRow(i) {
+        const c = this.channel(i);
+        if (!c) return null;
+        const hz = (v) => v <= 0 ? "" :
+            String(Number(v.toFixed(1)));
+        let duplex = "", offset = 0;
+        if (c.rx && c.tx && c.tx !== c.rx) {
+            duplex = c.tx > c.rx ? "+" : "-";
+            offset = Math.abs(c.tx - c.rx) / 1e6;
+        }
+        let tone = "";
+        if (c.mode === "FM" && c.txTone >= 0 && c.rxTone >= 0) tone = "TSQL";
+        else if (c.mode === "FM" && c.txTone >= 0) tone = "Tone";
+        else if (c.mode === "FM" && c.rxTone >= 0) tone = "RX";
+        const chirp = c.mode === "FM" ? (c.narrow ? "NFM" : "FM")
+            : CHIRP_MODE[c.mode];
+        return {
+            Location: i + 1,
+            Name: c.name,
+            Frequency: (c.rx / 1e6).toFixed(6),
+            Duplex: duplex,
+            Offset: offset.toFixed(6),
+            Tone: tone,
+            rToneFreq: hz(c.txTone >= 0 ? TONES[c.txTone] : 0),
+            cToneFreq: hz(c.rxTone >= 0 ? TONES[c.rxTone] : 0),
+            Mode: chirp,
+            Power: (c.power / 1000).toFixed(3),
+            OpenMode: c.mode,
+            Can: c.mode === "M17" ? c.can : "",
+            Module: c.mode === "M17" ? c.module : "",
+            Identity: c.identity,
+            Skip: c.skip,
+            Banks: c.banks,
+        };
+    }
+
+    exportCsv() {
+        const lines = ["# Callsign," + cstr(this.img, CALLSIGN, 10)];
+        if (this.ids) {
+            for (let k = 0; k < ID_MAX; k++) {
+                const o = k * ID_REC;
+                if (this.ids[o + 26] !== 1) continue;
+                lines.push("# Identity " + (k + 1) + "," +
+                           csvCell(cstr(this.ids, o, 12).trim()) + "," +
+                           csvCell(cstr(this.ids, o + 12, 10).trim()));
+            }
+        }
+        lines.push(CSV_COLUMNS.join(","));
+        for (let i = 0; i < CH_COUNT; i++) {
+            const r = this.csvRow(i);
+            if (r) lines.push(CSV_COLUMNS.map((k) => csvCell(r[k])).join(","));
+        }
+        return lines.join("\n") + "\n";
+    }
+
+    /* The channels of a CHIRP CSV replace all channels; identities and
+     * banks follow the columns there are (as c62_chirp.py import
+     * --from the loaded codeplug). Returns the number of channels. */
+    importCsv(text) {
+        const img = this.img;
+        const rows = [];
+        const lines = [];
+        for (const line of text.split(/\r?\n/)) {
+            if (line.startsWith("# Callsign,")) {
+                putCstr(img, CALLSIGN, 10,
+                        line.split(",").slice(1).join(",").trim());
+                continue;
+            }
+            if (line.startsWith("#") || !line.trim()) continue;
+            lines.push(line);
+        }
+        const table = parseCsv(lines.join("\n"));
+        if (!table.length) throw new Error("CSV vide");
+        const head = table[0].map((h) => h.trim());
+        for (const r of table.slice(1)) {
+            const o = {};
+            head.forEach((h, k) => { o[h] = r[k] === undefined ? "" : r[k]; });
+            if (String(o.Location || "").trim()) rows.push(o);
+        }
+        const hasSkip = head.includes("Skip");
+        const hasBanks = head.includes("Banks");
+        img.fill(0, CH_USED, CH_USED + CH_COUNT);
+        img.fill(0, CHANNELS, CHANNELS + CH_COUNT * CH_SIZE);
+        const seen = new Set();
+        const chanIds = new Array(CH_COUNT).fill(0);
+        for (const row of rows) {
+            const i = applyRow(img, row, this.hasDv());
+            seen.add(i);
+            const idt = String(row.Identity || "").trim();
+            const n = idt ? Number(idt) : 0;
+            if (!Number.isInteger(n) || n < 0 || n > ID_MAX)
+                throw new Error("identité 0-8 : " + idt);
+            chanIds[i] = n;
+            if (this.sl || hasSkip || hasBanks) {
+                const sl = this.ensureSl();
+                if (hasSkip)
+                    setBit(sl, SKIP_OFF, i,
+                           String(row.Skip || "").trim().toUpperCase() === "S");
+                if (hasBanks) this.setBanks(i, row.Banks || "");
+            }
+        }
+        if (this.ids || chanIds.some((x) => x)) {
+            const ids = this.ensureIds();
+            for (let i = 0; i < CH_COUNT; i++) ids[ID_TABLE + i] = chanIds[i];
+        }
+        if (this.sl) {
+            for (let i = 0; i < CH_COUNT; i++) {
+                if (seen.has(i)) continue;
+                setBit(this.sl, SKIP_OFF, i, false);
+                for (let k = 0; k < BANK_MAX; k++)
+                    setBit(this.sl, BANKS_OFF + k * BANK_REC + 12, i, false);
+            }
+        }
+        return rows.length;
+    }
+}
+
+function bitOf(area, off, ch) {
+    return (area[off + (ch >> 3)] & (1 << (ch & 7))) !== 0;
+}
+
+function setBit(area, off, ch, on) {
+    if (on) area[off + (ch >> 3)] |= 1 << (ch & 7);
+    else area[off + (ch >> 3)] &= ~(1 << (ch & 7)) & 0xFF;
+}
+
+function toneIndex(hz) {
+    if (!(hz > 0)) return 0;
+    let best = 0;
+    for (let k = 1; k < TONES.length; k++)
+        if (Math.abs(TONES[k] - hz) < Math.abs(TONES[best] - hz)) best = k;
+    return best;
+}
+
+function mhz(text) {
+    text = String(text || "").trim();
+    if (!text) return 0;
+    return Math.round(parseFloat(text) * 1e6);
+}
+
+/* c62_chirp.apply_row: returns the channel index. */
+function applyRow(img, row, hasDv) {
+    const loc = parseInt(row.Location || "0", 10);
+    if (!(loc >= 1 && loc <= CH_COUNT))
+        throw new Error("emplacement hors de 1..64 : " + row.Location);
+    const i = loc - 1, b = CHANNELS + i * CH_SIZE;
+    img.fill(0, b, b + CH_SIZE);
+    if (hasDv) img.fill(0, CH_DV + i * CH_DV_SIZE,
+                        CH_DV + (i + 1) * CH_DV_SIZE);
+    let om = String(row.OpenMode || "").trim().toUpperCase();
+    const cm = String(row.Mode || "FM").trim().toUpperCase();
+    if (om === "TETRA") om = "T";
+    if ((om === "" || om === "FM") && cm === "AM") om = "AM";
+    if (om === "" && FROM_CHIRP[cm]) om = FROM_CHIRP[cm];
+    const mode = OPEN_MODES[om] || OPEN_MODES.FM;
+    const bw = cm === "NFM" ? 0 : 1;
+    const letter = String(row.Module || "").trim().toUpperCase().slice(0, 1);
+    const mod = (letter >= "A" && letter <= "Z")
+        ? letter.charCodeAt(0) - 64 : 0;
+    const rx = mhz(row.Frequency), off = mhz(row.Offset);
+    const dup = String(row.Duplex || "").trim();
+    let tx = rx;
+    if (dup === "+") tx = rx + off;
+    else if (dup === "-") tx = rx > off ? rx - off : rx;
+    let p = parseFloat(String(row.Power || "1").replace(/[Ww]+$/, ""));
+    if (isNaN(p)) p = 1;
+    img[b] = mode;
+    img[b + 1] = (bw & 3) | ((mod & 0x1F) << 3);
+    put32(img, b + 2, Math.max(0, Math.round(p * 1000)));
+    put32(img, b + 6, rx);
+    put32(img, b + 10, tx);
+    putCstr(img, b + 16, 32, String(row.Name || "").slice(0, 16));
+    if (mode === OPEN_MODES.FM) {
+        const tone = String(row.Tone || "").trim();
+        const txHz = row.rToneFreq ? parseFloat(row.rToneFreq) : 0;
+        const rxHz = row.cToneFreq ? parseFloat(row.cToneFreq) : 0;
+        const txEn = (tone === "Tone" || tone === "TSQL") && txHz > 0;
+        const rxEn = (tone === "TSQL" || tone === "RX") && rxHz > 0;
+        img[b + 89] = (toneIndex(rxHz) << 1) | (rxEn ? 1 : 0);
+        img[b + 90] = (toneIndex(txHz) << 1) | (txEn ? 1 : 0);
+    } else if (mode === OPEN_MODES.M17) {
+        let can = parseInt(row.Can || "0", 10);
+        if (isNaN(can)) can = 0;
+        can &= 0x0F;
+        img[b + 89] = can | (can << 4);
+    }
+    img[b + 98] = 1;
+    img[CH_USED + i] = 1;
+    return i;
+}
+
+function csvCell(v) {
+    const s = v === undefined || v === null ? "" : String(v);
+    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+function parseCsv(text) {
+    const rows = [];
+    let row = [], cell = "", q = false;
+    for (let k = 0; k < text.length; k++) {
+        const c = text[k];
+        if (q) {
+            if (c === '"') {
+                if (text[k + 1] === '"') { cell += '"'; k++; }
+                else q = false;
+            } else cell += c;
+        } else if (c === '"') q = true;
+        else if (c === ",") { row.push(cell); cell = ""; }
+        else if (c === "\n" || c === "\r") {
+            if (c === "\r" && text[k + 1] === "\n") k++;
+            row.push(cell); rows.push(row); row = []; cell = "";
+        } else cell += c;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+}
+
+// ------------------------------------------------------------ OCPL
+
+const SYNC0 = 0xAA, SYNC1 = 0x55;
+const OCPL_VERSION = 3;
+
+function frame(cmd, payload) {
+    payload = payload || new Uint8Array(0);
+    const out = new Uint8Array(7 + payload.length);
+    out[0] = SYNC0; out[1] = SYNC1;
+    out[2] = cmd; out[3] = payload.length & 0xFF;
+    out[4] = (payload.length >> 8) & 0xFF;
+    out.set(payload, 5);
+    const c = crcCcitt(out, 2, 5 + payload.length);
+    out[5 + payload.length] = c & 0xFF;
+    out[6 + payload.length] = c >> 8;
+    return out;
+}
+
+class LinkError extends Error {}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ch = (s) => s.charCodeAt(0);
+
+/*
+ * OCPL over a transport { write(Uint8Array) -> Promise, onData(cb) }:
+ * the radio's PC link (scripts/c62_codeplug.py).
+ */
+class Ocpl {
+    constructor(io, baud) {
+        this.io = io;
+        this.baud = baud || 115200;
+        this.buf = new Uint8Array(0);
+        this.wake = null;
+        this.version = 0;
+        this.span = CODEPLUG_SPAN;
+        this.maxRead = 1024;
+        this.maxWrite = 4096;
+        this.retries = 3;
+        io.onData((d) => {
+            this.buf = concat(this.buf, d);
+            if (this.wake) { const w = this.wake; this.wake = null; w(); }
+        });
+    }
+
+    flush() { this.buf = new Uint8Array(0); }
+
+    async send(cmd, payload) { await this.io.write(frame(cmd, payload)); }
+
+    take() {
+        for (;;) {
+            const b = this.buf;
+            let i = -1;
+            for (let k = 0; k + 1 < b.length; k++)
+                if (b[k] === SYNC0 && b[k + 1] === SYNC1) { i = k; break; }
+            if (i < 0) {
+                if (b.length > 1) this.buf = b.slice(b.length - 1);
+                return null;
+            }
+            if (i) { this.buf = b.slice(i); continue; }
+            if (b.length < 5) return null;
+            const plen = b[3] | (b[4] << 8);
+            if (plen > 4 + 4096 + 16) { this.buf = b.slice(1); continue; }
+            const need = 7 + plen;
+            if (b.length < need) return null;
+            const got = b[5 + plen] | (b[6 + plen] << 8);
+            if (crcCcitt(b, 2, 5 + plen) !== got) {
+                this.buf = b.slice(1);
+                continue;
+            }
+            const f = {cmd: b[2], pay: b.slice(5, 5 + plen)};
+            this.buf = b.slice(need);
+            return f;
+        }
+    }
+
+    async waitFor(expect, timeoutMs, match) {
+        const deadline = Date.now() + timeoutMs;
+        for (;;) {
+            const f = this.take();
+            if (f) {
+                if (f.cmd === ch("e"))
+                    throw new LinkError("erreur radio " +
+                                        (f.pay.length ? f.pay[0] : 0));
+                if (f.cmd === expect && (!match || match(f.pay))) return f.pay;
+                continue;
+            }
+            const left = deadline - Date.now();
+            if (left <= 0) return null;
+            await new Promise((res) => {
+                this.wake = res;
+                setTimeout(res, left);
+            });
+            this.wake = null;
+        }
+    }
+
+    async ask(cmd, payload, expect, timeoutMs, what, match) {
+        let last = null;
+        for (let t = 0; t < this.retries; t++) {
+            await this.send(cmd, payload);
+            let pay;
+            try {
+                pay = await this.waitFor(expect, timeoutMs, match);
+            } catch (e) {
+                if (!(e instanceof LinkError)) throw e;
+                last = e;
+                this.flush();
+                continue;
+            }
+            if (pay) return pay;
+            this.flush();
+        }
+        throw new LinkError(what + " : pas de réponse après " + this.retries +
+                            " essais" + (last ? " (" + last.message + ")" : ""));
+    }
+
+    /* Wake the PC link (0x55 burst), then H until the radio answers. */
+    async open(opts) {
+        opts = opts || {};
+        this.flush();
+        const n = Math.floor(this.baud * 0.2 / 10);
+        await this.io.write(new Uint8Array(n).fill(0x55));
+        await sleep(50);
+        this.flush();
+        const deadline = Date.now() + (opts.helloMs || 3000);
+        for (;;) {
+            await this.send(ch("H"));
+            let pay = null;
+            try { pay = await this.waitFor(ch("h"), 100); }
+            catch (e) { if (!(e instanceof LinkError)) throw e; }
+            if (pay) return this.hello(pay);
+            if (Date.now() >= deadline)
+                throw new LinkError("Le poste ne répond pas : est-il allumé, " +
+                                    "câble branché ? (ou Menu > Apps > " +
+                                    "PC link)");
+        }
+    }
+
+    hello(pay) {
+        if (pay.length < 7) throw new LinkError("hello trop court");
+        const ver = pay[0], size = u32(pay, 1), page = u16(pay, 5);
+        let span = CODEPLUG_SPAN;
+        if (pay.length >= 9) span = u16(pay, 7) || CODEPLUG_SPAN;
+        if (ver < 1 || ver > OCPL_VERSION)
+            throw new LinkError("version OCPL " + ver + " non gérée");
+        if (size !== PART_SIZE)
+            throw new LinkError("taille de partition inattendue 0x" +
+                                size.toString(16));
+        this.version = ver;
+        this.span = span;
+        this.maxRead = ver >= 2 ? 1024 : 512;
+        if (pay.length >= 11) this.maxRead = u16(pay, 9) || 1024;
+        this.maxWrite = ver >= 2 ? 4096 : 256;
+        return {version: ver, size: size, page: page, span: span};
+    }
+
+    async readRange(offset, length, progress) {
+        if (offset < 0 || length < 0 || offset + length > PART_SIZE)
+            throw new RangeError("plage hors de la partition");
+        const out = new Uint8Array(length);
+        let done = 0;
+        while (done < length) {
+            const n = Math.min(this.maxRead, length - done);
+            const off = offset + done;
+            const p = new Uint8Array(6);
+            put32(p, 0, off); put16(p, 4, n);
+            const tmo = 500 + (n + 16) * 10000 / this.baud * 2;
+            const pay = await this.ask(ch("R"), p, ch("r"), tmo,
+                                       "lecture à 0x" + off.toString(16),
+                                       (q) => q.length >= 4 + n &&
+                                       u32(q, 0) === off);
+            out.set(pay.subarray(4, 4 + n), done);
+            done += n;
+            if (progress) progress(done, length);
+        }
+        return out;
+    }
+
+    async writeRange(offset, data, progress) {
+        const length = data.length;
+        if (offset < 0 || offset + length > PART_SIZE)
+            throw new RangeError("plage hors de la partition");
+        let done = 0;
+        while (done < length) {
+            const n = Math.min(this.maxWrite, length - done);
+            const off = offset + done;
+            const p = new Uint8Array(4 + n);
+            put32(p, 0, off);
+            p.set(data.subarray(done, done + n), 4);
+            const tmo = 2000 + (n + 16) * 10000 / this.baud * 2;
+            await this.ask(ch("W"), p, ch("w"), tmo,
+                           "écriture à 0x" + off.toString(16),
+                           (q) => q.length >= 6 && u32(q, 0) === off &&
+                           u16(q, 4) === n);
+            done += n;
+            if (progress) progress(done, length);
+        }
+    }
+
+    /* Ends the link; the radio reboots on the new codeplug. */
+    async commit() {
+        await this.send(ch("C"));
+        try { await this.waitFor(ch("c"), 1000); } catch (e) { /* reboot */ }
+    }
+
+    /* Ends the link; the radio goes back to its screen. */
+    async quit() {
+        await this.send(ch("Q"));
+        try { await this.waitFor(ch("q"), 500); } catch (e) { /* gone */ }
+    }
+}
+
+const api = {
+    MAGIC, PART_OFF, PART_SIZE, CH_COUNT, CH_SIZE, CHANNELS, CH_USED, CH_DV,
+    CH_DV_SIZE, ID_OFF, SL_OFF, SLOTS_OFF, ID_TABLE, ID_MAX, BANK_MAX,
+    TETRA_LIST_MAX, CODEPLUG_SPAN, VERSION_SIZES, TONES, TIMERS, MODE_LIST,
+    MODE_LABEL, OPEN_MODES, CSV_COLUMNS, TABLES,
+    crcCcitt, frame, Field, radioFields, digitalFields, channelFields,
+    dmrFlagsGet, dmrFlagsSet, tetraListGet, tetraListSet, partitionBytes,
+    parseSlot, bestImage, Codeplug, Ocpl, LinkError, parseCsv, u16, u32,
+    put16, put32,
+};
+if (typeof module !== "undefined" && module.exports) module.exports = api;
+else root.C62 = api;
+})(typeof window !== "undefined" ? window : this);
