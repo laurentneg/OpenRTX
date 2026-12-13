@@ -393,6 +393,24 @@ OpMode_DMR::~OpMode_DMR()
     disable();
 }
 
+/**
+ * A signal with no call to show (a call before its link control, idle
+ * data) is shown as "CC n" only when the filter would let a call of it
+ * through: Moni TG on, and Moni CC on or the channel's colour code. A
+ * call the filter drops shows nothing at all.
+ */
+static bool lockShown(const rtxStatus_t *rtx, const struct dmrStatus *s)
+{
+    uint8_t f = rtx->dv.nxdn_96;
+    uint8_t cc = (f & 0x80u) ? (f & 15u) : 1u;
+
+    if (!(rtx->dmr_moni & 2u))
+        return false;
+    if (rtx->dmr_moni & 1u)
+        return true;
+    return s->ccKnown && s->colourCode == cc;
+}
+
 /** The channel's timeslot from its DMR flags (TS2 when unset) */
 static uint8_t dmrChannelSlot(uint8_t f)
 {
@@ -1098,7 +1116,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             } else {
                 snprintf(rtx->dv_rx, sizeof(rtx->dv_rx), "DMR");
             }
-        } else if (receiver.locked) {
+        } else if (receiver.locked && lockShown(rtx, &s)) {
             platform_ledOff(GREEN);
             rtx->dv_synced = 1;
             if (s.ccKnown)
