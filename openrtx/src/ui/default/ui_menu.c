@@ -2169,7 +2169,7 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
     static const char *const names[DMR_S_NUM] =
     {
         "Moni CC", "Moni TG", "RX slot", "Colour code", "Timeslot",
-        "Talkgroup", "Contacts", "RX lists"
+        "Talkgroup", "RX list", "Contacts", "RX lists"
     };
 
     if (index >= DMR_S_NUM)
@@ -2206,6 +2206,7 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
         case DMR_S_CC:
         case DMR_S_TS:
         case DMR_S_TG:
+        case DMR_S_RX_LIST:
         {
             /* The channel in use, memory or VFO; only when it is DMR */
             const channel_t *ch = _ui_focusChannel();
@@ -2218,6 +2219,20 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
             else if (index == DMR_S_TS)
                 sniprintf(buf, max_len, "TS%u",
                           ((f & 0xA0u) == 0xA0u) ? 1u : 2u);
+            else if (index == DMR_S_RX_LIST)
+            {
+                /* None: the channel's talkgroup only (Moni TG off) */
+                uint8_t l = ch->nxdn_ran;
+
+                if (l >= 1 && l <= DMR_LIST_MAX &&
+                    last_state.dmr.lists[l - 1].name[0] != '\0')
+                    sniprintf(buf, max_len, "%u %.10s", (unsigned) l,
+                              last_state.dmr.lists[l - 1].name);
+                else if (l >= 1 && l <= DMR_LIST_MAX)
+                    sniprintf(buf, max_len, "%u", (unsigned) l);
+                else
+                    sniprintf(buf, max_len, "None");
+            }
             else
                 sniprintf(buf, max_len, "%s%lu",
                           ((f & 0x90u) == 0x90u) ? "ID" : "TG",

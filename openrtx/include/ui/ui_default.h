@@ -234,9 +234,10 @@ enum settingsTetraItems
 #define DMR_S_CC       3
 #define DMR_S_TS       4
 #define DMR_S_TG       5
-#define DMR_S_CONTACTS 6
-#define DMR_S_LISTS    7
-#define DMR_S_NUM      8
+#define DMR_S_RX_LIST  6
+#define DMR_S_CONTACTS 7
+#define DMR_S_LISTS    8
+#define DMR_S_NUM      9
 
 /*
  * Settings > Digital > P25: follow, encrypted calls, talkgroups, then

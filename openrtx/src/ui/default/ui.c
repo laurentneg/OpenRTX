@@ -8351,6 +8351,16 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 (uint8_t) (_ui_dmrFlags(fch) ^ 0x20u);
                             _ui_dmrFocusSave(fch, sync_rtx);
                             break;
+                        case DMR_S_RX_LIST:
+                            /* None, then the 8 lists */
+                            if (fch->mode != OPMODE_DMR)
+                                break;
+                            fch->nxdn_ran = (uint8_t) ((fch->nxdn_ran <
+                                                        DMR_LIST_MAX)
+                                                           ? fch->nxdn_ran + 1
+                                                           : 0);
+                            _ui_dmrFocusSave(fch, sync_rtx);
+                            break;
                         case DMR_S_CC:
                         case DMR_S_TG:
                             /* Typed, or Up/Down; Enter or Esc ends */
