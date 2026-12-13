@@ -17,6 +17,9 @@
 #include "protocols/P25/P25Status.h"
 #include "protocols/P25/P25Trunk.h"
 #include "protocols/P25/P25Tx.h"
+extern "C" {
+#include "protocols/YSF/ysf_modem.h"
+}
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -555,6 +558,82 @@ TEST_CASE("P25 receiver: a call through C4FM", "[p25][link]")
             REQUIRE(l.demod.inverted == cs.ch.invert);
         }
     }
+}
+
+/*
+ * The radio's transmitter (dv_link): P25Tx frames on the C4FM modem at
+ * 8 kHz, outer symbol at 1800 Hz (23000 counts are 2700 Hz), as sent
+ * before the C62's own inversion of its transmit path. Brought to 48 kHz
+ * and received: the call, its NAC, the voice, and the polarity.
+ */
+TEST_CASE("P25 transmitter: dv_link's modem through the receiver",
+          "[p25][tx]")
+{
+    static p25Link l;
+    Seen seen;
+    p25Link_init(&l, onEvent, &seen);
+    CallSpec c;
+    c.supers = 3;
+    c.tdulc = true;
+    std::vector<std::vector<uint8_t>> voice;
+    std::vector<uint8_t> sym = callFrames(c, voice);
+    uint8_t tdu[P25_TDU_SYMBOLS];
+    unsigned n = p25Tx_tdu(c.nac, tdu);
+    sym.insert(sym.end(), tdu, tdu + n);
+
+    ysf_mod m;
+    ysf_mod_init(&m, (23000 * 256 / 2700) * 1800 / 2700);
+    std::vector<int16_t> s8;
+    int16_t out[16];
+    for (int i = 0; i < 200; i++) { /* carrier before the call */
+        size_t k = ysf_mod_dibit(&m, (uint8_t)(i & 1 ? 1 : 3), out);
+        s8.insert(s8.end(), out, out + k);
+    }
+    for (uint8_t d : sym) {
+        size_t k = ysf_mod_dibit(&m, d, out);
+        s8.insert(s8.end(), out, out + k);
+    }
+    size_t k = ysf_mod_flush(&m, out);
+    s8.insert(s8.end(), out, out + k);
+    s8.insert(s8.end(), 4000, 0);
+
+    /*
+     * 8 to 48 kHz as the codec's DAC and the receiver's ADC would
+     * (windowed sinc, 3.4 kHz), at a level the receiver's input sees
+     */
+    std::vector<int16_t> s48(s8.size() * 6, 0);
+    const int half = 48;
+    for (size_t o = 0; o < s48.size(); o++) {
+        double acc = 0;
+        double t = o / 6.0;
+        long c0 = (long)t;
+        for (long i = c0 - half; i <= c0 + half; i++) {
+            if (i < 0 || i >= (long)s8.size())
+                continue;
+            double x = t - i;
+            double fc = 3400.0 / 8000.0 * 2;
+            double sinc = (x == 0) ? fc : sin(M_PI * fc * x) / (M_PI * x);
+            double w = 0.5 + 0.5 * cos(M_PI * x / (half + 1));
+            acc += s8[i] * sinc * w;
+        }
+        s48[o] = (int16_t)(acc / 6);
+    }
+    feedSamples(l, s48);
+
+    REQUIRE(countCalls(seen, P25_CALL_START) == 1);
+    const p25Call *e = lastCall(seen);
+    REQUIRE(e->ids);
+    REQUIRE(e->nac == c.nac);
+    REQUIRE(e->src == c.src);
+    REQUIRE(e->dst == c.tg);
+    REQUIRE(seen.voice.size() == voice.size());
+    int errs = 0;
+    for (size_t i = 0; i < voice.size(); i++)
+        errs += bitErrors(seen.voice[i], voice[i]);
+    INFO("voice bit errors " << errs << ", symbol error " << l.error);
+    REQUIRE(errs <= (int)(voice.size() * P25_IMBE_BITS / 200));
+    /* Standard polarity: +3 is the highest frequency */
+    REQUIRE_FALSE(l.demod.inverted);
 }
 
 TEST_CASE("P25 receiver: late entry, and encrypted speech held back",

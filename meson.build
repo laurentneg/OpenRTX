@@ -1394,6 +1394,7 @@ p25_rx_test = executable('p25_rx_test',
                                     'openrtx/src/protocols/P25/P25Status.c',
                                     'openrtx/src/protocols/P25/P25Trunk.c',
                                     'openrtx/src/protocols/P25/P25Tx.c',
+                                    'openrtx/src/protocols/YSF/ysf_modem.c',
                                     'tests/unit/p25_rx.cpp'],
                          kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
