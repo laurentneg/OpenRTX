@@ -82,6 +82,9 @@ enum uiScreen
     SETTINGS_DMR_LISTS,
     SETTINGS_DMR_LIST_EDIT,
 #endif
+#ifdef CONFIG_P25_RX
+    SETTINGS_P25,
+#endif
     LOW_BAT,
     MAIN_SPECTRUM,
 #ifdef CONFIG_CONTACTS_DB
@@ -151,6 +154,7 @@ enum channelEditItems
     CE_NXDN_BW,
     CE_DMR_TG,
     CE_DMR_LIST,
+    CE_P25_NAC,
     CE_IDENTITY,
     CE_POWER,
     CE_BANKS,
@@ -225,6 +229,9 @@ enum settingsTetraItems
 /* Settings > Digital > DMR */
 #define DMR_S_NUM 4   /* the DMR ID is the identity's */
 
+/* Settings > Digital > P25: follow, encrypted calls, talkgroups */
+#define P25_S_NUM 3
+
 enum settingsTetraListsItems
 {
     /* menu_selected indexes the list slot 0..TETRA_LIST_MAX-1 */
@@ -296,7 +303,8 @@ enum dvMenuKind
     DV_KIND_DPMR,
     DV_KIND_YSF,
     DV_KIND_TETRA,
-    DV_KIND_DMR
+    DV_KIND_DMR,
+    DV_KIND_P25
 };
 
 enum settingsM17Items
