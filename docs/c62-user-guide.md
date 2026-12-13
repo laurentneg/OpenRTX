@@ -88,7 +88,11 @@ With Disp or Recv the screen shows two panels, A and B.
 - In compact header, a small A/B square next to the mode badge shows which
   side the receiver is listening to (green while receiving).
 - *DW Hold* sets how long the scan stays on a side after activity. Digital
-  modes (D-STAR, NXDN, C4FM, DMR, dPMR) hold the side while frames decode.
+  modes (D-STAR, NXDN, C4FM, DMR, dPMR, P25) hold the side while a call the
+  channel takes is received. A side whose receiver is locked to a digital
+  signal is held 2 s while the call is named (DMR link control, P25 LDU1);
+  a signal still not taken by then (other talkgroup, colour code, NAC) is
+  left.
 
 ### Caller card (digital calls)
 
@@ -165,7 +169,8 @@ Wide 25 kHz).
 
 **Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
 (RAN, Identity, Dst), dPMR (Identity, Called), C4FM (DG RX, DG TX, Dest,
-Dev, DT), DMR (DMR ID, Moni CC, Moni TG, Contacts, RX lists), TETRA
+Dev, DT), DMR (Moni CC, Moni TG, RX slot, the channel's CC, TS and TG,
+Contacts, RX lists), TETRA
 (groups and their labels, lists, AFC), P25 (Follow calls, Encrypted
 Show/Hide, Talkgroups All/Listed; OK turns a value over), callsign.
 
@@ -251,9 +256,17 @@ DG-ID together.
 
 Settings > Digital > DMR:
 
-- **DMR ID**: your radio ID (source of every DMR call).
+- The DMR ID is the identity's (Settings > Digital > Identities).
 - **Moni CC**: on = accept any colour code.
 - **Moni TG**: on = hear every talkgroup (default on).
+- **RX slot**: Both (default), TS1 or TS2. TS1 or TS2 hears only that
+  slot. Both hears both slots with Moni TG on; with Moni TG off, only the
+  channel's own timeslot (the one it transmits on).
+- **Colour code**, **Timeslot**, **Talkgroup**: those of the channel in use,
+  a VFO's too (the only place a VFO's colour code is set). Enter, then
+  digits or Up/Down (the talkgroup steps through the contacts), Enter or
+  Esc to finish; a memory channel is saved. "-" when the channel in use
+  is not DMR.
 - **Contacts**: 32 entries (ID, Group/Private, name).
 - **RX lists**: 8 lists of talkgroups.
 
@@ -265,7 +278,9 @@ The radio transmits with direct-mode syncs for the chosen timeslot and a
 continuous carrier (like MMDVM_HS in DMO). With Moni CC off only the
 channel's colour code is heard. With Moni TG off you only hear the channel
 TG, the TGs of its RX list, and private calls to your ID; a call joined
-late stays silent until its link control names it.
+late stays silent until its link control names it. A call the filter drops
+shows nothing (no card, no "CC n"), plays nothing and does not stop the
+scan.
 
 ### dPMR
 
@@ -299,13 +314,15 @@ $293 and hears every NAC, another NAC hears only its own) and **TG**.
 
 **PTT** on a conventional channel transmits: header, voice frames (IMBE,
 the C4FM VW encoder) and terminator, with the NAC and TG of the channel
-and your DMR ID as the unit ID. Not on a trunked control channel.
+and your DMR ID as the unit ID. Not on a trunked control channel. The
+screens name the mode "P25 NAC293 TG1234" (no NAC when it is the default).
 
 ### Auto
 
 Receive-only scanner of modes on one frequency: D-STAR, NXDN 6.25, C4FM,
 DMR and FM run on the same samples. The first mode with a confirmed call
-takes over until 300 ms after the end of the call.
+takes over until 300 ms after the end of the call. DMR is confirmed by its
+link control, or on a weak signal by three voice syncs 360 ms apart.
 
 - FM is opened only after 500 ms of carrier with no digital sync.
 - The last mode heard on the frequency opens on its first sync next time.
@@ -314,8 +331,8 @@ takes over until 300 ms after the end of the call.
   C4FM DG-ID, DMR CC/TS/TG or the caller of a private call).
 - **PTT** transmits in the detected mode with those settings. With nothing
   detected, PTT is refused with a beep.
-- RAN, DG-ID and DMR slot filters are ignored. NXDN 12.5, M17 and dPMR are
-  not part of Auto.
+- RAN, DG-ID and DMR slot filters are ignored. NXDN 12.5, M17, dPMR, P25
+  and TETRA are not part of Auto.
 
 ## 6. Contacts
 
@@ -398,15 +415,17 @@ current bank, every mode included.
 | PTT | Back to the starting channel (or the stopped one), transmit, resume 5 s after |
 
 A SCAN chip (orange: sweeping, green: signal, grey: confirming or
-countdown) and a progress bar show the scan. In dual watch the scan runs on
+countdown) and a progress bar under the channel text show the scan. In dual watch the scan runs on
 the focused side; the other side is still checked between batches.
 
 Menu > Scan:
 
 - **Stop on**: Signal (squelch, tone, a digital call the channel takes;
   default) or Carrier (any signal). With Signal, DMR stops only on a call
-  that passes the colour code and talkgroup filter, C4FM only on the
-  channel's DG-ID, P25 only on the channel's NAC.
+  that passes the colour code, slot and talkgroup filter, C4FM only on the
+  channel's DG-ID, P25 only on the channel's NAC. DMR and P25 candidates get
+  1.5 s to name their call. With Carrier, a digital channel holds while its
+  signal stays above the threshold, whatever it carries.
 - **Resume**: 5 s (default), 2 s or Never.
 - **Ranges**: up to 16 named ranges (10 characters, low and high edge,
   step = VFO step or a fixed one). Preset: 2 m, 70 cm, Air (118-137),
