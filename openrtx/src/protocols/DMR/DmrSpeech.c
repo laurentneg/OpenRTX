@@ -32,8 +32,10 @@
 #endif
 
 /* lib/mbelib-neo/README.OpenRTX: its large cache, in memory not cleared at
- * boot, marked empty */
-void mbe_openrtxReset(void);
+ * boot, marked empty. mbevocoder's decoder has no such cache: nothing. */
+__attribute__((weak)) void mbe_openrtxReset(void)
+{
+}
 
 #define FRAME_SAMPLES 160  /* 20 ms at 8 kHz */
 #define QUEUE_FRAMES 24    /* 480 ms: four voice bursts */
