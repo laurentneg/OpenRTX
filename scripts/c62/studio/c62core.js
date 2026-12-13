@@ -364,7 +364,7 @@ function digitalFields() {
         F("dmr_moni_cc", "DMR Moni CC (tout code couleur)", "img", DMR + 4,
           "bool"),
         F("dmr_moni_tg", "DMR Moni TG (tout groupe)", "img", DMR + 5, "bool"),
-        F("dmr_slots", "DMR timeslot reçu", "img", S(94), "list",
+        F("dmr_slots", "DMR timeslot reçu (menu du poste à venir)", "img", S(94), "list",
           {options: ["Les deux", "TS1", "TS2"]}),
         F("p25_nofollow", "P25 rester sur le canal de contrôle", "img",
           S(104), "bool", {shift: 0, width: 1}),
@@ -1384,6 +1384,268 @@ class Ocpl {
     }
 }
 
+// ------------------------------------------------------------ contacts DB
+// scripts/c62_contacts.py: journal at partition+0x10000 (two 8 KiB
+// banks), image ("OCDB") at partition+0x14000.
+
+const DB_JOURNAL_OFF = 0x10000;
+const DB_JOURNAL_SIZE = 0x4000;
+const DB_BANK_SIZE = 0x2000;
+const DB_IMAGE_OFF = 0x14000;
+const DB_IMAGE_MAX = PART_SIZE - DB_IMAGE_OFF;
+const DB_HDR = 32;
+const DB_REC = 42;
+const DB_MODES = ["DMR", "NXDN", "DPMR", "YSF", "DSTAR", "M17", "TETRA"];
+const DB_MODE_ALIASES = {"D-STAR": "DSTAR", "C4FM": "YSF"};
+const DB_COLUMNS = ["No.", "Radio ID", "Callsign", "Name", "City", "State",
+                    "Country", "Remarks", "Call Type", "Call Alert", "Mode"];
+const REC_GROUP = 1, REC_ALERT = 2;
+
+let CRC32_TABLE = null;
+function crc32(data, start, end) {
+    if (!CRC32_TABLE) {
+        CRC32_TABLE = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+            let c = n;
+            for (let k = 0; k < 8; k++)
+                c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+            CRC32_TABLE[n] = c >>> 0;
+        }
+    }
+    let crc = 0xFFFFFFFF;
+    for (let i = start || 0; i < (end === undefined ? data.length : end); i++)
+        crc = CRC32_TABLE[(crc ^ data[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+/* c62_contacts.ascii_text: accents folded, printable ASCII, trimmed. */
+function asciiText(text, size, upper) {
+    let t = String(text || "").normalize("NFKD");
+    t = [...t].filter((c) => c >= " " && c <= "~").join("").trim();
+    if (upper) t = t.toUpperCase();
+    return t.slice(0, size);
+}
+
+function contactKey(c) {
+    return c.id ? c.mode + ":" + c.id : c.mode + ":0:" + c.call;
+}
+
+function cmpBytes(a, b) {
+    for (let i = 0; i < Math.min(a.length, b.length); i++)
+        if (a[i] !== b[i]) return a[i] - b[i];
+    return a.length - b.length;
+}
+
+function callBytes(call) {
+    const b = new Uint8Array(8);
+    for (let i = 0; i < call.length && i < 8; i++) b[i] = call.charCodeAt(i);
+    return b;
+}
+
+function packContact(c, out, o) {
+    put32(out, o, c.id >>> 0);
+    out[o + 4] = c.mode;
+    out[o + 5] = c.flags;
+    putCstr(out, o + 6, 8, asciiText(c.call, 8, true));
+    putCstr(out, o + 14, 16, asciiText(c.name, 16));
+    putCstr(out, o + 30, 12, asciiText(c.city, 12));
+}
+
+function unpackContact(b, o) {
+    return {id: u32(b, o), mode: b[o + 4], flags: b[o + 5],
+            call: cstr(b, o + 6, 8), name: cstr(b, o + 14, 16),
+            city: cstr(b, o + 30, 12)};
+}
+
+/* The contacts database: a list of contacts, built into the image the
+ * firmware reads (build_image). */
+class ContactsDb {
+    constructor(list) { this.list = list || []; this.edits = 0; }
+
+    /* Last one wins on the same key, as read_csv does. */
+    normalized() {
+        const m = new Map();
+        for (const c of this.list) {
+            const n = {id: Math.max(0, Math.floor(Number(c.id) || 0)),
+                       mode: c.mode | 0, flags: c.flags & 0xFF,
+                       call: asciiText(c.call, 8, true),
+                       name: asciiText(c.name, 16),
+                       city: asciiText(c.city, 12)};
+            if (!n.id && !n.call) continue;
+            m.set(contactKey(n), n);
+        }
+        return [...m.values()];
+    }
+
+    build(index) {
+        if (index === undefined) index = true;
+        const recs = this.normalized();
+        const cb = new Map(recs.map((c) => [c, callBytes(c.call)]));
+        recs.sort((a, b) => (a.mode - b.mode) || (a.id - b.id) ||
+                  cmpBytes(cb.get(a), cb.get(b)));
+        const n = recs.length;
+        if (index && n > 0xFFFF) throw new Error("65535 contacts au plus");
+        const size = DB_HDR + n * DB_REC + (index ? 2 * n : 0);
+        const img = new Uint8Array(size);
+        recs.forEach((c, i) => packContact(c, img, DB_HDR + i * DB_REC));
+        let idxOff = 0;
+        if (index) {
+            idxOff = DB_HDR + n * DB_REC;
+            const order = [...Array(n).keys()].sort((x, y) =>
+                cmpBytes(cb.get(recs[x]), cb.get(recs[y])) ||
+                (recs[x].mode - recs[y].mode) || (recs[x].id - recs[y].id));
+            order.forEach((r, k) => put16(img, idxOff + 2 * k, r));
+        }
+        img.set([0x4F, 0x43, 0x44, 0x42], 0);    // "OCDB"
+        put16(img, 4, 1);
+        put16(img, 6, DB_REC);
+        put32(img, 8, n);
+        put32(img, 12, DB_HDR);
+        put32(img, 16, idxOff);
+        put16(img, 20, index ? 1 : 0);
+        put16(img, 22, 0);
+        put32(img, 24, crc32(img, DB_HDR));
+        put32(img, 28, 0);
+        return img;
+    }
+
+    /* Bytes to write at partition+0x10000: erased journal, image. */
+    area() {
+        const img = this.build();
+        if (img.length > DB_IMAGE_MAX)
+            throw new Error(this.list.length + " contacts : il faut " +
+                            img.length + " octets, le poste en a " +
+                            DB_IMAGE_MAX);
+        const out = new Uint8Array(DB_JOURNAL_SIZE + img.length).fill(0xFF);
+        out.set(img, DB_JOURNAL_SIZE);
+        return out;
+    }
+
+    static capacity() { return Math.floor((DB_IMAGE_MAX - DB_HDR) /
+                                          (DB_REC + 2)); }
+
+    /* Image length from its header, 0 when there is no image. */
+    static imageLength(hdr) {
+        if (!eqBytes(hdr, 0, [0x4F, 0x43, 0x44, 0x42])) return 0;
+        const n = u32(hdr, 8), recOff = u32(hdr, 12), idx = u32(hdr, 16);
+        return (u16(hdr, 20) & 1) ? idx + 2 * n : recOff + n * DB_REC;
+    }
+
+    /* From the journal and the image (parse_image, parse_journal,
+     * apply_journal). */
+    static parse(journal, img) {
+        if (!img || !eqBytes(img, 0, [0x4F, 0x43, 0x44, 0x42]))
+            return new ContactsDb([]);
+        if (u16(img, 4) !== 1 || u16(img, 6) !== DB_REC)
+            throw new Error("base de contacts de version non gérée");
+        const end = ContactsDb.imageLength(img);
+        if (end > img.length) throw new Error("base de contacts tronquée");
+        if (crc32(img, DB_HDR, end) !== u32(img, 24))
+            throw new Error("base de contacts : CRC faux");
+        const n = u32(img, 8), recOff = u32(img, 12);
+        const table = new Map();
+        for (let i = 0; i < n; i++) {
+            const c = unpackContact(img, recOff + i * DB_REC);
+            table.set(contactKey(c), c);
+        }
+        let edits = 0;
+        if (journal) {
+            let best = null;
+            for (let b = 0; b < DB_JOURNAL_SIZE / DB_BANK_SIZE; b++) {
+                const o = b * DB_BANK_SIZE;
+                if (!eqBytes(journal, o, [0x4F, 0x43, 0x4A, 0x31])) continue;
+                const gen = u32(journal, o + 4);
+                if (!best || gen > best.gen) best = {gen: gen, o: o};
+            }
+            if (best) {
+                for (let off = 16; off + 48 <= DB_BANK_SIZE; off += 48) {
+                    const e = best.o + off;
+                    if (journal[e] !== 0xC5) break;
+                    const op = journal[e + 1];
+                    const sum = new Uint8Array(1 + DB_REC);
+                    sum[0] = op;
+                    sum.set(journal.subarray(e + 4, e + 4 + DB_REC), 1);
+                    if (u16(journal, e + 2) !== crcCcitt(sum)) continue;
+                    const c = unpackContact(journal, e + 4);
+                    if (op === 1) { table.set(contactKey(c), c); edits++; }
+                    else if (op === 2) { table.delete(contactKey(c)); edits++; }
+                }
+            }
+        }
+        const db = new ContactsDb([...table.values()]);
+        db.edits = edits;
+        return db;
+    }
+
+    static fromPartition(part) {
+        const img = part.subarray(DB_IMAGE_OFF);
+        if (!ContactsDb.imageLength(img)) return null;
+        return ContactsDb.parse(
+            part.subarray(DB_JOURNAL_OFF, DB_JOURNAL_OFF + DB_JOURNAL_SIZE),
+            img);
+    }
+
+    /* AnyTone "Digital Contact List" CSV, with the optional Mode
+     * column (read_csv). Returns {db, warnings}. */
+    static fromCsv(text) {
+        text = text.replace(/^﻿/, "");
+        const rows = parseCsv(text);
+        if (!rows.length) throw new Error("CSV vide");
+        const head = rows[0].map((x) => x.trim());
+        for (const need of ["Radio ID", "Callsign"])
+            if (!head.includes(need))
+                throw new Error("colonne « " + need + " » absente");
+        const col = (r, k) => {
+            const i = head.indexOf(k);
+            return i < 0 || r[i] === undefined ? "" : r[i].trim();
+        };
+        const list = [], warnings = [];
+        rows.slice(1).forEach((r, k) => {
+            if (r.length === 1 && !r[0].trim()) return;
+            const line = k + 2;
+            let mode = col(r, "Mode").toUpperCase();
+            mode = DB_MODE_ALIASES[mode] || mode;
+            const m = mode ? DB_MODES.indexOf(mode) : 0;
+            if (m < 0) { warnings.push("ligne " + line + " : mode " + mode); return; }
+            const rid = col(r, "Radio ID") ? Number(col(r, "Radio ID")) : 0;
+            if (!Number.isInteger(rid) || rid < 0 || rid > 0xFFFFFFFF) {
+                warnings.push("ligne " + line + " : ID invalide");
+                return;
+            }
+            const call = asciiText(col(r, "Callsign"), 8, true);
+            if (!rid && !call) {
+                warnings.push("ligne " + line + " : ni ID ni indicatif");
+                return;
+            }
+            let flags = 0;
+            if (col(r, "Call Type").toLowerCase().startsWith("group"))
+                flags |= REC_GROUP;
+            const al = col(r, "Call Alert").toLowerCase();
+            if (al && al !== "none") flags |= REC_ALERT;
+            list.push({id: rid, mode: m, flags: flags, call: call,
+                       name: asciiText(col(r, "Name"), 16),
+                       city: asciiText(col(r, "City") || col(r, "State") ||
+                                       col(r, "Country"), 12)});
+        });
+        const db = new ContactsDb(list);
+        db.list = db.normalized();
+        return {db: db, warnings: warnings};
+    }
+
+    toCsv() {
+        const cb = (c) => callBytes(c.call);
+        const recs = this.normalized().sort((a, b) => (a.mode - b.mode) ||
+            (a.id - b.id) || cmpBytes(cb(a), cb(b)));
+        const lines = [DB_COLUMNS.join(",")];
+        recs.forEach((c, i) => lines.push([
+            i + 1, c.id || "", c.call, c.name, c.city, "", "", "",
+            c.flags & REC_GROUP ? "Group Call" : "Private Call",
+            c.flags & REC_ALERT ? "Ring" : "None",
+            DB_MODES[c.mode] || String(c.mode)].map(csvCell).join(",")));
+        return lines.join("\r\n") + "\r\n";
+    }
+}
+
 const api = {
     MAGIC, PART_OFF, PART_SIZE, CH_COUNT, CH_SIZE, CHANNELS, CH_USED, CH_DV,
     CH_DV_SIZE, ID_OFF, SL_OFF, SLOTS_OFF, ID_TABLE, ID_MAX, BANK_MAX,
@@ -1392,7 +1654,8 @@ const api = {
     crcCcitt, frame, Field, radioFields, digitalFields, channelFields,
     dmrFlagsGet, dmrFlagsSet, tetraListGet, tetraListSet, partitionBytes,
     parseSlot, bestImage, Codeplug, Ocpl, LinkError, parseCsv, u16, u32,
-    put16, put32,
+    put16, put32, ContactsDb, crc32, DB_MODES, DB_JOURNAL_OFF,
+    DB_JOURNAL_SIZE, DB_IMAGE_OFF, DB_HDR,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 else root.C62 = api;
