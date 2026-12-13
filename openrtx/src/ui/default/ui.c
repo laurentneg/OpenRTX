@@ -60,6 +60,7 @@
 #include "interfaces/delays.h"
 #include <string.h>
 #include "core/battery.h"
+#include "core/mem_step.h"
 #include "core/input.h"
 #include "core/utils.h"
 #include "hwconfig.h"
@@ -1082,34 +1083,52 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx);
  * its first channel, all the channels from channel 1). Load the next
  * channel there is after it, or the first one.
  */
-static int _ui_loadNearestChannel(uint16_t idx, bool *sync_rtx)
+/* Positions there are: the bank's channels, or every channel. */
+static uint16_t _ui_memCount(void)
 {
-    uint16_t n;
-
     if (state.bank_enabled)
     {
         bankHdr_t bank = { 0 };
 
         if (mem_bankHeader(&bank, state.bank) == -1)
-            return -1;
-        n = bank.ch_count;
-    }
-    else
-    {
-#ifdef UI_OWN_BANKS
-        n = 64;
-#else
-        n = 1024;
-#endif
-    }
-    for (uint16_t k = 1; k <= n; k++)
-    {
-        uint16_t i = (uint16_t)((idx + k) % n);
-
-        if (_ui_fsm_loadChannel((int16_t)i, sync_rtx) != -1)
             return 0;
+        return bank.ch_count;
     }
-    return -1;
+#ifdef UI_OWN_BANKS
+    return 64;
+#else
+    return 1024;
+#endif
+}
+
+static bool _ui_memLoadable(int32_t idx);
+
+static bool _ui_memUsed(uint16_t pos, void *ctx)
+{
+    (void) ctx;
+    return _ui_memLoadable(pos);
+}
+
+static int _ui_loadNearestChannel(uint16_t idx, bool *sync_rtx)
+{
+    int32_t at = mem_step(idx, +1, _ui_memCount(), _ui_memUsed, NULL);
+
+    if (at < 0)
+        return -1;
+    return _ui_fsm_loadChannel((int16_t)at, sync_rtx);
+}
+
+/*
+ * Up or down to the next channel there is on the focused side, over
+ * empty slots, wrapping past the last one; in a bank, the bank's next.
+ */
+static void _ui_memStep(int dir, bool *sync_rtx)
+{
+    int32_t at = mem_step(_ui_focusMemIndex(), dir, _ui_memCount(),
+                          _ui_memUsed, NULL);
+
+    if (at >= 0)
+        _ui_fsm_loadChannel((int16_t)at, sync_rtx);
 }
 
 /**
@@ -5877,27 +5896,16 @@ static bool _ui_memLoadable(int32_t idx)
 static void _ui_memGoto(bool *sync_rtx)
 {
     int32_t want = (int32_t)num_in.value - 1;
-    int32_t got = -1;
 
     num_in.pending = false;
-    if (want < 0)
-        want = 0;
-    for (int32_t d = 0; d < 1024 && got < 0; d++)
-    {
-        if (_ui_memLoadable(want - d))
-            got = want - d;
-        else if (d > 0 && _ui_memLoadable(want + d))
-            got = want + d;
-    }
-    if (got < 0)
-        return;
-    /* Keep the bubble only to say the number does not exist. */
-    num_in.missing = (got != want);
     num_in.done = true;
     num_in.tick = getTick();
-    if (!num_in.missing)
-        num_in.len = 0;
-    _ui_fsm_loadChannel((int16_t)got, sync_rtx);
+    /* An empty slot: the bubble says so and the channel stays. */
+    num_in.missing = !_ui_memLoadable(want);
+    if (num_in.missing)
+        return;
+    num_in.len = 0;
+    _ui_fsm_loadChannel((int16_t)want, sync_rtx);
     vp_announceChannelName(dual_watch_focus_channel(),
                            _ui_focusMemIndex() + 1,
                            vp_getVoiceLevelQueueFlags());
@@ -5952,7 +5960,7 @@ static void _ui_drawNumEntry(void)
     int16_t x, y = (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - h / 2);
 
     if (num_in.missing && !num_in.pending)
-        sniprintf(txt, sizeof(txt), "No CH %u", (unsigned)num_in.value);
+        sniprintf(txt, sizeof(txt), "CH %u empty", (unsigned)num_in.value);
     else
         sniprintf(txt, sizeof(txt), "CH %u%s", (unsigned)num_in.value,
                   num_in.pending ? "_" : "");
@@ -6278,8 +6286,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     {
                         if (state.settings.dual_watch && _ui_focusIsMem())
                         {
-                            _ui_fsm_loadChannel(_ui_focusMemIndex() + 1,
-                                                sync_rtx);
+                            _ui_memStep(+1, sync_rtx);
                             vp_announceChannelName(dual_watch_focus_channel(),
                                                    _ui_focusMemIndex() + 1,
                                                    queueFlags);
@@ -6299,8 +6306,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     {
                         if (state.settings.dual_watch && _ui_focusIsMem())
                         {
-                            _ui_fsm_loadChannel(_ui_focusMemIndex() - 1,
-                                                sync_rtx);
+                            _ui_memStep(-1, sync_rtx);
                             vp_announceChannelName(dual_watch_focus_channel(),
                                                    _ui_focusMemIndex() + 1,
                                                    queueFlags);
@@ -6586,20 +6592,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                     {
-                        uint16_t idx = state.settings.dual_watch
-                                           ? _ui_focusMemIndex()
-                                           : state.channel_index;
-                        _ui_fsm_loadChannel(idx + 1, sync_rtx);
+                        _ui_memStep(+1, sync_rtx);
                         vp_announceChannelName(dual_watch_focus_channel(),
                                                _ui_focusMemIndex() + 1,
                                                queueFlags);
                     }
                     else if(msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
                     {
-                        uint16_t idx = state.settings.dual_watch
-                                           ? _ui_focusMemIndex()
-                                           : state.channel_index;
-                        _ui_fsm_loadChannel(idx - 1, sync_rtx);
+                        _ui_memStep(-1, sync_rtx);
                         vp_announceChannelName(dual_watch_focus_channel(),
                                                _ui_focusMemIndex() + 1,
                                                queueFlags);
@@ -6771,8 +6771,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             // If we were in VFO mode, save focus VFO
                             if(ui_state.last_main_state == MAIN_VFO)
                                 _ui_snapshotFocusToVfo();
-                            // Load bank first channel
-                            _ui_fsm_loadChannel(0, sync_rtx);
+                            // Load bank first channel, or the first there is
+                            if (_ui_fsm_loadChannel(0, sync_rtx) == -1)
+                                _ui_loadNearestChannel(0, sync_rtx);
                             // Switch to MEM screen
                             state.ui_screen = MAIN_MEM;
                         }
