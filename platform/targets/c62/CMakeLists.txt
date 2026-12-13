@@ -184,7 +184,7 @@ option(C62_NXDN "NXDN conventional mode" OFF)
 option(C62_DPMR "dPMR direct mode" OFF)
 option(C62_YSF "C4FM / YSF mode" ON)
 option(C62_DMR "DMR receive (Super62 DmrDemod/DmrLink stack)" OFF)
-option(C62_DMR_VOICE "DMR/P25 speech via mbelib-neo" OFF)
+option(C62_DMR_VOICE "DMR/P25 speech (mbevocoder's decoder)" OFF)
 option(C62_DMR_TX "DMR transmit (Super62 mobile/direct)" OFF)
 option(C62_P25 "P25 Phase 1 receive mode" OFF)
 option(C62_MBE "Download an optional AMBE vocoder into the build tree" OFF)
@@ -297,7 +297,18 @@ if(C62_DMR)
       ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_P25.cpp)
     target_compile_definitions(app PRIVATE CONFIG_P25_RX)
   endif()
+  # DMR and P25 speech decode with the vocoder D-STAR, NXDN and C4FM
+  # already use: mbevocoder carries mbelib-neo's API (soft-decision
+  # AMBE+2 and IMBE included). lib/mbelib-neo, another version of the
+  # same decoder, is built only for the Super62 transmitter
+  # (C62_DMR_TX), which needs its AMBE+2 encoder.
+  if(C62_DMR_VOICE AND NOT C62_MBE)
+    message(FATAL_ERROR "C62_DMR_VOICE needs C62_MBE (mbevocoder)")
+  endif()
   if(C62_DMR_VOICE)
+    target_compile_definitions(app PRIVATE CONFIG_DMR_VOICE)
+  endif()
+  if(C62_DMR_VOICE AND C62_DMR_TX)
     set(MBELIB_NEO ${OPENRTX_ROOT}/lib/mbelib-neo)
     set(MBELIB_SOURCES
         ${MBELIB_NEO}/src/core/mbelib.c
@@ -357,11 +368,8 @@ if(C62_DMR)
       $<TARGET_PROPERTY:zephyr_interface,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>)
     target_link_libraries(app PRIVATE mbelib_neo)
     target_include_directories(app PRIVATE ${MBELIB_NEO}/include)
-    target_compile_definitions(app PRIVATE MBE_STATIC CONFIG_DMR_VOICE)
-    if(C62_DMR_TX)
-      target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER)
-      target_compile_definitions(app PRIVATE CONFIG_DMR_TX_VOICE)
-    endif()
+    target_compile_definitions(app PRIVATE MBE_STATIC CONFIG_DMR_TX_VOICE)
+    target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER)
   endif()
 endif()
 # Radiosonde receive (Menu > Apps > Sonde M20): the M20 decoder of the
@@ -653,8 +661,9 @@ ${mbe_loop}"
   target_compile_definitions(app PRIVATE CONFIG_MBE)
 endif()
 
-# mbelib-neo (DMR/P25) and mbevocoder (D-STAR/NXDN/YSF) both export the
-# classic mbelib IMBE/AMBE C API. Prefer mbelib_neo's definitions.
+# With the Super62 transmitter, lib/mbelib-neo and mbevocoder both export
+# the mbelib API; the linker then takes the first definition of each
+# function. Only that build, never the default one.
 if(TARGET mbelib_neo AND TARGET mbevocoder)
   zephyr_ld_options(-Wl,--allow-multiple-definition)
 endif()
