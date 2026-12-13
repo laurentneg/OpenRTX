@@ -291,6 +291,18 @@ static bool _ui_callShown(void)
         return _ui_tetraCallShown(&ts);
     }
 #endif
+#ifdef CONFIG_P25_RX
+    /*
+     * P25 receives with its own receiver (OpMode_P25), which publishes
+     * no dv_rx: the call shown comes from its status, as on the card.
+     */
+    if (last_state.channel.mode == OPMODE_P25) {
+        struct p25Status ps;
+
+        p25_getStatus(&ps);
+        return p25_shownCall(&ps, getTick()) != NULL;
+    }
+#endif
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
     if (last_state.channel.mode == OPMODE_DSTAR ||
         last_state.channel.mode == OPMODE_NXDN ||
