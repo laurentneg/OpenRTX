@@ -169,10 +169,11 @@ Wide 25 kHz).
 
 **Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
 (RAN, Identity, Dst), dPMR (Identity, Called), C4FM (DG RX, DG TX, Dest,
-Dev, DT), DMR (Moni CC, Moni TG, RX slot, the channel's CC, TS and TG,
-Contacts, RX lists), TETRA
+Dev, DT), DMR (Moni CC, Moni TG, RX slot, the channel's CC, TS, TG and RX
+list, Contacts, RX lists), TETRA
 (groups and their labels, lists, AFC), P25 (Follow calls, Encrypted
-Show/Hide, Talkgroups All/Listed; OK turns a value over), callsign.
+Show/Hide, Talkgroups All/Listed; OK turns a value over; then the NAC and
+talkgroup of the channel in use, a VFO's too), callsign.
 
 **Settings > M17**: Meta text, CAN, CAN RX check, Identity.
 
@@ -261,12 +262,18 @@ Settings > Digital > DMR:
 - **Moni TG**: on = hear every talkgroup (default on).
 - **RX slot**: Both (default), TS1 or TS2. TS1 or TS2 hears only that
   slot. Both hears both slots with Moni TG on; with Moni TG off, only the
-  channel's own timeslot (the one it transmits on).
+  channel's own timeslot (the one it transmits on). The slot is known from
+  a repeater's CACH (when its parity passes) or the direct mode TS1/TS2
+  syncs. A simplex hotspot or a radio in plain direct mode sends no slot:
+  its calls pass whatever the slot setting.
 - **Colour code**, **Timeslot**, **Talkgroup**: those of the channel in use,
   a VFO's too (the only place a VFO's colour code is set). Enter, then
   digits or Up/Down (the talkgroup steps through the contacts), Enter or
   Esc to finish; a memory channel is saved. "-" when the channel in use
   is not DMR.
+- **RX list**: None or one of the 8 lists, for the channel in use (a VFO's
+  too); Enter steps through them. With Moni TG off the channel hears its
+  talkgroup and the list's.
 - **Contacts**: 32 entries (ID, Group/Private, name).
 - **RX lists**: 8 lists of talkgroups.
 
@@ -310,7 +317,15 @@ the label. P1 edits the label, P2 empties the slot.
 Receives conventional and trunked Phase 1 (following voice grants unless
 *Follow calls* is off) and shows Phase 2 grants. Channel fields: **NAC**
 (hexadecimal, keypad letters A to F; a channel left at the default sends
-$293 and hears every NAC, another NAC hears only its own) and **TG**.
+$293 and hears every NAC, another NAC hears only its own) and **TG**. A VFO
+sets them in Settings > Digital > P25 (NAC: digits, Up/Down for A to F, 000
+for the default) or in the quick menu (1: NAC default or $293, 2/3: TG).
+A call shows its card (unit, TG, NAC, Emergency, Encrypted).
+
+For an MMDVM hotspot (Pi-Star), compare with its configuration: *P25 NAC*
+(293 by default) must be the channel's NAC (or the default), the talkgroup
+one that P25Gateway knows (10200, 91...), and your DMR ID (the unit ID
+sent) a valid RadioID number.
 
 **PTT** on a conventional channel transmits: header, voice frames (IMBE,
 the C4FM VW encoder) and terminator, with the NAC and TG of the channel
@@ -322,7 +337,9 @@ screens name the mode "P25 NAC293 TG1234" (no NAC when it is the default).
 Receive-only scanner of modes on one frequency: D-STAR, NXDN 6.25, C4FM,
 DMR and FM run on the same samples. The first mode with a confirmed call
 takes over until 300 ms after the end of the call. DMR is confirmed by its
-link control, or on a weak signal by three voice syncs 360 ms apart.
+link control, or on a weak signal by three voice syncs 360 ms apart; the
+DMR mode's receiver then takes the call (every CC, TG and slot) until the
+signal has been gone 2 s.
 
 - FM is opened only after 500 ms of carrier with no digital sync.
 - The last mode heard on the frequency opens on its first sync next time.
