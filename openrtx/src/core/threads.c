@@ -358,7 +358,13 @@ void *ui_threadFunc(void *arg)
              */
             if (ch_snap.mode == OPMODE_P25)
             {
-                dv_snap.nxdn_src = snap_mem ? ch_snap.nxdn_src : 0;
+                /*
+                 * The channel's NAC, a VFO's too (Settings > Digital >
+                 * P25, quick menu 1). Past 12 bits it is an old NXDN
+                 * ID: the default.
+                 */
+                dv_snap.nxdn_src = (ch_snap.nxdn_src <= 0xFFFu)
+                                       ? ch_snap.nxdn_src : 0;
                 if (dv_snap.dpmr_own == 0)
                     dv_snap.dpmr_own = state.dmr.my_id;
             }

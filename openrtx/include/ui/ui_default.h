@@ -238,8 +238,13 @@ enum settingsTetraItems
 #define DMR_S_LISTS    7
 #define DMR_S_NUM      8
 
-/* Settings > Digital > P25: follow, encrypted calls, talkgroups */
-#define P25_S_NUM 3
+/*
+ * Settings > Digital > P25: follow, encrypted calls, talkgroups, then
+ * the NAC and talkgroup of the channel in use (a VFO's too)
+ */
+#define P25_S_NAC 3
+#define P25_S_TG  4
+#define P25_S_NUM 5
 
 enum settingsTetraListsItems
 {

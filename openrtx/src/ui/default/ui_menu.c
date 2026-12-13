@@ -1528,6 +1528,19 @@ static void _ui_macroRowsOther(const channel_t *ch, point_t row2)
             _ui_macroCell(row1, 2, '3', "ID+");
             _ui_macroCell(row2, 0, '4', "");
             break;
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            /* 1: NAC any / $293, 2 and 3: talkgroup */
+            if (ch->nxdn_src != 0 && ch->nxdn_src <= 0xFFFu)
+                sniprintf(v, sizeof(v), "N%03X", (unsigned) ch->nxdn_src);
+            else
+                sniprintf(v, sizeof(v), "NAny");
+            _ui_macroCell(row1, 0, '1', v);
+            _ui_macroCell(row1, 1, '2', "TG-");
+            _ui_macroCell(row1, 2, '3', "TG+");
+            _ui_macroCell(row2, 0, '4', "");
+            break;
+#endif
         default:
             _ui_macroCell(row2, 0, '4', "");
             break;
@@ -2373,7 +2386,7 @@ static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     static const char *const names[P25_S_NUM] =
     {
-        "Follow calls", "Encrypted", "Talkgroups"
+        "Follow calls", "Encrypted", "Talkgroups", "NAC", "Talkgroup"
     };
 
     if (index >= P25_S_NUM)
@@ -2399,6 +2412,24 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       last_state.settings.p25Listed ? "Listed" : "All");
             break;
+        case P25_S_NAC:
+        case P25_S_TG:
+        {
+            /* The channel in use, memory or VFO; only when it is P25 */
+            const channel_t *ch = _ui_focusChannel();
+            uint32_t nac = (ch->nxdn_src <= 0xFFFu) ? ch->nxdn_src : 0;
+
+            if (ch->mode != OPMODE_P25)
+                sniprintf(buf, max_len, "-");
+            else if (index == P25_S_TG)
+                sniprintf(buf, max_len, "%u",
+                          (unsigned) (ch->dpmr_called & 0xFFFFu));
+            else if (nac == 0)
+                sniprintf(buf, max_len, "Any (TX 293)");
+            else
+                sniprintf(buf, max_len, "%03X", (unsigned) nac);
+            break;
+        }
         default:
             return -1;
     }

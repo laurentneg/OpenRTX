@@ -987,6 +987,8 @@ static void _ui_cycle_mode(channel_t *ch, bool macro)
     if (ch->mode == OPMODE_DMR) {
 #ifdef CONFIG_P25_RX
         ch->mode = OPMODE_P25;
+        /* The NXDN source field holds the NAC: the default, any */
+        ch->nxdn_src = 0;
 #elif defined(CONFIG_M17)
         ch->mode = OPMODE_M17;
 #else
@@ -2178,6 +2180,70 @@ static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
 }
 #endif
 
+#ifdef CONFIG_P25_RX
+/**
+ * Settings > Digital > P25, NAC or talkgroup of the channel in use (a
+ * VFO's too). The NAC: hexadecimal digits typed (0 to 9; A to F with
+ * Up/Down), 000 for any NAC (transmitting $293). The talkgroup:
+ * decimal, 1 to 65535. Enter or Esc ends; a memory channel is saved.
+ */
+static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
+{
+    channel_t *ch = dual_watch_focus_channel();
+    bool nac = ui_state.menu_selected == P25_S_NAC;
+    uint32_t v = nac ? ((ch->nxdn_src <= 0xFFFu) ? ch->nxdn_src : 0)
+                     : (ch->dpmr_called & 0xFFFFu);
+    int dir = 0;
+
+    if (ch->mode != OPMODE_P25 || (msg.keys & (KEY_ENTER | KEY_ESC)))
+    {
+        ui_state.edit_mode = false;
+        return;
+    }
+    if (input_isNumberPressed(msg))
+    {
+        uint32_t d = input_getPressedNumber(msg);
+
+        if (nac)
+            v = (ui_state.input_position == 0) ? d : ((v << 4) | d) & 0xFFFu;
+        else
+        {
+            v = (ui_state.input_position == 0) ? d : v * 10u + d;
+            if (v > 65535u)
+                v = d;
+        }
+        ui_state.input_position = 1;
+    }
+    else
+    {
+        if (msg.keys & (KEY_UP | KNOB_RIGHT))
+            dir = 1;
+        else if (msg.keys & (KEY_DOWN | KNOB_LEFT))
+            dir = -1;
+        if (dir == 0)
+            return;
+        if (msg.long_press && !nac)
+            dir *= 100;
+        ui_state.input_position = 0;
+        if (nac)
+            v = (v + 0x1000u + (uint32_t) dir) & 0xFFFu;
+        else
+        {
+            int32_t t = (int32_t) v + dir;
+
+            v = (uint32_t) (t < 1 ? 1 : (t > 65535 ? 65535 : t));
+        }
+    }
+    if (nac)
+        ch->nxdn_src = (uint16_t) v;
+    else
+        ch->dpmr_called = v;
+    _ui_focusChannelChanged(ch, sync_rtx);
+    if (_ui_focusIsMem())
+        cps_writeChannel(*ch, _ui_focusMemSlot());
+}
+#endif
+
 static void _ui_quickNotice(const char *text);
 extern const char *_ui_macroModeName(uint8_t mode);
 
@@ -2216,6 +2282,21 @@ static void _ui_quickValue(const channel_t *ch, uint8_t key)
                           ((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u);
             break;
         }
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            if (key == 1)
+            {
+                if (ch->nxdn_src != 0 && ch->nxdn_src <= 0xFFFu)
+                    sniprintf(t, sizeof(t), "NAC %03X",
+                              (unsigned) ch->nxdn_src);
+                else
+                    sniprintf(t, sizeof(t), "NAC any, TX 293");
+            }
+            else if (key == 2 || key == 3)
+                sniprintf(t, sizeof(t), "TG %lu",
+                          (unsigned long) (ch->dpmr_called & 0xFFFFu));
+            break;
 #endif
 #ifdef CONFIG_NXDN
         case OPMODE_NXDN:
@@ -2320,6 +2401,26 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif // CONFIG_UI_NO_KEYBOARD
     // CTCSS Encode/Decode Selection
     enum vpQueueFlags queueFlags = vp_getVoiceLevelQueueFlags();
+
+#ifdef CONFIG_P25_RX
+    /* P25: 1 NAC any or $293, 2 and 3 talkgroup down and up */
+    if (mch->mode == OPMODE_P25 && ui_state.input_number >= 1 &&
+        ui_state.input_number <= 3)
+    {
+        uint32_t tg = mch->dpmr_called & 0xFFFFu;
+
+        if (ui_state.input_number == 1)
+            mch->nxdn_src = (mch->nxdn_src != 0 &&
+                             mch->nxdn_src <= 0xFFFu) ? 0 : 0x293u;
+        else if (ui_state.input_number == 2)
+            mch->dpmr_called = (tg > 1) ? tg - 1 : 1;
+        else
+            mch->dpmr_called = (tg < 65535) ? tg + 1 : 65535;
+        _ui_focusChannelChanged(mch, sync_rtx);
+        _ui_quickValue(mch, ui_state.input_number);
+        return;
+    }
+#endif
 
     switch(ui_state.input_number)
     {
@@ -2814,6 +2915,11 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             if (at >= (int) n)
                 at = 0;
             ch->mode = modes[at];
+#ifdef CONFIG_P25_RX
+            /* The NXDN source field holds the NAC: the default, any */
+            if (ch->mode == OPMODE_P25)
+                ch->nxdn_src = 0;
+#endif
             break;
         }
         case CE_M17_CAN:
@@ -8167,10 +8273,25 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #ifdef CONFIG_P25_RX
             /* OK turns the setting over; OpMode_P25 applies it. */
             case SETTINGS_P25:
+                if (ui_state.edit_mode)
+                {
+                    _ui_p25SettingsEdit(msg, sync_rtx);
+                    break;
+                }
                 if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(P25_S_NUM);
                 else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                     _ui_menuDown(P25_S_NUM);
+                else if ((msg.keys & KEY_ENTER) &&
+                         ui_state.menu_selected >= P25_S_NAC)
+                {
+                    /* Typed, or Up/Down; Enter or Esc ends */
+                    if (dual_watch_focus_channel()->mode == OPMODE_P25)
+                    {
+                        ui_state.edit_mode = true;
+                        ui_state.input_position = 0;
+                    }
+                }
                 else if (msg.keys & KEY_ENTER)
                 {
                     if (ui_state.menu_selected == 0)
@@ -8178,7 +8299,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             !state.settings.p25NoFollow;
                     else if (ui_state.menu_selected == 1)
                         state.settings.p25HideEnc = !state.settings.p25HideEnc;
-                    else
+                    else if (ui_state.menu_selected == 2)
                         state.settings.p25Listed = !state.settings.p25Listed;
                     *sync_rtx = true;
                 }
