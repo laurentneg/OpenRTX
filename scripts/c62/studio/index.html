@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<!--
+ SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+
+ SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C62 Studio</title>
+<style>
+:root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1d2330; --muted: #667085;
+    --line: #e1e5eb; --accent: #1f6feb; --accent-ink: #ffffff;
+    --warn: #b54708; --bad: #c0362c; --good: #1a7f37; --sel: #eaf2ff;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #12151b; --panel: #1a1e26; --ink: #e6e9ef; --muted: #98a2b3;
+        --line: #2b313c; --accent: #4c8dff; --accent-ink: #0b0d12;
+        --warn: #f2a33a; --bad: #ff6b5e; --good: #4ac26b; --sel: #1f2b40;
+    }
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--ink);
+}
+header {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 10px 16px; background: var(--panel);
+    border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5;
+}
+header h1 { font-size: 17px; margin: 0 12px 0 0; white-space: nowrap; }
+header h1 small { color: var(--muted); font-weight: 400; }
+.grp { display: flex; gap: 6px; align-items: center; }
+.sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
+button, .btn {
+    font: inherit; padding: 6px 11px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--accent); color: var(--accent-ink);
+                 border-color: var(--accent); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .45; cursor: default; }
+button.small { padding: 2px 7px; font-size: 12px; }
+#status {
+    margin-left: auto; display: flex; gap: 10px; align-items: center;
+    color: var(--muted); font-size: 13px;
+}
+#status .dirty { color: var(--warn); font-weight: 600; }
+progress { width: 140px; }
+nav {
+    display: flex; gap: 2px; padding: 0 16px; background: var(--panel);
+    border-bottom: 1px solid var(--line); overflow-x: auto;
+}
+nav button {
+    border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    padding: 10px 12px; background: none; white-space: nowrap;
+}
+nav button.on { border-bottom-color: var(--accent); color: var(--accent);
+                font-weight: 600; }
+main { padding: 16px; }
+.card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 14px 16px; margin-bottom: 14px;
+}
+.card h2 { font-size: 15px; margin: 0 0 10px; }
+.hint { color: var(--muted); font-size: 13px; }
+.empty-state { text-align: center; padding: 50px 20px; }
+.empty-state h2 { font-size: 20px; }
+.warnbox { border-left: 3px solid var(--warn); padding: 8px 12px;
+           background: color-mix(in srgb, var(--warn) 10%, transparent); }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 3px 5px; border-bottom: 1px solid var(--line);
+         text-align: left; white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 600;
+     position: sticky; top: 0; background: var(--panel); }
+tr.sel td { background: var(--sel); }
+tr.unused td { color: var(--muted); }
+td.num { color: var(--muted); width: 32px; text-align: right; }
+input, select {
+    font: inherit; color: var(--ink); background: transparent;
+    border: 1px solid transparent; border-radius: 4px; padding: 3px 5px;
+}
+input:hover, select:hover { border-color: var(--line); }
+input:focus, select:focus { border-color: var(--accent); outline: none;
+                            background: var(--panel); }
+input.bad { border-color: var(--bad); }
+input[type=checkbox] { width: 16px; height: 16px; }
+.w-name { width: 150px; } .w-freq { width: 105px; } .w-sm { width: 60px; }
+.w-md { width: 90px; } .w-lg { width: 200px; }
+.tablewrap { overflow: auto; max-height: 58vh; }
+.form { display: grid; grid-template-columns: minmax(200px, 320px) 1fr;
+        gap: 4px 14px; align-items: center; }
+.form label { color: var(--muted); }
+.form input:not([type=checkbox]), .form select {
+    border-color: var(--line); min-width: 160px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit,
+        minmax(420px, 1fr)); gap: 14px; }
+#detail { margin-top: 14px; }
+.pill { display: inline-block; padding: 1px 7px; border-radius: 10px;
+        font-size: 12px; background: var(--line); }
+#log { font: 12px/1.4 ui-monospace, monospace; color: var(--muted);
+       max-height: 120px; overflow: auto; white-space: pre-wrap; }
+dialog { border: 1px solid var(--line); border-radius: 10px;
+         background: var(--panel); color: var(--ink); max-width: 520px; }
+dialog::backdrop { background: rgba(0, 0, 0, .4); }
+dialog menu { display: flex; gap: 8px; justify-content: flex-end;
+              padding: 0; margin: 16px 0 0; }
+code { font: 12px ui-monospace, monospace; background: var(--line);
+       padding: 1px 4px; border-radius: 3px; }
+pre { font: 12px ui-monospace, monospace; background: var(--bg);
+      padding: 10px; border-radius: 6px; overflow: auto; }
+</style>
+</head>
+<body>
+<header>
+    <h1>C62 Studio <small>OpenRTX</small></h1>
+    <div class="grp">
+        <button id="b-read" class="primary" title="Lire le codeplug du poste par le câble">Lire le poste</button>
+        <button id="b-write" disabled title="Écrire le codeplug dans le poste (il redémarre)">Écrire dans le poste</button>
+    </div>
+    <div class="sep"></div>
+    <div class="grp">
+        <button id="b-open" title="Ouvrir une image .bin (partition, sauvegarde 4 Mo ou lecture)">Ouvrir…</button>
+        <button id="b-save" disabled title="Enregistrer la partition de stockage (.bin)">Enregistrer .bin</button>
+        <button id="b-csv-out" disabled>Exporter CSV</button>
+        <button id="b-csv-in" disabled>Importer CSV…</button>
+        <button id="b-new" title="Codeplug vierge">Nouveau</button>
+    </div>
+    <div id="status">
+        <span id="st-text">Aucun codeplug</span>
+        <progress id="st-prog" max="1" value="0" hidden></progress>
+    </div>
+    <input type="file" id="f-bin" accept=".bin,.img" hidden>
+    <input type="file" id="f-csv" accept=".csv,text/csv" hidden>
+</header>
+<nav id="tabs"></nav>
+<main id="main"></main>
+
+<dialog id="dlg">
+    <h3 id="dlg-title"></h3>
+    <div id="dlg-body"></div>
+    <menu>
+        <button id="dlg-no">Annuler</button>
+        <button id="dlg-yes" class="primary">Continuer</button>
+    </menu>
+</dialog>
+
+<script src="c62core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
