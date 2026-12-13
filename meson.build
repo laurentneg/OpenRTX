@@ -45,6 +45,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/scan.c',
                'openrtx/src/core/contacts.c',
                'openrtx/src/core/identity.c',
+               'openrtx/src/core/mem_step.c',
                'openrtx/src/core/freq_limits.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
@@ -1377,6 +1378,12 @@ dmr_filter_test = executable('dmr_filter_test',
                                         'tests/unit/dmr_filter.cpp'],
                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Channel stepping over empty slots (tests/unit/mem_step.cpp)
+mem_step_test = executable('mem_step_test',
+                           sources : ['openrtx/src/core/mem_step.c',
+                                      'tests/unit/mem_step.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan banks (tests/unit/scan_banks.cpp)
 scan_banks_test = executable('scan_banks_test',
                              sources : ['openrtx/src/core/scan_banks.c',
@@ -1465,4 +1472,5 @@ test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Scan Banks Test',      scan_banks_test)
 test('DMR Filter Test',      dmr_filter_test)
+test('Channel Step Test',    mem_step_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
