@@ -3622,6 +3622,34 @@ static void _ui_kissEvent(kbd_msg_t msg, bool *sync_rtx)
 #endif
 
 #ifdef CONFIG_C62_CODEPLUG_LINK
+/*
+ * A link the host woke (no key pressed) shows the PC link screen by
+ * itself and gives back the screen it covered when it ends.
+ */
+static bool cpl_woken_shown;
+static uint8_t cpl_back_screen;
+
+static void _ui_codeplugWoken(void)
+{
+    bool woken = c62_codeplug_link_woken();
+
+    if (woken && !cpl_woken_shown)
+    {
+        cpl_woken_shown = true;
+        cpl_back_screen = state.ui_screen;
+        ui_state.edit_mode = false;
+        state.ui_screen = APP_CODEPLUG;
+        redraw_needed = true;
+    }
+    else if (!woken && cpl_woken_shown)
+    {
+        cpl_woken_shown = false;
+        if (state.ui_screen == APP_CODEPLUG)
+            state.ui_screen = cpl_back_screen;
+        redraw_needed = true;
+    }
+}
+
 /* PC link: CHIRP / scripts talk on the cable; Esc leaves. */
 static void _ui_codeplugEvent(kbd_msg_t msg, bool *sync_rtx)
 {
@@ -3629,6 +3657,12 @@ static void _ui_codeplugEvent(kbd_msg_t msg, bool *sync_rtx)
     if (msg.keys & KEY_ESC)
     {
         c62_codeplug_link_stop();
+        if (cpl_woken_shown)
+        {
+            cpl_woken_shown = false;
+            state.ui_screen = cpl_back_screen;
+            return;
+        }
         _ui_appStop(sync_rtx);
         state.ui_screen = MENU_APPS;
     }
@@ -5762,6 +5796,9 @@ void ui_updateFSM(bool *sync_rtx)
     uint8_t old_sel = ui_state.menu_selected;
     bool back = false;
 
+#ifdef CONFIG_C62_CODEPLUG_LINK
+    _ui_codeplugWoken();
+#endif
     if (evQueue_wrPos != evQueue_rdPos &&
         evQueue[evQueue_rdPos].type == EVENT_KBD)
     {

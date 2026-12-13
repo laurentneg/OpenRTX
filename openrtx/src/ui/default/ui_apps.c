@@ -295,7 +295,7 @@ void ui_drawCodeplug(void)
         line = "Linked";
         break;
     case C62_CPL_ERROR:
-        line = "Error — retry";
+        line = "Error - retry";
         break;
     default:
         line = "Idle";
@@ -308,7 +308,10 @@ void ui_drawCodeplug(void)
              (unsigned)(C62_CPL_CODEPLUG_SPAN / 1024u));
     textAt(3, y, small, grey, a);
     y = (int16_t)(y + lh);
-    textAt(3, y, small, color_dim, "Cable 115200 8N1");
+    snprintf(a, sizeof(a), "Frames %lu  CRC err %lu",
+             (unsigned long)(c62_codeplug_link_frames() % 100000u),
+             (unsigned long)(c62_codeplug_link_crc_errors() % 10000u));
+    textAt(3, y, small, color_dim, a);
     y = (int16_t)(y + lh);
     textAt(3, y, small, color_dim, "Upload reboots radio");
 
