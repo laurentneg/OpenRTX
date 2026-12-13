@@ -511,6 +511,27 @@ void c62_consoleMute(bool mute)
     }
 }
 
+/*
+ * The cable's rate while an app owns it (sonde, KISS); 0 gives the
+ * console its own rate back.
+ */
+void c62_consoleBaud(uint32_t baud)
+{
+    const struct device *uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+    struct uart_config cfg;
+
+    if (baud == 0)
+        baud = DT_PROP(DT_CHOSEN(zephyr_console), current_speed);
+    if (!device_is_ready(uart) || uart_config_get(uart, &cfg) != 0)
+        return;
+    if (cfg.baudrate == baud)
+        return;
+    /* Let the last byte leave at the old rate. */
+    k_msleep(2);
+    cfg.baudrate = baud;
+    uart_configure(uart, &cfg);
+}
+
 #ifdef CONFIG_SONDE
 /*
  * Sonde position frames go out on the programming cable, alone on it
@@ -521,21 +542,6 @@ void c62_consoleMute(bool mute)
  */
 #define SONDE_SERIAL_BAUD 38400u
 
-static void c62_consoleBaud(uint32_t baud)
-{
-    const struct device *uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
-    struct uart_config cfg;
-
-    if (!device_is_ready(uart) || uart_config_get(uart, &cfg) != 0)
-        return;
-    if (cfg.baudrate == baud)
-        return;
-    /* Let the last console byte leave at the old rate. */
-    k_msleep(2);
-    cfg.baudrate = baud;
-    uart_configure(uart, &cfg);
-}
-
 void sonde_serial_open(bool open)
 {
     if (open) {
@@ -543,7 +549,7 @@ void sonde_serial_open(bool open)
         c62_consoleMute(true);
         c62_consoleBaud(SONDE_SERIAL_BAUD);
     } else {
-        c62_consoleBaud(DT_PROP(DT_CHOSEN(zephyr_console), current_speed));
+        c62_consoleBaud(0);
         c62_consoleMute(false);
         c62_pcWakeAllow(true);
     }
