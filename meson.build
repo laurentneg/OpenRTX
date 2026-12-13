@@ -1384,6 +1384,19 @@ mem_step_test = executable('mem_step_test',
                                       'tests/unit/mem_step.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# P25 receiver and transmitter frames: coding, C4FM, link layer,
+# trunking, Phase 2, with a simulated transmitter (tests/unit/p25_rx.cpp)
+p25_rx_test = executable('p25_rx_test',
+                         sources : ['openrtx/src/protocols/P25/P25Coding.c',
+                                    'openrtx/src/protocols/P25/P25Demod.c',
+                                    'openrtx/src/protocols/P25/P25Link.c',
+                                    'openrtx/src/protocols/P25/P25P2.c',
+                                    'openrtx/src/protocols/P25/P25Status.c',
+                                    'openrtx/src/protocols/P25/P25Trunk.c',
+                                    'openrtx/src/protocols/P25/P25Tx.c',
+                                    'tests/unit/p25_rx.cpp'],
+                         kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan banks (tests/unit/scan_banks.cpp)
 scan_banks_test = executable('scan_banks_test',
                              sources : ['openrtx/src/core/scan_banks.c',
@@ -1473,4 +1486,5 @@ test('Scan Ranges Test',     scan_ranges_test)
 test('Scan Banks Test',      scan_banks_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('Channel Step Test',    mem_step_test)
+test('P25 Receive Test',     p25_rx_test, timeout : 120)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
