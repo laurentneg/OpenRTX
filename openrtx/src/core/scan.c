@@ -162,10 +162,11 @@ static uint32_t confirm_ms(uint8_t mode)
             return SCAN_CONFIRM_TETRA_MS;
 #endif
         case OPMODE_DMR:
+            return SCAN_CONFIRM_DMR_MS;
 #ifdef CONFIG_P25_RX
         case OPMODE_P25:
+            return SCAN_CONFIRM_P25_MS;
 #endif
-            return SCAN_CONFIRM_DMR_MS;
         default:
             return SCAN_CONFIRM_DV_MS;
     }
