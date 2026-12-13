@@ -37,6 +37,9 @@ extern "C" {
  * named (DMR link control, 360 ms in late entry; P25 LDU1) before the
  * filter can take it */
 #define SCAN_CONFIRM_DMR_MS    1500
+/* P25: the receiver restarts on each candidate, then needs a frame sync
+ * and its NID; a voice call's first LDU1 names it 180 ms later */
+#define SCAN_CONFIRM_P25_MS    2500
 
 /*
  * Probe threshold of a digital channel (not Auto). The digital modes have
