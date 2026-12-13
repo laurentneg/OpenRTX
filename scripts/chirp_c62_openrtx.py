@@ -5,8 +5,9 @@
 CHIRP driver for the Retevis C62 running OpenRTX.
 
 Load in CHIRP: Help → Enable Developer Mode, restart, then
-File → Load Module… and select this file (keep c62_chirp.py and
-c62_codeplug.py next to it).
+File → Load Module… and select chirp_c62_openrtx_single.py, which
+scripts/make_chirp_module.py builds from this file and its helpers
+(c62_chirp.py, c62_codeplug.py): CHIRP's Load Module runs one file.
 
 Radio ON with the programming cable plugged in, then Download/Upload:
 the driver wakes the radio's PC link by itself (OCPL, 115200). Upload
