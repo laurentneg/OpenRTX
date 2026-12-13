@@ -129,6 +129,21 @@ static void batch_thresholds(const int16_t *live, int16_t *thr)
     }
 }
 
+/*
+ * Carrier mode: a digital channel holds while its signal is there, any
+ * talkgroup, colour code or NAC (the analog modes have their squelch).
+ */
+static bool carrier_here(void)
+{
+    if (!state.settings.scan_carrier || !mode_is_dv(state.channel.mode))
+        return false;
+    return rtx_getRssi() > scan_fsm_dv_threshold(threshold(), floor_known,
+                                                 floor_dbm,
+                                                 SCAN_DV_FLOOR_MARGIN_DB,
+                                                 SCAN_DV_LOWEST_DBM,
+                                                 SCAN_DV_DEFAULT_DBM);
+}
+
 static uint32_t confirm_ms(uint8_t mode)
 {
     switch (mode)
@@ -146,6 +161,11 @@ static uint32_t confirm_ms(uint8_t mode)
         case OPMODE_TETRA:
             return SCAN_CONFIRM_TETRA_MS;
 #endif
+        case OPMODE_DMR:
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+#endif
+            return SCAN_CONFIRM_DMR_MS;
         default:
             return SCAN_CONFIRM_DV_MS;
     }
@@ -694,7 +714,7 @@ void scan_task(bool *sync_rtx)
     if (fsm.watching)
         in.w_active = dual_watch_rx_active();
     else if (fsm.phase == SCAN_CONFIRM || fsm.phase == SCAN_HOLD)
-        in.active = dual_watch_rx_active();
+        in.active = dual_watch_rx_active() || carrier_here();
     if (fsm.phase == SCAN_SWEEP && !fsm.watching &&
         spectrum_sweeps() != batch_sweeps)
     {
