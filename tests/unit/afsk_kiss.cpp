@@ -264,3 +264,103 @@ TEST_CASE("AFSK bad FCS is dropped, busy inside a frame", "[aprs][afsk]")
     demodulate(&d, silence(9600), 0, false, &ms);
     REQUIRE(rx.got.empty());
 }
+
+/* An AX.25 address: callsign shifted left, SSID byte 0x60 | ssid << 1. */
+static void addr(bytes &f, const char *call, unsigned ssid, bool last,
+                 bool cbit)
+{
+    for (int i = 0; i < 6; i++)
+        f.push_back((uint8_t)((i < (int)strlen(call) ? call[i] : ' ') << 1));
+    f.push_back((uint8_t)(0x60u | (cbit ? 0x80u : 0u) | (ssid << 1)
+                          | (last ? 1u : 0u)));
+}
+
+/*
+ * A position as APRSdroid sends it over a KISS TNC: APDR16 destination
+ * (command bit set), source with its SSID, WIDE1-1,WIDE2-1 path, UI,
+ * PID F0, and KISS framing with a leading FEND.
+ */
+static bytes aprsdroid_frame(void)
+{
+    bytes f;
+    const char *info = "=4851.10N/00221.30E$APRSdroid Android";
+
+    addr(f, "APDR16", 0, false, true);
+    addr(f, "F4ABC", 9, false, false);
+    addr(f, "WIDE1", 1, false, false);
+    addr(f, "WIDE2", 1, true, false);
+    f.push_back(0x03);
+    f.push_back(0xF0);
+    f.insert(f.end(), info, info + strlen(info));
+    return f;
+}
+
+TEST_CASE("A frame from APRSdroid with a WIDE1-1,WIDE2-1 path goes out",
+          "[aprs][kiss]")
+{
+    static kiss_rx_t k;
+    static afsk_mod_t m;
+    bytes f = aprsdroid_frame();
+    uint8_t enc[2 * AX25_FRAME_MAX + 3];
+    size_t n = kiss_encode(f.data(), (uint16_t)f.size(), enc, sizeof(enc));
+    bool got = false;
+
+    REQUIRE(n > 0);
+    kiss_init(&k);
+    /* APRSdroid opens with FEND, sends TXDELAY and P first at times. */
+    const uint8_t setup[] = { KISS_FEND, 0x01, 30, KISS_FEND,
+                              0x02, 63, KISS_FEND };
+    for (uint8_t b : setup)
+        kiss_byte(&k, b);
+    for (size_t i = 0; i < n; i++)
+        got = kiss_byte(&k, enc[i]) || got;
+    REQUIRE(got);
+    REQUIRE(kiss_frame_len(&k) == f.size());
+    REQUIRE(memcmp(kiss_frame(&k), f.data(), f.size()) == 0);
+    REQUIRE(ax25_tx_sane(kiss_frame(&k), kiss_frame_len(&k)));
+    REQUIRE(afsk_mod_start(&m, kiss_frame(&k), kiss_frame_len(&k), k.flags,
+                           20000));
+}
+
+TEST_CASE("AX.25 check before transmitting a host frame", "[aprs][kiss]")
+{
+    bytes f = aprsdroid_frame();
+
+    SECTION("lowercase or odd characters still go out")
+    {
+        bytes g;
+        addr(g, "apdr16", 0, false, true);
+        addr(g, "f4abc-", 15, true, false);
+        g.push_back(0x03);
+        g.push_back(0xF0);
+        g.push_back('>');
+        REQUIRE(ax25_tx_sane(g.data(), (uint16_t)g.size()));
+    }
+    SECTION("eight digipeaters go out, no address end does not")
+    {
+        bytes g;
+        addr(g, "APRS", 0, false, true);
+        addr(g, "F4ABC", 0, false, false);
+        for (int i = 0; i < 8; i++)
+            addr(g, "WIDE", 1, i == 7, false);
+        g.push_back(0x03);
+        g.push_back(0xF0);
+        REQUIRE(ax25_tx_sane(g.data(), (uint16_t)g.size()));
+        g[7 * 10 - 1] &= 0xFE;
+        REQUIRE_FALSE(ax25_tx_sane(g.data(), (uint16_t)g.size()));
+    }
+    SECTION("an address end in the destination, or no control byte")
+    {
+        bytes g = f;
+        g[6] |= 1u;
+        REQUIRE_FALSE(ax25_tx_sane(g.data(), (uint16_t)g.size()));
+        bytes h(f.begin(), f.begin() + 28);
+        REQUIRE_FALSE(ax25_tx_sane(h.data(), (uint16_t)h.size()));
+    }
+    SECTION("noise: an odd byte inside an address")
+    {
+        bytes g = f;
+        g[2] |= 1u;
+        REQUIRE_FALSE(ax25_tx_sane(g.data(), (uint16_t)g.size()));
+    }
+}
