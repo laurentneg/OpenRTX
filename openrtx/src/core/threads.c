@@ -300,6 +300,11 @@ void *ui_threadFunc(void *arg)
             /* DMR calls from the radio ID, not from the channel. */
             if (ch_snap.mode == OPMODE_DMR)
                 dv_snap.dpmr_own = state.dmr.my_id;
+#ifdef CONFIG_P25_RX
+            /* P25 too: unit IDs are 24 bits, as DMR's */
+            if (ch_snap.mode == OPMODE_P25)
+                dv_snap.dpmr_own = state.dmr.my_id;
+#endif
             dmr_ntg = 0;
             dmr_moni = (uint8_t) ((state.dmr.moni_cc ? 1u : 0u) |
                                   (state.dmr.moni_tg ? 2u : 0u));

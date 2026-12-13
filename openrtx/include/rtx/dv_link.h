@@ -22,7 +22,8 @@ enum dv_kind
     DV_KIND_DPMR,
     DV_KIND_YSF,
     DV_KIND_DMR,
-    DV_KIND_AUTO
+    DV_KIND_AUTO,
+    DV_KIND_P25     /**< Transmit only: OpMode_P25 receives */
 };
 
 /**

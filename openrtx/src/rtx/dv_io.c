@@ -180,7 +180,8 @@ static void enc_start(rtxStatus_t *status, int mode_kind)
     if (enc_running)
         return;
     if (mode_kind != DV_KIND_NXDN && mode_kind != DV_KIND_YSF &&
-        mode_kind != DV_KIND_DSTAR && mode_kind != DV_KIND_DMR)
+        mode_kind != DV_KIND_DSTAR && mode_kind != DV_KIND_DMR &&
+        mode_kind != DV_KIND_P25)
         return;
     enc_status = status;
     enc_quit = 0;
@@ -702,6 +703,9 @@ static int tx_vocoder_ready(void)
 {
     if (kind == DV_KIND_DSTAR)
         return 1;
+    /* P25: the C4FM VW (IMBE) encoder, made when the mode is set */
+    if (kind == DV_KIND_P25)
+        return mbe_prepare_imbe_vw() == 0;
     return mbe_can_encode(encode_kind());
 }
 

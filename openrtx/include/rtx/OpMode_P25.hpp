@@ -57,6 +57,11 @@ private:
 #endif
     void startSampling();
     void stopSampling();
+#ifdef CONFIG_P25_TX
+    void enterDvTx(rtxStatus_t *rtx);
+    void leaveDvTx();
+    bool dvTx;           // Transmitting through dv_io (P25Tx, IMBE)
+#endif
 
     bool startRx;
     unsigned dataErrors; // Consecutive failed reads of the sample stream

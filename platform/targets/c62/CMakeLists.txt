@@ -296,6 +296,12 @@ if(C62_DMR)
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Trunk.c
       ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_P25.cpp)
     target_compile_definitions(app PRIVATE CONFIG_P25_RX)
+    # Transmit: its frames, the C4FM VW IMBE encoder and the C4FM modem
+    if(C62_MBE AND C62_YSF)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Tx.c)
+      target_compile_definitions(app PRIVATE CONFIG_P25_TX)
+    endif()
   endif()
   # DMR and P25 speech decode with the vocoder D-STAR, NXDN and C4FM
   # already use: mbevocoder carries mbelib-neo's API (soft-decision

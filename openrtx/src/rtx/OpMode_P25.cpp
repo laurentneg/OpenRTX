@@ -33,6 +33,12 @@
 #include "protocols/TETRA/TetraRoam.h"
 #endif
 #include "rtx/OpMode_P25.hpp"
+#ifdef CONFIG_P25_TX
+#include "core/freq_limits.h"
+#include "protocols/mbe_codec.h"
+#include "rtx/dv_io.h"
+#include "rtx/dv_link.h"
+#endif
 #ifdef CONFIG_TETRA_LOG
 #include "protocols/TETRA/TetraLog.h"
 #endif
@@ -350,9 +356,24 @@ static void controlBlock(const struct p25Event *ev)
         followRequest = true;
 }
 
+/*
+ * The channel's NAC (NXDN source field of a P25 channel), heard only:
+ * 0, $F7E and $F7F take every NAC. On a conventional channel the calls
+ * and voice of another NAC are neither shown nor played
+ */
+static uint16_t nacFilter;
+
+static bool nacTaken(uint16_t nac)
+{
+    return nacFilter == 0 || trunk.ccSeen || nac == nacFilter;
+}
+
 static void onEvent(void *user, const struct p25Event *ev)
 {
     (void)user;
+    if ((ev->type == P25_EV_CALL || ev->type == P25_EV_VOICE) &&
+        !nacTaken(ev->nac))
+        return;
     if (ev->type == P25_EV_TSBK) {
         controlBlock(ev);
         return;
@@ -693,6 +714,14 @@ OpMode_P25::~OpMode_P25()
     disable();
 }
 
+/* The P25 settings: following, encrypted calls, listed talkgroups */
+static void applySettings(void)
+{
+    p25Status_setFilter(state.settings.p25HideEnc,
+                        !state.settings.p25NoFollow);
+    p25Status_setListedOnly(state.settings.p25Listed);
+}
+
 void OpMode_P25::reset()
 {
     settle = SETTLE_SAMPLES;
@@ -759,6 +788,12 @@ void OpMode_P25::enable()
     homeFreq = 0;
     reset();
     startRx = true;
+    applySettings();
+#ifdef CONFIG_P25_TX
+    dvTx = false;
+    /* The IMBE encoder, made receiving: never at PTT */
+    (void)mbe_prepare_imbe_vw();
+#endif
     dmrSpeech_setMode(OPMODE_P25);
     dmrSpeech_start();
 #ifdef __ZEPHYR__
@@ -776,6 +811,12 @@ void OpMode_P25::enable()
 void OpMode_P25::disable()
 {
     startRx = false;
+#ifdef CONFIG_P25_TX
+    if (dvTx) {
+        dv_io_end();
+        dvTx = false;
+    }
+#endif
 #ifdef __ZEPHYR__
     if (rxPrioRaised) {
         k_thread_priority_set(k_current_get(), rxPrio);
@@ -1068,8 +1109,63 @@ bool OpMode_P25::rxSquelchOpen()
     return rxOpen;
 }
 
+#ifdef CONFIG_P25_TX
+/*
+ * Transmit through dv_io and dv_link (P25Tx frames, the C4FM VW IMBE
+ * encoder): the receiver stops and its speech with it, as for DMR.
+ */
+void OpMode_P25::enterDvTx(rtxStatus_t *rtx)
+{
+    if (dvTx)
+        return;
+    stopSampling();
+    dmrSpeech_stop();
+    rxOpen = false;
+    platform_ledOff(GREEN);
+    dv_io_begin(DV_KIND_P25);
+    rtx->opStatus = RX; /* dv_io_update promotes to TX on PTT */
+    dvTx = true;
+}
+
+void OpMode_P25::leaveDvTx()
+{
+    if (!dvTx)
+        return;
+    dv_io_end();
+    dvTx = false;
+    dmrSpeech_setMode(OPMODE_P25);
+    dmrSpeech_start();
+    reset();
+    startRx = true;
+}
+#endif
+
 void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
 {
+    if (newCfg) {
+        uint16_t nac = (uint16_t)(rtx->dv.nxdn_src & 0xFFFu);
+        applySettings();
+        nacFilter = (nac == 0xF7Eu || nac == 0xF7Fu) ? 0 : nac;
+    }
+#ifdef CONFIG_P25_TX
+    if (dvTx) {
+        dv_io_update(rtx);
+        if (rtx->opStatus != TX && !platform_getPttStatus()) {
+            leaveDvTx();
+            rtx->opStatus = OFF;
+        }
+        return;
+    }
+    /* Conventional channels only: not while following a trunked call */
+    if (platform_getPttStatus() && rtx->txDisable == 0 && !trunk.ccSeen &&
+        (rtx->opStatus == RX || rtx->opStatus == OFF) &&
+        freq_mode_tx_allowed(OPMODE_P25) &&
+        freq_tx_permitted(rtx->txFrequency, false)) {
+        enterDvTx(rtx);
+        dv_io_update(rtx);
+        return;
+    }
+#endif
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();
@@ -1210,5 +1306,6 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
     else
         platform_ledOff(GREEN);
     /* A trunked control channel never goes quiet: only its calls */
-    rxOpen = (s.locked && !s.control) || (shown != NULL && shown->active);
+    rxOpen = (s.locked && !s.control && s.nacKnown && nacTaken(s.nac)) ||
+             (shown != NULL && shown->active);
 }
