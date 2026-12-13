@@ -1234,6 +1234,22 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**13/12 (48), P25 en émission sans son sur OpenWebRX avec 383afad9 (ouvert).**
+- Retour de Laurent : OpenWebRX se déclenche et affiche le bon TG, mais
+  plus de son (il en avait avec d636052d).
+- d636052d..383afad9 ne touche ni dv_link, ni dv_io, ni P25Tx, ni
+  mbe_codec : à réglages égaux, les trames P25 émises sont les mêmes.
+  Seuls changent le NAC du VFO (threads.c) et ce qui le règle.
+- Test bout à bout avec le vrai vocodeur (`8237a087`,
+  `scripts/c62/p25_audio_test.sh`) : tonalité 1 kHz → IMBE → P25Tx →
+  modem → récepteur → décodeur : 0 erreur, 87 % de l'énergie à 1 kHz ;
+  silence codé muet. Des trames IMBE à zéro (pas d'encodeur) donneraient
+  ce symptôme, mais sans encodeur le poste refuse l'émission (bip).
+- Piste restante : voix remplacée par du silence codé (encodeur en
+  retard, micro muet). À demander : lignes `dv tx:` du journal pendant
+  une émission P25 (encode max, silence, micro), et essai A/B avec
+  flash_ui_20261213-2133 aux mêmes réglages.
+
 **13/12 (47), retours sur d636052d : carte P25, scan P25, NAC/TG du VFO, Auto DMR, liste RX VFO, slot DMR (non flashé).**
 - Retour de Laurent : P25 RX ok mais sans carte, scan sans arrêt sur
   P25, hotspot muet en P25 (OpenWebRX décode), DMR scan ok, Auto DMR :
