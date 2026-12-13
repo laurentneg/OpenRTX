@@ -61,6 +61,15 @@ bool kiss_tnc_rxOnly(void);
  */
 void kiss_tnc_sendTest(const char *callsign);
 
+/**
+ * \brief Next cable rate: 115200, 57600, 38400, 19200, 9600, then again.
+ * It must match the host's (APRSdroid's TNC baud rate).
+ */
+void kiss_tnc_nextBaud(void);
+
+/** \brief The cable rate in use. */
+uint32_t kiss_tnc_baud(void);
+
 /*
  * The serial link to the host. Weak, nothing: a target with a link
  * provides them. Called from the RTX thread, except write, which may
@@ -80,6 +89,12 @@ size_t kiss_serial_read(uint16_t *buf, size_t cap);
 
 /** \brief Queue bytes to the host; may drop them if the queue is full. */
 void kiss_serial_write(const uint8_t *buf, size_t len);
+
+/**
+ * \brief Run the link at this rate (open link only; closing it gives the
+ * console its own rate back).
+ */
+void kiss_serial_baud(uint32_t baud);
 
 #ifdef __cplusplus
 }
