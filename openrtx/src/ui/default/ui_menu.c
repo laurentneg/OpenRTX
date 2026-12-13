@@ -2155,7 +2155,8 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     static const char *const names[DMR_S_NUM] =
     {
-        "Moni CC", "Moni TG", "Contacts", "RX lists"
+        "Moni CC", "Moni TG", "RX slot", "Colour code", "Timeslot",
+        "Talkgroup", "Contacts", "RX lists"
     };
 
     if (index >= DMR_S_NUM)
@@ -2170,16 +2171,46 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
         return -1;
     switch (index)
     {
-        case 0:
+        case DMR_S_MONI_CC:
             sniprintf(buf, max_len, "%s",
                       last_state.dmr.moni_cc ? currentLanguage->on
                                              : currentLanguage->off);
             break;
-        case 1:
+        case DMR_S_MONI_TG:
             sniprintf(buf, max_len, "%s",
                       last_state.dmr.moni_tg ? currentLanguage->on
                                              : currentLanguage->off);
             break;
+        case DMR_S_RX_SLOT:
+        {
+            /* Both: with Moni TG off, the channel's slot only */
+            static const char *const slot[3] = { "Both", "TS1", "TS2" };
+            uint8_t v = last_state.settings.dmrSlotFilter;
+
+            sniprintf(buf, max_len, "%s", slot[v < 3 ? v : 0]);
+            break;
+        }
+        case DMR_S_CC:
+        case DMR_S_TS:
+        case DMR_S_TG:
+        {
+            /* The channel in use, memory or VFO; only when it is DMR */
+            const channel_t *ch = _ui_focusChannel();
+            uint8_t f = (ch->nxdn_96 & 0x80u) ? ch->nxdn_96 : 0x81u;
+
+            if (ch->mode != OPMODE_DMR)
+                sniprintf(buf, max_len, "-");
+            else if (index == DMR_S_CC)
+                sniprintf(buf, max_len, "%u", (unsigned) (f & 15u));
+            else if (index == DMR_S_TS)
+                sniprintf(buf, max_len, "TS%u",
+                          ((f & 0xA0u) == 0xA0u) ? 1u : 2u);
+            else
+                sniprintf(buf, max_len, "%s%lu",
+                          ((f & 0x90u) == 0x90u) ? "ID" : "TG",
+                          (unsigned long) (ch->dpmr_called & DMR_ID_MAX));
+            break;
+        }
         default:
             buf[0] = '\0';
             break;

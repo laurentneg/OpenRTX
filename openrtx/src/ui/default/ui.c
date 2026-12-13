@@ -2115,6 +2115,69 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
 static void _ui_toggleLock(void);
 static void _ui_copyVfo(bool *sync_rtx);
 
+#ifdef CONFIG_DMR
+/** A DMR field of the channel in use changed: applied, a memory saved */
+static void _ui_dmrFocusSave(channel_t *ch, bool *sync_rtx)
+{
+    _ui_focusChannelChanged(ch, sync_rtx);
+    if (_ui_focusIsMem())
+        cps_writeChannel(*ch, _ui_focusMemSlot());
+}
+
+/**
+ * Settings > Digital > DMR, colour code or talkgroup of the channel in
+ * use (a VFO's too): digits typed, Up/Down by one (the talkgroup through
+ * the contacts), Enter or Esc ends.
+ */
+static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
+{
+    channel_t *ch = dual_watch_focus_channel();
+    bool cc = ui_state.menu_selected == DMR_S_CC;
+    int dir = 0;
+
+    if (ch->mode != OPMODE_DMR || (msg.keys & (KEY_ENTER | KEY_ESC)))
+    {
+        ui_state.edit_mode = false;
+        return;
+    }
+    if (input_isNumberPressed(msg))
+    {
+        unsigned long max = cc ? 15ul : DMR_ID_MAX;
+        unsigned long cur = cc ? (unsigned long) (_ui_dmrFlags(ch) & 15u)
+                               : (unsigned long) (ch->dpmr_called &
+                                                  DMR_ID_MAX);
+        unsigned long d = input_getPressedNumber(msg);
+
+        cur = (ui_state.input_position == 0) ? d : cur * 10ul + d;
+        if (cur > max)
+            cur = d;
+        ui_state.input_position = 1;
+        if (cc)
+            ch->nxdn_96 = (uint8_t) ((_ui_dmrFlags(ch) & 0xF0u) | cur);
+        else
+            ch->dpmr_called = (uint32_t) cur;
+        _ui_dmrFocusSave(ch, sync_rtx);
+        return;
+    }
+    if (msg.keys & (KEY_UP | KNOB_RIGHT))
+        dir = 1;
+    else if (msg.keys & (KEY_DOWN | KNOB_LEFT))
+        dir = -1;
+    if (dir == 0)
+        return;
+    ui_state.input_position = 0;
+    if (cc)
+    {
+        uint8_t f = _ui_dmrFlags(ch);
+
+        ch->nxdn_96 = (uint8_t) ((f & 0xF0u) | ((f + 16 + dir) & 15u));
+    }
+    else
+        _ui_dmrStepTg(ch, dir);
+    _ui_dmrFocusSave(ch, sync_rtx);
+}
+#endif
+
 static void _ui_quickNotice(const char *text);
 extern const char *_ui_macroModeName(uint8_t mode);
 
@@ -8130,29 +8193,56 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #ifdef CONFIG_DMR
             case SETTINGS_DMR:
                 /* The DMR ID is the identity's (Settings > Digital). */
+                if (ui_state.edit_mode)
+                {
+                    _ui_dmrSettingsEdit(msg, sync_rtx);
+                    break;
+                }
                 if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(DMR_S_NUM);
                 else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                     _ui_menuDown(DMR_S_NUM);
                 else if (msg.keys & KEY_ENTER)
                 {
+                    channel_t *fch = dual_watch_focus_channel();
+
                     switch (ui_state.menu_selected)
                     {
-                        case 0:
+                        case DMR_S_MONI_CC:
                             state.dmr.moni_cc = !state.dmr.moni_cc;
                             nvm_writeDmrConfig(&state.dmr);
                             *sync_rtx = true;
                             break;
-                        case 1:
+                        case DMR_S_MONI_TG:
                             state.dmr.moni_tg = !state.dmr.moni_tg;
                             nvm_writeDmrConfig(&state.dmr);
                             *sync_rtx = true;
                             break;
-                        case 2:
+                        case DMR_S_RX_SLOT:
+                            state.settings.dmrSlotFilter = (uint8_t)
+                                ((state.settings.dmrSlotFilter + 1u) % 3u);
+                            *sync_rtx = true;
+                            break;
+                        case DMR_S_TS:
+                            if (fch->mode != OPMODE_DMR)
+                                break;
+                            fch->nxdn_96 =
+                                (uint8_t) (_ui_dmrFlags(fch) ^ 0x20u);
+                            _ui_dmrFocusSave(fch, sync_rtx);
+                            break;
+                        case DMR_S_CC:
+                        case DMR_S_TG:
+                            /* Typed, or Up/Down; Enter or Esc ends */
+                            if (fch->mode != OPMODE_DMR)
+                                break;
+                            ui_state.edit_mode = true;
+                            ui_state.input_position = 0;
+                            break;
+                        case DMR_S_CONTACTS:
                             ui_state.menu_selected = 0;
                             state.ui_screen = SETTINGS_DMR_CONTACTS;
                             break;
-                        case 3:
+                        case DMR_S_LISTS:
                             ui_state.menu_selected = 0;
                             state.ui_screen = SETTINGS_DMR_LISTS;
                             break;
@@ -8179,7 +8269,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 }
                 else if (msg.keys & KEY_ESC)
                 {
-                    ui_state.menu_selected = 3;
+                    ui_state.menu_selected = DMR_S_CONTACTS;
                     state.ui_screen = SETTINGS_DMR;
                 }
                 break;
@@ -8314,7 +8404,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 }
                 else if (msg.keys & KEY_ESC)
                 {
-                    ui_state.menu_selected = 4;
+                    ui_state.menu_selected = DMR_S_LISTS;
                     state.ui_screen = SETTINGS_DMR;
                 }
                 break;
