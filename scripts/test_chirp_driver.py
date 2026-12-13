@@ -427,6 +427,22 @@ class DriverTest(unittest.TestCase):
         mem = r.get_memory(y)
         self.assertEqual(str(extra(mem, "ysf_dest").value), "F1ZXX")
         self.assertEqual(str(extra(mem, "ysf_dt").value), "DN")
+        # P25: NAC in hexadecimal (0 shows the default, $293), talkgroup
+        q = cf.OPEN_MODES.index("P25") + 1
+        mem = r.get_memory(q)
+        d = cf.CH_DV + (q - 1) * cf.CH_DV_SIZE
+        r._img[d + 2:d + 4] = b"\x00\x00"
+        mem = r.get_memory(q)
+        self.assertEqual(str(extra(mem, "p25_nac").value), "293")
+        r.set_memory(mem)
+        self.assertEqual(bytes(r._img[d + 2:d + 4]), b"\x00\x00")
+        extra(mem, "p25_nac").value.set_value("3F7")
+        extra(mem, "p25_tg").value.set_value(10200)
+        r.set_memory(mem)
+        mem = r.get_memory(q)
+        self.assertEqual(str(extra(mem, "p25_nac").value), "3F7")
+        self.assertEqual(int(extra(mem, "p25_tg").value), 10200)
+        self.assertEqual(bytes(r._img[d + 2:d + 4]), b"\xf7\x03")
         # The description CHIRP does not show is still there
         p = cf.CHANNELS + (y - 1) * cf.CH_SIZE
         self.assertEqual(bytes(r._img[p + 48:p + 59]), b"description")

@@ -20,7 +20,8 @@ which the OpenMode field of the channel's extra settings names. The
 extra settings also hold each digital mode's fields (DMR TG, call,
 CC, TS, RX list; NXDN RAN, bandwidth, TG; C4FM DG-IDs, destination,
 deviation, data type; D-STAR UR/RPT1/RPT2; dPMR called ID; M17 CAN and
-module; TETRA ISSI and group list), the identity and the banks. The
+module; TETRA ISSI and group list; P25 NAC and talkgroup), the
+identity and the banks. The
 Settings tab has the radio and digital settings, the 32 DMR contacts
 and 8 RX lists, the TETRA groups (GSSI and label) and lists, the
 identities, the banks and the scan ranges (c62_fields.py). The contacts
@@ -134,6 +135,9 @@ def _rs_value(field, value):
         return RadioSettingValueString(0, field.size, value, autopad=False)
     if field.kind == "mask":
         return RadioSettingValueString(0, 80, value, autopad=False)
+    if field.kind == "hex":
+        return RadioSettingValueString(0, (field.width + 3) // 4, value,
+                                       autopad=False)
     return RadioSettingValueInteger(field.lo, field.hi, int(value))
 
 

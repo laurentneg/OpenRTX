@@ -61,12 +61,13 @@ class Field:
     A value in one of the areas ("img", "ids", "sl"): kind "int"
     (fmt struct code, optional bit shift and width, lo..hi), "list"
     (an int whose values index options), "bool", "str" (size bytes,
-    pad NUL or space) or "mask" (a bit mask shown as "1;3;5").
+    pad NUL or space), "mask" (a bit mask shown as "1;3;5") or "hex"
+    (an int shown in hexadecimal, 0 as default when given).
     """
 
     def __init__(self, key, label, area, off, kind, fmt="B", shift=0,
                  width=None, lo=0, hi=None, options=None, size=0,
-                 pad=b"\x00", values=None):
+                 pad=b"\x00", values=None, default=None):
         self.key = key
         self.label = label
         self.area = area
@@ -80,6 +81,7 @@ class Field:
         self.values = values
         self.size = size
         self.pad = pad
+        self.default = default
         nbits = 8 * struct.calcsize(fmt)
         if width is None:
             width = nbits
@@ -128,6 +130,10 @@ class Field:
         if self.kind == "mask":
             return ";".join(str(i + 1) for i in range(self.width)
                             if raw & (1 << i))
+        if self.kind == "hex":
+            if raw == 0 and self.default is not None:
+                raw = self.default
+            return "%0*X" % ((self.width + 3) // 4, raw)
         return raw
 
     def set(self, buf, value):
@@ -158,6 +164,16 @@ class Field:
                                      (self.label, n, self.width))
                 mask |= 1 << (n - 1)
             self._put_raw(buf, mask)
+        elif self.kind == "hex":
+            try:
+                value = int(str(value).strip().lstrip("$") or "0", 16)
+            except ValueError:
+                raise ValueError("%s: %r is not hexadecimal" %
+                                 (self.label, value))
+            if not self.lo <= value <= self.hi:
+                raise ValueError("%s: %X is not %X..%X" %
+                                 (self.label, value, self.lo, self.hi))
+            self._put_raw(buf, value)
         else:
             value = int(value)
             if not self.lo <= value <= self.hi:
@@ -435,6 +451,11 @@ def channel_fields(index):
            fmt="I", hi=16777215), ("DPMR",)),
         (F("tetra_issi", "TETRA ISSI", "img", p + 94, "int", fmt="I",
            hi=16777215), ("T",)),
+        # P25 keeps its NAC in the NXDN source, its talkgroup in dPMR's
+        (F("p25_nac", "P25 NAC (hex; 293 default, F7E any)", "img", d + 2,
+           "hex", fmt="H", width=12, default=0x293), ("P25",)),
+        (F("p25_tg", "P25 talkgroup", "img", d + 48, "int", fmt="I",
+           hi=65535), ("P25",)),
     ]
 
 
