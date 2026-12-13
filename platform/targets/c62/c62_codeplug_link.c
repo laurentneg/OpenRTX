@@ -14,6 +14,10 @@
  *
  * Host → radio: H hello, R read, W write, C commit (reboot), Q quit
  * Radio → host: h/r/w/c/q or e (error)
+ *
+ * Two ways in: Menu > Apps > PC link (for tests), or the host's wake
+ * burst on the cable (platform.c, c62_pcWake): the link then starts by
+ * itself, and ends on Q, on C (reboot) or after 10 s without a frame.
  */
 
 #include "c62_codeplug_link.h"
@@ -32,6 +36,7 @@
 #include <interfaces/platform.h>
 
 void c62_consoleMute(bool mute);
+void c62_pttPadUart(bool uart);
 
 #define UART_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_console))
 #define UART_RBR  0x00
@@ -40,7 +45,7 @@ void c62_consoleMute(bool mute);
 
 #define SYNC0     0xAAu
 #define SYNC1     0x55u
-#define MAX_READ  1024u
+#define MAX_READ  4096u
 #define MAX_WRITE 4096u
 #define MAX_PAY   (4u + MAX_WRITE)
 #define RX_RING   8192u
@@ -62,6 +67,8 @@ void c62_consoleMute(bool mute);
 #define ERR_RANGE  3u
 #define ERR_FLASH  4u
 
+#define AUTO_IDLE_MS 10000u /* a woken link ends after 10 s of silence */
+
 #define STACK    2048
 #define PRIORITY 5
 #define POLL_US  200
@@ -72,6 +79,9 @@ static const struct gpio_dt_spec ptt =
     GPIO_DT_SPEC_GET(DT_NODELABEL(button_ptt), gpios);
 
 static volatile bool running;
+static volatile bool woken; /* started by the host's wake burst */
+static uint32_t last_frame_ms;
+static uint32_t frames, crc_errors;
 static bool started;
 static enum c62_cpl_status status;
 static uint32_t progress;
@@ -201,7 +211,7 @@ static int flash_write_bytes(off_t offset, const uint8_t *data, size_t len)
 
 static void handle_hello(void)
 {
-    uint8_t pay[9];
+    uint8_t pay[11];
 
     pay[0] = C62_CPL_VERSION;
     pay[1] = (uint8_t)(C62_CPL_PART_SIZE);
@@ -212,6 +222,8 @@ static void handle_hello(void)
     pay[6] = (uint8_t)(C62_CPL_PAGE >> 8);
     pay[7] = (uint8_t)(C62_CPL_CODEPLUG_SPAN);
     pay[8] = (uint8_t)(C62_CPL_CODEPLUG_SPAN >> 8);
+    pay[9] = (uint8_t)(MAX_READ);
+    pay[10] = (uint8_t)(MAX_READ >> 8);
     c62_storage_save();
     c62_storage_hold(true);
     progress = 0;
@@ -359,9 +371,12 @@ static bool take_frame(uint8_t *cmd, uint8_t **pay, uint16_t *plen)
         got = (uint16_t)parse_buf[5 + len] |
               ((uint16_t)parse_buf[6 + len] << 8);
         if (got != expect) {
+            crc_errors++;
             send_err(ERR_CRC);
             continue;
         }
+        frames++;
+        last_frame_ms = k_uptime_get_32();
         *cmd = parse_buf[2];
         *plen = len;
         *pay = parse_buf + 5;
@@ -390,20 +405,28 @@ static void link_main(void *a, void *b, void *c)
             while (running && take_frame(&cmd, &pay, &plen))
                 dispatch(cmd, pay, plen);
         }
+        if (running && woken
+            && k_uptime_get_32() - last_frame_ms > AUTO_IDLE_MS)
+            c62_codeplug_link_stop();
         k_usleep(POLL_US);
     }
 }
 
-void c62_codeplug_link_start(void)
+static void link_start(bool wake)
 {
     if (running)
         return;
     c62_storage_save();
     c62_consoleMute(true);
+    c62_pttPadUart(true);
     IOMuxManager_PinConfigure(CSK_IOMUX_PAD_A, 15, CSK_IOMUX_FUNC_ALTER3);
     drain_rx();
     rx_rd = rx_wr;
     progress = 0;
+    frames = 0;
+    crc_errors = 0;
+    woken = wake;
+    last_frame_ms = k_uptime_get_32();
     status = C62_CPL_WAIT;
     running = true;
     if (!started) {
@@ -413,6 +436,16 @@ void c62_codeplug_link_start(void)
                         K_NO_WAIT);
         k_thread_name_set(&thread, "ocpl");
     }
+}
+
+void c62_codeplug_link_start(void)
+{
+    link_start(false);
+}
+
+void c62_codeplug_link_wake(void)
+{
+    link_start(true);
 }
 
 void c62_codeplug_link_stop(void)
@@ -426,7 +459,24 @@ void c62_codeplug_link_stop(void)
     progress = 0;
     IOMuxManager_PinConfigure(CSK_IOMUX_PAD_A, 15, CSK_IOMUX_FUNC_DEFAULT);
     gpio_pin_configure_dt(&ptt, GPIO_INPUT);
+    c62_pttPadUart(false);
+    woken = false;
     c62_consoleMute(false);
+}
+
+bool c62_codeplug_link_woken(void)
+{
+    return running && woken;
+}
+
+uint32_t c62_codeplug_link_frames(void)
+{
+    return frames;
+}
+
+uint32_t c62_codeplug_link_crc_errors(void)
+{
+    return crc_errors;
 }
 
 bool c62_codeplug_link_active(void)

@@ -29,6 +29,7 @@
 #include "rtx/kiss_tnc.h"
 
 void c62_consoleMute(bool mute);
+void c62_pttPadUart(bool uart);
 
 #define UART_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_console))
 #define UART_RBR 0x00
@@ -101,6 +102,7 @@ void kiss_serial_open(bool open)
 {
     if (open) {
         c62_consoleMute(true);
+        c62_pttPadUart(true);
         /* GPIOA_15: PTT button -> UART2 RXD (alternate function 3) */
         IOMuxManager_PinConfigure(CSK_IOMUX_PAD_A, 15, CSK_IOMUX_FUNC_ALTER3);
         while (sys_read32(UART_BASE + UART_LSR) & LSR_DR)
@@ -126,6 +128,7 @@ void kiss_serial_open(bool open)
     /* Back to the PTT button, with its pull-up. */
     IOMuxManager_PinConfigure(CSK_IOMUX_PAD_A, 15, CSK_IOMUX_FUNC_DEFAULT);
     gpio_pin_configure_dt(&ptt, GPIO_INPUT);
+    c62_pttPadUart(false);
     c62_consoleMute(false);
 }
 

@@ -88,6 +88,98 @@ static int battery_init(void)
     return 0;
 }
 
+/*
+ * The PTT pad (GPIOA_15) also receives the programming cable's host TX
+ * line. Bytes from the host toggle it every few microseconds, a hand on
+ * the key at most a few times (bounce), and a held key not at all. An
+ * interrupt on both edges stamps the last edge, and:
+ *
+ * - the key counts as pressed only once the pad has stayed low without
+ *   an edge for PTT_SETTLE_MS, so serial bytes never key the
+ *   transmitter (a frame is never low that long);
+ * - WAKE_EDGES edges within WAKE_WINDOW_MS are the host's wake burst
+ *   (0x55 at 115200 baud gives ~115 edges per ms): the codeplug link
+ *   starts by itself, with no key pressed on the radio.
+ *
+ * While the pad is the UART RXD (codeplug link, KISS), the key reads
+ * released. The wake burst is not looked for while the sonde app sends
+ * on the cable (its Android app keeps writing keepalives).
+ */
+#define PTT_SETTLE_MS 30u
+#define WAKE_EDGES 500u
+#define WAKE_WINDOW_MS 10u
+
+static struct gpio_callback ptt_cb;
+static volatile uint32_t ptt_edge_ms;
+static volatile bool ptt_uart;
+static volatile bool wake_allowed = true;
+static uint32_t wake_win_ms, wake_win_edges;
+
+static void ptt_watch(bool on);
+
+#ifdef CONFIG_C62_CODEPLUG_LINK
+#include "c62_codeplug_link.h"
+
+static void wake_fn(struct k_work *w)
+{
+    (void)w;
+    if (!ptt_uart && wake_allowed)
+        c62_codeplug_link_wake();
+    else if (!ptt_uart)
+        ptt_watch(true); /* the ISR stopped it; nobody else restarts it */
+}
+
+static K_WORK_DEFINE(wake_work, wake_fn);
+#endif
+
+static void ptt_edge(const struct device *dev, struct gpio_callback *cb,
+                     uint32_t pins)
+{
+    uint32_t now = k_uptime_get_32();
+
+    (void)dev;
+    (void)cb;
+    (void)pins;
+    ptt_edge_ms = now;
+#ifdef CONFIG_C62_CODEPLUG_LINK
+    if (!wake_allowed)
+        return;
+    if (now - wake_win_ms >= WAKE_WINDOW_MS) {
+        wake_win_ms = now;
+        wake_win_edges = 0;
+    }
+    if (++wake_win_edges == WAKE_EDGES) {
+        gpio_pin_interrupt_configure_dt(&button_ptt, GPIO_INT_DISABLE);
+        k_work_submit(&wake_work);
+    }
+#endif
+}
+
+static void ptt_watch(bool on)
+{
+#ifndef C62_REMOTE
+    wake_win_edges = 0;
+    gpio_pin_interrupt_configure_dt(&button_ptt,
+                                    on ? GPIO_INT_EDGE_BOTH
+                                       : GPIO_INT_DISABLE);
+#else
+    (void)on;
+#endif
+}
+
+void c62_pttPadUart(bool uart)
+{
+    ptt_uart = uart;
+    ptt_watch(!uart);
+}
+
+void c62_pcWakeAllow(bool allow)
+{
+    wake_allowed = allow;
+    if (!ptt_uart)
+        ptt_watch(true);
+}
+
 void platform_init_csk6()
 {
     /* Settings and VFO storage, read by state_init() */
@@ -95,6 +187,9 @@ void platform_init_csk6()
 
     // Configure the PTT key as input with pull-up
     gpio_pin_configure_dt(&button_ptt, GPIO_INPUT);
+    gpio_init_callback(&ptt_cb, ptt_edge, BIT(button_ptt.pin));
+    gpio_add_callback(button_ptt.port, &ptt_cb);
+    ptt_watch(true);
 
     // Configure light pins as outputs and set initial state
     gpio_pin_configure_dt(&led_white, GPIO_OUTPUT_INACTIVE);
@@ -234,7 +329,9 @@ bool platform_getPttStatus()
     /* The PTT pad carries the remote control's UART RX */
     return false;
 #endif
-    return gpio_pin_get_dt(&button_ptt);
+    if (ptt_uart || gpio_pin_get_dt(&button_ptt) <= 0)
+        return false;
+    return k_uptime_get_32() - ptt_edge_ms >= PTT_SETTLE_MS;
 }
 
 bool platform_pwrButtonStatus()
@@ -431,11 +528,13 @@ static void c62_consoleBaud(uint32_t baud)
 void sonde_serial_open(bool open)
 {
     if (open) {
+        c62_pcWakeAllow(false);
         c62_consoleMute(true);
         c62_consoleBaud(SONDE_SERIAL_BAUD);
     } else {
         c62_consoleBaud(DT_PROP(DT_CHOSEN(zephyr_console), current_speed));
         c62_consoleMute(false);
+        c62_pcWakeAllow(true);
     }
 }
 
