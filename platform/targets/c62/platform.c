@@ -97,23 +97,26 @@ static int battery_init(void)
  * - the key counts as pressed only once the pad has stayed low without
  *   an edge for PTT_SETTLE_MS, so serial bytes never key the
  *   transmitter (a frame is never low that long);
- * - WAKE_EDGES edges within WAKE_WINDOW_MS are the host's wake burst
- *   (0x55 at 115200 baud gives ~115 edges per ms): the codeplug link
- *   starts by itself, with no key pressed on the radio.
+ * - WAKE_WINDOWS windows of WAKE_WINDOW_MS in a row with WAKE_EDGES
+ *   edges or more are the host's wake burst (0x55 at 115200 baud gives
+ *   ~1150 edges per window, for 200 ms): the codeplug link starts by
+ *   itself, with no key pressed on the radio. A key gives a few edges,
+ *   and an APRS or other frame from a host lasts less than 50 ms.
  *
  * While the pad is the UART RXD (codeplug link, KISS), the key reads
  * released. The wake burst is not looked for while the sonde app sends
  * on the cable (its Android app keeps writing keepalives).
  */
 #define PTT_SETTLE_MS 30u
-#define WAKE_EDGES 500u
+#define WAKE_EDGES 300u
 #define WAKE_WINDOW_MS 10u
+#define WAKE_WINDOWS 5u
 
 static struct gpio_callback ptt_cb;
 static volatile uint32_t ptt_edge_ms;
 static volatile bool ptt_uart;
 static volatile bool wake_allowed = true;
-static uint32_t wake_win_ms, wake_win_edges;
+static uint32_t wake_win_ms, wake_win_edges, wake_streak;
 
 static void ptt_watch(bool on);
 
@@ -145,10 +148,17 @@ static void ptt_edge(const struct device *dev, struct gpio_callback *cb,
     if (!wake_allowed)
         return;
     if (now - wake_win_ms >= WAKE_WINDOW_MS) {
+        /* A dense window right before this one extends the streak. */
+        if (now - wake_win_ms < 2u * WAKE_WINDOW_MS
+            && wake_win_edges >= WAKE_EDGES)
+            wake_streak++;
+        else
+            wake_streak = 0;
         wake_win_ms = now;
         wake_win_edges = 0;
     }
-    if (++wake_win_edges == WAKE_EDGES) {
+    if (++wake_win_edges == WAKE_EDGES
+        && wake_streak >= WAKE_WINDOWS - 1u) {
         gpio_pin_interrupt_configure_dt(&button_ptt, GPIO_INT_DISABLE);
         k_work_submit(&wake_work);
     }
@@ -159,6 +169,7 @@ static void ptt_watch(bool on)
 {
 #ifndef C62_REMOTE
     wake_win_edges = 0;
+    wake_streak = 0;
     gpio_pin_interrupt_configure_dt(&button_ptt,
                                     on ? GPIO_INT_EDGE_BOTH
                                        : GPIO_INT_DISABLE);
