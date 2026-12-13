@@ -152,5 +152,8 @@ const stringsTable_t englishStrings =
     .scanDefRange      = "Default range",
     .scanRanges        = "Ranges",
     .scanNone          = "None",
+    .numOnly           = "Number",
+    .labelAndNum       = "Label+num",
+    .labelFreqAndNum   = "Lbl+fre+n",
 };
 #endif  // ENGLISHSTRINGS_H

@@ -163,6 +163,11 @@ int c62_storage_save(void);
 void c62_storage_poll(void);
 
 /**
+ * While held, c62_storage_poll() does not write flash (PC-link owns it).
+ */
+void c62_storage_hold(bool hold);
+
+/**
  * Mark the RAM cache dirty (needs flash write).
  * Caller must not hold c62_storage_lock().
  */

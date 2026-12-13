@@ -152,5 +152,8 @@ const stringsTable_t spanishStrings =
     .scanDefRange      = "Rango defecto",
     .scanRanges        = "Rangos",
     .scanNone          = "Ninguno",
+    .numOnly           = "Numero",
+    .labelAndNum       = "Etiq+num",
+    .labelFreqAndNum   = "Etq+fre+n",
 };
 #endif  // SPANISHSTRINGS_H

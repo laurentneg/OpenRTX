@@ -108,7 +108,8 @@ enum opmode
     OPMODE_LSB   = 10,      /**< SSB LSB, RX only   */
     OPMODE_AUTO  = 12,      /**< FM or digital, detected, RX only */
     OPMODE_SONDE = 13,      /**< Radiosonde (M20), RX only, apps only */
-    OPMODE_KISS  = 14       /**< KISS TNC, AFSK 1200, apps only */
+    OPMODE_KISS  = 14,      /**< KISS TNC, AFSK 1200, apps only */
+    OPMODE_P25   = 15       /**< P25 Phase 1 (receive) */
 };
 
 /**

@@ -23,6 +23,9 @@ enum appItems {
 #ifdef CONFIG_KISS_TNC
     APP_ITEM_KISS,
 #endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+    APP_ITEM_CODEPLUG,
+#endif
     APP_ITEM_COUNT
 };
 
@@ -37,6 +40,11 @@ void ui_drawSonde(void);
 #ifdef CONFIG_KISS_TNC
 /** The KISS TNC screen. */
 void ui_drawKiss(void);
+#endif
+
+#ifdef CONFIG_C62_CODEPLUG_LINK
+/** Live CHIRP / codeplug cable link. */
+void ui_drawCodeplug(void);
 #endif
 
 #endif /* UI_APPS_H */

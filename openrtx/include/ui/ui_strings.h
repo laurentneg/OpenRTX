@@ -157,6 +157,9 @@ typedef struct
     const char *scanDefRange;
     const char *scanRanges;
     const char *scanNone;
+    const char *numOnly;
+    const char *labelAndNum;
+    const char *labelFreqAndNum;
 }
 stringsTable_t;
 

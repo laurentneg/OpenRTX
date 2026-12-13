@@ -17,6 +17,9 @@
 #ifdef CONFIG_KISS_TNC
 #include "rtx/kiss_tnc.h"
 #endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+#include "c62_codeplug_link.h"
+#endif
 
 #define grey (ui_theme()->text_soft)
 #define color_dim (ui_theme()->text_dim)
@@ -27,6 +30,9 @@ static const char *const app_names[] = {
 #endif
 #ifdef CONFIG_KISS_TNC
     "KISS TNC",
+#endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+    "PC link",
 #endif
     ""
 };
@@ -39,7 +45,8 @@ int ui_appsEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-#if defined(CONFIG_SONDE) || defined(CONFIG_KISS_TNC)
+#if defined(CONFIG_SONDE) || defined(CONFIG_KISS_TNC) || \
+    defined(CONFIG_C62_CODEPLUG_LINK)
 
 static void textAt(int16_t x, int16_t base, fontSize_t fs, color_t col,
                    const char *s)
@@ -253,3 +260,62 @@ void ui_drawKiss(void)
 }
 
 #endif /* CONFIG_KISS_TNC */
+
+#ifdef CONFIG_C62_CODEPLUG_LINK
+
+void ui_drawCodeplug(void)
+{
+    const fontSize_t big = FONT_SIZE_8PT;
+    const fontSize_t small = FONT_SIZE_6PT;
+    const int16_t lh = (int16_t)gfx_getFontHeight(big);
+    enum c62_cpl_status st;
+    char a[28];
+    int16_t y;
+    const char *line;
+
+    c62_codeplug_link_poll();
+    st = c62_codeplug_link_status();
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "PC link");
+    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
+
+    y = (int16_t)(layout.top_h + 2 + gfx_getFontAscent(big));
+    switch (st) {
+    case C62_CPL_WAIT:
+        line = "Waiting for CHIRP";
+        break;
+    case C62_CPL_READING:
+        line = "Reading...";
+        break;
+    case C62_CPL_WRITING:
+        line = "Writing...";
+        break;
+    case C62_CPL_ACTIVE:
+        line = "Linked";
+        break;
+    case C62_CPL_ERROR:
+        line = "Error — retry";
+        break;
+    default:
+        line = "Idle";
+        break;
+    }
+    textAt(3, y, big, color_white, line);
+    y = (int16_t)(y + lh);
+    snprintf(a, sizeof(a), "%lu / %u KiB",
+             (unsigned long)(c62_codeplug_link_progress() / 1024u),
+             (unsigned)(C62_CPL_CODEPLUG_SPAN / 1024u));
+    textAt(3, y, small, grey, a);
+    y = (int16_t)(y + lh);
+    textAt(3, y, small, color_dim, "Cable 115200 8N1");
+    y = (int16_t)(y + lh);
+    textAt(3, y, small, color_dim, "Upload reboots radio");
+
+    y = (int16_t)(CONFIG_SCREEN_HEIGHT - 3 - gfx_getFontHeight(small) - 2);
+    gfx_drawHLine((int16_t)(y - gfx_getFontAscent(small) - 3), 1,
+                  ui_theme()->divider);
+    textAt(3, y, small, color_dim, "Esc: leave");
+}
+
+#endif /* CONFIG_C62_CODEPLUG_LINK */

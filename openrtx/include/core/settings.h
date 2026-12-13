@@ -39,7 +39,11 @@ typedef enum
 {
     CH_DISPLAY_FREQ = 0,       // Frequency only
     CH_DISPLAY_LABEL,          // Label only (bank-index + name in MEM)
-    CH_DISPLAY_LABEL_FREQ      // Label + frequency
+    CH_DISPLAY_LABEL_FREQ,     // Label + frequency (saved value 2)
+    CH_DISPLAY_NUM,            // Channel number only, large
+    CH_DISPLAY_LABEL_NUM,      // Label + channel number
+    CH_DISPLAY_LABEL_FREQ_NUM, // Label + frequency + number
+    CH_DISPLAY_COUNT
 }
 ch_display_t;
 
@@ -138,6 +142,16 @@ typedef struct
             scan_carrier    : 1,  // Scan stops on a carrier, not a signal
             scan_resume     : 2,  // scan_resume_t
             scan_range      : 2;  // scan_range_t
+    /* DMR Super62 RX/TX (appended; 0 = defaults) */
+    uint8_t  dmrSlotFilter;       // 0 both, 1 TS1, 2 TS2
+    uint8_t  dmrTxCc;             // colour code + 1, 0 = CC1
+    uint32_t dmrTxTg;             // talkgroup, 0 = built-in default
+    uint32_t dmrTxId;             // radio ID, 0 = state.dmr.my_id / default
+    /* P25 RX */
+    uint8_t  p25NoFollow   : 1,   // trunked: stay on control channel
+             p25HideEnc    : 1,   // encrypted calls not shown/played
+             p25Listed     : 1,   // trunked: only listed talkgroups
+             _p25Reserved  : 5;
 }
 __attribute__((packed)) settings_t;
 
@@ -192,6 +206,13 @@ static const settings_t default_settings =
     0,                            // Scan stops on a valid signal
     SCAN_RESUME_5S,               // Scan goes on after 5 s of silence
     SCAN_RANGE_1MHZ,              // VFO scan +-1 MHz
+    0,                            // DMR both timeslots
+    0,                            // DMR TX CC default
+    0,                            // DMR TX TG default
+    0,                            // DMR TX ID default
+    0,                            // P25 follow trunked calls
+    0,                            // P25 show encrypted
+    0,                            // P25 all talkgroups
 };
 
 /*
