@@ -80,3 +80,4 @@ scripts/get_demod_log
 
 # OpenRTX Codeplugs
 *.rtxc
+scripts/chirp_c62_openrtx_single.py
