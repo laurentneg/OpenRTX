@@ -36,6 +36,11 @@ void dv_io_update(rtxStatus_t *status);
  */
 bool dv_io_synced(void);
 
+/**
+ * \brief True while locked on a call the channel's filter takes.
+ */
+bool dv_io_wanted(void);
+
 #ifdef __cplusplus
 }
 #endif

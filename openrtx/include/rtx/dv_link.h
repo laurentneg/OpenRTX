@@ -100,6 +100,12 @@ void dv_link_stats(unsigned *rx_sf, unsigned *rx_drop,
 
 int dv_link_synced(void);
 
+/**
+ * Locked on a call the channel takes: not C4FM of another DG-ID (an
+ * NXDN frame of another RAN never locks).
+ */
+int dv_link_wanted(void);
+
 /* NXDN debug log entries: kind, LICH byte, then up to 14 data bytes. */
 #define DV_NXDN_DIAG_LEN        16
 #define DV_NXDN_DIAG_SACCH      0   /* superframe message, 9 bytes */

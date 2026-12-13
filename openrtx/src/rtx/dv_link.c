@@ -39,6 +39,8 @@ static int      sym_rate;
 static int16_t  rx[RX_CAP];
 static size_t   rx_n;
 static int      locked;
+/* Locked on C4FM of another DG-ID: heard, not the channel's call */
+static int      ysf_rej;
 static size_t   cursor;
 static size_t   dstar_scanned;
 static int      header_sent;
@@ -1326,6 +1328,7 @@ static int pull_ysf(rtxStatus_t *status)
         ysf_d_dgid++;
         ysf_d_sc = fich.sc;
         locked = 1;
+        ysf_rej = 1;
         meta_tick = getTick();
         return 1;
     }
@@ -1336,6 +1339,7 @@ static int pull_ysf(rtxStatus_t *status)
      * every block, so the callsign flickered. Keep the source from
      * the header and only refresh the DG-ID afterwards.
      */
+    ysf_rej = 0;
     if (fich.fi == YSF_FI_HEADER)
         ysf_keep_who(dch + 10);
     /*
@@ -2212,6 +2216,7 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
         nxdn_l3_reset(&nx_l3);
         status->nxdn_alias[0] = '\0';
         locked = 0;
+        ysf_rej = 0;
         ds_in_voice = 0;
         ds_shdr_n = 0;
         ds_call_hdr = 0;
@@ -4037,6 +4042,11 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
 int dv_link_synced(void)
 {
     return locked || auto_fm;
+}
+
+int dv_link_wanted(void)
+{
+    return (locked && !ysf_rej) || auto_fm;
 }
 
 int dv_link_auto_heard(void)
