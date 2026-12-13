@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""
+The CHIRP driver against a stand-in for chirp that behaves as CHIRP's
+settings do (values checked, changed() tracked, list index by int()):
+every mode, the digital fields and every setting, read, written back
+unchanged (same bytes) and changed (read back as set). Runs on the
+single-file module CHIRP loads. With ~/c62/backup_avant_ui_*.bin (the
+radio's dump) present, its codeplug is round-tripped too, read only.
+
+python3 scripts/test_chirp_driver.py
+"""
+
+import glob
+import importlib.util
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import c62_chirp as c62  # noqa: E402
+import c62_fields as cf  # noqa: E402
+
+MODES = ("WFM", "FM", "NFM", "AM", "NAM", "DV", "USB", "LSB", "CW", "RTTY",
+         "DIG", "PKT", "NCW", "NCWR", "CWR", "P25", "Auto", "RTTYR",
+         "FSK", "FSKR", "DMR", "DN", "NXDN")
+
+
+class InvalidValueError(Exception):
+    pass
+
+
+def fake_chirp():
+    """chirp.chirp_common, chirp.settings and the rest the driver uses."""
+    chirp = types.ModuleType("chirp")
+    cc = types.ModuleType("chirp.chirp_common")
+    cc.MODES = MODES
+    cc.CHARSET_ASCII = "".join(chr(c) for c in range(32, 127))
+
+    class Base:
+        def __init__(self, *a, **k):
+            pass
+
+    class Memory:
+        def __init__(self):
+            self.number = 0
+            self.empty = False
+            self.name = ""
+            self.freq = 0
+            self.offset = 0
+            self.duplex = ""
+            self.mode = "FM"
+            self.power = None
+            self.skip = ""
+            self.tmode = ""
+            self.rtone = 88.5
+            self.ctone = 88.5
+            self.cross_mode = "Tone->Tone"
+            self.extra = None
+
+    class PowerLevel:
+        def __init__(self, label, watts=0):
+            self.label = label
+            self.watts = watts
+
+        def __float__(self):
+            return float(self.watts)
+
+    cc.Memory = Memory
+    cc.PowerLevel = PowerLevel
+    cc.dBm_to_watts = lambda v: v
+    for name in ("CloneModeRadio", "ExperimentalRadio", "RadioFeatures",
+                 "RadioPrompts", "Status"):
+        setattr(cc, name, type(name, (Base,), {}))
+
+    st = types.ModuleType("chirp.settings")
+
+    class Value:
+        def __init__(self):
+            self._current = None
+            self._changed = False
+
+        def set_value(self, value):
+            if self._current is not None and value != self._current:
+                self._changed = True
+            self._current = value
+
+        def get_value(self):
+            return self._current
+
+        def changed(self):
+            return self._changed
+
+        def __int__(self):
+            return int(self._current)
+
+        def __str__(self):
+            return str(self._current)
+
+        def __eq__(self, other):
+            return self._current == other
+
+    class Integer(Value):
+        def __init__(self, lo, hi, current, step=1):
+            Value.__init__(self)
+            self.lo, self.hi = lo, hi
+            self.set_value(current)
+
+        def set_value(self, value):
+            value = int(value)
+            if not self.lo <= value <= self.hi:
+                raise InvalidValueError("%d not in %d..%d" %
+                                        (value, self.lo, self.hi))
+            Value.set_value(self, value)
+
+    class Boolean(Value):
+        def __init__(self, current, mem_vals=(0, 1)):
+            Value.__init__(self)
+            self.set_value(current)
+
+        def set_value(self, value):
+            Value.set_value(self, bool(value))
+
+        def __bool__(self):
+            return bool(self._current)
+
+    class List(Value):
+        def __init__(self, options, current=None, current_index=0):
+            Value.__init__(self)
+            self.options = list(options)
+            self.set_value(self.options[int(current_index)]
+                           if current is None else current)
+
+        def set_value(self, value):
+            if isinstance(value, int):
+                value = self.options[value]
+            if value not in self.options:
+                raise InvalidValueError(value)
+            Value.set_value(self, value)
+
+        def __int__(self):
+            return self.options.index(self._current)
+
+    class String(Value):
+        def __init__(self, lo, hi, current, autopad=True,
+                     charset=cc.CHARSET_ASCII, mem_pad_char=" "):
+            Value.__init__(self)
+            self.lo, self.hi, self.autopad = lo, hi, autopad
+            self.charset = charset
+            self.set_value(current)
+
+        def set_value(self, value):
+            if not self.lo <= len(value) <= self.hi:
+                raise InvalidValueError("%r: %d..%d chars" %
+                                        (value, self.lo, self.hi))
+            for ch in value:
+                if ch not in self.charset:
+                    raise InvalidValueError("%r: bad char" % value)
+            if self.autopad:
+                value = value.ljust(self.hi)
+            Value.set_value(self, value)
+
+    class Group:
+        def __init__(self, name, shortname, *elements):
+            if "%" in name:
+                raise ValueError(name)
+            self._name = name
+            self._elements = {}
+            self._order = []
+            for e in elements:
+                self.append(e)
+
+        def get_name(self):
+            return self._name
+
+        def append(self, element):
+            key = element.get_name()
+            if key in self._elements:
+                raise ValueError("duplicate setting %s" % key)
+            self._elements[key] = element
+            self._order.append(key)
+
+        def __iter__(self):
+            return iter([self._elements[k] for k in self._order])
+
+        def __getitem__(self, key):
+            return self._elements[key]
+
+        def __len__(self):
+            return len(self._order)
+
+    class Setting(Group):
+        def __init__(self, name, shortname, value):
+            Group.__init__(self, name, shortname)
+            self._value = value
+
+        def get_name(self):
+            return self._name
+
+        @property
+        def value(self):
+            return self._value
+
+        def changed(self):
+            return self._value.changed()
+
+    class Settings(list):
+        def __init__(self, *groups):
+            list.__init__(self, groups)
+
+    st.RadioSettingValueInteger = Integer
+    st.RadioSettingValueBoolean = Boolean
+    st.RadioSettingValueList = List
+    st.RadioSettingValueString = String
+    st.RadioSettingGroup = Group
+    st.RadioSetting = Setting
+    st.RadioSettings = Settings
+
+    directory = types.ModuleType("chirp.directory")
+    directory.registered = []
+    directory.register = lambda cls: directory.registered.append(cls) or cls
+    errors = types.ModuleType("chirp.errors")
+    errors.RadioError = type("RadioError", (Exception,), {})
+    memmap = types.ModuleType("chirp.memmap")
+
+    class MemoryMapBytes:
+        def __init__(self, data):
+            self.data = bytes(data)
+
+        def get_packed(self):
+            return self.data
+
+    memmap.MemoryMapBytes = MemoryMapBytes
+    mods = {"chirp": chirp, "chirp.chirp_common": cc,
+            "chirp.directory": directory, "chirp.errors": errors,
+            "chirp.memmap": memmap, "chirp.settings": st}
+    for k, v in mods.items():
+        if "." in k:
+            setattr(chirp, k.split(".")[1], v)
+    return mods
+
+
+def load_driver():
+    """The single-file module, as CHIRP's Load Module runs it."""
+    tmp = tempfile.mkdtemp()
+    out = os.path.join(tmp, "chirp_c62_openrtx_single.py")
+    subprocess.check_call([sys.executable,
+                           os.path.join(HERE, "make_chirp_module.py"),
+                           "-o", out], stdout=subprocess.DEVNULL)
+    sys.modules.update(fake_chirp())
+    spec = importlib.util.spec_from_file_location("c62single", out)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+DRV = load_driver()
+
+
+def radio_from(part):
+    r = DRV.RetevisC62OpenRTX.__new__(DRV.RetevisC62OpenRTX)
+    r.pipe = None
+    r.status_fn = None
+    r._mmap = sys.modules["chirp.memmap"].MemoryMapBytes(part)
+    r.process_mmap()
+    return r
+
+
+def synthetic_part():
+    """A version 8 image: one channel of each mode, digital data set."""
+    img = c62.blank_image()
+    img += bytearray(cf.IMAGE_V8 - len(img))
+    struct.pack_into("<H", img, 4, 8)
+    modes = list(cf.OPEN_MODES)
+    for i, om in enumerate(modes):
+        c62.apply_row(img, {
+            "Location": str(i + 1), "Name": "CH %s" % om,
+            "Frequency": "%.6f" % (145.0 + i * 0.0125), "Duplex": "",
+            "Offset": "0", "Tone": "", "rToneFreq": "", "cToneFreq": "",
+            "Mode": "NFM" if om == "FM" else "FM", "Power": "5",
+            "OpenMode": om, "Can": "3" if om == "M17" else "",
+            "Module": "B" if om == "M17" else ""})
+        p = cf.CHANNELS + i * cf.CH_SIZE
+        img[p + 48:p + 60] = b"description\x00"  # not a CHIRP field
+    dv = lambda i: cf.CH_DV + i * cf.CH_DV_SIZE  # noqa: E731
+    i = modes.index("DMR")
+    struct.pack_into("<I", img, dv(i) + 48, 2080)
+    img[dv(i)] = 3                      # RX list 3
+    img[dv(i) + 1] = 0x80 | 7 | 0x20    # CC7, TS1
+    i = modes.index("NXDN")
+    img[dv(i)] = 12
+    img[dv(i) + 1] = 0x40
+    struct.pack_into("<H", img, dv(i) + 4, 65000)
+    i = modes.index("YSF")
+    img[dv(i) + 6:dv(i) + 10] = bytes([10, 20, 1, 3])
+    img[dv(i) + 10:dv(i) + 20] = b"ALL       "
+    i = modes.index("DSTAR")
+    img[dv(i) + 20:dv(i) + 44] = b"CQCQCQ  F1ZXX  BF1ZXX  G"
+    i = modes.index("DPMR")
+    struct.pack_into("<I", img, dv(i) + 48, 12345)
+    i = modes.index("T")
+    p = cf.CHANNELS + i * cf.CH_SIZE
+    struct.pack_into("<I", img, p + 94, 2081234)
+    img[p + 98] = 0
+    img[p + 99] = 2
+    struct.pack_into("<I", img, cf.TETRA_GROUPS, 1001)
+    img[cf.TETRA_GROUPS + 4:cf.TETRA_GROUPS + 9] = b"Paris"
+    part = bytearray(b"\xff" * c62.PART_SIZE)
+    hdr = c62.seal(img, 5)
+    part[c62.SLOTS_OFF:c62.SLOTS_OFF + c62.HDR_SIZE] = hdr
+    part[c62.SLOTS_OFF + c62.HDR_SIZE:
+         c62.SLOTS_OFF + c62.HDR_SIZE + len(img)] = img
+    ids = bytearray(c62.ID_AREA)
+    ids[0:7] = b"Default"
+    ids[12:18] = b"F1ZXX "[:6]
+    ids[26] = 1
+    struct.pack_into("<I", ids, 28, 2081111)
+    c62.write_identities(part, ids, 3)
+    sl = bytearray(c62.SL_AREA)
+    sl[0:2] = b"2m"
+    sl[10] = 1
+    struct.pack_into("<III", sl, 12, 144000000, 146000000, 12500)
+    c62.bank_slot(sl, "Relais")
+    sl[c62.BANKS_FLAGS] |= 1
+    c62.write_scan_lists(part, sl, 4)
+    return bytes(part)
+
+
+def state(r):
+    """The codeplug, without its CRC (sealing for upload sets it)."""
+    img = bytearray(r._img)
+    img[6:8] = b"\0\0"
+    return (bytes(img), bytes(r._ids or b""), bytes(r._sl or b""))
+
+
+def extra(mem, key):
+    for s in mem.extra:
+        if s.get_name() == key:
+            return s
+    raise KeyError(key)
+
+
+class DriverTest(unittest.TestCase):
+    def roundtrip(self, part):
+        r = radio_from(part)
+        before = state(r)
+        for n in range(1, c62.CH_COUNT + 1):
+            r.set_memory(r.get_memory(n))
+        self.assertEqual(state(r), before, "channels changed on rewrite")
+        r.set_settings(r.get_settings())
+        self.assertEqual(state(r), before, "settings changed on rewrite")
+        return r
+
+    def test_synthetic_roundtrip(self):
+        r = self.roundtrip(synthetic_part())
+        modes = list(cf.OPEN_MODES)
+        want = {"FM": "NFM", "AM": "AM", "USB": "USB", "LSB": "LSB",
+                "DMR": "DMR", "M17": "DIG", "T": "DIG", "DSTAR": "DV",
+                "NXDN": "NXDN", "DPMR": "DIG", "YSF": "DN", "P25": "P25",
+                "AUTO": "Auto"}
+        for i, om in enumerate(modes):
+            mem = r.get_memory(i + 1)
+            self.assertEqual(mem.mode, want[om], om)
+            self.assertEqual(str(extra(mem, "openmode").value), om)
+        mem = r.get_memory(modes.index("DMR") + 1)
+        self.assertEqual(int(extra(mem, "dmr_tg").value), 2080)
+        self.assertEqual(int(extra(mem, "dmr_cc").value), 7)
+        self.assertEqual(str(extra(mem, "dmr_ts").value), "1")
+        self.assertEqual(str(extra(mem, "dmr_list").value), "3")
+        mem = r.get_memory(modes.index("T") + 1)
+        self.assertEqual(int(extra(mem, "tetra_issi").value), 2081234)
+        self.assertEqual(int(extra(mem, "tetra_list").value), 2)
+        mem = r.get_memory(modes.index("DSTAR") + 1)
+        self.assertEqual(str(extra(mem, "dstar_rpt2").value), "F1ZXX  G")
+
+    def test_mode_changes(self):
+        r = radio_from(synthetic_part())
+        # FM -> NXDN through OpenMode, with its fields
+        mem = r.get_memory(1)
+        extra(mem, "openmode").value.set_value("NXDN")
+        extra(mem, "nxdn_ran").value.set_value(5)
+        extra(mem, "nxdn_dst").value.set_value(300)
+        r.set_memory(mem)
+        mem = r.get_memory(1)
+        self.assertEqual(mem.mode, "NXDN")
+        self.assertEqual(int(extra(mem, "nxdn_ran").value), 5)
+        self.assertEqual(int(extra(mem, "nxdn_dst").value), 300)
+        # NXDN -> DMR through the CHIRP mode column
+        mem.mode = "DMR"
+        extra(mem, "dmr_cc").value.set_value(3)
+        extra(mem, "dmr_ts").value.set_value("1")
+        extra(mem, "dmr_call").value.set_value("Private")
+        extra(mem, "dmr_tg").value.set_value(1234567)
+        r.set_memory(mem)
+        mem = r.get_memory(1)
+        self.assertEqual(str(extra(mem, "openmode").value), "DMR")
+        self.assertEqual(int(extra(mem, "dmr_cc").value), 3)
+        self.assertEqual(str(extra(mem, "dmr_ts").value), "1")
+        self.assertEqual(str(extra(mem, "dmr_call").value), "Private")
+        self.assertEqual(int(extra(mem, "dmr_tg").value), 1234567)
+        # DMR -> DIG keeps nothing digital it has no mode for: M17
+        mem.mode = "DIG"
+        r.set_memory(mem)
+        self.assertEqual(str(extra(r.get_memory(1), "openmode").value),
+                         "M17")
+        # TETRA list and C4FM fields
+        t = cf.OPEN_MODES.index("T") + 1
+        mem = r.get_memory(t)
+        extra(mem, "tetra_list").value.set_value(0)
+        extra(mem, "tetra_issi").value.set_value(42)
+        r.set_memory(mem)
+        mem = r.get_memory(t)
+        self.assertEqual(int(extra(mem, "tetra_list").value), 0)
+        self.assertEqual(int(extra(mem, "tetra_issi").value), 42)
+        y = cf.OPEN_MODES.index("YSF") + 1
+        mem = r.get_memory(y)
+        extra(mem, "ysf_dest").value.set_value("F1ZXX")
+        extra(mem, "ysf_dt").value.set_value("DN")
+        r.set_memory(mem)
+        mem = r.get_memory(y)
+        self.assertEqual(str(extra(mem, "ysf_dest").value), "F1ZXX")
+        self.assertEqual(str(extra(mem, "ysf_dt").value), "DN")
+        # The description CHIRP does not show is still there
+        p = cf.CHANNELS + (y - 1) * cf.CH_SIZE
+        self.assertEqual(bytes(r._img[p + 48:p + 59]), b"description")
+        # A new channel
+        mem = sys.modules["chirp.chirp_common"].Memory()
+        mem.number = 40
+        mem.freq = 438500000
+        mem.mode = "DV"
+        mem.name = "New"
+        r.set_memory(mem)
+        self.assertEqual(str(extra(r.get_memory(40), "openmode").value),
+                         "DSTAR")
+
+    def test_settings(self):
+        r = radio_from(synthetic_part())
+        top = r.get_settings()
+        names = [g.get_name() for g in top]
+        for g in ("radio", "digital", "dmr_contacts", "dmr_lists",
+                  "tetra_groups", "tetra_lists", "identities", "banks",
+                  "ranges"):
+            self.assertIn(g, names)
+        grp = {g.get_name(): g for g in top}
+        grp["radio"]["callsign"].value.set_value("F1ZXX")
+        grp["radio"]["dual_watch"].value.set_value("Disp")
+        grp["radio"]["scan_resume"].value.set_value("Never")
+        grp["digital"]["dmr_id"].value.set_value(2081234)
+        grp["digital"]["p25_hide_enc"].value.set_value(True)
+        grp["dmr_contacts"]["dmrc1_id"].value.set_value(208)
+        grp["dmr_contacts"]["dmrc1_priv"].value.set_value(True)
+        grp["dmr_contacts"]["dmrc1_name"].value.set_value("France")
+        grp["dmr_lists"]["dmrl1_mask"].value.set_value("1;3")
+        grp["tetra_groups"]["tg1_name"].value.set_value("Paris Nord")
+        grp["tetra_lists"]["tl2_mask"].value.set_value("1;16")
+        grp["identities"]["id2_used"].value.set_value(True)
+        grp["identities"]["id2_call"].value.set_value("F4ALT")
+        grp["identities"]["id_default"].value.set_value("2")
+        grp["banks"]["bk2_label"].value.set_value("Simplex")
+        grp["banks"]["bk2_used"].value.set_value(True)
+        grp["ranges"]["sr1_hi"].value.set_value(145800000)
+        r.set_settings(top)
+        grp = {g.get_name(): g for g in r.get_settings()}
+        self.assertEqual(str(grp["radio"]["callsign"].value), "F1ZXX")
+        self.assertEqual(str(grp["radio"]["dual_watch"].value), "Disp")
+        self.assertEqual(str(grp["radio"]["scan_resume"].value), "Never")
+        self.assertEqual(int(grp["digital"]["dmr_id"].value), 2081234)
+        self.assertTrue(bool(grp["digital"]["p25_hide_enc"].value))
+        self.assertEqual(int(grp["dmr_contacts"]["dmrc1_id"].value), 208)
+        self.assertTrue(bool(grp["dmr_contacts"]["dmrc1_priv"].value))
+        self.assertEqual(struct.unpack_from("<I", r._img, cf.DMR + 8)[0],
+                         0x80000000 | 208)
+        self.assertEqual(str(grp["dmr_lists"]["dmrl1_mask"].value), "1;3")
+        self.assertEqual(str(grp["tetra_groups"]["tg1_name"].value),
+                         "Paris Nord")
+        self.assertEqual(str(grp["tetra_lists"]["tl2_mask"].value), "1;16")
+        self.assertEqual(str(grp["identities"]["id2_call"].value), "F4ALT")
+        self.assertEqual(str(grp["identities"]["id_default"].value), "2")
+        self.assertEqual(str(grp["banks"]["bk2_label"].value), "Simplex")
+        self.assertEqual(int(grp["ranges"]["sr1_hi"].value), 145800000)
+        # Out of range is refused by the value, as in CHIRP
+        with self.assertRaises(Exception):
+            grp["radio"]["sql"].value.set_value(16)
+
+    def test_upload_image_reads_back(self):
+        r = radio_from(synthetic_part())
+        mem = r.get_memory(2)
+        mem.name = "Changed"
+        r.set_memory(mem)
+        before = state(r)
+        sealed = r._seal_part()
+        again = radio_from(bytes(sealed))
+        self.assertEqual(state(again), before)
+        self.assertEqual(again.get_memory(2).name, "Changed")
+
+    def test_junk_bytes_kept(self):
+        """Bytes no mode or setting uses as they are: still written back
+        as they were (out-of-range values shown at the nearest end)."""
+        import random
+        for seed in range(50):
+            rnd = random.Random(seed)
+            part = bytearray(synthetic_part())
+            off = c62.SLOTS_OFF + c62.HDR_SIZE
+            img = c62.best_image(part)
+            for i in range(len(cf.OPEN_MODES)):
+                d = cf.CH_DV + i * cf.CH_DV_SIZE
+                img[d:d + cf.CH_DV_SIZE] = bytes(
+                    rnd.randrange(256) for _ in range(cf.CH_DV_SIZE))
+                p = cf.CHANNELS + i * cf.CH_SIZE
+                img[p + 1] = rnd.randrange(256)
+                img[p + 89:p + 100] = bytes(rnd.randrange(256)
+                                            for _ in range(11))
+            for a, b in ((8, 98), (304, 768), (cf.DMR, cf.IMAGE_V8)):
+                img[a:b] = bytes(rnd.randrange(256) for _ in range(b - a))
+            part[c62.SLOTS_OFF:off] = c62.seal(img, 5)
+            part[off:off + len(img)] = img
+            r = radio_from(bytes(part))
+            before = state(r)
+            for n in range(1, c62.CH_COUNT + 1):
+                r.set_memory(r.get_memory(n))
+            r.set_settings(r.get_settings())
+            self.assertEqual(state(r), before, "seed %d" % seed)
+
+    def test_radio_dump(self):
+        dumps = sorted(glob.glob(os.path.expanduser(
+            "~/c62/backup_avant_ui_*.bin")))
+        if not dumps:
+            self.skipTest("no radio dump")
+        with open(dumps[0], "rb") as f:
+            part = c62.partition_bytes(f.read())
+        self.roundtrip(bytes(part))
+
+
+if __name__ == "__main__":
+    unittest.main()
