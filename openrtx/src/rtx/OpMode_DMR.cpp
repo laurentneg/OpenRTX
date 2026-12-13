@@ -393,6 +393,12 @@ OpMode_DMR::~OpMode_DMR()
     disable();
 }
 
+/** The channel's timeslot from its DMR flags (TS2 when unset) */
+static uint8_t dmrChannelSlot(uint8_t f)
+{
+    return ((f & 0xA0u) == 0xA0u) ? DMR_SLOTS_1 : DMR_SLOTS_2;
+}
+
 void OpMode_DMR::applyFilter(const rtxStatus_t *rtx)
 {
     uint8_t f = rtx->dv.nxdn_96;
@@ -400,12 +406,15 @@ void OpMode_DMR::applyFilter(const rtxStatus_t *rtx)
     uint8_t cc = 0;
 
     /*
-     * RX filter is independent of the channel TX timeslot: Settings
-     * dmrSlotFilter 1/2 pin a slot, else both (so the UI can show the
-     * slot actually heard). Colour: Moni CC → any; else channel CC.
+     * Slot heard: Settings > Digital > DMR > RX slot TS1 or TS2 pins
+     * it. "Both" hears both slots with Moni TG on; with Moni TG off,
+     * only the channel's own slot (a VFO's too), the one it transmits
+     * on. Colour: Moni CC → any; else channel CC.
      */
     if (state.settings.dmrSlotFilter == 1 || state.settings.dmrSlotFilter == 2)
         slots = state.settings.dmrSlotFilter;
+    else if (!(rtx->dmr_moni & 2u))
+        slots = dmrChannelSlot(f);
     if (!(rtx->dmr_moni & 1u))
         cc = (uint8_t)(((f & 0x80u) ? (f & 15u) : 1u) + 1u);
     dmrStatus_setFilter(slots, cc);
