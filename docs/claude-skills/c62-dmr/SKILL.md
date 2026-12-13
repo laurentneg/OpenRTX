@@ -1,6 +1,6 @@
 ---
 name: c62-dmr
-description: Work on DMR Tier I/II direct mode on the Retevis C62 OpenRTX firmware: dmr.c layer 2, timeslots, colour code, talkgroups, contacts, RX lists, Moni CC/TG, RX audio artefacts. Use before any DMR change or report.
+description: Work on DMR on the Retevis C62 OpenRTX firmware: the Super62 receiver (DmrDemod/DmrLink/DmrStatus/DmrSpeech, OpMode_DMR), the dv_io/dmr.c transmitter, timeslots, colour code, talkgroups, contacts, RX lists, Moni CC/TG. Use before any DMR change or report.
 ---
 
 # DMR on the C62
@@ -15,8 +15,31 @@ direct mode, dsd-fme `-fs`.
 | 8 Dec 2026 (9-14) | RX/TX, TS, CC, TG, contacts, RX lists, Moni | Working on the air (af45f0e3) |
 | 9 Dec 2026 | **RX audio artefacts** | **Open**: waiting for `dv rx: DMR end of call …` lines |
 | 11 Dec 2026 | Whole mode (ui-refonte 7cb024f7) | **Not working** per Laurent |
+| 12 Dec 2026 | RX stuck on wrong TS (keep=1 slot) | **Fix**: skip rejected slot + keep full 60 ms frame |
+| 12 Dec 2026 | RX replaced by the Super62 receiver (Laurent, 5af9c24d) | **Working on the air** per Laurent |
+| 13 Dec 2026 | Speech on mbevocoder (32b2cb9d), RX list + contact names (1fcd47c6) | Built, to test on the air |
 
 ## Files
+
+Receive (since 12 Dec, from `~/Super62`):
+
+- `openrtx/src/protocols/DMR/DmrDemod.c`: its own 4FSK receiver on the
+  flat discriminator (24 kHz, RRC 0.2, 5 samples a symbol), timing,
+  DC and deviation from the 48-bit sync correlation; polarity found by
+  the link layer (`dmrDemod_setInverted`).
+- `DmrLink.c` (slot type, EMB, BPTC, full and embedded LC, late entry,
+  CSBK), `DmrFec.c`, `DmrStatus.c` (calls per slot, recent calls, slot,
+  CC and talkgroup filters), `DmrVoice.c`, `DmrCrypt.c` (Enhanced
+  Privacy RC4 with a channel key), `DmrSpeech.c` (soft-decision AMBE+2
+  through mbevocoder's mbelib-neo API, own thread and queue).
+- `openrtx/src/rtx/OpMode_DMR.cpp`: runs the receiver, writes
+  `dv_rx` ("src > TGdst" with contact names) for the caller card; on PTT
+  it hands over to `dv_io` (`enterDvTx`), the transmitter below.
+- Filters: `Settings dmrSlotFilter` (both by default: the card shows the
+  slot heard), CC of the channel unless Moni CC, talkgroups of the RX
+  list and own ID unless Moni TG (`dmrStatus_setTalkgroups`).
+
+Transmit, and Auto's detection (unchanged):
 
 - `openrtx/src/protocols/DMR/dmr.c`: syncs (BS, MS, direct TS1/TS2), slot
   type Golay(20,8), EMB QR(16,7), BPTC(196,96), full LC RS(12,9), embedded
@@ -30,7 +53,9 @@ direct mode, dsd-fme `-fs`.
   off), Moni TG (default on), 32 contacts, 8 RX lists. Channel: TG/ID,
   Call, CC (default 1), TS (default 2, bit 5 of flags), RX list (in the
   RAN byte). Storage version 7.
-- Option `C62_DMR` (on with `-DC62_MBE=ON`).
+- Options: `C62_DMR` (on with `-DC62_MBE=ON`), `C62_DMR_VOICE` (speech,
+  on with it), `C62_DMR_TX` (Super62 transmitter, **off**: it alone
+  builds `lib/mbelib-neo` for its AMBE+2 encoder).
 
 ## Test procedure
 
@@ -48,18 +73,31 @@ direct mode, dsd-fme `-fs`.
 
 - An MS sync has no slot: the AnyTone showed TS2 always. TX uses direct
   TS1/TS2 syncs.
+- Rejecting a wrong-slot sync must skip that 30 ms burst and keep a full
+  60 ms frame in the dibit buffer. A one-slot keep window left RX stuck
+  on the idle/filler slot and never locked the wanted TS.
 - A DMR voice sync alone appears in D-STAR/FM noise about once a second:
   only an LC (header or embedded) confirms a call.
 - Polarity is found on a header or terminator with good LC parity and kept.
 - Artefacts in RX: first check decoder timing (`decode max`, `speaker
   gaps`), then slot tracking on a half-duplex source (30 ms bursts every
   60 ms), then the embedded LC wait (≈240 ms on late entry).
-- Changing shared C4FM modem code changes DMR and NXDN 12.5 (frozen).
+- Changing shared C4FM modem code changes DMR TX and NXDN 12.5 (frozen).
+- One vocoder: mbevocoder decodes every mode. Do not link a second
+  mbelib (lib/mbelib-neo): with `--allow-multiple-definition` the first
+  definition of each function wins and the frozen modes change decoder.
+- What the old dv_link receiver lacked (why the Super62 one works): a
+  receiver of its own on the 48 kHz discriminator with timing from the
+  sync correlation, instead of the C4FM modem's symbol clock; soft bits
+  to the AMBE+2 decoder; per-slot call tracking with late entry.
 
 ## History
 
 - 8 Dec: mode added, TS, global ID, contacts, lists, filters.
 - 9 Dec: flashed (af45f0e3); RX artefacts still reported.
+- 12 Dec: Laurent imports the Super62 receiver (5af9c24d): RX works.
+- 13 Dec: DMR/P25 speech moved to mbevocoder, second mbelib-neo out
+  (flash -62 kB); RX list and contact names restored on the card.
 
 ## Updating this skill
 

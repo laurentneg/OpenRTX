@@ -24,6 +24,8 @@ Load `c62-workflow` too. Worktree: `/home/laurent/OpenRTX-ui`, branch
 | 32 | Apps: Sonde M20, KISS TNC; M17 identity; screen buffer in PSRAM | Built (8722d232), not flashed |
 | 33 | Dual Watch OFF / Disp / Recv; Power line in channel editor | Built (f456c487), not flashed |
 | 34 | Long `*` = lock, long `#` = scan, MONI + 0 = copy VFO | Built (c677368c), not flashed |
+| 43 | Quick menu value bubble (1 s), NXDN 2/3 TG-/+, arrows RAN-/+ (963961bb) | Validated 13 Dec |
+| 43 | PC link screen shown by the host's wake burst; KISS key 4 = baud | Flashed 13 Dec (caacd30d) |
 
 9 Dec, Laurent: "tout semble fonctionner". 11 Dec: corrections of
 7cb024f7 validated. Current key map: `docs/c62-user-guide.md` section 1.
@@ -59,7 +61,11 @@ Load `c62-workflow` too. Worktree: `/home/laurent/OpenRTX-ui`, branch
 ## Pitfalls
 
 - UI work must not change decoders or `dv_link.c` (caller card reads
-  existing state only).
+  existing state only), unless Laurent asks for it.
+- Notices: `_ui_mainNotice` (1.5 s, main screens) and `_ui_quickNotice`
+  (1 s, drawn over the quick menu); one bubble buffer, 27 characters.
+- The cable's host TX line is the PTT pad: PTT counts after 30 ms low
+  without an edge (`platform.c`), so serial bytes never key TX.
 - RAM is tight (~82 %): the 96-edit overlay costs 2 points. Measure.
 - `c62_chirp.py import` without `--from` erases contacts and identities.
 - No xmodem on the C62: imports go through cskburn.
