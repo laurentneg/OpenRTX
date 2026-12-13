@@ -1234,6 +1234,35 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**13/12 (46), retours du soir sur 4bf6dea9 : P25, DMR, scan, double veille, Auto (non flashé).**
+- P25 : plus aucune réception depuis (45). Cause : le NAC est rangé dans
+  le champ source NXDN, que l'identité réécrit avec son ID NXDN ; le
+  filtre NAC rejetait donc tout, et l'émission sortait avec ce NAC
+  (hotspot sur $293 muet). Le NAC du canal mémoire est remis après
+  l'identité, un VFO entend tous les NAC et émet $293 ; ID unité = ID
+  DMR (`3a261ac4`). Test : trames P25Tx sur le modem C4FM du poste,
+  8 kHz → 48 kHz, décodées sans erreur avec NAC, ID, polarité normale
+  (`71868cd5`). NID (BCH, polynôme 6331141367235453 octal), statut et
+  déviation 1800 Hz conformes ; pas encore vérifié avec dsd-fme (absent).
+- P25 : libellé « P25 NAC293 TG1234 » sur la ligne de mode, les lignes
+  VFO, l'ancien menu rapide, l'éditeur ; S-mètre (`366fa669`).
+- DMR : réglage « RX slot » sur le poste (octet 94 inchangé : 0 Both,
+  1 TS1, 2 TS2). Both + Moni TG off = slot du canal seulement
+  (`06f30a3b`). Réglages > Numérique > DMR : CC, TS, TG du canal en
+  cours, VFO compris (`923568b9`). Un appel rejeté n'affiche plus rien,
+  plus de « CC n » (`31c78636`).
+- Scan : DMR et P25 ont 1,5 s pour nommer l'appel (600 ms ne suffisaient
+  pas) ; en mode Porteuse un canal numérique tient tant que le signal
+  est là (`1a3227b7`). Barre de progression sous le texte du canal
+  (`1790509d`).
+- Double veille : un côté verrouillé sur un signal numérique est tenu
+  2 s, le temps de nommer l'appel (`e5937755`).
+- Auto : DMR confirmé aussi par trois syncs voix à 360 ms (avant : LC
+  seulement, rare sur signal faible). Banc hôte : appels DMR bruités et
+  faibles trouvés, 2 min de bruit et de tons FM sans faux DMR
+  (`7e84d21b`). P25 pas ajouté à Auto (récepteur 48 kHz à part).
+- Guide (`6478d2b8`). Build : FLASH 806 432 o, RAM 186 808 o.
+
 **13/12 (45), TETRA, M17, scan, CHIRP, filtre DMR, trous de canaux, P25 TX (non flashé).**
 - TETRA : label de 16 caractères par groupe (Réglages > Numérique >
   TETRA > Groupes : OK = label, OK long = GSSI, P1 label, P2 vide),
