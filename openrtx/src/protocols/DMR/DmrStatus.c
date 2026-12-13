@@ -222,19 +222,27 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
         }
 
         case DMR_EV_VOICE: {
-            /* Played if its call would be shown: an unknown colour code
-             * is the one heard last */
+            /*
+             * Played only if its call is shown. An unknown colour code
+             * is the one heard last, and none heard yet is silence while
+             * a colour code is asked. Without Moni TG the call must be
+             * shown: named by its LC and taken by the filter, so a late
+             * entry stays silent until the LC names an expected call.
+             */
             uint8_t slots = slotFilter;
             uint8_t cc = ccFilter;
             uint8_t slot = ev->u.voice.slot;
+            uint8_t si = (slot <= 2) ? slot : 0;
             uint8_t vcc = ev->u.voice.colourCode;
             if (vcc == 0xff && status.ccKnown)
                 vcc = status.colourCode;
             if (slots != DMR_SLOTS_BOTH && slot != 0 && slot != slots)
                 wanted = false;
-            if (cc != 0 && vcc != 0xff && vcc != cc - 1)
+            if (cc != 0 && vcc != cc - 1)
                 wanted = false;
-            if (stopped[(slot <= 2) ? slot : 0])
+            if (!tgAny && !status.slot[si].active)
+                wanted = false;
+            if (stopped[si])
                 wanted = false;
             break;
         }
