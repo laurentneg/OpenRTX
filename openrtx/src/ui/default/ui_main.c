@@ -2464,6 +2464,7 @@ static bool _ui_callCard(callCard_t *c)
                     flags = det.dmr_flags;
             }
 #endif
+#ifdef CONFIG_DMR_RX
             {
                 struct dmrStatus ds;
                 const struct dmrStatusCall *sc;
@@ -2478,6 +2479,7 @@ static bool _ui_callCard(callCard_t *c)
                     cc = ds.colourCode;
                 }
             }
+#endif
 
             if (gt == NULL && strcmp(src, "DMR") == 0)
                 sniprintf(src, sizeof(src), "---");
