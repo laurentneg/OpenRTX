@@ -154,6 +154,9 @@ extern uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index);
 extern void _ui_drawSettingsTetraListDelete(ui_state_t* ui_state);
 extern bool _ui_labelScrollDue(void);
 extern void _ui_drawSettingsDmr(ui_state_t* ui_state);
+#ifdef CONFIG_P25_RX
+extern void _ui_drawSettingsP25(ui_state_t* ui_state);
+#endif
 extern void _ui_drawSettingsDmrContacts(ui_state_t* ui_state);
 extern void _ui_drawSettingsDmrContactEdit(ui_state_t* ui_state);
 extern void _ui_drawSettingsDmrLists(ui_state_t* ui_state);
@@ -2600,7 +2603,8 @@ static int _ui_ceIsDvText(uint8_t field)
 {
     return field == CE_DSTAR_UR || field == CE_DSTAR_RPT1 ||
            field == CE_DSTAR_RPT2 || field == CE_YSF_DEST ||
-           field == CE_DPMR_OWN || field == CE_DPMR_CALLED;
+           field == CE_DPMR_OWN || field == CE_DPMR_CALLED ||
+           field == CE_P25_NAC;
 }
 
 static int _ui_ceIsList(uint8_t field)
@@ -2984,6 +2988,11 @@ static void _ui_ceLoadText(channel_t *ch, uint8_t field)
             sniprintf(ui_state.new_callsign, 12, "%lu",
                       (unsigned long) ch->dpmr_called);
             break;
+        case CE_P25_NAC:
+            sniprintf(ui_state.new_callsign, 4, "%03X",
+                      ch->nxdn_src ? (unsigned) (ch->nxdn_src & 0xFFFu)
+                                   : 0x293u);
+            break;
         default:
             break;
     }
@@ -3051,6 +3060,30 @@ static void _ui_ceApplyText(channel_t *ch, uint8_t field)
         case CE_DPMR_CALLED:
             ch->dpmr_called = (uint32_t) _ui_parseU(s, 16777215ul);
             break;
+        case CE_P25_NAC:
+        {
+            /* Hexadecimal, keypad letters A to F included */
+            uint16_t nac = 0;
+            uint8_t i;
+
+            for (i = 0; i < 3 && s[i] && s[i] != '_'; i++)
+            {
+                char c = s[i];
+                uint16_t d;
+
+                if (c >= '0' && c <= '9')
+                    d = (uint16_t) (c - '0');
+                else if (c >= 'A' && c <= 'F')
+                    d = (uint16_t) (c - 'A' + 10);
+                else if (c >= 'a' && c <= 'f')
+                    d = (uint16_t) (c - 'a' + 10);
+                else
+                    break;
+                nac = (uint16_t) ((nac << 4) | d);
+            }
+            ch->nxdn_src = nac;
+            break;
+        }
         default:
             break;
     }
@@ -7679,6 +7712,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         state.ui_screen = SETTINGS_DMR;
                     }
 #endif
+#ifdef CONFIG_P25_RX
+                    else if (kind == DV_KIND_P25)
+                    {
+                        ui_state.menu_selected = 0;
+                        ui_state.edit_mode = false;
+                        state.ui_screen = SETTINGS_P25;
+                    }
+#endif
                     else
                     {
                         ui_state.dv_page = 1;
@@ -8059,6 +8100,32 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 }
                 break;
             }
+#endif
+#ifdef CONFIG_P25_RX
+            /* OK turns the setting over; OpMode_P25 applies it. */
+            case SETTINGS_P25:
+                if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(P25_S_NUM);
+                else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(P25_S_NUM);
+                else if (msg.keys & KEY_ENTER)
+                {
+                    if (ui_state.menu_selected == 0)
+                        state.settings.p25NoFollow =
+                            !state.settings.p25NoFollow;
+                    else if (ui_state.menu_selected == 1)
+                        state.settings.p25HideEnc = !state.settings.p25HideEnc;
+                    else
+                        state.settings.p25Listed = !state.settings.p25Listed;
+                    *sync_rtx = true;
+                }
+                else if (msg.keys & KEY_ESC)
+                {
+                    ui_state.menu_selected =
+                        (uint8_t) _ui_dvMenuIndex(DV_KIND_P25);
+                    state.ui_screen = SETTINGS_DIGITAL;
+                }
+                break;
 #endif
 #ifdef CONFIG_DMR
             case SETTINGS_DMR:
@@ -8471,6 +8538,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     else if (field == CE_DPMR_OWN ||
                              field == CE_DPMR_CALLED)
                         maxlen = 8;
+                    else if (field == CE_P25_NAC)
+                        maxlen = 3;
                     else if (field == CE_DSTAR_UR ||
                              field == CE_DSTAR_RPT1 ||
                              field == CE_DSTAR_RPT2)
@@ -9225,6 +9294,11 @@ bool ui_updateGUI()
             break;
         case SETTINGS_TETRA_LIST_DELETE:
             _ui_drawSettingsTetraListDelete(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case SETTINGS_P25:
+            _ui_drawSettingsP25(&ui_state);
             break;
 #endif
 #ifdef CONFIG_DMR

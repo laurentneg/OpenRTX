@@ -27,6 +27,9 @@
 #ifdef CONFIG_DMR
 #include "protocols/DMR/DmrStatus.h"
 #endif
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Status.h"
+#endif
 #ifdef PLATFORM_LINUX
 #include "emulator_call.h"
 #endif
@@ -2045,6 +2048,10 @@ static const char *_ui_modeShortName(uint8_t mode)
         case OPMODE_TETRA:
             return "TETRA";
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            return "P25";
+#endif
         default:
             return "";
     }
@@ -2093,6 +2100,32 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
         if (ts.callDst != 0)
             sniprintf(text, len, "%s > %s%lu", who, ts.callGroup ? "G" : "",
                       (unsigned long)ts.callDst);
+        else
+            sniprintf(text, len, "%s", who);
+        return true;
+    }
+#endif
+#ifdef CONFIG_P25_RX
+    /* P25: the unit talking and its talkgroup ("TG") or the unit called */
+    if (last_state.channel.mode == OPMODE_P25)
+    {
+        struct p25Status ps;
+        const struct p25StatusCall *pc;
+        char who[12];
+
+        p25_getStatus(&ps);
+        pc = p25_shownCall(&ps, getTick());
+        if (pc == NULL)
+            return false;
+        *mode = OPMODE_P25;
+        if (pc->call.ids && pc->call.src != 0)
+            sniprintf(who, sizeof(who), "%lu", (unsigned long)pc->call.src);
+        else
+            sniprintf(who, sizeof(who), "---");
+        if (pc->call.ids || pc->call.dstKnown)
+            sniprintf(text, len, "%s > %s%lu", who,
+                      pc->call.group ? "TG" : "",
+                      (unsigned long)pc->call.dst);
         else
             sniprintf(text, len, "%s", who);
         return true;
@@ -2479,6 +2512,9 @@ static bool _ui_callCard(callCard_t *c)
 #ifdef CONFIG_TETRA
             || mode == OPMODE_TETRA
 #endif
+#ifdef CONFIG_P25_RX
+            || mode == OPMODE_P25
+#endif
             )
             sp = rest + strlen(rest);
         _ui_copyTrim(dst, sizeof(dst), rest, sp);
@@ -2764,6 +2800,33 @@ static bool _ui_callCard(callCard_t *c)
                 _ui_addChip(c, "Encrypted");
             else if (ts.sync && !ts.voice)
                 _ui_addChip(c, "Idle");
+            break;
+        }
+#endif
+
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+        {
+            struct p25Status ps;
+            const struct p25StatusCall *pc;
+
+            p25_getStatus(&ps);
+            pc = p25_shownCall(&ps, getTick());
+            sniprintf(c->caller, sizeof(c->caller), "%s", src);
+            if (strncmp(dst, "TG", 2) == 0 && _ui_allDigits(dst + 2))
+                sniprintf(c->dest, sizeof(c->dest), "TG %s", dst + 2);
+            else if (dst[0] != '\0' && _ui_allDigits(dst))
+                sniprintf(c->dest, sizeof(c->dest), "Unit %s", dst);
+            if (pc != NULL)
+            {
+                _ui_addChip(c, "NAC %03X", (unsigned)(pc->call.nac & 0xFFFu));
+                if (pc->call.emergency)
+                    _ui_addChip(c, "Emergency");
+                if (pc->call.encKnown && pc->call.encrypted)
+                    _ui_addChip(c, "Encrypted");
+            }
+            if (ps.followHz != 0)
+                _ui_addChip(c, "Trunked");
             break;
         }
 #endif

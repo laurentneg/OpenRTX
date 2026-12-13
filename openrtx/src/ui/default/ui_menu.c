@@ -2331,6 +2331,51 @@ static void _ui_dmrNumber(const char *label, uint32_t v)
     _ui_dmrInput(label, text);
 }
 
+#ifdef CONFIG_P25_RX
+static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    static const char *const names[P25_S_NUM] =
+    {
+        "Follow calls", "Encrypted", "Talkgroups"
+    };
+
+    if (index >= P25_S_NUM)
+        return -1;
+    sniprintf(buf, max_len, "%s", names[index]);
+    return 0;
+}
+
+static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    switch (index)
+    {
+        case 0:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.p25NoFollow ? currentLanguage->off
+                                                      : currentLanguage->on);
+            break;
+        case 1:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.p25HideEnc ? "Hide" : "Show");
+            break;
+        case 2:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.p25Listed ? "Listed" : "All");
+            break;
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+void _ui_drawSettingsP25(ui_state_t *ui_state)
+{
+    _ui_dmrTitle("P25");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getP25EntryName, _ui_getP25ValueName);
+}
+#endif
+
 void _ui_drawSettingsDmr(ui_state_t *ui_state)
 {
     _ui_dmrTitle("DMR");
@@ -2504,6 +2549,14 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
         fields[n++] = CE_DMR_LIST;
     }
 #endif
+#ifdef CONFIG_P25_RX
+    /* P25 keeps its NAC in the NXDN source, its talkgroup in dPMR's. */
+    else if (ch->mode == OPMODE_P25)
+    {
+        fields[n++] = CE_P25_NAC;
+        fields[n++] = CE_DPMR_CALLED;
+    }
+#endif
 #ifdef CONFIG_IDENTITIES
     /* Digital modes that send an own address: the identity to use. */
     if (_ui_ceUsesIdentity(ch->mode))
@@ -2616,7 +2669,8 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DPMR_CALLED:
             sniprintf(buf, max_len, "%s",
-                      _ui_ce_ch.mode == OPMODE_DMR ? "TG/ID" : "Called");
+                      _ui_ce_ch.mode == OPMODE_DMR   ? "TG/ID" :
+                      _ui_ce_ch.mode == OPMODE_P25 ? "TG" : "Called");
             break;
         case CE_DMR_CC:
             sniprintf(buf, max_len, "CC");
@@ -2632,6 +2686,9 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_DMR_LIST:
             sniprintf(buf, max_len, "RX list");
+            break;
+        case CE_P25_NAC:
+            sniprintf(buf, max_len, "NAC");
             break;
         case CE_NXDN_BW:
             sniprintf(buf, max_len, "BW");
@@ -2825,6 +2882,12 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
         case CE_DPMR_CALLED:
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
             break;
+        case CE_P25_NAC:
+            /* 0 is the default NAC, $293 */
+            sniprintf(buf, max_len, "%03X",
+                      ch->nxdn_src ? (unsigned) (ch->nxdn_src & 0xFFFu)
+                                   : 0x293u);
+            break;
         case CE_DMR_CC:
             sniprintf(buf, max_len, "%u",
                       (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
@@ -2934,7 +2997,7 @@ void _ui_drawChannelEdit(ui_state_t *ui_state)
 
         if (f == CE_DSTAR_UR || f == CE_DSTAR_RPT1 ||
             f == CE_DSTAR_RPT2 || f == CE_YSF_DEST ||
-            f == CE_DPMR_OWN || f == CE_DPMR_CALLED)
+            f == CE_DPMR_OWN || f == CE_DPMR_CALLED || f == CE_P25_NAC)
         {
             title[0] = '\0';
             _ui_getCeEntryName(title, sizeof(title), ui_state->menu_selected);
@@ -2991,6 +3054,9 @@ int _ui_dvMenuCount(void)
 #ifdef CONFIG_DMR
         + 1
 #endif
+#ifdef CONFIG_P25_RX
+        + 1
+#endif
 #ifdef CONFIG_YSF
         + 1
 #endif
@@ -3025,6 +3091,10 @@ int _ui_dvMenuKind(uint8_t index)
 #ifdef CONFIG_DMR
     if (index == n++)
         return DV_KIND_DMR;
+#endif
+#ifdef CONFIG_P25_RX
+    if (index == n++)
+        return DV_KIND_P25;
 #endif
 #ifdef CONFIG_YSF
     if (index == n++)
@@ -3083,6 +3153,9 @@ int _ui_getDvEntryName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case DV_KIND_DMR:
             sniprintf(buf, max_len, "DMR");
+            break;
+        case DV_KIND_P25:
+            sniprintf(buf, max_len, "P25");
             break;
         default:
             buf[0] = '\0';
