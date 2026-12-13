@@ -92,18 +92,19 @@ With Disp or Recv the screen shows two panels, A and B.
 
 ### Caller card (digital calls)
 
-During a D-STAR, NXDN, C4FM, dPMR or DMR call (also in Auto), the screen
-shows a card with a border in the mode colour: callsign or ID in large
-type with the call duration, the name (from the contacts), the destination
-(`> TG 208`, `> ID 5678`, `> CQCQCQ`) and a row of chips: DMR TS/CC/ID,
-NXDN RAN/48-96/SRC, C4FM DG-ID, D-STAR UR/R1/R2, dPMR called ID. In dual
+During a D-STAR, NXDN, C4FM, dPMR, DMR, M17, TETRA or P25 call (also in
+Auto), the screen shows a card with a border in the mode colour: callsign
+or ID in large type with the call duration, the name (from the contacts),
+the destination (`> TG 208`, `> ID 5678`, `> CQCQCQ`, a TETRA group label)
+and a row of chips: DMR TS/CC/ID, NXDN RAN/48-96/SRC, C4FM DG-ID, D-STAR
+UR/R1/R2, dPMR called ID, M17 CAN/module/link, TETRA GSSI/DMO/MCC-MNC/
+Encrypted, P25 NAC/Emergency/Encrypted/Trunked. In dual
 watch the card takes the whole screen, with a `VFO A/B` chip, and the panels
 come back at the end of the call. While a menu, an editor or the quick menu
 is open, the receiver stays on the side being edited.
 
 A yellow lightning bolt left of the battery shows that the charger is
 connected.
-M17 and TETRA keep their own call screens.
 
 After the call, a **last heard** line (decoder text and age) stays under
 the frequency for one hour (single VFO view). Long press **Enter** on it to
@@ -140,6 +141,11 @@ frequency is set in *Settings > Radio > Tone Burst*: 1750 Hz (default),
 |---|---|
 | Banks | "All channels" then up to 10 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks |
 | Channels | The 64 channels. Enter loads, edit, P2 deletes. Digits jump to a channel number |
+
+On a memory channel, **Up / Down** (and the knob) go to the next channel
+there is, skipping empty slots and wrapping from the last to the first;
+in a bank, to the bank's next channel. A typed number that names an empty
+slot shows `CH n empty` and the channel stays.
 | Contacts | Contact database (section 6) |
 | Identities | Named identities (section 7) |
 | GPS | If fitted |
@@ -159,7 +165,9 @@ Wide 25 kHz).
 
 **Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
 (RAN, Identity, Dst), dPMR (Identity, Called), C4FM (DG RX, DG TX, Dest,
-Dev, DT), DMR (DMR ID, Moni CC, Moni TG, Contacts, RX lists), callsign.
+Dev, DT), DMR (DMR ID, Moni CC, Moni TG, Contacts, RX lists), TETRA
+(groups and their labels, lists, AFC), P25 (Follow calls, Encrypted
+Show/Hide, Talkgroups All/Listed; OK turns a value over), callsign.
 
 **Settings > M17**: Meta text, CAN, CAN RX check, Identity.
 
@@ -254,9 +262,10 @@ Call (Group/Private), CC (default 1), TS (default 2, as an MMDVM simplex
 hotspot), RX list.
 
 The radio transmits with direct-mode syncs for the chosen timeslot and a
-continuous carrier (like MMDVM_HS in DMO). With Moni TG off you only hear
-the channel TG, the TGs of its RX list, and private calls to your ID.
-*Known issue: DMR does not work in the current build.*
+continuous carrier (like MMDVM_HS in DMO). With Moni CC off only the
+channel's colour code is heard. With Moni TG off you only hear the channel
+TG, the TGs of its RX list, and private calls to your ID; a call joined
+late stays silent until its link control names it.
 
 ### dPMR
 
@@ -273,10 +282,24 @@ from the settings callsign.
 ### TETRA (receive only)
 
 Receives a TETRA TMO downlink (base station) and DMO (direct mode), and
-plays clear speech. Line 1 shows the demodulator figures (`e11% -234Hz o0
-r1`: phase error, carrier offset, overruns, restarts), line 2 the cell
-(`T <MCC>-<MNC> LA <n>`). The green LED means locked to a cell. Details in
+plays clear speech. The green LED means locked to a cell. Details in
 `scripts/c62/README.md` section 5.
+
+*Settings > Digital > TETRA > Groups*: 16 groups (GSSI and a label of up
+to 16 characters, shown on the caller card). On a filled slot, OK edits
+the label and a long OK the GSSI; on an empty one, OK asks the GSSI then
+the label. P1 edits the label, P2 empties the slot.
+
+### P25 (Phase 1)
+
+Receives conventional and trunked Phase 1 (following voice grants unless
+*Follow calls* is off) and shows Phase 2 grants. Channel fields: **NAC**
+(hexadecimal, keypad letters A to F; a channel left at the default sends
+$293 and hears every NAC, another NAC hears only its own) and **TG**.
+
+**PTT** on a conventional channel transmits: header, voice frames (IMBE,
+the C4FM VW encoder) and terminator, with the NAC and TG of the channel
+and your DMR ID as the unit ID. Not on a trunked control channel.
 
 ### Auto
 
@@ -380,7 +403,10 @@ the focused side; the other side is still checked between batches.
 
 Menu > Scan:
 
-- **Stop on**: Signal (squelch, tone, digital sync; default) or Carrier.
+- **Stop on**: Signal (squelch, tone, a digital call the channel takes;
+  default) or Carrier (any signal). With Signal, DMR stops only on a call
+  that passes the colour code and talkgroup filter, C4FM only on the
+  channel's DG-ID, P25 only on the channel's NAC.
 - **Resume**: 5 s (default), 2 s or Never.
 - **Ranges**: up to 16 named ranges (10 characters, low and high edge,
   step = VFO step or a fixed one). Preset: 2 m, 70 cm, Air (118-137),
@@ -425,6 +451,14 @@ host are transmitted (DCD, p-persistence, TXDELAY apply).
 - Never write `0x3B0000` or `0x3C0000` (calibration, unique per radio).
 - Back up the full 4 MiB flash before any first flash and keep it: a radio
   can only be restored from **its own** backup.
+- CHIRP: Help > Enable Developer Mode, then File > Load Module and pick
+  `chirp_c62_openrtx_single.py` (`scripts/make_chirp_module.py` builds it).
+  Every mode can be chosen: CHIRP's names, and DIG for M17, TETRA and
+  dPMR (the channel's *OpenMode* says which). A channel's Properties hold
+  the fields of its mode, its identity and its banks. The Settings tab
+  holds the radio and digital settings, DMR contacts and RX lists, TETRA
+  groups and lists, identities, banks and scan ranges. The contacts
+  database is handled by `scripts/c62_contacts.py`.
 - Channels as CSV (CHIRP-like columns, plus `OpenMode`, `Identity`, `Skip`,
   `Banks` separated by `;`):
   `scripts/c62_chirp.py export|import`, with `--from` to keep the rest of
