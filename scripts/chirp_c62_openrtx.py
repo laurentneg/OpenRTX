@@ -499,13 +499,16 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             out.append(f.get(self._img) if f.fits(self._img) else 0)
         return out
 
-    def _set_digital(self, index, open_mode, extras):
+    def _set_digital(self, index, open_mode, extras, old_open=None):
         """The digital fields of the channel's mode, those changed."""
         tg_field = None
         for field, _modes in cf.channel_fields(index):
             if field.key == "dmr_tg" and field.fits(self._img):
                 tg_field = field
         old_tg = _shown(tg_field, self._img) if tg_field else None
+        nac_field = [f for f, _m in cf.channel_fields(index)
+                     if f.key == "p25_nac" and f.fits(self._img)]
+        old_nac = nac_field[0].get(self._img) if nac_field else None
         for field, modes in cf.channel_fields(index):
             if open_mode in modes and field.key in extras and \
                     field.fits(self._img):
@@ -527,6 +530,12 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                     priv = cf.dmr_contact_fields(n - 1)[1].get(self._img)
                     cc, ts, _p = cf.dmr_flags_get(self._img, index)
                     cf.dmr_flags_set(self._img, index, cc, ts, priv)
+        # P25 keeps its NAC where NXDN keeps its source ID: a channel that
+        # becomes P25 starts on $293, not on a stale NXDN ID (the radio's
+        # identity never goes there either)
+        if open_mode == "P25" and old_open != "P25" and nac_field and \
+                nac_field[0].get(self._img) == old_nac:
+            nac_field[0].set(self._img, "293")
         if open_mode == "T" and "tetra_list" in extras:
             cf.tetra_list_set(self._img, index,
                               int(extras["tetra_list"].value))
@@ -827,7 +836,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         c62.apply_row(self._img, row)
         if was_used:
             self._keep_channel(index, old_prefix, old_dv, open_mode)
-        self._set_digital(index, open_mode, extras)
+        self._set_digital(index, open_mode, extras, old_open)
 
         if self._ids is not None:
             self._ids[c62.ID_TABLE + index] = identity
