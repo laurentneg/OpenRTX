@@ -219,17 +219,24 @@ async function readRadio() {
          {key: "both", label: "Les deux", primary: true}]);
     if (!what) return;
     await withLink("Lecture", async (link, hi) => {
+        // Everything is read before anything is shown: the link stays busy
+        let data = null, got = null;
+        const t0 = Date.now();
         if (what !== "db") {
-            const part = new Uint8Array(C.PART_SIZE).fill(0xFF);
-            const data = await link.readRange(0, hi.span,
+            data = await readSafe(link, 0, hi.span,
                 (cur, tot) => status("Lecture de la configuration…", cur, tot));
+            log("configuration : " + data.length + " octets lus en " +
+                ((Date.now() - t0) / 1000).toFixed(1) + " s");
+        }
+        if (what !== "cfg") got = await readContacts(link);
+        if (data) {
+            const part = new Uint8Array(C.PART_SIZE).fill(0xFF);
             part.set(data);
             load(part, "lu dans le poste");
             lastRead = part.slice();
-            log("configuration : " + data.length + " octets lus");
         }
-        if (what !== "cfg") {
-            db = await readContacts(link);
+        if (got) {
+            db = got;
             dbDirty = false;
             dbPage = 0;
             log("base de contacts : " + db.list.length + " contacts" +
@@ -243,10 +250,35 @@ async function readRadio() {
     });
 }
 
+/* readRange, and once more on a new link when the radio went quiet (it
+ * leaves the PC link after 10 s without a frame, or may have missed the
+ * wake): the error says what was tried. */
+async function readSafe(link, off, len, progress) {
+    try {
+        return await link.readRange(off, len, progress);
+    } catch (e) {
+        if (!(e instanceof C.LinkError)) throw e;
+        log(e.message + " ; nouveau réveil du PC link");
+        try {
+            await link.open();
+        } catch (e2) {
+            throw new C.LinkError(e.message + ". Le poste ne répond plus " +
+                "au réveil : a-t-il quitté l'écran PC link ou redémarré ?");
+        }
+        try {
+            return await link.readRange(off, len, progress);
+        } catch (e3) {
+            throw new C.LinkError(e3.message + " (aussi après un nouveau " +
+                "réveil du PC link ; le poste répond au réveil mais pas à " +
+                "la lecture à 0x" + off.toString(16) + ")");
+        }
+    }
+}
+
 /* The contacts area: journal and image header first, then the image. */
 async function readContacts(link) {
     const first = C.DB_JOURNAL_SIZE + C.DB_HDR;
-    const head = await link.readRange(C.DB_JOURNAL_OFF, first,
+    const head = await readSafe(link, C.DB_JOURNAL_OFF, first,
         (cur, tot) => status("Lecture des contacts…", cur, tot));
     const journal = head.subarray(0, C.DB_JOURNAL_SIZE);
     const hdr = head.subarray(C.DB_JOURNAL_SIZE);
@@ -257,7 +289,7 @@ async function readContacts(link) {
     const img = new Uint8Array(len);
     img.set(hdr);
     if (len > C.DB_HDR) {
-        const rest = await link.readRange(C.DB_IMAGE_OFF + C.DB_HDR,
+        const rest = await readSafe(link, C.DB_IMAGE_OFF + C.DB_HDR,
             len - C.DB_HDR, (cur, tot) =>
                 status("Lecture des contacts…", first + cur, first + tot));
         img.set(rest, C.DB_HDR);
