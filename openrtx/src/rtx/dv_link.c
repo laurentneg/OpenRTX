@@ -20,6 +20,12 @@
 #ifdef CONFIG_DMR
 #include "protocols/DMR/dmr.h"
 #endif
+#if defined(CONFIG_P25_TX) && (defined(CONFIG_YSF) || defined(CONFIG_DMR))
+/* P25 transmit: its frames (P25Tx), the IMBE encoder of C4FM VW and
+ * the C4FM modem. P25 receives with its own receiver (OpMode_P25). */
+#define DV_P25
+#include "protocols/P25/P25Tx.h"
+#endif
 #include "protocols/dv/fsk4.h"
 #include "protocols/dv/gmsk.h"
 #include "protocols/mbe_codec.h"
@@ -44,6 +50,34 @@ static int      ysf_rej;
 static size_t   cursor;
 static size_t   dstar_scanned;
 static int      header_sent;
+#ifdef DV_P25
+#if defined(PLATFORM_C62)
+/* The transmit buffers live in PSRAM, as dv_io's (one mode at a time) */
+#define P25_RAM __attribute__((section(".psram_section.mbe")))
+#else
+#define P25_RAM
+#endif
+#define P25_TX_NAC  0x293
+#define P25_TX_GAIN ((23000 * 256 / 2700) * 1800 / 2700)
+static ysf_mod  p25_txm;
+static P25_RAM int16_t  p25_mic[5][MBE_PCM];
+static int      p25_mic_n;
+static P25_RAM uint8_t  p25_hold[P25_LDU_VOICE][P25_IMBE_BITS];
+static int      p25_hold_n;
+static P25_RAM uint8_t  p25_ready[P25_LDU_VOICE][P25_IMBE_BITS];
+static int      p25_voice_ready;
+static P25_RAM uint8_t  p25_ldu[P25_LDU_VOICE][P25_IMBE_BITS];
+static uint8_t  p25_silence[P25_IMBE_BITS];
+static P25_RAM uint8_t  p25_sym[P25_FRAME_MAX];
+static unsigned p25_sym_n;
+static unsigned p25_sym_i;
+static int      p25_next;    /* 1: an LDU1 comes next, 2: an LDU2 */
+static int      p25_term;    /* terminator frames left to send */
+static int      p25_last;    /* the last one is sent */
+static int      p25_closing;
+static int      p25_done;
+static int p25_prime_one(void);
+#endif
 static int      nxdn_part;
 static uint16_t nxdn_src_rx;
 static uint16_t nxdn_dst_rx;
@@ -2177,6 +2211,32 @@ void dv_link_reset(int new_kind, int rate)
     dmr_done = 0;
     dmr_tx_n = 0;
 #endif
+#ifdef DV_P25
+    ysf_mod_init(&p25_txm, P25_TX_GAIN);
+    ysf_hpf_inverse_init(&p25_txm.pre, 40, YSF_TX_LEAK);
+    p25_mic_n = 0;
+    p25_hold_n = 0;
+    p25_voice_ready = 0;
+    p25_sym_n = 0;
+    p25_sym_i = 0;
+    p25_next = 1;
+    p25_term = 0;
+    p25_last = 0;
+    p25_closing = 0;
+    p25_done = 0;
+    if (new_kind == DV_KIND_P25) {
+        static int silence_done;
+
+        /* The encoder and the silence frame, receiving, as for C4FM */
+        if (mbe_prepare_imbe_vw() == 0 && !silence_done) {
+            int16_t z[MBE_PCM];
+
+            memset(z, 0, sizeof(z));
+            if (mbe_encode_imbe_p25(z, p25_silence) == 0)
+                silence_done = 1;
+        }
+    }
+#endif
     pthread_mutex_unlock(&enc_lock);
 }
 
@@ -2184,7 +2244,8 @@ int dv_link_sample_rate(int mode_kind)
 {
     if (mode_kind == DV_KIND_NXDN && (sym_rate <= 2400 || nx96))
         return 8000;
-    if (mode_kind == DV_KIND_YSF || mode_kind == DV_KIND_DMR)
+    if (mode_kind == DV_KIND_YSF || mode_kind == DV_KIND_DMR ||
+        mode_kind == DV_KIND_P25)
         return 8000;
     if (mode_kind == DV_KIND_DSTAR || mode_kind == DV_KIND_AUTO)
         return 8000;
@@ -2196,6 +2257,9 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
     size_t guard = 0;
 
     if (samples == NULL || status == NULL || n == 0)
+        return;
+    /* P25 is received by OpMode_P25: here it only transmits. */
+    if (kind == DV_KIND_P25)
         return;
 
     /*
@@ -2849,6 +2913,18 @@ void dv_link_push_mic(const int16_t *mic)
         return;
     }
 #endif
+#ifdef DV_P25
+    if (kind == DV_KIND_P25) {
+        if (p25_mic_n >= 5) {
+            memmove(p25_mic[0], p25_mic[1], 4 * sizeof(p25_mic[0]));
+            p25_mic_n = 4;
+        }
+        memcpy(p25_mic[p25_mic_n], mic, sizeof(p25_mic[0]));
+        p25_mic_n++;
+        pthread_mutex_unlock(&enc_lock);
+        return;
+    }
+#endif
 #ifdef CONFIG_DMR
     if (kind == DV_KIND_DMR) {
         if (dmr_mic_n >= 5) {
@@ -2908,6 +2984,10 @@ void dv_link_end(void)
     if (kind == DV_KIND_DMR && header_sent)
         dmr_closing = 1;
 #endif
+#ifdef DV_P25
+    if (kind == DV_KIND_P25 && header_sent)
+        p25_closing = 1;
+#endif
     pthread_mutex_unlock(&enc_lock);
 }
 
@@ -2937,6 +3017,10 @@ int dv_link_finished(void)
 #ifdef CONFIG_DMR
     if (kind == DV_KIND_DMR)
         return !header_sent || dmr_done;
+#endif
+#ifdef DV_P25
+    if (kind == DV_KIND_P25)
+        return !header_sent || p25_done;
 #endif
     if (kind != DV_KIND_NXDN || !header_sent)
         return 1;
@@ -3338,6 +3422,10 @@ int dv_link_prime(rtxStatus_t *status)
     if (kind == DV_KIND_DMR)
         return dmr_prime_one();
 #endif
+#ifdef DV_P25
+    if (kind == DV_KIND_P25)
+        return p25_prime_one();
+#endif
     return 0;
 }
 
@@ -3709,6 +3797,140 @@ static size_t nx96_tx(int16_t *out, size_t cap, rtxStatus_t *status)
 }
 #endif
 
+#ifdef DV_P25
+/*
+ * P25 Phase 1 transmit, as a subscriber unit in direct mode or into a
+ * repeater: an HDU, then LDU1 and LDU2 in turn (nine IMBE frames each,
+ * 180 ms), and at the end a TDULC and a TDU. C4FM at 4800 symbols/s,
+ * the outer symbol at 1800 Hz: the C4FM modem with a smaller gain, the
+ * same dibit map. The channel gives the NAC (0 for $293) in the NXDN
+ * source and the talkgroup in the dPMR called ID; the source is the
+ * radio ID.
+ */
+static int p25_build(rtxStatus_t *status)
+{
+    uint16_t nac = status->dv.nxdn_src ? (uint16_t) (status->dv.nxdn_src
+                                                     & 0xFFFu)
+                                       : P25_TX_NAC;
+    uint16_t tg = (uint16_t) status->dv.dpmr_called;
+    uint32_t src = status->dv.dpmr_own & 0xFFFFFFu;
+    uint8_t lc[9];
+
+    if (p25_done)
+        return 0;
+    p25Tx_lcGroup(tg, src, 0, lc);
+    if (!header_sent) {
+        header_sent = 1;
+        p25_next = 1;
+        p25_sym_n = p25Tx_hdu(nac, tg, 0, NULL, p25_sym);
+    } else if (p25_term > 0) {
+        /* TDULC, then TDU */
+        p25_sym_n = (p25_term == 2) ? p25Tx_tdulc(nac, lc, p25_sym)
+                                    : p25Tx_tdu(nac, p25_sym);
+        p25_term--;
+        if (p25_term == 0)
+            p25_last = 1;
+    } else if (p25_last) {
+        p25_done = 1;
+        return 0;
+    } else {
+        int closing;
+
+        /* Each LDU1 and LDU2 pair is finished before the end */
+        pthread_mutex_lock(&enc_lock);
+        closing = p25_closing && p25_next == 1;
+        st_tx_sf++;
+        if (!closing && p25_voice_ready) {
+            memcpy(p25_ldu, p25_ready, sizeof(p25_ldu));
+            p25_voice_ready = 0;
+            if (p25_hold_n >= P25_LDU_VOICE) {
+                memcpy(p25_ready, p25_hold, sizeof(p25_ready));
+                p25_voice_ready = 1;
+                p25_hold_n = 0;
+            }
+        } else if (!closing) {
+            for (unsigned f = 0; f < P25_LDU_VOICE; f++)
+                memcpy(p25_ldu[f], p25_silence, P25_IMBE_BITS);
+            st_tx_sil++;
+        }
+        pthread_mutex_unlock(&enc_lock);
+        if (closing) {
+            p25_term = 2;
+            return p25_build(status);
+        }
+        if (p25_next == 1) {
+            p25_sym_n = p25Tx_ldu1(nac, lc,
+                                   (const uint8_t (*)[P25_IMBE_BITS]) p25_ldu,
+                                   p25_sym);
+            p25_next = 2;
+        } else {
+            p25_sym_n = p25Tx_ldu2(nac, NULL,
+                                   (const uint8_t (*)[P25_IMBE_BITS]) p25_ldu,
+                                   p25_sym);
+            p25_next = 1;
+        }
+    }
+    p25_sym_i = 0;
+    return 1;
+}
+
+/*
+ * One frame a call, as for DMR: an LDU takes its voice when it is
+ * built, so frames built ahead would go out with silence.
+ */
+static size_t p25_tx(int16_t *out, size_t cap, rtxStatus_t *status)
+{
+    size_t w = 0;
+
+    /* An LDU is 864 symbols, 1440 samples at 8 kHz */
+    if (cap < 1500 || !p25_build(status))
+        return 0;
+    while (p25_sym_i < p25_sym_n && w + 4 <= cap)
+        w += ysf_mod_dibit(&p25_txm, p25_sym[p25_sym_i++], out + w);
+    return w;
+}
+
+/*
+ * One IMBE frame from the microphone, outside enc_lock: nine fill the
+ * next LDU, the following nine wait behind them.
+ */
+static int p25_prime_one(void)
+{
+    int16_t pcm[MBE_PCM];
+    uint8_t bits[P25_IMBE_BITS];
+    unsigned gen;
+
+    pthread_mutex_lock(&enc_lock);
+    if (p25_closing || p25_mic_n == 0 || p25_hold_n >= P25_LDU_VOICE) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    memcpy(pcm, p25_mic[0], sizeof(pcm));
+    p25_mic_n--;
+    if (p25_mic_n > 0)
+        memmove(p25_mic[0], p25_mic[1],
+                (size_t) p25_mic_n * sizeof(p25_mic[0]));
+    gen = enc_gen;
+    pthread_mutex_unlock(&enc_lock);
+
+    if (mbe_encode_imbe_p25(pcm, bits) != 0)
+        memcpy(bits, p25_silence, sizeof(bits));
+
+    pthread_mutex_lock(&enc_lock);
+    if (gen == enc_gen && p25_hold_n < P25_LDU_VOICE) {
+        memcpy(p25_hold[p25_hold_n], bits, sizeof(bits));
+        p25_hold_n++;
+        if (p25_hold_n >= P25_LDU_VOICE && !p25_voice_ready) {
+            memcpy(p25_ready, p25_hold, sizeof(p25_ready));
+            p25_voice_ready = 1;
+            p25_hold_n = 0;
+        }
+    }
+    pthread_mutex_unlock(&enc_lock);
+    return 1;
+}
+#endif
+
 size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
                   rtxStatus_t *status)
 {
@@ -3723,6 +3945,10 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
 #ifdef CONFIG_DMR
     if (kind == DV_KIND_DMR)
         return dmr_tx(out, cap, status);
+#endif
+#ifdef DV_P25
+    if (kind == DV_KIND_P25)
+        return p25_tx(out, cap, status);
 #endif
     if (kind == DV_KIND_DSTAR) {
         if (!header_sent) {

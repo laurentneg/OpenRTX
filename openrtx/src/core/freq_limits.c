@@ -83,8 +83,13 @@ bool freq_mode_tx_allowed(uint8_t mode)
      * TETRA = 4, AM = 5, USB = 9, LSB = 10, P25 = 15. Numeric values so
      * this file does not pull in the whole RTX header.
      */
-    if (mode == 4 || mode == 5 || mode == 9 || mode == 10 || mode == 15)
+    if (mode == 4 || mode == 5 || mode == 9 || mode == 10)
         return false;
+#ifndef CONFIG_P25_TX
+    /* P25 is received only without its transmitter */
+    if (mode == 15)
+        return false;
+#endif
     return true;
 }
 
