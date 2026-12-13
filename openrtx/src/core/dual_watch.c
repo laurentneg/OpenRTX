@@ -15,6 +15,9 @@
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Status.h"
+#endif
 #if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || \
     defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
 #define DW_DV
@@ -22,6 +25,16 @@
 #endif
 
 static bool dw_was_ptt;
+/* Tick the RX side's receiver locked to a digital signal, 0 when not */
+static long long dw_lock_since;
+
+/*
+ * A digital receiver needs time from its frame lock to the header that
+ * names the call (DMR's link control, late entry: a 360 ms superframe,
+ * after the receiver has settled; P25's LDU1). Until then a locked side
+ * is held, or dual watch left a call before it could be taken.
+ */
+#define DW_LOCK_GRACE_MS 2000
 
 uint32_t dual_watch_hold_ms(void)
 {
@@ -116,6 +129,53 @@ bool dual_watch_rx_active(void)
         return dv_io_synced();
 #endif
 
+    return false;
+}
+
+/**
+ * The RX side's digital receiver is locked to a signal (frame sync),
+ * whether or not a call the channel takes is known yet.
+ */
+static bool dw_rx_locked(void)
+{
+#ifdef CONFIG_DMR_RX
+    if (state.channel.mode == OPMODE_DMR)
+    {
+        struct dmrStatus ds;
+
+        dmr_getStatus(&ds);
+        return ds.locked;
+    }
+#endif
+#ifdef CONFIG_P25_RX
+    if (state.channel.mode == OPMODE_P25)
+    {
+        struct p25Status ps;
+
+        p25_getStatus(&ps);
+        return ps.locked;
+    }
+#endif
+#ifdef DW_DV
+    if (state.channel.mode == OPMODE_DSTAR ||
+        state.channel.mode == OPMODE_NXDN ||
+        state.channel.mode == OPMODE_DPMR ||
+        state.channel.mode == OPMODE_YSF
+#ifdef CONFIG_DVAUTO
+        || state.channel.mode == OPMODE_AUTO
+#endif
+        )
+        return dv_io_synced();
+#endif
+#ifdef CONFIG_TETRA
+    if (state.channel.mode == OPMODE_TETRA)
+    {
+        struct tetraStatus ts;
+
+        tetra_getStatus(&ts);
+        return ts.sync && ts.dmo;
+    }
+#endif
     return false;
 }
 
@@ -222,6 +282,7 @@ void dual_watch_swap(bool *sync_rtx)
     state.dw_is_mem = mem_tmp;
     state.dw_side_b = !state.dw_side_b;
     state.dw_last_activity = getTick();
+    dw_lock_since = 0;
 
     /*
      * Identical A/B VFOs must not thrash rtx_configure every dwell —
@@ -293,10 +354,26 @@ void dual_watch_task(bool *sync_rtx)
     if (dw_has_activity())
     {
         dual_watch_note_activity();
+        dw_lock_since = 0;
         return;
     }
 
     long long now = getTick();
+
+    /*
+     * Locked, the call not known yet: held for DW_LOCK_GRACE_MS. A
+     * signal still not taken by then (another talkgroup, colour code,
+     * NAC...) is left.
+     */
+    if (dw_rx_locked())
+    {
+        if (dw_lock_since == 0)
+            dw_lock_since = now;
+        if (now - dw_lock_since < DW_LOCK_GRACE_MS)
+            return;
+    }
+    else
+        dw_lock_since = 0;
     if (state.dw_last_activity == 0)
         state.dw_last_activity = now;
 
