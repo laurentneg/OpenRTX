@@ -818,6 +818,14 @@ static bool txNext(const rtxStatus_t *rtx)
 }
 #endif
 
+/* Lock or call, written by update(), read by rxSquelchOpen() */
+static volatile bool rxOpen;
+
+bool OpMode_DMR::rxSquelchOpen()
+{
+    return rxOpen;
+}
+
 void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 {
     /*
@@ -1094,5 +1102,6 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             rtx->dv_synced = 0;
             rtx->dv_rx[0] = '\0';
         }
+        rxOpen = rtx->dv_synced != 0;
     }
 }

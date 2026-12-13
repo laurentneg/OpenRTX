@@ -40,10 +40,10 @@ public:
         return OPMODE_DMR;
     }
 
-    virtual bool rxSquelchOpen() override
-    {
-        return false;
-    }
+    /**
+     * A DMR signal is locked or a call is heard (scan and dual watch).
+     */
+    virtual bool rxSquelchOpen() override;
 
 private:
     void reset();

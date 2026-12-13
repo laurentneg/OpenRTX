@@ -43,10 +43,10 @@ public:
         return OPMODE_P25;
     }
 
-    virtual bool rxSquelchOpen() override
-    {
-        return false;
-    }
+    /**
+     * A P25 signal is locked or a call is heard (scan and dual watch).
+     */
+    virtual bool rxSquelchOpen() override;
 
 private:
     void reset();

@@ -280,6 +280,14 @@ static bool tuneLoad(uint32_t freq)
     return false;
 }
 
+bool OpMode_TETRA::rxSquelchOpen()
+{
+    struct tetraStatus ts;
+
+    tetra_getStatus(&ts);
+    return ts.sync && (ts.dmo || ts.voice);
+}
+
 OpMode_TETRA::OpMode_TETRA()
     : startRx(false)
     , dataErrors(0)

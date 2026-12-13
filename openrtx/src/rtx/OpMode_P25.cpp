@@ -1060,6 +1060,14 @@ bool OpMode_P25::roamStep(long long now)
 }
 #endif
 
+/* Lock or call, written by update(), read by rxSquelchOpen() */
+static volatile bool rxOpen;
+
+bool OpMode_P25::rxSquelchOpen()
+{
+    return rxOpen;
+}
+
 void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
 {
     switch (rtx->opStatus) {
@@ -1196,8 +1204,11 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
 
     struct p25Status s;
     p25_getStatus(&s);
-    if (p25_shownCall(&s, getTick()) != NULL)
+    const struct p25StatusCall *shown = p25_shownCall(&s, getTick());
+    if (shown != NULL)
         platform_ledOn(GREEN);
     else
         platform_ledOff(GREEN);
+    /* A trunked control channel never goes quiet: only its calls */
+    rxOpen = (s.locked && !s.control) || (shown != NULL && shown->active);
 }
