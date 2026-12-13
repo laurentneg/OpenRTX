@@ -382,7 +382,7 @@ The bottom line shows the step, the column count (x19…x159) and SCAN/HOLD
 
 Long press **#** on the main screen, or Menu > Scan > Start scan. In VFO
 the radio scans a frequency range; on a memory channel it scans the
-current bank. TETRA channels are skipped.
+current bank, every mode included.
 
 | Key during a scan | Action |
 |---|---|
