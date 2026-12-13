@@ -80,7 +80,8 @@ option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
 #   at the codec input. Changes nothing to the AM receive path.
 option(C62_AM_DIAG "Log the AM AGC and codec level" OFF)
 # C62_NXDN_DIAG: print every NXDN message heard in a call (layer 3, failed
-#   alias, unknown types) from a lowest-priority thread. NXDN builds only.
+#   FACCH1 CRCs, SACCH outside superframes, UDCH) on the console, from a
+#   lowest-priority thread. NXDN builds only.
 option(C62_NXDN_DIAG "Log the NXDN messages of a call" OFF)
 # C62_TETRA: TETRA TMO downlink and DMO receive mode ("T" under key 5), decoded with
 #   libtetra, which west fetches to modules/lib/libtetra.
