@@ -341,8 +341,28 @@ void *ui_threadFunc(void *arg)
                 identity_t id;
 
                 identity_resolve(&state.identities, snap_identity, &id);
-                identity_applyDv(&dv_snap, &id, ch_snap.mode == OPMODE_DMR);
+                identity_applyDv(&dv_snap, &id, ch_snap.mode == OPMODE_DMR
+#ifdef CONFIG_P25_RX
+                                 || ch_snap.mode == OPMODE_P25
+#endif
+                                 );
             }
+#ifdef CONFIG_P25_RX
+            /*
+             * P25 keeps its NAC where NXDN kept its source, which the
+             * identity has just overwritten: the identity's NXDN ID
+             * became the NAC and every call was dropped. A memory
+             * channel's NAC is put back; a VFO has none to edit, so it
+             * hears every NAC and sends $293 (0). The unit ID is the
+             * DMR ID (dmr above), the radio's when the identity has none.
+             */
+            if (ch_snap.mode == OPMODE_P25)
+            {
+                dv_snap.nxdn_src = snap_mem ? ch_snap.nxdn_src : 0;
+                if (dv_snap.dpmr_own == 0)
+                    dv_snap.dpmr_own = state.dmr.my_id;
+            }
+#endif
             state.dv = dv_snap;
 #endif
             tone_en  = state.tone_enabled;
