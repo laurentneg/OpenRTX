@@ -405,14 +405,38 @@ void c62_consoleMute(bool mute)
 
 #ifdef CONFIG_SONDE
 /*
- * Sonde position frames go out on the programming cable at 115200 baud
- * (the UV-K5 sends them on USB CDC, where the baud rate does not
- * matter, so the console rate stays for cskburn), alone on it while the
- * serial output is on.
+ * Sonde position frames go out on the programming cable, alone on it
+ * while the serial output is on. The UV-K1 map app opens the cable at
+ * 38400 baud (K5ViewerProtocol.BAUD: on the UV-K5's USB CDC the rate
+ * did not matter, on the C62's CH340 it does), so the UART runs at that
+ * rate meanwhile and goes back to the console's 115200 for cskburn.
  */
+#define SONDE_SERIAL_BAUD 38400u
+
+static void c62_consoleBaud(uint32_t baud)
+{
+    const struct device *uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+    struct uart_config cfg;
+
+    if (!device_is_ready(uart) || uart_config_get(uart, &cfg) != 0)
+        return;
+    if (cfg.baudrate == baud)
+        return;
+    /* Let the last console byte leave at the old rate. */
+    k_msleep(2);
+    cfg.baudrate = baud;
+    uart_configure(uart, &cfg);
+}
+
 void sonde_serial_open(bool open)
 {
-    c62_consoleMute(open);
+    if (open) {
+        c62_consoleMute(true);
+        c62_consoleBaud(SONDE_SERIAL_BAUD);
+    } else {
+        c62_consoleBaud(DT_PROP(DT_CHOSEN(zephyr_console), current_speed));
+        c62_consoleMute(false);
+    }
 }
 
 /* The scheduler is held for the 2.5 ms of a frame so no other write
