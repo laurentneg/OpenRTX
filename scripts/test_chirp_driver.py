@@ -73,6 +73,25 @@ def fake_chirp():
         def __float__(self):
             return float(self.watts)
 
+    class MemoryMapping:
+        def __init__(self, model, index, name):
+            self._model = model
+            self._index = index
+            self._name = name
+
+        def get_name(self):
+            return self._name
+
+        def get_index(self):
+            return self._index
+
+    class MappingModel:
+        def __init__(self, radio, name):
+            self._radio = radio
+            self._name = name
+
+    cc.NamedBank = type("NamedBank", (MemoryMapping,), {})
+    cc.MTOBankModel = type("MTOBankModel", (MappingModel,), {})
     cc.Memory = Memory
     cc.PowerLevel = PowerLevel
     cc.dBm_to_watts = lambda v: v
@@ -86,6 +105,13 @@ def fake_chirp():
         def __init__(self):
             self._current = None
             self._changed = False
+            self._mutable = True
+
+        def set_mutable(self, mutable):
+            self._mutable = mutable
+
+        def get_mutable(self):
+            return self._mutable
 
         def set_value(self, value):
             if self._current is not None and value != self._current:
@@ -373,7 +399,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(int(extra(mem, "dmr_tg").value), 2080)
         self.assertEqual(int(extra(mem, "dmr_cc").value), 7)
         self.assertEqual(str(extra(mem, "dmr_ts").value), "1")
-        self.assertEqual(str(extra(mem, "dmr_list").value), "3")
+        self.assertEqual(int(extra(mem, "dmr_list").value), 3)
         mem = r.get_memory(modes.index("T") + 1)
         self.assertEqual(int(extra(mem, "tetra_issi").value), 2081234)
         self.assertEqual(int(extra(mem, "tetra_list").value), 2)
@@ -473,15 +499,25 @@ class DriverTest(unittest.TestCase):
         grp["dmr_contacts"]["dmrc1_id"].value.set_value(208)
         grp["dmr_contacts"]["dmrc1_priv"].value.set_value(True)
         grp["dmr_contacts"]["dmrc1_name"].value.set_value("France")
-        grp["dmr_lists"]["dmrl1_mask"].value.set_value("1;3")
+        grp["dmr_contacts"]["dmrc3_id"].value.set_value(9)
+        grp["dmr_contacts"]["dmrc3_name"].value.set_value("Local")
+        grp["tetra_groups"]["tg1_gssi"].value.set_value(1001)
         grp["tetra_groups"]["tg1_name"].value.set_value("Paris Nord")
-        grp["tetra_lists"]["tl2_mask"].value.set_value("1;16")
+        grp["tetra_groups"]["tg16_gssi"].value.set_value(1016)
         grp["identities"]["id2_used"].value.set_value(True)
         grp["identities"]["id2_call"].value.set_value("F4ALT")
         grp["identities"]["id_default"].value.set_value("2")
         grp["banks"]["bk2_label"].value.set_value("Simplex")
         grp["banks"]["bk2_used"].value.set_value(True)
         grp["ranges"]["sr1_hi"].value.set_value(145800000)
+        r.set_settings(top)
+        # List members: a checkbox per named contact or group
+        top = r.get_settings()
+        grp = {g.get_name(): g for g in top}
+        grp["dmr_lists"]["dmrl1_mask_1"].value.set_value(True)
+        grp["dmr_lists"]["dmrl1_mask_3"].value.set_value(True)
+        grp["tetra_lists"]["tl2_mask_1"].value.set_value(True)
+        grp["tetra_lists"]["tl2_mask_16"].value.set_value(True)
         r.set_settings(top)
         grp = {g.get_name(): g for g in r.get_settings()}
         self.assertEqual(str(grp["radio"]["callsign"].value), "F1ZXX")
@@ -493,10 +529,12 @@ class DriverTest(unittest.TestCase):
         self.assertTrue(bool(grp["dmr_contacts"]["dmrc1_priv"].value))
         self.assertEqual(struct.unpack_from("<I", r._img, cf.DMR + 8)[0],
                          0x80000000 | 208)
-        self.assertEqual(str(grp["dmr_lists"]["dmrl1_mask"].value), "1;3")
+        lists = cf.dmr_list_fields(0)[1]
+        self.assertEqual(lists.get(r._img), "1;3")
+        self.assertTrue(bool(grp["dmr_lists"]["dmrl1_mask_3"].value))
         self.assertEqual(str(grp["tetra_groups"]["tg1_name"].value),
                          "Paris Nord")
-        self.assertEqual(str(grp["tetra_lists"]["tl2_mask"].value), "1;16")
+        self.assertEqual(cf.tetra_list_fields(1)[1].get(r._img), "1;16")
         self.assertEqual(str(grp["identities"]["id2_call"].value), "F4ALT")
         self.assertEqual(str(grp["identities"]["id_default"].value), "2")
         self.assertEqual(str(grp["banks"]["bk2_label"].value), "Simplex")
@@ -504,6 +542,67 @@ class DriverTest(unittest.TestCase):
         # Out of range is refused by the value, as in CHIRP
         with self.assertRaises(Exception):
             grp["radio"]["sql"].value.set_value(16)
+
+    def test_lists_banks_and_greyed(self):
+        r = radio_from(synthetic_part())
+        top = r.get_settings()
+        grp = {g.get_name(): g for g in top}
+        grp["dmr_contacts"]["dmrc2_id"].value.set_value(2080)
+        grp["dmr_contacts"]["dmrc2_name"].value.set_value("TG2080")
+        grp["dmr_contacts"]["dmrc5_id"].value.set_value(1234567)
+        grp["dmr_contacts"]["dmrc5_priv"].value.set_value(True)
+        grp["dmr_contacts"]["dmrc5_name"].value.set_value("Bob")
+        r.set_settings(top)
+        d = cf.OPEN_MODES.index("DMR") + 1
+        mem = r.get_memory(d)
+        # The TG of the channel (2080) shows as its contact
+        self.assertEqual(str(extra(mem, "dmr_contact").value),
+                         "2 TG2080 TG 2080")
+        # Fields of the other modes are greyed, the DMR ones are not
+        self.assertTrue(extra(mem, "dmr_tg").value.get_mutable())
+        self.assertFalse(extra(mem, "nxdn_ran").value.get_mutable())
+        self.assertFalse(extra(mem, "can").value.get_mutable())
+        self.assertTrue(extra(mem, "identity").value.get_mutable())
+        # Picking a private contact sets the TG and the call
+        extra(mem, "dmr_contact").value.set_value("5 Bob ID 1234567")
+        r.set_memory(mem)
+        mem = r.get_memory(d)
+        self.assertEqual(int(extra(mem, "dmr_tg").value), 1234567)
+        self.assertEqual(str(extra(mem, "dmr_call").value), "Private")
+        # A typed TG wins over the contact list
+        extra(mem, "dmr_tg").value.set_value(4000)
+        r.set_memory(mem)
+        mem = r.get_memory(d)
+        self.assertEqual(int(extra(mem, "dmr_tg").value), 4000)
+        self.assertEqual(str(extra(mem, "dmr_contact").value),
+                         "TG / ID below")
+        # Banks: a channel in two banks, then out of one
+        model = r.get_bank_model()
+        banks = model.get_mappings()
+        self.assertEqual(len(banks), c62.BANK_MAX)
+        mem = r.get_memory(3)
+        model.add_memory_to_mapping(mem, banks[0])
+        model.add_memory_to_mapping(mem, banks[4])
+        banks[4].set_name("Simplex2")
+        first = banks[0].get_name()
+        names = [b.get_name() for b in model.get_memory_mappings(mem)]
+        self.assertEqual(names, [first, "Simplex2"])
+        self.assertEqual([m.number for m in
+                          model.get_mapping_memories(banks[4])], [3])
+        model.remove_memory_from_mapping(mem, banks[0])
+        self.assertEqual([b.get_name() for b in
+                          model.get_memory_mappings(mem)], ["Simplex2"])
+        # set_memory leaves the banks alone
+        r.set_memory(r.get_memory(3))
+        self.assertEqual(c62.channel_banks(r._sl, 2), "Simplex2")
+        # Identities and module are lists
+        mem = r.get_memory(1)
+        self.assertIn("0 default", extra(mem, "identity").value.options)
+        m17 = cf.OPEN_MODES.index("M17") + 1
+        mem = r.get_memory(m17)
+        extra(mem, "module").value.set_value("C")
+        r.set_memory(mem)
+        self.assertEqual(str(extra(r.get_memory(m17), "module").value), "C")
 
     def test_upload_image_reads_back(self):
         r = radio_from(synthetic_part())

@@ -26,7 +26,8 @@ def fake_chirp():
     chirp = types.ModuleType("chirp")
     cc = types.ModuleType("chirp.chirp_common")
     for name in ("CloneModeRadio", "ExperimentalRadio", "Memory",
-                 "RadioFeatures", "RadioPrompts", "Status"):
+                 "RadioFeatures", "RadioPrompts", "Status", "NamedBank",
+                 "MTOBankModel"):
         setattr(cc, name, type(name, (), {}))
     cc.PowerLevel = lambda label, watts=0: (label, watts)
     cc.dBm_to_watts = lambda dbm: dbm

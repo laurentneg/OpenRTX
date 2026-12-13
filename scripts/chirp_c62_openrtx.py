@@ -20,12 +20,15 @@ which the OpenMode field of the channel's extra settings names. The
 extra settings also hold each digital mode's fields (DMR TG, call,
 CC, TS, RX list; NXDN RAN, bandwidth, TG; C4FM DG-IDs, destination,
 deviation, data type; D-STAR UR/RPT1/RPT2; dPMR called ID; M17 CAN and
-module; TETRA ISSI and group list; P25 NAC and talkgroup), the
-identity and the banks. The
+module; TETRA ISSI and group list; P25 NAC and talkgroup) and the
+identity. Contacts, RX lists, group lists and identities are picked by
+name; the fields of the modes the channel is not in are greyed. Banks
+are CHIRP's Banks tab: a channel can be in several. The
 Settings tab has the radio and digital settings, the 32 DMR contacts
-and 8 RX lists, the TETRA groups (GSSI and label) and lists, the
-identities, the banks and the scan ranges (c62_fields.py). The contacts
-database (13,032 entries, outside the codeplug) stays with
+and 8 RX lists (members ticked by name), the TETRA groups (GSSI and
+label) and lists, the identities, the banks and the scan ranges
+(c62_fields.py). The contacts database (13,032 entries, outside the
+codeplug) is edited in C62 Studio (scripts/c62/studio) or with
 scripts/c62_contacts.py. What CHIRP does not change keeps its bytes.
 """
 
@@ -80,6 +83,9 @@ POWER_LEVELS = [
 ]
 
 OPEN_MODES = cf.OPEN_MODES
+# Members of these lists are checked by name
+MASK_OF = {"dmr_lists": "dmr_contacts", "tetra_lists": "tetra_groups"}
+MODULES = ["All"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]
 # CHIRP modes the radio has; DIG stands for M17, TETRA and dPMR
 CHIRP_MODES = [m for m in ("FM", "NFM", "AM", "USB", "LSB", "DMR", "DV",
                            "DN", "NXDN", "P25", "Auto", "DIG")
@@ -149,6 +155,120 @@ def _rs_get(field, setting):
     if field.kind in ("list", "int"):
         return int(v)
     return str(v).rstrip(" ") if field.pad == b" " else str(v)
+
+
+def _names(img, ids, key):
+    """
+    [(number, label)] of the records of a table that are in use: the
+    DMR contacts, DMR lists, TETRA groups and lists, identities.
+    """
+    out = []
+    if key == "identities":
+        if ids is None:
+            return out
+        for i in range(c62.ID_MAX):
+            rec = ids[i * c62.ID_REC:(i + 1) * c62.ID_REC]
+            if rec[26] == 1:
+                label = c62.cstr(bytes(rec[0:12])).strip() or \
+                    c62.cstr(bytes(rec[12:22])).strip()
+                out.append((i + 1, label or "?"))
+        return out
+    makers = {"dmr_contacts": (cf.dmr_contact_fields, cf.DMR_CONTACT_MAX),
+              "dmr_lists": (cf.dmr_list_fields, cf.DMR_LIST_MAX),
+              "tetra_groups": (cf.tetra_group_fields, cf.TETRA_GROUP_MAX),
+              "tetra_lists": (cf.tetra_list_fields, cf.TETRA_LIST_MAX)}
+    make, count = makers[key]
+    for i in range(count):
+        fields = make(i)
+        if not all(f.fits(img) for f in fields):
+            return out
+        vals = {f.key.split("_", 1)[1]: f.get(img) for f in fields}
+        if key == "dmr_contacts":
+            if vals["id"]:
+                out.append((i + 1, "%s %s %d" % (
+                    vals["name"] or "?", "ID" if vals["priv"] else "TG",
+                    vals["id"])))
+        elif key == "tetra_groups":
+            if vals["gssi"]:
+                out.append((i + 1, "%s %d" % (vals["name"] or "?",
+                                              vals["gssi"])))
+        elif vals["name"]:
+            out.append((i + 1, vals["name"]))
+    return out
+
+
+def _numbered(count, names, zero):
+    """Options "0 zero", "1 name"... "count name" for a list field."""
+    named = dict(names)
+    return [zero] + ["%d %s" % (n, named.get(n, "(empty)"))
+                     for n in range(1, count + 1)]
+
+
+class C62Bank(chirp_common.NamedBank):
+    """One of the radio's 10 banks (scan lists area)."""
+
+    def get_name(self):
+        sl = self._model._radio._sl
+        slot = self._index
+        if sl is not None and c62.bank_used(sl, slot):
+            return c62.bank_label(sl, slot)
+        return "Bank %d" % (slot + 1)
+
+    def set_name(self, name):
+        sl = self._model._radio._bank_area()
+        off = c62.bank_rec(sl, self._index)
+        c62.put_cstr(sl, off, c62.BANK_LABEL, str(name).strip())
+        sl[off + c62.BANK_LABEL] = 1
+
+
+class C62BankModel(chirp_common.MTOBankModel):
+    """The radio's banks; a channel can be in several."""
+
+    def __init__(self, radio):
+        super().__init__(radio, "Banks")
+
+    def get_num_mappings(self):
+        return c62.BANK_MAX
+
+    def get_mappings(self):
+        return [C62Bank(self, i, "Bank %d" % (i + 1))
+                for i in range(c62.BANK_MAX)]
+
+    def _bits(self, bank):
+        return c62.bank_rec(None, bank.get_index()) + 12
+
+    def add_memory_to_mapping(self, memory, bank):
+        sl = self._radio._bank_area()
+        off = c62.bank_rec(sl, bank.get_index())
+        if sl[off + c62.BANK_LABEL] != 1:
+            # A bank first used: it takes the name CHIRP shows
+            c62.put_cstr(sl, off, c62.BANK_LABEL,
+                         "Bank %d" % (bank.get_index() + 1))
+            sl[off + c62.BANK_LABEL] = 1
+        c62.set_bit(sl, self._bits(bank), memory.number - 1, True)
+
+    def remove_memory_from_mapping(self, memory, bank):
+        sl = self._radio._sl
+        if sl is None or not c62.bank_has(sl, bank.get_index(),
+                                          memory.number - 1):
+            raise Exception("Memory %d is not in bank %s" %
+                            (memory.number, bank.get_name()))
+        c62.set_bit(sl, self._bits(bank), memory.number - 1, False)
+
+    def get_mapping_memories(self, bank):
+        sl = self._radio._sl
+        if sl is None or not sl[c62.BANKS_FLAGS] & 1:
+            return []
+        return [self._radio.get_memory(ch + 1)
+                for ch in range(c62.CH_COUNT)
+                if c62.bank_has(sl, bank.get_index(), ch)]
+
+    def get_memory_mappings(self, memory):
+        sl = self._radio._sl
+        if sl is None or not sl[c62.BANKS_FLAGS] & 1:
+            return []
+        return [b for b in self.get_mappings()
+                if c62.bank_has(sl, b.get_index(), memory.number - 1)]
 
 
 def _status(status_fn, msg, cur=0, maxv=1):
@@ -234,9 +354,9 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
 
     def get_features(self):
         rf = chirp_common.RadioFeatures()
-        rf.has_bank = False
+        rf.has_bank = True
         rf.has_bank_index = False
-        rf.has_bank_names = False
+        rf.has_bank_names = True
         rf.has_comment = False
         rf.has_tuning_step = False
         rf.has_name = True
@@ -371,8 +491,21 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         self._img[base:base + c62.CH_SIZE] = out
         self._img[dvb:dvb + c62.CH_DV_SIZE] = old_dv
 
+    def _contact_ids(self):
+        """IDs of the 32 DMR contacts of the codeplug (0 = empty)."""
+        out = []
+        for i in range(cf.DMR_CONTACT_MAX):
+            f = cf.dmr_contact_fields(i)[0]
+            out.append(f.get(self._img) if f.fits(self._img) else 0)
+        return out
+
     def _set_digital(self, index, open_mode, extras):
         """The digital fields of the channel's mode, those changed."""
+        tg_field = None
+        for field, _modes in cf.channel_fields(index):
+            if field.key == "dmr_tg" and field.fits(self._img):
+                tg_field = field
+        old_tg = _shown(tg_field, self._img) if tg_field else None
         for field, modes in cf.channel_fields(index):
             if open_mode in modes and field.key in extras and \
                     field.fits(self._img):
@@ -382,9 +515,31 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             cf.dmr_flags_set(self._img, index, int(extras["dmr_cc"].value),
                              int(extras["dmr_ts"].value) + 1,
                              int(extras["dmr_call"].value) == 1)
+        # A contact picked by name sets the TG, unless the TG was typed
+        if open_mode == "DMR" and tg_field and "dmr_contact" in extras and \
+                _shown(tg_field, self._img) == old_tg:
+            pick = str(extras["dmr_contact"].value).split(" ", 1)[0]
+            if pick.isdigit():
+                n = int(pick)
+                ids = self._contact_ids()
+                if ids[n - 1] and ids[n - 1] != old_tg:
+                    tg_field.set(self._img, ids[n - 1])
+                    priv = cf.dmr_contact_fields(n - 1)[1].get(self._img)
+                    cc, ts, _p = cf.dmr_flags_get(self._img, index)
+                    cf.dmr_flags_set(self._img, index, cc, ts, priv)
         if open_mode == "T" and "tetra_list" in extras:
             cf.tetra_list_set(self._img, index,
                               int(extras["tetra_list"].value))
+
+    def get_bank_model(self):
+        return C62BankModel(self)
+
+    def _bank_area(self):
+        """The scan lists area, made when the radio has none yet."""
+        if self._sl is None:
+            self._sl = bytearray(c62.SL_AREA)
+        self._sl[c62.BANKS_FLAGS] |= 1
+        return self._sl
 
     def _area(self, name):
         return {"img": self._img, "ids": self._ids, "sl": self._sl}[name]
@@ -395,11 +550,27 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                 self._ids is not None, self._sl is not None, self._img):
             group = RadioSettingGroup(key, title)
             for field in fields:
+                area = self._area(field.area)
+                if field.kind == "mask" and key in MASK_OF:
+                    self._mask_settings(group, field, area, MASK_OF[key])
+                    continue
                 group.append(RadioSetting(
                     field.key, field.label,
-                    _rs_value(field, _shown(field, self._area(field.area)))))
+                    _rs_value(field, _shown(field, area))))
             top.append(group)
         return top
+
+    def _mask_settings(self, group, field, area, of):
+        """A list's members, one checkbox per named contact or group."""
+        names = dict(_names(self._img, self._ids, of))
+        have = {int(x) for x in str(field.get(area)).split(";") if x}
+        title = field.label.split(" (")[0]
+        for n in range(1, field.width + 1):
+            if n in names or n in have:
+                group.append(RadioSetting(
+                    "%s_%d" % (field.key, n),
+                    "%s: %d %s" % (title, n, names.get(n, "(empty)")),
+                    RadioSettingValueBoolean(n in have)))
 
     def set_settings(self, settings):
         fields = {}
@@ -407,17 +578,31 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                 self._ids is not None, self._sl is not None, self._img):
             for field in group:
                 fields[field.key] = field
+        masks = {}
         for element in settings:
             if not isinstance(element, RadioSetting):
                 self.set_settings(element)
                 continue
-            field = fields.get(element.get_name())
+            name = element.get_name()
+            base, _sep, bit = name.rpartition("_")
+            if bit.isdigit() and fields.get(base) is not None and \
+                    fields[base].kind == "mask":
+                masks.setdefault(base, {})[int(bit)] = bool(element.value)
+                continue
+            field = fields.get(name)
             if field is None:
                 continue
             area = self._area(field.area)
             if _put(field, area, _rs_get(field, element)) and \
                     field.key.startswith("bk"):
                 area[c62.BANKS_FLAGS] |= 1
+        for key, bits in masks.items():
+            field = fields[key]
+            area = self._area(field.area)
+            have = {int(x) for x in str(field.get(area)).split(";") if x}
+            for n, on in bits.items():
+                (have.add if on else have.discard)(n)
+            field.set(area, ";".join(str(n) for n in sorted(have)))
 
     def get_raw_memory(self, number):
         index = number - 1
@@ -469,7 +654,6 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         can = str(row["Can"]) if row["Can"] != "" else "0"
         module = row["Module"] or ""
         identity = int(row["Identity"] or 0)
-        banks = row["Banks"] or ""
 
         if mem.mode not in CHIRP_MODES:
             mem.mode = "DIG" if "DIG" in CHIRP_MODES else "FM"
@@ -479,46 +663,68 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             "openmode", "OpenMode (M17, T = TETRA, DPMR: CHIRP mode DIG)",
             RadioSettingValueList(OPEN_MODES, current_index=om_idx))
         extra.append(rs)
-        rs = RadioSetting(
-            "can", "M17 CAN",
-            RadioSettingValueInteger(0, 15, int(can) if can.isdigit() else 0))
-        extra.append(rs)
-        rs = RadioSetting(
-            "module", "M17 Module",
-            RadioSettingValueString(0, 1, module[:1], autopad=False))
-        extra.append(rs)
-        rs = RadioSetting(
-            "identity", "Identity (0=default)",
-            RadioSettingValueInteger(0, c62.ID_MAX, identity))
-        extra.append(rs)
-        rs = RadioSetting(
-            "banks", "Banks (; separated)",
-            RadioSettingValueString(0, 80, banks, autopad=False))
-        extra.append(rs)
-        # Digital fields: each mode's, whichever the channel is
+        # Each mode's fields; those of the other modes are greyed
+        def add(name, label, value, modes=None):
+            if modes is not None and open_mode not in modes:
+                value.set_mutable(False)
+            extra.append(RadioSetting(name, label, value))
+
+        add("identity", "Identity",
+            RadioSettingValueList(
+                _numbered(c62.ID_MAX, _names(self._img, self._ids,
+                                             "identities"), "0 default"),
+                current_index=identity))
+        add("can", "M17 CAN",
+            RadioSettingValueInteger(0, 15, int(can) if can.isdigit() else 0),
+            ("M17",))
+        add("module", "M17 module",
+            RadioSettingValueList(MODULES, current_index=(
+                MODULES.index(module[:1]) if module[:1] in MODULES else 0)),
+            ("M17",))
         has_dv = len(self._img) >= c62.CH_DV + c62.CH_COUNT * c62.CH_DV_SIZE
         if has_dv:
             cc, ts, priv = cf.dmr_flags_get(self._img, index)
-            extra.append(RadioSetting(
-                "dmr_call", "DMR call",
+            add("dmr_call", "DMR call",
                 RadioSettingValueList(["Group", "Private"],
-                                      current_index=1 if priv else 0)))
-            extra.append(RadioSetting(
-                "dmr_cc", "DMR colour code",
-                RadioSettingValueInteger(0, 15, cc)))
-            extra.append(RadioSetting(
-                "dmr_ts", "DMR timeslot",
-                RadioSettingValueList(["1", "2"], current_index=ts - 1)))
-        for field, _modes in cf.channel_fields(index):
+                                      current_index=1 if priv else 0),
+                ("DMR",))
+            add("dmr_cc", "DMR colour code",
+                RadioSettingValueInteger(0, 15, cc), ("DMR",))
+            add("dmr_ts", "DMR timeslot",
+                RadioSettingValueList(["1", "2"], current_index=ts - 1),
+                ("DMR",))
+        contacts = _names(self._img, self._ids, "dmr_contacts")
+        for field, modes in cf.channel_fields(index):
             if not field.fits(self._img):
                 continue
-            extra.append(RadioSetting(field.key, field.label,
-                                      _rs_value(field,
-                                                _shown(field, self._img))))
-        extra.append(RadioSetting(
-            "tetra_list", "TETRA group list (0 = listen to all)",
-            RadioSettingValueInteger(
-                0, cf.TETRA_LIST_MAX, cf.tetra_list_get(self._img, index))))
+            value = _shown(field, self._img)
+            if field.key == "dmr_tg":
+                # The codeplug's contacts by name, or the ID typed below
+                ids = self._contact_ids()
+                pick = 0
+                for n, _label in contacts:
+                    if ids[n - 1] == value:
+                        pick = [c[0] for c in contacts].index(n) + 1
+                        break
+                add("dmr_contact", "DMR contact (or the TG / ID below)",
+                    RadioSettingValueList(
+                        ["TG / ID below"] + ["%d %s" % c for c in contacts],
+                        current_index=pick), modes)
+            if field.key == "dmr_list":
+                rs = RadioSettingValueList(
+                    _numbered(cf.DMR_LIST_MAX,
+                              _names(self._img, self._ids, "dmr_lists"),
+                              "None"), current_index=value)
+            else:
+                rs = _rs_value(field, value)
+            add(field.key, field.label, rs, modes)
+        add("tetra_list", "TETRA group list",
+            RadioSettingValueList(
+                _numbered(cf.TETRA_LIST_MAX,
+                          _names(self._img, self._ids, "tetra_lists"),
+                          "0 listen to all"),
+                current_index=cf.tetra_list_get(self._img, index)),
+            ("T",))
         mem.extra = extra
         return mem
 
@@ -548,7 +754,6 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         can = "0"
         module = ""
         identity = 0
-        banks = ""
         extras = {}
         if mem.extra:
             for setting in mem.extra:
@@ -559,10 +764,9 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                     can = str(int(setting.value))
                 elif setting.get_name() == "module":
                     module = str(setting.value)
+                    module = module if module in MODULES[1:] else ""
                 elif setting.get_name() == "identity":
                     identity = int(setting.value)
-                elif setting.get_name() == "banks":
-                    banks = str(setting.value)
 
         # The mode: OpenMode when it was changed, else CHIRP's (DIG
         # keeps M17, TETRA or dPMR, M17 for a new one)
@@ -618,7 +822,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             "Module": module,
             "Identity": str(identity),
             "Skip": mem.skip or "",
-            "Banks": banks,
+            "Banks": "",
         }
         c62.apply_row(self._img, row)
         if was_used:
@@ -631,15 +835,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             self._ids = bytearray(c62.ID_AREA)
             self._ids[c62.ID_TABLE + index] = identity
 
-        if banks or (mem.skip == "S") or self._sl is not None:
-            if self._sl is None:
-                self._sl = bytearray(c62.SL_AREA)
-            self._sl[c62.BANKS_FLAGS] |= 1
-            c62.set_bit(self._sl, c62.SKIP_OFF, index, mem.skip == "S")
-            for b in range(c62.BANK_MAX):
-                c62.set_bit(self._sl, c62.bank_rec(self._sl, b) + 12,
-                            index, False)
-            for label in [x.strip() for x in banks.split(";") if x.strip()]:
-                slot = c62.bank_slot(self._sl, label)
-                c62.set_bit(self._sl, c62.bank_rec(self._sl, slot) + 12,
-                            index, True)
+        # Banks are CHIRP's bank model's (get_bank_model): left as they are
+        if (mem.skip == "S") or self._sl is not None:
+            c62.set_bit(self._bank_area(), c62.SKIP_OFF, index,
+                        mem.skip == "S")
