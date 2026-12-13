@@ -2083,7 +2083,7 @@ void _ui_drawSettingsTetraGroups(ui_state_t *ui_state)
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, currentLanguage->groups);
-    if (ui_state->edit_mode && ui_state->input_set == 0xFE)
+    if (ui_state->edit_mode && ui_state->group_label_edit)
     {
         gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
                   color_white, "Name %u", ui_state->menu_selected + 1);

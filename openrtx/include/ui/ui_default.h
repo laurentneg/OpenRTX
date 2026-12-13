@@ -401,6 +401,7 @@ typedef struct ui_state_t
     char new_list_name[TETRA_LIST_NAME_SIZE];
     uint16_t save_channel_index;
     uint8_t  edit_list_index;   /* 0-based list being edited */
+    bool     group_label_edit;  /* TETRA group label being typed */
     channel_t edit_channel;     /* Working copy in MENU_CHANNEL_EDIT */
     bool     creating_channel;  /* true: free slot ← VFO, then label */
     freq_t new_offset;

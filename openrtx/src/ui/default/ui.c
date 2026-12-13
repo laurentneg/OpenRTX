@@ -7810,10 +7810,19 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 }
                 break;
             case SETTINGS_TETRA_GROUPS:
-                if (ui_state.edit_mode && ui_state.input_set == 0xFE)
+                if (ui_state.edit_mode && ui_state.group_label_edit)
                 {
-                    /* Label text edit (started with P1) */
-                    if (msg.keys & KEY_ENTER)
+                    /* Label text edit (Enter or P1). Enter held on: the
+                     * GSSI instead (the short press opened the label). */
+                    if (msg.long_press && (msg.keys & KEY_ENTER))
+                    {
+                        ui_state.group_label_edit = false;
+                        ui_state.input_set = 0;
+                        ui_state.new_offset =
+                            state.tetra_groups[ui_state.menu_selected].gssi;
+                        ui_state.input_position = 0;
+                    }
+                    else if (msg.keys & KEY_ENTER)
                     {
                         _ui_textInputConfirm(ui_state.new_channel_name);
                         memset(state.tetra_groups[ui_state.menu_selected].name,
@@ -7823,11 +7832,13 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 TETRA_GROUP_NAME_SIZE - 1);
                         nvm_writeTetraGroups(state.tetra_groups);
                         ui_state.edit_mode = false;
+                        ui_state.group_label_edit = false;
                         ui_state.input_set = 0;
                     }
                     else if (msg.keys & KEY_ESC)
                     {
                         ui_state.edit_mode = false;
+                        ui_state.group_label_edit = false;
                         ui_state.input_set = 0;
                     }
                     else if (msg.keys & KEY_F2)
@@ -7852,11 +7863,13 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         if (ui_state.input_position > 0)
                             ui_state.input_position -= 1;
                     }
-                    else if (msg.keys & KEY_ENTER)
+                    else if ((msg.keys & KEY_ENTER) && !msg.long_press)
                     {
                         uint8_t gi = ui_state.menu_selected;
+                        bool unnamed = state.tetra_groups[gi].name[0] == '\0';
+
                         state.tetra_groups[gi].gssi = ui_state.new_offset;
-                        if (state.tetra_groups[gi].name[0] == '\0')
+                        if (unnamed)
                         {
                             sniprintf(state.tetra_groups[gi].name,
                                       TETRA_GROUP_NAME_SIZE, "G%lu",
@@ -7865,6 +7878,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         nvm_writeTetraGroups(state.tetra_groups);
                         ui_state.edit_mode = false;
                         *sync_rtx = true;
+                        /* A new group: its label next */
+                        if (unnamed && ui_state.new_offset != 0)
+                        {
+                            ui_state.edit_mode = true;
+                            _ui_textInputReset(ui_state.new_channel_name,
+                                               TETRA_GROUP_NAME_SIZE);
+                            ui_state.group_label_edit = true;
+                        }
                     }
                     else if (input_isNumberPressed(msg))
                     {
@@ -7872,24 +7893,25 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         ui_state.input_position += 1;
                     }
                 }
-                else if (msg.long_press && (msg.keys & KEY_ENTER))
-                {
-                    /* Long Enter: edit GSSI for directory slot */
-                    ui_state.edit_mode = true;
-                    ui_state.input_set = 0;
-                    ui_state.new_offset =
-                        state.tetra_groups[ui_state.menu_selected].gssi;
-                    ui_state.input_position = 0;
-                }
-                else if ((msg.keys & KEY_F1) &&
+                else if ((msg.keys & KEY_F2) &&
                          state.tetra_groups[ui_state.menu_selected].gssi != 0)
                 {
-                    /* P1: edit group label */
-                    f1Handled = true;
+                    /* P2: empty the slot (lists keep its bit, unused) */
+                    memset(&state.tetra_groups[ui_state.menu_selected], 0,
+                           sizeof(tetraGroup_t));
+                    nvm_writeTetraGroups(state.tetra_groups);
+                    *sync_rtx = true;
+                }
+                else if (((msg.keys & KEY_F1) || (msg.keys & KEY_ENTER)) &&
+                         !msg.long_press &&
+                         state.tetra_groups[ui_state.menu_selected].gssi != 0)
+                {
+                    /* Enter or P1: the group's label */
+                    f1Handled = (msg.keys & KEY_F1) != 0;
                     ui_state.edit_mode = true;
-                    ui_state.input_set = 0xFE;
                     _ui_textInputReset(ui_state.new_channel_name,
                                        TETRA_GROUP_NAME_SIZE);
+                    ui_state.group_label_edit = true;
                     strncpy(ui_state.new_channel_name,
                             state.tetra_groups[ui_state.menu_selected].name,
                             TETRA_GROUP_NAME_SIZE - 1);
@@ -7898,6 +7920,16 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                          TETRA_GROUP_NAME_SIZE);
                     if (ui_state.input_position > 0)
                         ui_state.input_position -= 1;
+                }
+                else if (msg.keys & KEY_ENTER)
+                {
+                    /* Enter on an empty slot, or held: the GSSI */
+                    ui_state.edit_mode = true;
+                    ui_state.group_label_edit = false;
+                    ui_state.input_set = 0;
+                    ui_state.new_offset =
+                        state.tetra_groups[ui_state.menu_selected].gssi;
+                    ui_state.input_position = 0;
                 }
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(SETTINGS_TETRA);
