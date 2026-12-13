@@ -409,6 +409,8 @@ void OpMode_DMR::applyFilter(const rtxStatus_t *rtx)
     if (!(rtx->dmr_moni & 1u))
         cc = (uint8_t)(((f & 0x80u) ? (f & 15u) : 1u) + 1u);
     dmrStatus_setFilter(slots, cc);
+    dmrStatus_setTalkgroups((rtx->dmr_moni & 2u) != 0, rtx->dmr_tg,
+                            rtx->dmr_ntg, rtx->dv.dpmr_own);
 }
 
 void OpMode_DMR::enterDvTx(rtxStatus_t *rtx)
@@ -1057,10 +1059,25 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
              * it; TS/CC chips come from dmr_shownCall in the UI.
              */
             if (call->ids) {
-                snprintf(rtx->dv_rx, sizeof(rtx->dv_rx), "%lu > %s%lu",
-                         (unsigned long)call->src,
-                         call->group ? "TG" : "",
-                         (unsigned long)call->dst);
+                /* Contact names, as dv_link gave them to the card */
+                const char *sn = dmr_contact_name(rtx->dmr_contacts,
+                                                  call->src, true);
+                const char *dn = dmr_contact_name(rtx->dmr_contacts,
+                                                  call->dst, !call->group);
+                char src[12], dst[13];
+
+                if (sn != NULL)
+                    snprintf(src, sizeof(src), "%.11s", sn);
+                else
+                    snprintf(src, sizeof(src), "%lu",
+                             (unsigned long)call->src);
+                if (dn != NULL)
+                    snprintf(dst, sizeof(dst), "%.11s", dn);
+                else
+                    snprintf(dst, sizeof(dst), call->group ? "TG%lu" : "%lu",
+                             (unsigned long)call->dst);
+                snprintf(rtx->dv_rx, sizeof(rtx->dv_rx), "%s > %s", src,
+                         dst);
             } else {
                 snprintf(rtx->dv_rx, sizeof(rtx->dv_rx), "DMR");
             }
