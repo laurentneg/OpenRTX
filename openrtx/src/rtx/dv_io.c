@@ -870,3 +870,8 @@ bool dv_io_synced(void)
 {
     return dv_link_synced() != 0;
 }
+
+bool dv_io_wanted(void)
+{
+    return dv_link_wanted() != 0;
+}

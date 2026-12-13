@@ -9,6 +9,9 @@
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "rtx/rtx.h"
+#ifdef CONFIG_DMR_RX
+#include "protocols/DMR/DmrStatus.h"
+#endif
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
@@ -80,7 +83,7 @@ bool dual_watch_rx_active(void)
         state.channel.mode == OPMODE_NXDN ||
         state.channel.mode == OPMODE_DPMR ||
         state.channel.mode == OPMODE_YSF)
-        return dv_io_synced();
+        return dv_io_wanted();
 #endif
 #if defined(CONFIG_DMR_RX)
     /*
@@ -88,7 +91,17 @@ bool dual_watch_rx_active(void)
      * dv_io_synced() stayed false and scan never stopped on DMR.
      */
     if (state.channel.mode == OPMODE_DMR)
-        return rtx_rxSquelchOpen();
+    {
+        /*
+         * A call the filter takes (colour code, and the talkgroups,
+         * RX list or radio ID without Moni TG) is shown on its slot;
+         * any other DMR carrier is not activity.
+         */
+        struct dmrStatus ds;
+
+        dmr_getStatus(&ds);
+        return ds.slot[0].active || ds.slot[1].active || ds.slot[2].active;
+    }
 #elif defined(DW_DV)
     if (state.channel.mode == OPMODE_DMR)
         return dv_io_synced();
