@@ -30,6 +30,7 @@
 
 void c62_consoleMute(bool mute);
 void c62_pttPadUart(bool uart);
+void c62_consoleBaud(uint32_t baud);
 
 #define UART_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_console))
 #define UART_RBR 0x00
@@ -129,7 +130,13 @@ void kiss_serial_open(bool open)
     IOMuxManager_PinConfigure(CSK_IOMUX_PAD_A, 15, CSK_IOMUX_FUNC_DEFAULT);
     gpio_pin_configure_dt(&ptt, GPIO_INPUT);
     c62_pttPadUart(false);
+    c62_consoleBaud(0);
     c62_consoleMute(false);
+}
+
+void kiss_serial_baud(uint32_t baud)
+{
+    c62_consoleBaud(baud);
 }
 
 size_t kiss_serial_read(uint16_t *buf, size_t cap)
