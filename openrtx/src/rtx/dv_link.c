@@ -1468,6 +1468,12 @@ static uint32_t dmr_sym;      /* dibits taken from the demodulator */
 static dmr_emb_lc dmr_elc;
 static dmr_lc   dmr_rx_lc;
 static int      dmr_have_lc;
+/*
+ * Voice syncs found where the superframe put them (after burst F),
+ * since the lock: Auto takes DMR on two of them (three syncs 360 ms
+ * apart) when the link control does not decode, as on a weak signal.
+ */
+static int      dmr_vsync_run;
 static uint8_t  dmr_pend[12][9];
 static int      dmr_pend_n;
 static int      dmr_pend_r;
@@ -1670,6 +1676,7 @@ static void dmr_lose(void)
     dmr_sf = -1;
     dmr_miss = 0;
     dmr_have_lc = 0;
+    dmr_vsync_run = 0;
     dmr_rej = 0;
     dmr_elc.state = 0;
     dmr_rxm.gate_period = 0;
@@ -1724,6 +1731,8 @@ static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
         return 1;
     }
     if (sync != DMR_SYNC_NONE) {
+        if (dmr_sf == 5)
+            dmr_vsync_run++;
         dmr_sf = 0;
     } else if (dmr_sf >= 0) {
         dmr_sf = (dmr_sf + 1) % 6;
@@ -2617,7 +2626,9 @@ static int auto_busy(const rtxStatus_t *status)
  * Whether the receiver just run has a call. A DMR voice sync alone is
  * not enough: its symbols are all outer ones, so D-STAR (two levels
  * only) or FM voice match one within the four errors allowed about
- * every second. DMR needs a call LC (header, or embedded LC).
+ * every second. DMR needs a call LC (header, or embedded LC), or its
+ * voice sync found again twice where the superframe puts it: a false
+ * sync is not followed by another exactly 360 ms later.
  */
 static int auto_confirmed(const rtxStatus_t *status)
 {
@@ -2631,7 +2642,7 @@ static int auto_confirmed(const rtxStatus_t *status)
     if (!locked && !status->dv_synced)
         return 0;
     if (kind == DV_KIND_DMR)
-        return dmr_have_lc;
+        return dmr_have_lc || dmr_vsync_run >= 2;
     return 1;
 }
 
