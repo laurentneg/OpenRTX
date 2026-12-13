@@ -31,6 +31,8 @@ def fake_chirp():
     cc.PowerLevel = lambda label, watts=0: (label, watts)
     cc.dBm_to_watts = lambda dbm: dbm
     cc.CHARSET_ASCII = "".join(chr(c) for c in range(32, 127))
+    cc.MODES = ("FM", "NFM", "AM", "DV", "USB", "LSB", "DIG", "P25",
+                "Auto", "DMR", "DN", "NXDN")
     directory = types.ModuleType("chirp.directory")
     directory.registered = []
     directory.register = lambda cls: directory.registered.append(cls) or cls
@@ -39,9 +41,9 @@ def fake_chirp():
     memmap = types.ModuleType("chirp.memmap")
     memmap.MemoryMapBytes = bytes
     settings = types.ModuleType("chirp.settings")
-    for name in ("RadioSetting", "RadioSettingGroup",
-                 "RadioSettingValueInteger", "RadioSettingValueList",
-                 "RadioSettingValueString"):
+    for name in ("RadioSetting", "RadioSettingGroup", "RadioSettings",
+                 "RadioSettingValueBoolean", "RadioSettingValueInteger",
+                 "RadioSettingValueList", "RadioSettingValueString"):
         setattr(settings, name, type(name, (), {}))
     mods = {"chirp": chirp, "chirp.chirp_common": cc,
             "chirp.directory": directory, "chirp.errors": errors,
@@ -65,7 +67,7 @@ class SingleFileTest(unittest.TestCase):
             # No helper reachable: only the generated file's folder.
             sys.path[:] = [p for p in sys.path
                            if os.path.abspath(p or ".") != HERE]
-            for name in ("c62_chirp", "c62_codeplug"):
+            for name in ("c62_chirp", "c62_codeplug", "c62_fields"):
                 sys.modules.pop(name, None)
             sys.modules.update(fake_chirp())
             try:
