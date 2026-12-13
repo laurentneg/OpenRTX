@@ -1389,6 +1389,12 @@ identity_test = executable('identity_test',
                                       'tests/unit/identity.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# DMR receive filter (tests/unit/dmr_filter.cpp)
+dmr_filter_test = executable('dmr_filter_test',
+                             sources : ['openrtx/src/protocols/DMR/DmrStatus.c',
+                                        'tests/unit/dmr_filter.cpp'],
+                             kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan banks (tests/unit/scan_banks.cpp)
 scan_banks_test = executable('scan_banks_test',
                              sources : ['openrtx/src/core/scan_banks.c',
@@ -1479,6 +1485,7 @@ test('AFSK KISS Test',       afsk_kiss_test)
 test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Scan Banks Test',      scan_banks_test)
+test('DMR Filter Test',      dmr_filter_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 test('Ring Buffer Test', ringbuf_test)
 test('RTX TX Disable Test', rtx_tx_disable_test)
