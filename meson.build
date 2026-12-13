@@ -1378,6 +1378,16 @@ dmr_filter_test = executable('dmr_filter_test',
                                         'tests/unit/dmr_filter.cpp'],
                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# DMR timeslot from the CACH and the syncs (tests/unit/dmr_slot.cpp)
+dmr_slot_test = executable('dmr_slot_test',
+                           sources : ['openrtx/src/protocols/DMR/DmrLink.c',
+                                      'openrtx/src/protocols/DMR/DmrDemod.c',
+                                      'openrtx/src/protocols/DMR/DmrFec.c',
+                                      'openrtx/src/protocols/DMR/DmrTx.c',
+                                      'openrtx/src/protocols/DMR/DmrCrypt.c',
+                                      'tests/unit/dmr_slot.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Channel stepping over empty slots (tests/unit/mem_step.cpp)
 mem_step_test = executable('mem_step_test',
                            sources : ['openrtx/src/core/mem_step.c',
@@ -1486,6 +1496,7 @@ test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Scan Banks Test',      scan_banks_test)
 test('DMR Filter Test',      dmr_filter_test)
+test('DMR Slot Test',        dmr_slot_test)
 test('Channel Step Test',    mem_step_test)
 test('P25 Receive Test',     p25_rx_test, timeout : 120)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
