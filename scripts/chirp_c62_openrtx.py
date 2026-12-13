@@ -142,7 +142,8 @@ def _rs_value(field, value):
     if field.kind == "mask":
         return RadioSettingValueString(0, 80, value, autopad=False)
     if field.kind == "hex":
-        return RadioSettingValueString(0, (field.width + 3) // 4, value,
+        return RadioSettingValueString(0, (field.hi.bit_length() + 3) // 4,
+                                       value,
                                        autopad=False)
     return RadioSettingValueInteger(field.lo, field.hi, int(value))
 
@@ -531,11 +532,11 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                     cc, ts, _p = cf.dmr_flags_get(self._img, index)
                     cf.dmr_flags_set(self._img, index, cc, ts, priv)
         # P25 keeps its NAC where NXDN keeps its source ID: a channel that
-        # becomes P25 starts on $293, not on a stale NXDN ID (the radio's
-        # identity never goes there either)
+        # becomes P25 starts on the default (000: any NAC, sends $293),
+        # not on a stale NXDN ID (the radio's identity never goes there)
         if open_mode == "P25" and old_open != "P25" and nac_field and \
                 nac_field[0].get(self._img) == old_nac:
-            nac_field[0].set(self._img, "293")
+            nac_field[0].set(self._img, "000")
         if open_mode == "T" and "tetra_list" in extras:
             cf.tetra_list_set(self._img, index,
                               int(extras["tetra_list"].value))

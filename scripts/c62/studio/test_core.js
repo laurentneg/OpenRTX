@@ -111,12 +111,18 @@ if (cp.hasDv()) {
     ok(tg.get(cp.img) === 208 && fl.cc === 3 && fl.ts === 1 && !fl.priv,
        "DMR channel");
     const nac = C.channelFields(62).find(([f]) => f.key === "p25_nac")[0];
-    ok(nac.get(cp.img) === "293" || nac.get(cp.img).length === 3, "hex NAC");
+    ok(nac.get(cp.img) === C.NAC_DEFAULT, "NAC 0 shown as the default");
+    C.put16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2, 0x1234);
+    ok(nac.get(cp.img) === C.NAC_DEFAULT, "NAC past 12 bits = default");
+    nac.set(cp.img, "293");
+    ok(nac.get(cp.img) === "293", "NAC 293 is 293 only");
+    nac.set(cp.img, C.NAC_DEFAULT);
+    ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0, "default = 0");
     cp.setMode(62, "NXDN");
     C.put16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2, 1234);  // source ID
     cp.setMode(62, "P25");
-    ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0x293,
-       "NXDN -> P25: NAC $293, not the NXDN ID");
+    ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0,
+       "NXDN -> P25: default NAC, not the NXDN ID");
     nac.set(cp.img, "2A5");
     cp.setMode(62, "P25");
     ok(nac.get(cp.img).toUpperCase() === "2A5", "P25 -> P25 keeps the NAC");

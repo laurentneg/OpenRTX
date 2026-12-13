@@ -1000,6 +1000,18 @@ function fieldInput(f, buf, after) {
         return h("input", {type: "number", min: f.lo, max: f.hi, value: v,
                            class: f.hi > 99999 ? "w-md" : "w-sm",
                            onchange: (e) => commit(e, e.target.value)});
+    if (f.kind === "hex" && f.zero !== undefined) {
+        // The default in a list, any hexadecimal value typed
+        if (!$("dl-zero-" + f.key))
+            document.body.append(h("datalist", {id: "dl-zero-" + f.key},
+                h("option", {value: f.zero}), h("option", {value: "293"}),
+                h("option", {value: "F7E"})));
+        return h("input", {value: v, list: "dl-zero-" + f.key, class: "w-lg",
+                           title: "Hexadécimal, ou « " + f.zero + " »",
+                           onfocus: (e) => { if (e.target.value === f.zero)
+                               e.target.select(); },
+                           onchange: (e) => commit(e, e.target.value)});
+    }
     return h("input", {value: v, maxlength: f.kind === "str" ? f.size : null,
                        class: f.size > 20 ? "w-lg" : "w-md",
                        onchange: (e) => commit(e, e.target.value)});

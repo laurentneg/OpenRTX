@@ -25,6 +25,8 @@ const SLOT_SPAN = 12288;
 const SLOTS_END = 0xA000;
 const CH_DV = 7452;
 const CH_DV_SIZE = 52;
+// P25 NAC 0: any NAC heard, $293 sent
+const NAC_DEFAULT = "Défaut (tous, TX 293)";
 const ID_OFF = 0xC000;
 const ID_MAGIC = [0x4F, 0x49, 0x44, 0x31];   // "OID1"
 const ID_REC = 48;
@@ -166,6 +168,7 @@ class Field {
         this.size = o.size || 0;
         this.padSpace = !!o.padSpace;
         this.def = o.def;
+        this.zero = o.zero;
         const nbits = 8 * FMT[this.fmt][0];
         this.nbits = nbits;
         this.width = o.width === undefined ? nbits : o.width;
@@ -244,9 +247,12 @@ class Field {
             return out.join(";");
         }
         case "hex":
+            // zero: the label of 0, also shown for a value past hi
+            if (this.zero !== undefined && (raw === 0 || raw > this.hi))
+                return this.zero;
             if (raw === 0 && this.def !== undefined) raw = this.def;
             return raw.toString(16).toUpperCase()
-                .padStart(Math.ceil(this.width / 4), "0");
+                .padStart(Math.ceil(this.hi.toString(2).length / 4), "0");
         default: return raw;
         }
     }
@@ -283,7 +289,8 @@ class Field {
             }
             this.putRaw(buf, m);
         } else if (this.kind === "hex") {
-            const t = String(value).trim().replace(/^\$/, "") || "0";
+            let t = String(value).trim().replace(/^\$/, "") || "0";
+            if (this.zero !== undefined && t === this.zero) t = "0";
             if (!/^[0-9a-fA-F]+$/.test(t))
                 throw new RangeError(this.label + " : " + value +
                                      " n'est pas hexadécimal");
@@ -500,8 +507,8 @@ function channelFields(index) {
            {fmt: "I", hi: 16777215}), ["DPMR"]],
         [F("tetra_issi", "ISSI", p + 94, "int", {fmt: "I", hi: 16777215}),
          ["T"]],
-        [F("p25_nac", "NAC (hex ; 293 défaut, F7E tous)", d + 2, "hex",
-           {fmt: "H", width: 12, def: 0x293}), ["P25"]],
+        [F("p25_nac", "NAC (hex ; F7E tous)", d + 2, "hex",
+           {fmt: "H", hi: 0xFFF, zero: NAC_DEFAULT}), ["P25"]],
         [F("p25_tg", "Groupe", d + 48, "int", {fmt: "I", hi: 65535}),
          ["P25"]],
     ];
@@ -861,10 +868,11 @@ class Codeplug {
             this.img[b + 90] = 0;
         }
         // P25 keeps its NAC where NXDN keeps its source ID: a channel
-        // that becomes P25 starts on $293, not on a stale NXDN ID
+        // that becomes P25 starts on the default (0: any NAC, sends
+        // $293), not on a stale NXDN ID
         const d = CH_DV + i * CH_DV_SIZE;
         if (mode === "P25" && this.img.length >= d + CH_DV_SIZE)
-            put16(this.img, d + 2, 0x293);
+            put16(this.img, d + 2, 0);
     }
 
     setNarrow(i, narrow) {
@@ -1660,7 +1668,7 @@ const api = {
     dmrFlagsGet, dmrFlagsSet, tetraListGet, tetraListSet, partitionBytes,
     parseSlot, bestImage, Codeplug, Ocpl, LinkError, parseCsv, u16, u32,
     put16, put32, ContactsDb, crc32, DB_MODES, DB_JOURNAL_OFF,
-    DB_JOURNAL_SIZE, DB_IMAGE_OFF, DB_HDR,
+    DB_JOURNAL_SIZE, DB_IMAGE_OFF, DB_HDR, NAC_DEFAULT,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 else root.C62 = api;
