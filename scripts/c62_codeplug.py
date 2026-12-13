@@ -5,7 +5,8 @@
 """
 Live codeplug transfer for OpenRTX on the Retevis C62 (OCPL protocol).
 
-On the radio: Menu > Apps > PC link (screen stays on). Then:
+The radio only needs to be on: the script wakes its PC link with a
+burst on the cable (Menu > Apps > PC link also works). Then:
 
   python3 scripts/c62_codeplug.py -p /dev/ttyUSB0 read  storage.bin
   python3 scripts/c62_codeplug.py -p COM3          write storage.bin
@@ -29,7 +30,7 @@ PART_SIZE = 0xA0000
 # Channels / settings / identities / scan lists (contacts live above).
 CODEPLUG_SPAN = 0x10000
 PAGE = 4096
-VERSION = 2
+VERSION = 3
 SYNC = b"\xaa\x55"
 READ_CHUNK = 1024
 WRITE_CHUNK = 4096
@@ -51,95 +52,213 @@ def frame(cmd: int, payload: bytes = b"") -> bytes:
     return SYNC + body + bytes([c & 0xFF, (c >> 8) & 0xFF])
 
 
+class LinkError(IOError):
+    """The radio did not answer, or answered wrong, after the retries."""
+
+
 class Ocpl:
-    def __init__(self, port: str, baud: int = 115200, timeout: float = 2.0):
-        self.ser = serial.Serial(port, baud, timeout=timeout)
-        self.ser.reset_input_buffer()
-        time.sleep(0.05)
+    """
+    OCPL on a serial port. Give a port name, or an open pyserial-like
+    object (CHIRP's pipe) with ser=.
+
+    open_link() wakes the radio: a burst of 0x55 on the cable, seen on
+    the PTT pad, starts the PC link by itself (no key on the radio), then
+    H is repeated until the radio answers. Menu > Apps > PC link still
+    works: the burst is then taken as noise. Every block is sent again
+    up to RETRIES times before giving up.
+    """
+
+    WAKE_S = 0.2        # 0x55 burst, ~2300 bytes at 115200
+    HELLO_S = 3.0       # H repeated for this long
+    HELLO_EVERY = 0.1
+    RETRIES = 3
+
+    def __init__(self, port: str | None = None, baud: int = 115200,
+                 timeout: float = 2.0, ser=None):
+        if ser is None:
+            ser = serial.Serial(port, baud, timeout=0.05)
+            self._own = True
+        else:
+            self._own = False
+        self.ser = ser
+        self.baud = baud
+        self.timeout = timeout
+        self.version = 0
+        self.span = CODEPLUG_SPAN
+        self.max_read = READ_CHUNK
+        self.max_write = WRITE_CHUNK
+        self._buf = bytearray()
+        try:
+            self.ser.timeout = 0.05
+        except Exception:
+            pass
+        # DTR/RTS at rest: cskburn uses them to reset the radio.
+        for name in ("dtr", "rts"):
+            try:
+                setattr(self.ser, name, False)
+            except Exception:
+                pass
+        self._flush_in()
 
     def close(self):
-        self.ser.close()
+        if self._own:
+            self.ser.close()
 
-    def _read_frame(self, expect: int | None = None, timeout: float | None = None):
-        deadline = time.monotonic() + (timeout if timeout is not None
-                                       else self.ser.timeout)
-        buf = bytearray()
-        while time.monotonic() < deadline:
-            chunk = self.ser.read(256)
-            if chunk:
-                buf.extend(chunk)
-            while True:
-                i = buf.find(SYNC)
-                if i < 0:
-                    if len(buf) > 2:
-                        del buf[:-1]
-                    break
-                if i:
-                    del buf[:i]
-                if len(buf) < 5:
-                    break
-                plen = buf[3] | (buf[4] << 8)
-                need = 2 + 3 + plen + 2
-                if plen > 4200 or need > 4300:
-                    del buf[0]
-                    continue
-                if len(buf) < need:
-                    break
-                body = bytes(buf[2:5 + plen])
-                got = buf[5 + plen] | (buf[6 + plen] << 8)
-                del buf[:need]
-                if crc_ccitt(body) != got:
-                    raise IOError("CRC error from radio")
-                cmd = body[0]
-                pay = body[3:]
+    # -- low level ----------------------------------------------------
+
+    def _flush_in(self):
+        self._buf.clear()
+        try:
+            self.ser.reset_input_buffer()
+        except Exception:
+            pass
+
+    def _send(self, cmd: int, payload: bytes = b""):
+        self.ser.write(frame(cmd, payload))
+        try:
+            self.ser.flush()
+        except Exception:
+            pass
+
+    def _pull(self):
+        try:
+            n = self.ser.in_waiting
+        except Exception:
+            n = 0
+        chunk = self.ser.read(n if n > 0 else 1)
+        if chunk:
+            self._buf.extend(chunk)
+        return bool(chunk)
+
+    def _take(self):
+        """One complete frame from the buffer, or None."""
+        buf = self._buf
+        while True:
+            i = buf.find(SYNC)
+            if i < 0:
+                if len(buf) > 1:
+                    del buf[:-1]
+                return None
+            if i:
+                del buf[:i]
+            if len(buf) < 5:
+                return None
+            plen = buf[3] | (buf[4] << 8)
+            if plen > 4 + max(WRITE_CHUNK, 4096) + 16:
+                del buf[0]
+                continue
+            need = 2 + 3 + plen + 2
+            if len(buf) < need:
+                return None
+            body = bytes(buf[2:5 + plen])
+            got = buf[5 + plen] | (buf[6 + plen] << 8)
+            if crc_ccitt(body) != got:
+                del buf[0]          # resync on the next AA 55
+                continue
+            del buf[:need]
+            return body[0], body[3:]
+
+    def _wait(self, expect: int, timeout: float, match=None):
+        """The reply expect (and match(pay) if given) within timeout."""
+        deadline = time.monotonic() + timeout
+        while True:
+            got = self._take()
+            if got is not None:
+                cmd, pay = got
                 if cmd == ord("e"):
-                    code = pay[0] if pay else 0
-                    raise IOError("radio error %d" % code)
-                if expect is not None and cmd != expect:
-                    raise IOError("unexpected reply 0x%02x" % cmd)
-                return cmd, pay
-            time.sleep(0.01)
-        raise TimeoutError("no reply from radio (PC link open?)")
+                    raise LinkError("radio error %d" % (pay[0] if pay
+                                                        else 0))
+                if cmd == expect and (match is None or match(pay)):
+                    return pay
+                continue            # a late reply to an earlier try
+            if time.monotonic() >= deadline:
+                return None
+            self._pull()
 
-    def hello(self):
-        self.ser.write(frame(ord("H")))
-        _cmd, pay = self._read_frame(ord("h"), timeout=3.0)
+    def _ask(self, cmd: int, payload: bytes, expect: int, timeout: float,
+             what: str, match=None) -> bytes:
+        last = None
+        for _try in range(self.RETRIES):
+            self._send(cmd, payload)
+            try:
+                pay = self._wait(expect, timeout, match)
+            except LinkError as exc:
+                last = exc
+                self._flush_in()
+                continue
+            if pay is not None:
+                return pay
+            self._flush_in()
+        raise LinkError("%s: no reply after %d tries%s" %
+                        (what, self.RETRIES,
+                         " (%s)" % last if last else ""))
+
+    # -- protocol -----------------------------------------------------
+
+    def open_link(self):
+        """Wake the radio and say hello; returns (version, size, page)."""
+        self._flush_in()
+        n = int(self.baud * self.WAKE_S / 10)
+        self.ser.write(b"\x55" * n)
+        try:
+            self.ser.flush()
+        except Exception:
+            pass
+        time.sleep(0.05)
+        self._flush_in()
+        deadline = time.monotonic() + self.HELLO_S
+        while True:
+            self._send(ord("H"))
+            try:
+                pay = self._wait(ord("h"), self.HELLO_EVERY)
+            except LinkError:
+                pay = None
+            if pay is not None:
+                return self._hello(pay)
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "The radio does not answer: is it on, with the cable "
+                    "plugged in? (Or open Menu > Apps > PC link.)")
+
+    hello = open_link
+
+    def _hello(self, pay: bytes):
         if len(pay) < 7:
-            raise IOError("short hello")
+            raise LinkError("short hello")
         ver = pay[0]
         size = struct.unpack_from("<I", pay, 1)[0]
         page = struct.unpack_from("<H", pay, 5)[0]
         span = CODEPLUG_SPAN
         if len(pay) >= 9:
-            span = struct.unpack_from("<H", pay, 7)[0]
+            span = struct.unpack_from("<H", pay, 7)[0] or CODEPLUG_SPAN
         if ver < 1 or ver > VERSION:
-            raise IOError("unsupported OCPL version %d" % ver)
+            raise LinkError("unsupported OCPL version %d" % ver)
         if size != PART_SIZE:
-            raise IOError("unexpected partition size 0x%x" % size)
+            raise LinkError("unexpected partition size 0x%x" % size)
         self.version = ver
-        self.span = span if span else CODEPLUG_SPAN
+        self.span = span
         self.max_read = 1024 if ver >= 2 else 512
+        if len(pay) >= 11:
+            self.max_read = struct.unpack_from("<H", pay, 9)[0] or 1024
         self.max_write = 4096 if ver >= 2 else 256
         return ver, size, page
 
     def read_range(self, offset: int, length: int, progress=None) -> bytes:
         if offset < 0 or length < 0 or offset + length > PART_SIZE:
             raise ValueError("range outside storage partition")
-        chunk = getattr(self, "max_read", READ_CHUNK)
         out = bytearray(length)
         done = 0
         while done < length:
-            n = min(chunk, length - done)
+            n = min(self.max_read, length - done)
             off = offset + done
-            self.ser.write(frame(ord("R"), struct.pack("<IH", off, n)))
-            if hasattr(self.ser, "flush"):
-                self.ser.flush()
-            _cmd, pay = self._read_frame(ord("r"), timeout=8.0)
-            if len(pay) < 4 + n:
-                raise IOError("short read at 0x%x" % off)
-            roff = struct.unpack_from("<I", pay, 0)[0]
-            if roff != off:
-                raise IOError("offset mismatch")
+            # 10 bits per byte, plus margin for the flash read
+            tmo = 0.5 + (n + 16) * 10.0 / self.baud * 2
+            pay = self._ask(
+                ord("R"), struct.pack("<IH", off, n), ord("r"), tmo,
+                "read at 0x%x" % off,
+                lambda p, off=off, n=n: (len(p) >= 4 + n and
+                                         struct.unpack_from("<I", p)[0]
+                                         == off))
             out[done:done + n] = pay[4:4 + n]
             done += n
             if progress:
@@ -151,21 +270,18 @@ class Ocpl:
         length = len(data)
         if offset < 0 or offset + length > PART_SIZE:
             raise ValueError("range outside storage partition")
-        chunk = getattr(self, "max_write", WRITE_CHUNK)
         done = 0
         while done < length:
-            n = min(chunk, length - done)
+            n = min(self.max_write, length - done)
             off = offset + done
-            self.ser.write(frame(ord("W"),
-                                 struct.pack("<I", off) + data[done:done + n]))
-            if hasattr(self.ser, "flush"):
-                self.ser.flush()
-            _cmd, pay = self._read_frame(ord("w"), timeout=15.0)
-            if len(pay) < 6:
-                raise IOError("short write ack")
-            woff, wn = struct.unpack_from("<IH", pay, 0)
-            if woff != off or wn != n:
-                raise IOError("write ack mismatch")
+            # Same page written again on a retry: harmless.
+            tmo = 2.0 + (n + 16) * 10.0 / self.baud * 2
+            self._ask(
+                ord("W"), struct.pack("<I", off) + data[done:done + n],
+                ord("w"), tmo, "write at 0x%x" % off,
+                lambda p, off=off, n=n: (len(p) >= 6 and
+                                         struct.unpack_from("<IH", p)
+                                         == (off, n)))
             done += n
             if progress:
                 progress(done, length)
@@ -173,11 +289,20 @@ class Ocpl:
             self.commit()
 
     def commit(self):
-        self.ser.write(frame(ord("C")))
+        """Ends the link; the radio reboots on the new codeplug."""
+        self._send(ord("C"))
         try:
-            self._read_frame(ord("c"), timeout=2.0)
-        except (TimeoutError, OSError):
+            self._wait(ord("c"), 1.0)
+        except (LinkError, OSError):
             pass  # reboot may drop the port
+
+    def quit(self):
+        """Ends the link; the radio goes back to the screen it had."""
+        self._send(ord("Q"))
+        try:
+            self._wait(ord("q"), 0.5)
+        except (LinkError, OSError):
+            pass
 
     def read_all(self, progress=None) -> bytes:
         return self.read_range(0, PART_SIZE, progress)
@@ -210,11 +335,13 @@ def main():
         print("OCPL v%d, size 0x%x, page %d" % (ver, size, page),
               file=sys.stderr)
         if args.cmd == "ping":
+            link.quit()
             return 0
         if args.cmd == "read":
             if not args.file:
                 sys.exit("read needs an output file")
             data = link.read_all(_bar)
+            link.quit()
             with open(args.file, "wb") as out:
                 out.write(data)
             print("wrote %s (%d bytes)" % (args.file, len(data)))

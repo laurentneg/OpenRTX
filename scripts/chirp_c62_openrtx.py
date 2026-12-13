@@ -8,18 +8,15 @@ Load in CHIRP: Help → Enable Developer Mode, restart, then
 File → Load Module… and select this file (keep c62_chirp.py and
 c62_codeplug.py next to it).
 
-Preferred path: radio ON → Menu > Apps > PC link, then Download/Upload
-over the programming cable (OCPL, 115200). Upload reboots the radio.
-
-Fallback: burn mode + cskburn if PC link does not answer.
+Radio ON with the programming cable plugged in, then Download/Upload:
+the driver wakes the radio's PC link by itself (OCPL, 115200). Upload
+reboots the radio. Menu > Apps > PC link also works, for tests.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -57,9 +54,6 @@ except Exception:  # pragma: no cover
 
 PART_ADDR = 0x2B0000
 PART_SIZE = c62.PART_SIZE
-CSK_CHIP = "6"  # Venus / CSK6, as in OpenRTX docs (-C 6)
-CSK_BAUD = "115200"
-
 POWER_LEVELS = [
     chirp_common.PowerLevel("1.0W", watts=1.0),
     chirp_common.PowerLevel("2.5W", watts=2.5),
@@ -71,75 +65,6 @@ VALID_BANDS = [
     (118000000, 174000000),
     (400000000, 480000000),
 ]
-
-
-def _port_name(pipe):
-    """Serial device path CHIRP opened (cskburn needs the name, not the fd)."""
-    for attr in ("port", "name", "_port"):
-        value = getattr(pipe, attr, None)
-        if isinstance(value, str) and value:
-            return value
-    raise errors.RadioError("No serial port path for cskburn")
-
-
-def _find_cskburn():
-    """Locate cskburn on Linux or Windows (cskburn.exe on PATH)."""
-    for name in ("cskburn", "cskburn.exe"):
-        path = shutil.which(name)
-        if path:
-            return path
-    for candidate in (
-            "/usr/local/bin/cskburn",
-            "/usr/bin/cskburn",
-            os.path.expandvars(r"%LOCALAPPDATA%\cskburn\cskburn.exe"),
-            os.path.expandvars(r"%ProgramFiles%\cskburn\cskburn.exe"),
-            r"C:\cskburn\cskburn.exe"):
-        if candidate and os.path.isfile(candidate):
-            return candidate
-    raise errors.RadioError(
-        "cskburn not found in PATH. Install the ListenAI release "
-        "(cskburn.exe on Windows), then retry.")
-
-
-def _cskburn(port, args, status_fn=None, msg="cskburn"):
-    cmd = [
-        _find_cskburn(),
-        "-s", port,
-        "-C", CSK_CHIP,
-        "-b", CSK_BAUD,
-        "-v",
-    ] + list(args)
-    LOG.info("Running: %s", " ".join(cmd))
-    if status_fn:
-        st = chirp_common.Status()
-        st.msg = msg
-        st.max = 1
-        st.cur = 0
-        status_fn(st)
-    try:
-        # Exclusive access: CHIRP must not hold the port open
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise errors.RadioError("cskburn not found") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise errors.RadioError("cskburn timed out") from exc
-    if proc.returncode != 0:
-        err = (proc.stderr or proc.stdout or "").strip()
-        raise errors.RadioError(
-            "cskburn failed (%d). Radio in burn mode?\n%s" %
-            (proc.returncode, err[-500:]))
-    if status_fn:
-        st = chirp_common.Status()
-        st.msg = msg + " OK"
-        st.max = 1
-        st.cur = 1
-        status_fn(st)
 
 
 def _closest_power(watts):
@@ -158,15 +83,6 @@ def _power_watts(power):
     return float(chirp_common.dBm_to_watts(float(power)))
 
 
-def _release_pipe(pipe):
-    """Let cskburn own the UART; CHIRP keeps a handle otherwise."""
-    try:
-        if pipe is not None and getattr(pipe, "is_open", True):
-            pipe.close()
-    except Exception:
-        LOG.debug("pipe close failed", exc_info=True)
-
-
 def _status(status_fn, msg, cur=0, maxv=1):
     if not status_fn:
         return
@@ -179,132 +95,53 @@ def _status(status_fn, msg, cur=0, maxv=1):
 
 def _live_clone(pipe, write_data=None, status_fn=None):
     """
-    Talk OCPL on CHIRP's open serial pipe.
-    Transfers only CODEPLUG_SPAN (64 KiB): channels/settings/scan.
-    write_data None → download; else upload then commit/reboot.
+    OCPL on CHIRP's open serial pipe: wake the radio's PC link (no key
+    to press on the radio), then read or write CODEPLUG_SPAN (64 KiB:
+    channels, settings, identities, scan lists).
+    write_data None: download, then the radio goes back to its screen.
+    Otherwise: upload, then commit (the radio reboots).
     """
-    import struct
-    import time
-
     if pipe is None:
         raise errors.RadioError("No serial pipe")
+    link = ocpl.Ocpl(ser=pipe, baud=115200)
+    _status(status_fn, _("Waking the radio"), 0, 1)
     try:
-        pipe.timeout = 1.0
-        if hasattr(pipe, "reset_input_buffer"):
-            pipe.reset_input_buffer()
-    except Exception:
-        LOG.debug("pipe setup", exc_info=True)
-
-    span = ocpl.CODEPLUG_SPAN
-    max_read = ocpl.READ_CHUNK
-    max_write = ocpl.WRITE_CHUNK
-
-    def _send(cmd, payload=b""):
-        pipe.write(ocpl.frame(cmd, payload))
-        if hasattr(pipe, "flush"):
-            pipe.flush()
-
-    def _recv(expect, timeout=8.0):
-        deadline = time.monotonic() + timeout
-        buf = bytearray()
-        while time.monotonic() < deadline:
-            n = 0
-            try:
-                n = pipe.in_waiting
-            except Exception:
-                n = 256
-            chunk = pipe.read(n or 256) if hasattr(pipe, "read") else b""
-            if chunk:
-                buf.extend(chunk)
-                deadline = time.monotonic() + timeout
-            while True:
-                i = buf.find(ocpl.SYNC)
-                if i < 0:
-                    if len(buf) > 2:
-                        del buf[:-1]
-                    break
-                if i:
-                    del buf[:i]
-                if len(buf) < 5:
-                    break
-                plen = buf[3] | (buf[4] << 8)
-                need = 2 + 3 + plen + 2
-                if plen > 4200:
-                    del buf[0]
-                    continue
-                if len(buf) < need:
-                    break
-                body = bytes(buf[2:5 + plen])
-                got = buf[5 + plen] | (buf[6 + plen] << 8)
-                del buf[:need]
-                if ocpl.crc_ccitt(body) != got:
-                    raise errors.RadioError("OCPL CRC error")
-                cmd = body[0]
-                pay = body[3:]
-                if cmd == ord("e"):
-                    raise errors.RadioError(
-                        "Radio OCPL error %d" % (pay[0] if pay else 0))
-                if cmd != expect:
-                    raise errors.RadioError(
-                        "Unexpected OCPL 0x%02x" % cmd)
-                return pay
-            time.sleep(0.005)
+        link.open_link()
+    except (TimeoutError, OSError) as exc:
         raise errors.RadioError(
-            "No OCPL reply. Open Menu > Apps > PC link on the radio.")
+            _("The radio does not answer.\n"
+              "Check that it is on and that the programming cable is "
+              "plugged in, then retry.\n(%s)") % exc) from exc
+    span = link.span
 
-    _status(status_fn, _("PC link hello"), 0, 1)
-    _send(ord("H"))
-    hello = _recv(ord("h"), timeout=3.0)
-    if len(hello) < 7 or hello[0] < 1:
-        raise errors.RadioError("Bad OCPL hello (flash firmware with PC link)")
-    size = struct.unpack_from("<I", hello, 1)[0]
-    if size != PART_SIZE:
-        raise errors.RadioError("Unexpected partition size")
-    if len(hello) >= 9:
-        span = struct.unpack_from("<H", hello, 7)[0] or span
-    if hello[0] >= 2:
-        max_read = 1024
-        max_write = 4096
+    def progress(cur, total):
+        _status(status_fn,
+                _("Writing codeplug") if write_data is not None
+                else _("Reading codeplug"), cur, total)
 
-    if write_data is None:
-        out = bytearray(b"\xff" * PART_SIZE)
-        off = 0
-        while off < span:
-            n = min(max_read, span - off)
-            _send(ord("R"), struct.pack("<IH", off, n))
-            pay = _recv(ord("r"), timeout=8.0)
-            if len(pay) < 4 + n:
-                raise errors.RadioError("Short OCPL read at 0x%x" % off)
-            out[off:off + n] = pay[4:4 + n]
-            off += n
-            _status(status_fn, _("Reading codeplug"), off, span)
-        return bytes(out)
-
-    data = write_data
-    if len(data) < span:
-        data = data + b"\xff" * (span - len(data))
-    data = data[:span]
-    off = 0
-    while off < span:
-        n = min(max_write, span - off)
-        _send(ord("W"), struct.pack("<I", off) + data[off:off + n])
-        pay = _recv(ord("w"), timeout=15.0)
-        if len(pay) < 6:
-            raise errors.RadioError("Short OCPL write ack at 0x%x" % off)
-        off += n
-        _status(status_fn, _("Writing codeplug"), off, span)
-    _send(ord("C"))
     try:
-        _recv(ord("c"), timeout=2.0)
-    except errors.RadioError:
-        pass
-    return None
+        if write_data is None:
+            out = bytearray(b"\xff" * PART_SIZE)
+            out[:span] = link.read_range(0, span, progress)
+            link.quit()
+            return bytes(out)
+        data = bytes(write_data[:span])
+        if len(data) < span:
+            data += b"\xff" * (span - len(data))
+        link.write_range(0, data, progress, commit=True)
+        return None
+    except (TimeoutError, OSError) as exc:
+        try:
+            link.quit()
+        except Exception:
+            pass
+        raise errors.RadioError(_("PC link failed: %s") % exc) from exc
 
 
 @directory.register
 class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                         chirp_common.ExperimentalRadio):
-    """Retevis C62 with OpenRTX (PC link, cskburn fallback)."""
+    """Retevis C62 with OpenRTX (PC link)."""
 
     VENDOR = "Retevis"
     MODEL = "C62 OpenRTX"
@@ -318,14 +155,11 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         rp = chirp_common.RadioPrompts()
         rp.experimental = _(
             "Experimental OpenRTX driver for the Retevis C62.\n"
-            "Prefer Menu > Apps > PC link (radio ON). Upload reboots.\n"
-            "Burn mode + cskburn is only a fallback. Keep a full backup.")
+            "Upload reboots the radio. Keep a full backup.")
         tip = _(
-            "1. Radio ON, Menu > Apps > PC link (Waiting for CHIRP).\n"
-            "2. Click OK.\n"
-            "Upload reboots the radio; open PC link again next time.\n"
-            "If PC link is not available: burn mode + cskburn instead\n"
-            "(power off, hold lower side key, power on, screen dark).")
+            "1. Radio ON, programming cable plugged in.\n"
+            "2. Click OK: the radio shows PC link by itself.\n"
+            "Upload reboots the radio.")
         rp.pre_download = tip
         rp.pre_upload = tip
         return rp
@@ -411,45 +245,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                 pass
 
     def sync_in(self):
-        try:
-            data = _live_clone(self.pipe, status_fn=self.status_fn)
-        except Exception as live_exc:
-            # Only fall back to cskburn if PC link never answered.
-            msg = str(live_exc)
-            if "No OCPL reply" not in msg and "Bad OCPL hello" not in msg:
-                raise errors.RadioError(
-                    "PC link failed: %s\n"
-                    "(Keep Apps > PC link open; reflash if needed.)" % msg
-                ) from live_exc
-            LOG.warning("PC link not open (%s); trying cskburn", live_exc)
-            port = _port_name(self.pipe)
-            _release_pipe(self.pipe)
-            tmp = tempfile.NamedTemporaryFile(prefix="c62-storage-",
-                                              suffix=".bin", delete=False)
-            tmp.close()
-            try:
-                _cskburn(
-                    port,
-                    ["--read",
-                     "0x%x:0x%x:%s" %
-                     (PART_ADDR, ocpl.CODEPLUG_SPAN, tmp.name)],
-                    status_fn=self.status_fn,
-                    msg=_("Reading C62 codeplug (cskburn)"),
-                )
-                with open(tmp.name, "rb") as inp:
-                    raw = inp.read()
-                data = raw + b"\xff" * (PART_SIZE - len(raw))
-            except Exception as csk_exc:
-                raise errors.RadioError(
-                    "PC link not answering, and cskburn failed: %s\n"
-                    "Open Menu > Apps > PC link (radio ON), or use burn "
-                    "mode with cskburn on PATH." % csk_exc
-                ) from csk_exc
-            finally:
-                try:
-                    os.unlink(tmp.name)
-                except OSError:
-                    pass
+        data = _live_clone(self.pipe, status_fn=self.status_fn)
         if data is None or len(data) < c62.PART_SIZE:
             raise errors.RadioError(
                 "Short read from radio (%d bytes)" %
@@ -461,48 +257,11 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         if not hasattr(self, "_img") or self._img is None:
             raise errors.RadioError("No image loaded")
         part = self._seal_part()
-        try:
-            _live_clone(self.pipe, write_data=bytes(part),
-                        status_fn=self.status_fn)
-            LOG.info("Uploaded via PC link (OCPL); radio reboots")
-            self._part = part
-            self._mmap = memmap.MemoryMapBytes(bytes(self._part))
-            return
-        except Exception as live_exc:
-            msg = str(live_exc)
-            if "No OCPL reply" not in msg and "Bad OCPL hello" not in msg:
-                raise errors.RadioError(
-                    "PC link failed: %s\n"
-                    "(Keep Apps > PC link open; reflash if needed.)" % msg
-                ) from live_exc
-            LOG.warning("PC link not open (%s); trying cskburn", live_exc)
-        port = _port_name(self.pipe)
-        _release_pipe(self.pipe)
-        tmp = tempfile.NamedTemporaryFile(prefix="c62-storage-",
-                                          suffix=".bin", delete=False)
-        tmp.close()
-        try:
-            with open(tmp.name, "wb") as out:
-                out.write(part[:ocpl.CODEPLUG_SPAN])
-            _cskburn(
-                port,
-                ["0x%x" % PART_ADDR, tmp.name],
-                status_fn=self.status_fn,
-                msg=_("Writing C62 codeplug (cskburn)"),
-            )
-            self._part = part
-            self._mmap = memmap.MemoryMapBytes(bytes(self._part))
-        except Exception as csk_exc:
-            raise errors.RadioError(
-                "PC link not answering, and cskburn failed: %s\n"
-                "Open Menu > Apps > PC link, or burn mode + cskburn."
-                % csk_exc
-            ) from csk_exc
-        finally:
-            try:
-                os.unlink(tmp.name)
-            except OSError:
-                pass
+        _live_clone(self.pipe, write_data=bytes(part),
+                    status_fn=self.status_fn)
+        LOG.info("Uploaded via PC link (OCPL); radio reboots")
+        self._part = part
+        self._mmap = memmap.MemoryMapBytes(bytes(self._part))
 
     def get_raw_memory(self, number):
         index = number - 1
