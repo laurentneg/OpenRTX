@@ -807,6 +807,30 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             break;
         }
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+        {
+            rtxStatus_t st = rtx_getCurrentStatus();
+            const channel_t *pc = &last_state.channel;
+
+            if (st.dv_synced && st.dv_rx[0] != '\0') {
+                gfx_print(layout.line1_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "P25");
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s", st.dv_rx);
+            } else if (pc->nxdn_src == 0) {
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "P25 TG%u",
+                          (unsigned) pc->dpmr_called);
+            } else {
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "P25 NAC%03X TG%u",
+                          (unsigned) (pc->nxdn_src & 0xFFFu),
+                          (unsigned) pc->dpmr_called);
+            }
+            break;
+        }
+#endif
 #ifdef CONFIG_DVAUTO
         case OPMODE_AUTO:
         {
@@ -1067,6 +1091,9 @@ void _ui_drawMainBottom()
         case OPMODE_DPMR:
         case OPMODE_YSF:
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+#endif
 #ifdef CONFIG_DVAUTO
         case OPMODE_AUTO:
 #endif
@@ -1264,6 +1291,16 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
                                             : 1u,
                       ((ch->nxdn_96 & 0x90u) == 0x90u) ? "ID" : "TG",
                       (unsigned long) ch->dpmr_called);
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            if (ch->nxdn_src == 0)
+                sniprintf(buf, len, "P25 TG%u", (unsigned) ch->dpmr_called);
+            else
+                sniprintf(buf, len, "P25 NAC%03X TG%u",
+                          (unsigned) (ch->nxdn_src & 0xFFFu),
+                          (unsigned) ch->dpmr_called);
             break;
 #endif
 #ifdef CONFIG_DVAUTO

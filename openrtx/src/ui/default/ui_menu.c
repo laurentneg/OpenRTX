@@ -1790,6 +1790,12 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
                       "        dPMR");
             break;
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+                      "         P25");
+            break;
+#endif
     }
 
     gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER,
@@ -2461,6 +2467,9 @@ static bool _ui_ceUsesIdentity(uint8_t mode)
 #ifdef CONFIG_DMR
         case OPMODE_DMR:
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+#endif
 #ifdef CONFIG_DVAUTO
         case OPMODE_AUTO:
 #endif
@@ -2793,6 +2802,10 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
 #ifdef CONFIG_DMR
             else if (ch->mode == OPMODE_DMR)
                 sniprintf(buf, max_len, "DMR");
+#endif
+#ifdef CONFIG_P25_RX
+            else if (ch->mode == OPMODE_P25)
+                sniprintf(buf, max_len, "P25");
 #endif
             else
                 sniprintf(buf, max_len, "?");
