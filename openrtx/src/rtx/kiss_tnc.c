@@ -56,6 +56,10 @@ static streamId bb_id = -1;
 static bool start_rx;
 static bool link_open;
 static volatile bool rx_only;
+/* Cable rate: the host's (APRSdroid: Preferences > TNC > baud rate). */
+static const uint32_t bauds[] = { 115200u, 57600u, 38400u, 19200u, 9600u };
+static volatile uint8_t baud_sel;
+static uint8_t baud_set = 0xFFu;
 static unsigned slot_blocks;
 static unsigned busy_slots;
 static int32_t dec_acc;
@@ -77,6 +81,11 @@ __attribute__((weak)) void kiss_serial_write(const uint8_t *buf, size_t len)
 {
     (void)buf;
     (void)len;
+}
+
+__attribute__((weak)) void kiss_serial_baud(uint32_t baud)
+{
+    (void)baud;
 }
 
 /* A frame to the host, as one KISS data frame. */
@@ -126,31 +135,6 @@ static void heard(const uint8_t *f, uint16_t n, void *ctx)
     pthread_mutex_unlock(&st_mutex);
 }
 
-/*
- * A frame from the host goes on the air only if it starts with a sound
- * AX.25 address field: callsign characters in the destination and an
- * address end within ten addresses. Noise on the link does not key the
- * transmitter.
- */
-static bool ax25_sane(const uint8_t *f, uint16_t n)
-{
-    uint16_t e;
-
-    if (n < 15)
-        return false;
-    for (int i = 0; i < 6; i++) {
-        uint8_t c = (uint8_t)(f[i] >> 1);
-
-        if ((f[i] & 1u)
-            || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' '))
-            return false;
-    }
-    for (e = 13; e < 70 && e < n; e += 7)
-        if (f[e] & 1u)
-            return e + 1u < n;
-    return false;
-}
-
 static void stop_stream(void)
 {
     if (bb_id >= 0)
@@ -180,10 +164,22 @@ static void open_rx(void)
 
 static void link_set(bool open)
 {
-    if (open == link_open)
+    if (open == link_open) {
+        /* A rate chosen on the screen meanwhile. */
+        if (open && baud_set != baud_sel) {
+            baud_set = baud_sel;
+            kiss_serial_baud(bauds[baud_set]);
+        }
         return;
+    }
     link_open = open;
     kiss_serial_open(open);
+    if (open) {
+        baud_set = baud_sel;
+        kiss_serial_baud(bauds[baud_set]);
+    } else {
+        baud_set = 0xFFu;
+    }
 }
 
 static void drop_frame(void)
@@ -214,7 +210,7 @@ static void transmit(rtxStatus_t *status)
 
     if (rx_only || status->txDisable != 0
         || !freq_tx_permitted(status->txFrequency, false)
-        || !ax25_sane(kiss_frame(&kin), kiss_frame_len(&kin))
+        || !ax25_tx_sane(kiss_frame(&kin), kiss_frame_len(&kin))
         || !afsk_mod_start(&mod, kiss_frame(&kin), kiss_frame_len(&kin),
                            kin.flags, KISS_TX_AMP)) {
         drop_frame();
@@ -412,6 +408,16 @@ void kiss_tnc_clear(void)
 void kiss_tnc_setRxOnly(bool on)
 {
     rx_only = on;
+}
+
+void kiss_tnc_nextBaud(void)
+{
+    baud_sel = (uint8_t)((baud_sel + 1u) % (sizeof(bauds) / sizeof(bauds[0])));
+}
+
+uint32_t kiss_tnc_baud(void)
+{
+    return bauds[baud_sel];
 }
 
 bool kiss_tnc_rxOnly(void)
