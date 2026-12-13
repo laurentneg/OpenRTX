@@ -76,6 +76,25 @@ bool kiss_byte(kiss_rx_t *k, uint8_t b)
     return false;
 }
 
+bool ax25_tx_sane(const uint8_t *f, uint16_t n)
+{
+    uint16_t e;
+
+    /* Destination, source, control and PID at least. */
+    if (f == NULL || n < 16u)
+        return false;
+    for (e = 6; e < 70u && e < n; e += 7)
+        if (f[e] & 1u)
+            break;
+    /* The end in the source address or a digipeater, then control. */
+    if (e < 13u || e >= 70u || e + 1u >= n)
+        return false;
+    for (uint16_t i = 0; i < e; i++)
+        if ((i % 7u) != 6u && (f[i] & 1u))
+            return false;
+    return true;
+}
+
 void kiss_abort(kiss_rx_t *k)
 {
     if (k->ready)

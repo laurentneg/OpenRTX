@@ -54,6 +54,18 @@ bool kiss_byte(kiss_rx_t *k, uint8_t b);
 /** \brief A line error: drop the frame being received. */
 void kiss_abort(kiss_rx_t *k);
 
+/**
+ * \brief Whether a frame from the host may go on the air: an AX.25
+ * address field of two to ten addresses, each byte but the last of an
+ * address with its extension bit clear, then a control byte. The
+ * characters are not checked: noise on the link rarely gives this
+ * shape, and a host's lowercase or odd callsign still goes out.
+ *
+ * @param f: the frame, without its KISS command byte or FCS.
+ * @param n: its length.
+ */
+bool ax25_tx_sane(const uint8_t *f, uint16_t n);
+
 /** \brief The ready frame was sent (or refused): take the next one. */
 void kiss_done(kiss_rx_t *k);
 
