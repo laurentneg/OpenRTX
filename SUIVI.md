@@ -1234,6 +1234,32 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**13/12 (43), reprise du travail de Laurent, Sonde, CHIRP, quick menu, KISS (non flashé).**
+Travail non commité de Laurent (DMR RX de Super62, P25 RX, PC link et
+pilote CHIRP) commité tel quel (`5af9c24d`) sur la branche
+`ui-refonte-wip-laurent-20261213` ; `ui-refonte` reste sur `c639a0f0`.
+Sauvegarde : `~/c62/wip_backup_20261213.tar.gz`.
+- Sonde M20 : l'appli Android uv-k1-map ouvre le câble à 38 400 bauds,
+  le C62 envoyait à 115 200. L'UART passe à 38 400 pendant l'appli.
+- PTT : les octets du câble arrivent sur la broche du PTT et pouvaient
+  faire émettre le poste. Le PTT compte comme appuyé après 30 ms bas
+  sans transition ; ignoré pendant PC link et KISS.
+- CHIRP : le pilote envoie 200 ms de 0x55, le poste passe seul en PC
+  link (sortie par Q, C = redémarrage, 10 s sans trame, Échap). Plus
+  de cskburn, DTR/RTS au repos, blocs de 4 Ko (OCPL v3), 3 essais par
+  bloc. Test : `scripts/test_c62_codeplug.py` (faux poste).
+- Quick menu : bulle d'environ 1 s avec la valeur choisie (TG et nom du
+  contact, RAN, DG-ID, CTCSS, puissance, mode...). NXDN : 2 = TG-,
+  3 = TG+, flèches = RAN-/RAN+. dPMR : 2 = ID-, 3 = ID+.
+- KISS : contrôle AX.25 sans vérifier les caractères, test avec une
+  trame APRSdroid WIDE1-1,WIDE2-1 ; touche 4 = débit du câble (115200,
+  57600, 38400, 19200, 9600), à accorder avec APRSdroid.
+- Émission DMR : toujours par dv_io (dmr.c compilé). Émulateur Linux
+  réparé (état DMR Super62 sous CONFIG_DMR_RX).
+- Build de diagnostic NXDN séparé : `~/c62/flash_nxdiag_20261213-0906`
+  (messages NXDN sur la console à 115 200). Build normal :
+  `~/c62/flash_ui_20261213-0906`.
+
 **12/12 (42), scan mémoire sans numéro, fréquence 0,5 s (non flashé).**
 Laurent : le numéro de canal défile trop vite pour être lu. En scan
 mémoire, « MEM » le remplace (puce, panneaux double veille et compact)
