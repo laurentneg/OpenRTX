@@ -1234,6 +1234,29 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**13/12 (47), retours sur d636052d : carte P25, scan P25, NAC/TG du VFO, Auto DMR, liste RX VFO, slot DMR (non flashé).**
+- Retour de Laurent : P25 RX ok mais sans carte, scan sans arrêt sur
+  P25, hotspot muet en P25 (OpenWebRX décode), DMR scan ok, Auto DMR :
+  carte puis vide sans son, pas de liste RX pour le VFO, filtre TS
+  douteux.
+- P25 : la carte n'était jamais dessinée (l'écran attendait dv_rx, que
+  le récepteur P25 ne publie pas) ; elle suit maintenant l'état P25,
+  dernier entendu compris (`6ec38bcd`). Scan : fenêtre P25 2,5 s
+  (`3f3f1b8e`) ; cause non prouvée, à vérifier sur l'air.
+- P25 VFO : NAC (hexa, 000 = défaut) et TG dans Réglages > Numérique >
+  P25 et au menu rapide (1 NAC défaut/$293, 2/3 TG) ; le NAC du VFO est
+  utilisé, un ancien ID NXDN > 12 bits vaut défaut (`f4727309`). Trames
+  conformes (HDU ALGID 80 KID 0, LC 00, LDU2 ALGID 80) : à comparer avec
+  la conf Pi-Star (NAC, TG, ID).
+- DMR : TACT du CACH vérifié (Hamming 7,4) ; un CACH de hotspot simplex
+  ne donne plus de slot au hasard (`bbaebe1b`), test « DMR Slot Test »
+  qui échoue sur l'ancien code (`d0b80463`). Liste RX du canal en cours,
+  VFO compris (`847227dc`).
+- Auto : une fois le DMR trouvé, le récepteur du mode DMR prend l'appel
+  (moniteur, tous CC/TG/slots) jusqu'à 2 s sans signal (`dfa17904`).
+- Guide (`c558c677`). Build : FLASH 807 792 o, RAM 186 816 o. Octets de
+  settings_t et channel_t inchangés.
+
 **13/12 (46), retours du soir sur 4bf6dea9 : P25, DMR, scan, double veille, Auto (non flashé).**
 - P25 : plus aucune réception depuis (45). Cause : le NAC est rangé dans
   le champ source NXDN, que l'identité réécrit avec son ID NXDN ; le
