@@ -429,7 +429,10 @@ void OpMode_DMR::applyFilter(const rtxStatus_t *rtx)
      * only the channel's own slot (a VFO's too), the one it transmits
      * on. Colour: Moni CC → any; else channel CC.
      */
-    if (state.settings.dmrSlotFilter == 1 || state.settings.dmrSlotFilter == 2)
+    if (rtx->opMode == OPMODE_AUTO)
+        slots = DMR_SLOTS_BOTH; /* Auto's hand-over: a monitor */
+    else if (state.settings.dmrSlotFilter == 1 ||
+             state.settings.dmrSlotFilter == 2)
         slots = state.settings.dmrSlotFilter;
     else if (!(rtx->dmr_moni & 2u))
         slots = dmrChannelSlot(f);

@@ -126,7 +126,20 @@ bool dual_watch_rx_active(void)
 #ifdef CONFIG_DVAUTO
     /* Auto: a digital call or FM audio holds the side. */
     if (state.channel.mode == OPMODE_AUTO)
+    {
+#ifdef CONFIG_DMR_RX
+        /* A DMR call handed to the DMR receiver */
+        if (rtx_autoDmr())
+        {
+            struct dmrStatus ds;
+
+            dmr_getStatus(&ds);
+            return ds.locked || ds.slot[0].active || ds.slot[1].active ||
+                   ds.slot[2].active;
+        }
+#endif
         return dv_io_synced();
+    }
 #endif
 
     return false;
