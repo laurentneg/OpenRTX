@@ -1,0 +1,4 @@
+burner.js embeds burner_venus.bin, the CSK6 RAM loader of cskburn
+(https://github.com/LISTENAI/cskburn, commit e00ec44), Copyright LISTENAI,
+under the Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+csk.js implements the same serial protocol as cskburn's libcskburn_serial.

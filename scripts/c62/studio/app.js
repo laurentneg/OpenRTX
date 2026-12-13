@@ -193,6 +193,7 @@ async function withLink(what, fn) {
 }
 
 function setBusy(on) {
+    on = on || !!fw.io || !!fw.running;    // the flasher holds the port
     $("b-read").disabled = on;
     $("b-open").disabled = on;
     $("b-new").disabled = on;
@@ -1225,19 +1226,331 @@ async function importContactsCsv(file) {
 
 // ------------------------------------------------------------ later
 
+// ------------------------------------------------------------ firmware
+
+/* Flashing over the cskburn protocol, radio in burn mode. One link stays
+ * open from "Connecter" to the end; the PC link buttons wait meanwhile. */
+const fw = {
+    files: {},          // zephyr / dsp: {name, data, sha, bad}
+    sums: null,         // SHA256SUMS: name -> hash
+    io: null, csk: null, info: null,
+    backup: false,      // a full backup was read and verified here
+    haveBackup: false,  // the user says they have one
+    running: "",        // what is running, "" when idle
+    cancel: false,
+    done: false,
+};
+const FW_NAMES = {zephyr: "zephyr.bin", dsp: "dsp_firmware.bin"};
+const FW_ADDR = {zephyr: 0x0, dsp: 0x100000};
+
+async function sha256(data) {
+    if (!(window.crypto && crypto.subtle)) return null;
+    const d = await crypto.subtle.digest("SHA-256", data);
+    return [...new Uint8Array(d)].map((x) =>
+        x.toString(16).padStart(2, "0")).join("");
+}
+
+const hex32 = (n) => "0x" + n.toString(16).toUpperCase().padStart(6, "0");
+const kib = (n) => (n / 1024).toLocaleString("fr", {maximumFractionDigits: 1}) +
+    " Kio";
+
+async function fwPick(list) {
+    for (const f of list) {
+        const data = new Uint8Array(await f.arrayBuffer());
+        if (/sha256sums/i.test(f.name) || /\.sha256$/i.test(f.name)) {
+            fw.sums = {};
+            for (const line of new TextDecoder().decode(data).split(/\r?\n/)) {
+                const m = /^([0-9a-f]{64})\s+\*?(.+)$/i.exec(line.trim());
+                if (m) fw.sums[m[2].split("/").pop()] = m[1].toLowerCase();
+            }
+            log(f.name + " : " + Object.keys(fw.sums).length + " empreintes");
+            continue;
+        }
+        // By name first, then by content
+        let kind = Object.keys(FW_NAMES).find((k) => FW_NAMES[k] === f.name);
+        if (!kind)
+            kind = ["zephyr", "dsp"].find((k) =>
+                window.CSK.checkImage(k, data).length === 0);
+        if (!kind) {
+            await tell("Fichier ignoré", h("p", {}, f.name + " n'est ni " +
+                "zephyr.bin ni dsp_firmware.bin."));
+            continue;
+        }
+        fw.files[kind] = {name: f.name, data, sha: await sha256(data),
+                          bad: window.CSK.checkImage(kind, data)};
+        log(f.name + " : " + data.length + " octets");
+    }
+    fw.done = false;
+    render();
+}
+
+/* Problems with the chosen files, empty when they can be written. */
+function fwProblems() {
+    const out = [];
+    const kinds = Object.keys(fw.files);
+    if (!kinds.length) out.push("aucun fichier choisi");
+    for (const k of kinds) {
+        const f = fw.files[k];
+        for (const b of f.bad) out.push(f.name + " : " + b);
+        if (fw.sums) {
+            const want = fw.sums[FW_NAMES[k]] || fw.sums[f.name];
+            if (!want) out.push(f.name + " absent de SHA256SUMS");
+            else if (f.sha && want !== f.sha)
+                out.push(f.name + " ne correspond pas à SHA256SUMS");
+        }
+    }
+    return out;
+}
+
+function fwStep(n, title, ...kids) {
+    return h("div", {class: "card fw-step"},
+        h("h2", {}, n + ". " + title), ...kids);
+}
+
 function flashPage() {
-    return h("div", {class: "card"}, h("h2", {}, "Mise à jour du firmware"),
-        h("p", {}, "Prochaine étape de C62 Studio : flasher par le câble " +
-          "(port Web Serial de cskburn), avec une sauvegarde complète de " +
-          "4 Mo proposée avant. Seules les adresses 0x0 (zephyr.bin) et " +
-          "0x100000 (dsp_firmware.bin) seront écrites, jamais à partir de " +
-          "0x2B0000 (codeplug et données du poste)."),
-        h("p", {}, "En attendant, avec cskburn, poste en mode burn (éteint, " +
-          "touche latérale basse maintenue, allumer, relâcher) :"),
+    const K = window.CSK;
+    const busy = !!fw.running;
+    const connected = !!fw.csk;
+    const problems = fwProblems();
+    const out = h("div", {});
+
+    if (!K || !window.CSK_BURNER) {
+        out.append(h("div", {class: "card"}, h("p", {},
+            "csk.js ou burner.js manquant : la page est incomplète.")));
+        return out;
+    }
+
+    // 1. Files
+    const pick = h("input", {type: "file", multiple: true, hidden: true,
+        accept: ".bin,.txt,SHA256SUMS",
+        onchange: (e) => { fwPick([...e.target.files]); e.target.value = ""; }});
+    const rows = Object.keys(FW_NAMES).map((k) => {
+        const f = fw.files[k];
+        let check = "";
+        if (f && fw.sums) {
+            const want = fw.sums[FW_NAMES[k]] || fw.sums[f.name];
+            check = !want ? "absent de SHA256SUMS"
+                : want === f.sha ? "✓ SHA256SUMS" : "✗ SHA256SUMS";
+        }
+        return h("tr", {},
+            h("td", {}, h("code", {}, hex32(FW_ADDR[k]))),
+            h("td", {}, FW_NAMES[k]),
+            h("td", {}, f ? f.name : "—"),
+            h("td", {}, f ? kib(f.data.length) : ""),
+            h("td", {class: "mono"}, f && f.sha ? f.sha.slice(0, 16) + "…" : ""),
+            h("td", {class: f && f.bad.length ? "bad" : ""},
+              f ? (f.bad.length ? f.bad.join(", ") : "✓ " + (check || "en-tête"))
+                : ""),
+            h("td", {}, f && !busy ? h("button", {onclick: () => {
+                delete fw.files[k]; render(); }}, "Retirer") : ""));
+    });
+    out.append(fwStep(1, "Fichiers du firmware",
+        h("p", {}, "Choisissez zephyr.bin et dsp_firmware.bin (l'un, l'autre " +
+          "ou les deux), et SHA256SUMS s'il accompagne la livraison : les " +
+          "empreintes sont alors vérifiées."),
+        pick,
+        h("button", {disabled: busy, onclick: () => pick.click()},
+          "Choisir les fichiers…"),
+        h("table", {class: "grid fw-files"},
+          h("tr", {}, ["Adresse", "Rôle", "Fichier", "Taille", "SHA-256",
+                       "Contrôle", ""].map((t) => h("th", {}, t))), rows),
+        fw.sums ? h("p", {class: "hint"}, "SHA256SUMS chargé (" +
+            Object.keys(fw.sums).length + " empreintes).") : null));
+
+    // 2. Burn mode and link
+    out.append(fwStep(2, "Mode burn et connexion",
+        h("ol", {},
+          h("li", {}, "Poste éteint, câble de programmation branché."),
+          h("li", {}, "Maintenir la touche latérale basse et allumer le poste ; " +
+            "relâcher. L'écran reste noir : c'est normal."),
+          h("li", {}, "Cliquer sur Connecter, puis choisir le port du câble. " +
+            "La page attend le poste jusqu'à une minute.")),
+        connected
+          ? h("p", {}, "Connecté : flash " + (fw.info.size >> 20) + " Mo (id " +
+              hex32(fw.info.id) + "), puce " + fw.info.chip + ".")
+          : null,
+        h("div", {class: "row"},
+          connected ? h("button", {disabled: busy, onclick: fwDisconnect},
+                        "Déconnecter")
+                    : h("button", {class: "primary", disabled: busy,
+                                   onclick: fwConnect}, "Connecter"),
+          busy && fw.running !== "Écriture" ? h("button", {onclick: () => {
+                fw.cancel = true; }},
+                   "Annuler") : null)));
+
+    // 3. Backup
+    out.append(fwStep(3, "Sauvegarde complète (4 Mo)",
+        h("p", {}, "Avant toute écriture, lisez toute la flash du poste : " +
+          "firmware, DSP, codeplug, calibrations, contacts. Comptez environ " +
+          "13 minutes. Le fichier est vérifié par MD5 contre le poste puis " +
+          "téléchargé ; gardez-le."),
+        h("div", {class: "row"},
+          h("button", {class: fw.backup ? "" : "primary",
+                       disabled: busy || !connected, onclick: fwBackup},
+            fw.backup ? "Refaire la sauvegarde" : "Sauvegarder les 4 Mo"),
+          fw.backup ? h("span", {class: "ok"}, "✓ sauvegarde vérifiée et " +
+                        "téléchargée") : null),
+        h("label", {},
+          h("input", {type: "checkbox", checked: fw.haveBackup,
+                      disabled: busy || fw.backup,
+                      onchange: (e) => { fw.haveBackup = e.target.checked;
+                                         render(); }}),
+          " J'ai déjà une sauvegarde complète de 4 Mo de ce poste")));
+
+    // 4. Write
+    const ready = connected && !busy && !problems.length &&
+        (fw.backup || fw.haveBackup);
+    out.append(fwStep(4, "Écriture",
+        h("p", {}, "Seules les adresses 0x000000 (zephyr.bin) et 0x100000 " +
+          "(dsp_firmware.bin) sont écrites. Rien n'est jamais écrit à partir " +
+          "de 0x2B0000 : codeplug, contacts et réglages du poste restent " +
+          "intacts. Chaque image est relue par MD5 après écriture."),
+        problems.length && Object.keys(fw.files).length
+          ? h("ul", {class: "bad"}, problems.map((p) => h("li", {}, p)))
+          : null,
+        !(fw.backup || fw.haveBackup)
+          ? h("p", {class: "hint"}, "Faites d'abord la sauvegarde (étape 3).")
+          : null,
+        h("button", {class: "primary danger", disabled: !ready,
+                     onclick: fwWrite}, "Flasher le poste…"),
+        fw.done ? h("p", {class: "ok"}, "✓ Firmware écrit et vérifié. " +
+          "Éteignez le poste puis rallumez-le normalement.") : null));
+
+    out.append(h("details", {class: "card"},
+        h("summary", {}, "Équivalent en ligne de commande (cskburn)"),
         h("pre", {}, "cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v " +
           "--read 0x0:0x400000:backup.bin\n\ncskburn -s /dev/ttyUSB0 -C 6 " +
           "-b 115200 -v --verify-all \\\n    0x100000 dsp_firmware.bin \\\n" +
-          "    0x000000 zephyr.bin"));
+          "    0x000000 zephyr.bin")));
+    return out;
+}
+
+/* Runs a step with the link open; errors end in a dialog. */
+async function fwRun(what, fn) {
+    fw.running = what;
+    fw.cancel = false;
+    setBusy(true);
+    render();
+    try {
+        await fn();
+    } catch (e) {
+        if (e.name === "NotFoundError") log("aucun port choisi");
+        else {
+            log(what + " : " + e.message);
+            await tell(what + " : échec", h("p", {}, e.message));
+        }
+    } finally {
+        fw.running = "";
+        setBusy(false);
+        idle();
+        render();
+    }
+}
+
+function fwConnect() {
+    return fwRun("Connexion", async () => {
+        fw.io = await openLink();
+        try {
+            const csk = new window.CSK.Csk(fw.io);
+            const burner = Uint8Array.from(atob(window.CSK_BURNER),
+                                           (c) => c.charCodeAt(0));
+            status("En attente du poste en mode burn…", 0, 1);
+            await csk.connect(burner, {
+                waitMs: 60000,
+                cancelled: () => fw.cancel,
+                status: (t) => status(t, 0, 1),
+                progress: (i, n) => status("Chargement du chargeur…", i, n),
+            });
+            const info = await csk.flashInfo();
+            info.chip = await csk.chipId();
+            if (info.size < window.CSK.FLASH_SIZE)
+                throw new Error("flash de " + (info.size >> 10) + " Kio : " +
+                                "ce n'est pas un C62");
+            fw.csk = csk;
+            fw.info = info;
+            fw.backup = false;
+            fw.done = false;
+            log("mode burn : flash " + hex32(info.id) + ", " +
+                (info.size >> 20) + " Mo, puce " + info.chip);
+        } catch (e) {
+            await fwClose();
+            throw e;
+        }
+    });
+}
+
+async function fwClose() {
+    const io = fw.io;
+    fw.io = null;
+    fw.csk = null;
+    fw.info = null;
+    if (io) await io.close();
+}
+
+function fwDisconnect() {
+    return fwRun("Déconnexion", fwClose);
+}
+
+function fwBackup() {
+    return fwRun("Sauvegarde", async () => {
+        const K = window.CSK;
+        const size = fw.info.size;
+        const t0 = Date.now();
+        const data = await fw.csk.read(0, size, (cur, max) => {
+            const s = (Date.now() - t0) / 1000;
+            const left = cur ? Math.round(s * (max - cur) / cur / 60) : "?";
+            status("Sauvegarde : " + (cur >> 10) + " / " + (max >> 10) +
+                   " Kio, encore ~" + left + " min", cur, max);
+        }, () => fw.cancel);
+        status("Vérification MD5…", 0, 1);
+        const want = K.md5(data);
+        const got = await fw.csk.md5(0, size);
+        if (want !== got)
+            throw new Error("la sauvegarde ne correspond pas au poste (MD5 " +
+                            want + " lu, " + got + " sur le poste). " +
+                            "Recommencez.");
+        download("c62_sauvegarde_" + stamp() + "_" + fw.info.chip + ".bin",
+                 data);
+        fw.backup = true;
+        log("sauvegarde de 4 Mo vérifiée, MD5 " + got);
+    });
+}
+
+async function fwWrite() {
+    const K = window.CSK;
+    const order = ["dsp", "zephyr"].filter((k) => fw.files[k]);
+    const go = await ask("Flasher le poste", h("div", {},
+        h("p", {}, "Le poste en mode burn va recevoir :"),
+        h("table", {class: "grid"},
+          h("tr", {}, ["Adresse", "Fichier", "Taille", "SHA-256"]
+            .map((t) => h("th", {}, t))),
+          order.map((k) => h("tr", {},
+            h("td", {}, h("code", {}, hex32(FW_ADDR[k]))),
+            h("td", {}, fw.files[k].name),
+            h("td", {}, fw.files[k].data.length + " octets"),
+            h("td", {class: "mono"}, fw.files[k].sha || "—")))),
+        h("p", {}, "Rien n'est écrit à partir de 0x2B0000. Ne débranchez pas " +
+          "le câble et n'éteignez pas le poste pendant l'écriture."),
+        h("p", {}, fw.backup ? "Sauvegarde : faite et vérifiée à l'instant."
+          : "Sauvegarde : vous indiquez en avoir déjà une.")),
+        "Flasher");
+    if (!go) return;
+    await fwRun("Écriture", async () => {
+        for (const k of order) {
+            const f = fw.files[k];
+            K.checkWrite(FW_ADDR[k], f.data.length);
+            log("écriture de " + f.name + " en " + hex32(FW_ADDR[k]));
+            const got = await fw.csk.write(FW_ADDR[k], f.data, (cur, max) =>
+                status("Écriture de " + f.name + " : " + (cur >> 10) + " / " +
+                       (max >> 10) + " Kio", cur, max));
+            log(f.name + " vérifié, MD5 " + got);
+        }
+        fw.done = true;
+        await fwClose();
+        await tell("Firmware écrit", h("p", {}, "Écriture vérifiée. " +
+            "Éteignez le poste puis rallumez-le normalement (sans la touche " +
+            "latérale)."));
+    });
 }
 
 function appsPage() {

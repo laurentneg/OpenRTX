@@ -89,6 +89,13 @@ input:hover, select:hover { border-color: var(--line); }
 input:focus, select:focus { border-color: var(--accent); outline: none;
                             background: var(--panel); }
 input.bad { border-color: var(--bad); }
+.bad { color: var(--bad); } .ok { color: var(--good); }
+.mono { font-family: ui-monospace, monospace; font-size: 12px; }
+.row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.fw-step ol { margin: 0 0 8px 18px; padding: 0; }
+.fw-files { margin-top: 10px; }
+button.primary.danger { background: var(--bad); border-color: var(--bad);
+    color: #fff; }
 input[type=checkbox] { width: 16px; height: 16px; }
 .w-name { width: 150px; } .w-freq { width: 105px; } .w-sm { width: 60px; }
 .w-md { width: 90px; } .w-lg { width: 200px; }
@@ -161,6 +168,8 @@ pre { font: 12px ui-monospace, monospace; background: var(--bg);
 </dialog>
 
 <script src="c62core.js"></script>
+<script src="csk.js"></script>
+<script src="burner.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
