@@ -98,6 +98,37 @@ Settings, VFOs and channels live in `storage_partition` at `0x2B0000`
 one about a second after a change. Do not write `0x3B0000` or
 `0x3C0000`.
 
+### In-app CHIRP driver (PC link)
+
+`scripts/chirp_c62_openrtx.py` is a loadable CHIRP module (Clone Mode).
+Keep `c62_chirp.py` and `c62_codeplug.py` beside it.
+
+**Preferred (radio ON, like a CPS):**
+
+1. On the radio: Menu → Apps → **PC link** (“Waiting for CHIRP”).
+2. Install CHIRP → Help → Enable Developer Mode → restart.
+3. File → Load Module… → `scripts/chirp_c62_openrtx.py`.
+4. Radio → Download / Upload → **Retevis / C62 OpenRTX**, port of the
+   programming cable (115200). Upload reboots the radio; open PC link
+   again before the next transfer.
+
+CLI without CHIRP:
+
+```bash
+python3 scripts/c62_codeplug.py -p /dev/ttyUSB0 read  c62-storage.bin
+python3 scripts/c62_codeplug.py -p COM3          write c62-storage.bin
+```
+
+**Fallback:** if PC link does not answer, the module uses `cskburn` in
+burn mode (power off, hold lower side key, power on, screen dark). Put
+`cskburn` / `cskburn.exe` on `PATH`.
+
+OpenRTX extras (M17 / TETRA, CAN, Module, Identity, Banks) are under
+each memory’s Extra settings. FM / NFM / AM and CTCSS use the normal
+CHIRP columns.
+
+### CSV helper (no CHIRP UI)
+
 Read the partition, turn it into a CSV, edit it, and write the partition
 back. The CSV follows CHIRP's generic columns. `OpenMode` is `FM`,
 `M17` or `T`, with `Can` and `Module` for M17. `Identity` is the
@@ -200,6 +231,9 @@ The radio holds up to 13,032 contacts (13,652 with `--no-index`, which
 turns off callsign search).
 
 ```bash
+# Live (radio ON, Menu > Apps > PC link):
+python3 scripts/c62_contacts.py build contacts.csv -p /dev/ttyUSB0
+# or burn mode:
 python3 scripts/c62_contacts.py build contacts.csv contacts.bin
 cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v 0x2c0000 contacts.bin
 ```
@@ -209,6 +243,9 @@ keep them, export first: `export` reads a flash dump, the storage
 partition or a built image and applies the radio's edits.
 
 ```bash
+# Live:
+python3 scripts/c62_contacts.py export -p /dev/ttyUSB0 contacts.csv
+# or from a dump:
 cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v \
     --read 0x2b0000:0xa0000:c62-storage.bin
 python3 scripts/c62_contacts.py export c62-storage.bin contacts.csv

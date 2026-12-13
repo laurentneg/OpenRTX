@@ -35,6 +35,8 @@ extern "C" {
  * sent a copy (display_c62.c).
  */
 #define CONFIG_GFX_FB_SECTION ".psram_section"
+/* DMR/P25 Super62 receivers and speech queues: large state in PSRAM */
+#define CONFIG_DMR_SECTION ".psram_section"
 
 /* Screen has adjustable brightness */
 #define CONFIG_SCREEN_BRIGHTNESS

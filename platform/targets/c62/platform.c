@@ -347,25 +347,60 @@ const hwInfo_t *platform_getHwInfo()
     return &hwInfo;
 }
 
+#include <zephyr/drivers/uart.h>
+#include <zephyr/logging/log.h>
 #include <zephyr/logging/log_backend.h>
 #include <zephyr/logging/log_ctrl.h>
 
 /*
  * The console UART is the programming cable. An app that sends data on
- * it (sonde frames, KISS) silences the console meanwhile: the log
- * backend on the UART is stopped, and printk goes through it
- * (LOG_PRINTK). It is started again when the app gives the cable back.
+ * it (sonde frames, KISS) must own it alone: APRSdroid and the sonde
+ * Android app treat every byte as protocol. Deactivating the UART log
+ * backend is not enough (IMMEDIATE logs and stdout still escape), so
+ * the printk/stdout hooks are replaced with a sink while muted.
  */
+extern void __printk_hook_install(int (*fn)(int));
+extern void __stdout_hook_install(int (*fn)(int));
+
+static int c62_null_out(int c)
+{
+    return c;
+}
+
+static int c62_uart_out(int c)
+{
+    const struct device *uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
+
+    if (!device_is_ready(uart))
+        return c;
+    if (c == '\n')
+        uart_poll_out(uart, '\r');
+    uart_poll_out(uart, (unsigned char)c);
+    return c;
+}
+
 void c62_consoleMute(bool mute)
 {
-    const struct log_backend *be = log_backend_get_by_name("log_backend_uart");
+    /*
+     * Disable every log backend (not only "log_backend_uart" by name):
+     * a missed name left the cable full of DBG lines that APRSdroid
+     * and the sonde app took as protocol (KISS noise, 0x08=0 frames).
+     */
+    STRUCT_SECTION_FOREACH(log_backend, backend) {
+        if (mute)
+            log_backend_disable(backend);
+        else
+            log_backend_enable(backend, backend->cb->ctx,
+                               CONFIG_LOG_MAX_LEVEL);
+    }
 
-    if (be == NULL)
-        return;
-    if (mute)
-        log_backend_deactivate(be);
-    else
-        log_backend_activate(be, be->cb->ctx);
+    if (mute) {
+        __printk_hook_install(c62_null_out);
+        __stdout_hook_install(c62_null_out);
+    } else {
+        __printk_hook_install(c62_uart_out);
+        __stdout_hook_install(c62_uart_out);
+    }
 }
 
 #ifdef CONFIG_SONDE

@@ -24,6 +24,9 @@
 #include "core/freq_limits.h"
 #include "rtx/rtx.h"
 #include "ui/utils.h"
+#ifdef CONFIG_DMR
+#include "protocols/DMR/DmrStatus.h"
+#endif
 #ifdef PLATFORM_LINUX
 #include "emulator_call.h"
 #endif
@@ -401,6 +404,10 @@ static const char *_ui_modeBadge(const channel_t *ch)
 #ifdef CONFIG_DMR
         case OPMODE_DMR:
             return "DMR";
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            return "P25";
 #endif
 #ifdef CONFIG_DVAUTO
         case OPMODE_AUTO:
@@ -864,7 +871,10 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
         {
             rtxStatus_t st = rtx_getCurrentStatus();
 
-            /* The caller and talkgroup, as the other digital modes. */
+            /*
+             * When a call is heard, dv_rx carries the received TS/CC and
+             * talker (OpMode_DMR). Idle: show the channel TX settings.
+             */
             if (st.dv_synced && st.dv_rx[0] != '\0') {
                 gfx_print(layout.line1_pos, layout.line2_font,
                           TEXT_ALIGN_CENTER, color_white, "DMR");
@@ -872,7 +882,13 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                           TEXT_ALIGN_CENTER, color_white, "%s", st.dv_rx);
             } else {
                 gfx_print(layout.line2_pos, layout.line2_font,
-                          TEXT_ALIGN_CENTER, color_white, "DMR %s%lu",
+                          TEXT_ALIGN_CENTER, color_white,
+                          "DMR TS%u CC%u %s%lu",
+                          (((last_state.channel.nxdn_96 & 0xA0u) == 0xA0u)
+                               ? 1u : 2u),
+                          (last_state.channel.nxdn_96 & 0x80u)
+                              ? (unsigned)(last_state.channel.nxdn_96 & 15u)
+                              : 1u,
                           ((last_state.channel.nxdn_96 & 0x90u) == 0x90u)
                               ? "ID" : "TG",
                           (unsigned long) last_state.channel.dpmr_called);
@@ -1424,7 +1440,8 @@ static const fontSize_t _ui_font_ladder[] = {
 enum
 {
     INFO_TITLE = 0,
-    INFO_FREQ
+    INFO_FREQ,
+    INFO_NUM
 };
 
 /**
@@ -1615,17 +1632,17 @@ static void _ui_drawTitleLine(uint16_t baseline, fontSize_t label_fs,
  * dw_side_b tracks which stored VFO is currently in state.channel.
  */
 /*
- * A memory scan sweeping on this panel: the channel numbers go by too
- * fast to read, "MEM" stands in for them until the scan holds or stops.
+ * Sweeping or confirming on this panel: only "Scanning" is drawn in the
+ * channel area. Numbers, modes and CSS change too fast to read.
  */
-static bool _ui_scanHidesNumber(bool scanned)
+static bool _ui_scanQuiet(bool scanned)
 {
     scanView_t v;
 
     if (!scanned || !scan_is_on())
         return false;
     scan_view(&v);
-    return v.mem && (v.phase == SCAN_SWEEP || v.phase == SCAN_CONFIRM);
+    return v.phase == SCAN_SWEEP || v.phase == SCAN_CONFIRM;
 }
 
 static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
@@ -1656,15 +1673,19 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
  * line and is cut if it is wider than the screen. The channel number
  * is not drawn here.
  * ch_display:
- *   FREQ       — frequency only
- *   LABEL      — label
- *   LABEL_FREQ — label, then frequency
+ *   FREQ           — frequency only
+ *   LABEL          — label
+ *   LABEL_FREQ     — label, then frequency
+ *   NUM            — channel number only
+ *   LABEL_NUM      — label, then number
+ *   LABEL_FREQ_NUM — label, frequency, then number
  */
 /*
  * While a scan sweeps, the scanned panel shows "Scanning" with one to
  * three dots instead of the frequencies or labels going by, so the
  * scan reads as alive. A VFO scan briefly shows the frequency reached
- * at each new MHz, at the start, and when it wraps to the other end.
+ * at each new MHz, at the start, and when it wraps to the other end,
+ * unless the range is narrower than 1 MHz (PMR446 and the like).
  * The dots and the frequency follow the clock, not the scan steps.
  */
 #define SCAN_DOT_MS   350
@@ -1674,6 +1695,8 @@ static bool      info_scan;           /* panel drawn is the scanned one */
 static bool      scan_prev_valid;
 static uint16_t  scan_prev_pos;
 static bool      scan_prev_down;
+static freq_t    scan_track_lo;       /* range identity for band changes */
+static uint16_t  scan_track_total;
 static uint32_t  scan_flash_mhz;      /* MHz last shown */
 static freq_t    scan_flash_freq;
 static long long scan_flash_until;
@@ -1736,6 +1759,8 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
     /*
      * Follow the sweep only: a candidate being confirmed, or the sweep
      * going on after it, may sit behind the furthest entry probed.
+     * A new range (P1/P2) resets the MHz tracking so the first pass
+     * still flashes each MHz. Narrow ranges skip start and wrap flashes.
      */
     if (!v.mem && v.freq != 0 && v.phase == SCAN_SWEEP)
     {
@@ -1743,14 +1768,30 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
         uint16_t jump = (v.pos > scan_prev_pos)
                             ? (uint16_t)(v.pos - scan_prev_pos)
                             : (uint16_t)(scan_prev_pos - v.pos);
+        bool range_new = !scan_prev_valid || v.lo != scan_track_lo ||
+                         v.total != scan_track_total ||
+                         v.down != scan_prev_down;
+        bool narrow = v.step != 0 && v.total > 1 &&
+                      ((uint64_t)(v.total - 1) * (uint64_t)v.step <
+                       1000000ull);
         /* Half the list in one go: back to the other end. */
-        bool wrap = scan_prev_valid && v.total > 2 && jump > v.total / 2;
+        bool wrap = scan_prev_valid && !range_new && v.total > 2 &&
+                    jump > v.total / 2;
         bool further = v.down ? (mhz < scan_flash_mhz)
                               : (mhz > scan_flash_mhz);
 
-        if (!scan_prev_valid || v.down != scan_prev_down || wrap)
+        if (range_new)
         {
-            _ui_scanFlash(v.freq, now);
+            if (!narrow)
+                _ui_scanFlash(v.freq, now);
+            scan_flash_mhz = mhz;
+            scan_track_lo = v.lo;
+            scan_track_total = v.total;
+        }
+        else if (wrap)
+        {
+            if (!narrow)
+                _ui_scanFlash(v.freq, now);
             scan_flash_mhz = mhz;
         }
         else if (further)
@@ -1814,19 +1855,38 @@ static void _ui_drawScanning(uint16_t y, uint16_t h, const char *txt)
 }
 
 static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
-                                bool mem, bool ptt)
+                                bool mem, uint16_t index, bool ptt)
 {
     ch_display_t disp = last_state.settings.ch_display;
-    bool want_title = mem && (disp != CH_DISPLAY_FREQ);
-    bool want_freq = !mem || (disp != CH_DISPLAY_LABEL);
-    int kind[2];
-    const char *text[2];
-    bool is_freq[2];
-    fontSize_t fs[2];
+    bool want_title = false;
+    bool want_freq = false;
+    bool want_num = false;
+    int kind[3];
+    const char *text[3];
+    bool is_freq[3];
+    fontSize_t fs[3];
     char label[CPS_STR_SIZE];
+    char num[8];
     int n = 0;
     freq_t freq = ptt ? ch->tx_frequency : ch->rx_frequency;
     const uint16_t gap = 1;
+
+    if (mem)
+    {
+        want_title = (disp == CH_DISPLAY_LABEL ||
+                      disp == CH_DISPLAY_LABEL_FREQ ||
+                      disp == CH_DISPLAY_LABEL_NUM ||
+                      disp == CH_DISPLAY_LABEL_FREQ_NUM) &&
+                     ch->name[0] != '\0';
+        want_freq = disp == CH_DISPLAY_FREQ ||
+                    disp == CH_DISPLAY_LABEL_FREQ ||
+                    disp == CH_DISPLAY_LABEL_FREQ_NUM;
+        want_num = disp == CH_DISPLAY_NUM ||
+                   disp == CH_DISPLAY_LABEL_NUM ||
+                   disp == CH_DISPLAY_LABEL_FREQ_NUM;
+    }
+    else
+        want_freq = true;
 
     if (info_scan && !ptt && h >= 8)
     {
@@ -1842,15 +1902,16 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
                 return;
             }
             /* The frequency reached, alone, as a VFO shows it. */
-            mem = false;
             want_title = false;
+            want_num = false;
             want_freq = true;
             freq = ff;
         }
     }
 
     label[0] = '\0';
-    if (want_title && ch->name[0] != '\0')
+    num[0] = '\0';
+    if (want_title)
     {
         sniprintf(label, sizeof(label), "%s", ch->name);
         kind[n] = INFO_TITLE;
@@ -1859,7 +1920,31 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
         is_freq[n] = false;
         n++;
     }
-    if (want_freq || n == 0)
+    if (want_freq)
+    {
+        kind[n] = INFO_FREQ;
+        text[n] = "";
+        is_freq[n] = true;
+        n++;
+    }
+    if (want_num)
+    {
+        uint16_t shown = index;
+
+        if (last_state.bank_enabled)
+        {
+            int chn = mem_bankChannel(last_state.bank, index);
+
+            if (chn >= 0)
+                shown = (uint16_t)chn;
+        }
+        sniprintf(num, sizeof(num), "%u", (unsigned)(shown + 1));
+        kind[n] = INFO_NUM;
+        text[n] = num;
+        is_freq[n] = false;
+        n++;
+    }
+    if (n == 0)
     {
         kind[n] = INFO_FREQ;
         text[n] = "";
@@ -1910,6 +1995,8 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
         uint16_t base = (uint16_t)(cursor + asc);
         if (kind[i] == INFO_FREQ)
             _ui_drawMhzCentered(base, fs[i], freq);
+        else if (kind[i] == INFO_NUM)
+            _ui_drawTitleLine(base, fs[i], num);
         else
             _ui_drawTitleLine(base, fs[i], label);
         cursor = (uint16_t)(base + desc + gap);
@@ -2365,6 +2452,8 @@ static bool _ui_callCard(callCard_t *c)
         {
             uint8_t flags = ch->nxdn_96;
             const char *sp = strchr(src, ' ');
+            unsigned ts = ((flags & 0xA0u) == 0xA0u) ? 1u : 2u;
+            unsigned cc = (flags & 0x80u) ? (unsigned)(flags & 15u) : 1u;
 
 #ifdef CONFIG_DVAUTO
             if (ch->mode == OPMODE_AUTO)
@@ -2375,6 +2464,21 @@ static bool _ui_callCard(callCard_t *c)
                     flags = det.dmr_flags;
             }
 #endif
+            {
+                struct dmrStatus ds;
+                const struct dmrStatusCall *sc;
+
+                dmr_getStatus(&ds);
+                sc = dmr_shownCall(&ds, getTick());
+                if (sc != NULL) {
+                    if (sc->call.slot == 1 || sc->call.slot == 2)
+                        ts = sc->call.slot;
+                    cc = sc->call.colourCode;
+                } else if (ds.ccKnown) {
+                    cc = ds.colourCode;
+                }
+            }
+
             if (gt == NULL && strcmp(src, "DMR") == 0)
                 sniprintf(src, sizeof(src), "---");
 
@@ -2397,9 +2501,8 @@ static bool _ui_callCard(callCard_t *c)
             else
                 sniprintf(c->dest, sizeof(c->dest), "%s", dst);
 
-            _ui_addChip(c, "TS%u", ((flags & 0xA0u) == 0xA0u) ? 1u : 2u);
-            _ui_addChip(c, "CC%u", (flags & 0x80u) ? (unsigned)(flags & 15u)
-                                                    : 1u);
+            _ui_addChip(c, "TS%u", ts);
+            _ui_addChip(c, "CC%u", cc);
             if (_ui_allDigits(src))
             {
                 _ui_addChip(c, "ID %s", src);
@@ -3058,22 +3161,35 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     ch_display_t disp;
     bool label_big;
 
+    bool quiet = _ui_scanQuiet(_ui_scanSide(is_a));
+
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
     _ui_splitModeTag(mode_tag, mode, sizeof(mode), &rest);
     _ui_secondaryInfo(info, sizeof(info), ch, rest);
     /*
-     * Ch Display: the name sits next to the number with Label+Freq,
-     * replaces the frequency with Label, and is left out with Freq.
+     * Ch Display: the name sits next to the number with Lbl+fre(+n),
+     * replaces the frequency with Label / Lbl+num / Number, and is
+     * left out with Freq. While sweeping, only Scanning is shown.
      */
     disp = last_state.settings.ch_display;
-    label_big = mem && disp == CH_DISPLAY_LABEL && ch->name[0] != '\0';
-    if (mem && _ui_scanHidesNumber(_ui_scanSide(is_a)))
-        sniprintf(name, sizeof(name), "MEM");
-    else if (mem && ch->name[0] != '\0' && disp == CH_DISPLAY_LABEL_FREQ)
+    /*
+     * Label / Number / Lbl+num fill the info band. Lbl+fre(+n) keep
+     * number and label on this line; the info band is the frequency.
+     */
+    label_big = mem && !quiet &&
+                (disp == CH_DISPLAY_LABEL || disp == CH_DISPLAY_NUM ||
+                 disp == CH_DISPLAY_LABEL_NUM);
+    if (quiet)
+        name[0] = '\0';
+    else if (mem && ch->name[0] != '\0' &&
+             (disp == CH_DISPLAY_LABEL_FREQ ||
+              disp == CH_DISPLAY_LABEL_FREQ_NUM))
         sniprintf(name, sizeof(name), "%u %s", (unsigned)(index + 1),
                   ch->name);
-    else if (mem)
+    else if (mem && disp == CH_DISPLAY_FREQ)
         sniprintf(name, sizeof(name), "%u", (unsigned)(index + 1));
+    else if (mem)
+        name[0] = '\0';
     else
         sniprintf(name, sizeof(name), "VFO");
 
@@ -3082,10 +3198,15 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
               focused ? color_orange : dw_idle_letter, "%s",
               is_a ? "A" : "B");
     x = (uint16_t)(x + gfx_getTextWidth(fs, is_a ? "A" : "B") + 5);
-    gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs, TEXT_ALIGN_LEFT,
-              ui_theme()->mode_badges ? ui_modeColour(ch->mode) : color_white,
-              "%s", mode);
-    x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
+    if (!quiet)
+    {
+        gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs,
+                  TEXT_ALIGN_LEFT,
+                  ui_theme()->mode_badges ? ui_modeColour(ch->mode)
+                                          : color_white,
+                  "%s", mode);
+        x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
+    }
     if (_ui_scanSide(is_a) && !(ptt && focused))
     {
         char txt[10];
@@ -3096,7 +3217,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     }
     else if ((ptt && focused) || (!ptt && rx_here))
         right = (uint16_t)(right - gfx_getTextWidth(fs, "RX") - 14);
-    if (right > x)
+    if (!quiet && name[0] != '\0' && right > x)
     {
         _ui_truncateToWidth(fit, sizeof(fit), fs, name,
                             (uint16_t)(right - x));
@@ -3106,7 +3227,8 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     _ui_drawPanelStatus(y, ch, focused, rx_here, ptt, _ui_scanSide(is_a));
 
     /* Line 3 only when the frequency keeps a readable size. */
-    with_info = info[0] != '\0' && h >= (uint16_t)(3 * line_h + 16);
+    with_info = !quiet && info[0] != '\0' &&
+                h >= (uint16_t)(3 * line_h + 16);
     if (with_info)
     {
         uint16_t base3 = (uint16_t)(y + h - desc - 2);
@@ -3124,7 +3246,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
         uint16_t fh = (fb > fy) ? (uint16_t)(fb - fy) : 0;
 
         info_scan = _ui_scanSide(is_a);
-        _ui_drawChannelInfo(fy, fh, ch, label_big, ptt && focused);
+        _ui_drawChannelInfo(fy, fh, ch, label_big, index, ptt && focused);
         info_scan = false;
     }
 }
@@ -3161,19 +3283,23 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 
     /*
      * Keep a strip for the side letter and the mode so the frequency
-     * block does not cover FM / M17 / T.
+     * block does not cover FM / M17 / T. While sweeping, leave the
+     * strip empty: only Scanning is drawn below.
      */
     {
-        /* Capitals only: do not reserve the '|' bitmap height. */
-        uint8_t tag_h = (uint8_t)(gfx_getFontAscent(FONT_SIZE_6PT) + 1);
+        bool quiet = _ui_scanQuiet(_ui_scanSide(is_a));
+        uint8_t tag_h = quiet ? 0
+                              : (uint8_t)(gfx_getFontAscent(FONT_SIZE_6PT) +
+                                          1);
         uint16_t info_y = (uint16_t)(y + tag_h);
         uint16_t info_h = (h > tag_h) ? (uint16_t)(h - tag_h) : 0;
         info_scan = _ui_scanSide(is_a);
-        _ui_drawChannelInfo(info_y, info_h, ch, mem, ptt && focused);
+        _ui_drawChannelInfo(info_y, info_h, ch, mem, index, ptt && focused);
         info_scan = false;
     }
 
-    /* Side, mode, and RX/TX. Mode is always drawn. */
+    /* Side, mode, and RX/TX. Hidden while the scan is sweeping. */
+    if (!_ui_scanQuiet(_ui_scanSide(is_a)))
     {
         char mode_tag[20];
         char mark[8];
@@ -3182,8 +3308,6 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
 
         _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
         _ui_sideMark(mark, sizeof(mark), mem, index, is_a ? 0 : 1);
-        if (mem && _ui_scanHidesNumber(_ui_scanSide(is_a)))
-            sniprintf(mark, sizeof(mark), "MEM");
         gfx_print((point_t){ pad, by }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   side_col, "%s", mark);
         side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
@@ -3302,29 +3426,32 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     bool receiving = !ptt && dual_watch_rx_active();
     uint16_t x = pad;
 
+    bool quiet = _ui_scanQuiet(true);
+
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, true, ui);
     _ui_sideMark(mark, sizeof(mark), mem_mode, last_state.channel_index, -1);
-    if (mem_mode && _ui_scanHidesNumber(true))
-        sniprintf(mark, sizeof(mark), "MEM");
 
-    if (mem_mode)
-        x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_mem,
-                                          mark) + 4);
-    else
-        x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_vfo,
-                                          mark) + 4);
-    x = (uint16_t)(x + _ui_drawModeChip(x, y, ch->mode, mode_tag) + 4);
-#ifdef CONFIG_TETRA
-    if (ch->mode == OPMODE_TETRA)
+    if (!quiet)
     {
-        char net[16];
-        uint8_t fh = gfx_getFontHeight(FONT_SIZE_6PT);
+        if (mem_mode)
+            x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_mem,
+                                              mark) + 4);
+        else
+            x = (uint16_t)(pad + _ui_drawChip(pad, y, ui_theme()->mark_vfo,
+                                              mark) + 4);
+        x = (uint16_t)(x + _ui_drawModeChip(x, y, ch->mode, mode_tag) + 4);
+#ifdef CONFIG_TETRA
+        if (ch->mode == OPMODE_TETRA)
+        {
+            char net[16];
+            uint8_t fh = gfx_getFontHeight(FONT_SIZE_6PT);
 
-        _ui_tetraNetText(net, sizeof(net), true);
-        gfx_print((point_t){ x, (uint16_t)(y + 2 + fh) }, FONT_SIZE_6PT,
-                  TEXT_ALIGN_LEFT, color_white, "%s", net);
-    }
+            _ui_tetraNetText(net, sizeof(net), true);
+            gfx_print((point_t){ x, (uint16_t)(y + 2 + fh) }, FONT_SIZE_6PT,
+                      TEXT_ALIGN_LEFT, color_white, "%s", net);
+        }
 #endif
+    }
 
     /* RX / TX only — never STBY when idle. No TX chip on RX-only modes. */
     if (ptt && freq_mode_tx_allowed(ch->mode))
@@ -3348,7 +3475,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
                      ui_theme()->rx, "RX");
     }
     /* Between the chips and the channel text. */
-    _ui_drawScanProgress(pad, (uint16_t)(y + 15),
+    _ui_drawScanProgress(pad, (uint16_t)(y + (quiet ? 2 : 15)),
                          (uint16_t)(CONFIG_SCREEN_WIDTH - 2 * pad), true);
 
     /*
@@ -3356,7 +3483,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
      * Label takes the largest font, then frequency, then the number.
      */
     {
-        uint16_t info_y = (uint16_t)(y + 16);
+        uint16_t info_y = (uint16_t)(y + (quiet ? 4 : 16));
         uint16_t info_bot = _ui_mainAreaBottom();
         uint16_t info_h = (info_bot > info_y) ? (uint16_t)(info_bot - info_y)
                                               : 0;
@@ -3364,12 +3491,13 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
                                    gfx_getFontDescent(FONT_SIZE_6PT) + 3);
 
         /* Last call heard under the frequency, while there is room. */
-        if (info_h >= (uint16_t)(lh_h + 44) &&
+        if (!quiet && info_h >= (uint16_t)(lh_h + 44) &&
             _ui_drawLastHeard((uint16_t)(info_bot - 2 -
                               gfx_getFontDescent(FONT_SIZE_6PT))))
             info_h = (uint16_t)(info_h - lh_h);
         info_scan = scan_is_on();
-        _ui_drawChannelInfo(info_y, info_h, ch, mem_mode, ptt);
+        _ui_drawChannelInfo(info_y, info_h, ch, mem_mode,
+                            last_state.channel_index, ptt);
         info_scan = false;
     }
 }
@@ -3392,7 +3520,10 @@ static void _ui_drawTetraMark(bool mem_mode)
 
     /* The channel label next to the chip, as Ch Display asks. */
     if (mem_mode && ch->name[0] != '\0' &&
-        last_state.settings.ch_display != CH_DISPLAY_FREQ &&
+        (last_state.settings.ch_display == CH_DISPLAY_LABEL ||
+         last_state.settings.ch_display == CH_DISPLAY_LABEL_FREQ ||
+         last_state.settings.ch_display == CH_DISPLAY_LABEL_NUM ||
+         last_state.settings.ch_display == CH_DISPLAY_LABEL_FREQ_NUM) &&
         x + 8 < CONFIG_SCREEN_WIDTH)
     {
         const fontSize_t fs = FONT_SIZE_8PT;

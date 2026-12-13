@@ -43,7 +43,9 @@ target_sources(app
     ${OPENRTX_ROOT}/platform/targets/c62/hwconfig.c
     ${OPENRTX_ROOT}/platform/targets/c62/dsp.c
     ${OPENRTX_ROOT}/platform/targets/c62/lsf.c
+    ${OPENRTX_ROOT}/platform/targets/c62/c62_codeplug_link.c
 )
+target_compile_definitions(app PRIVATE CONFIG_C62_CODEPLUG_LINK)
 
 #
 # Experimental RX options, set with e.g.
@@ -77,9 +79,9 @@ option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
 #   index and signal strength), the RSSI and the peak and clipped samples
 #   at the codec input. Changes nothing to the AM receive path.
 option(C62_AM_DIAG "Log the AM AGC and codec level" OFF)
-# C62_NXDN_DIAG: print the NXDN messages heard other than VCALL (talker
+# C62_NXDN_DIAG: print every NXDN message heard in a call (layer 3, failed
 #   alias, unknown types) from a lowest-priority thread. NXDN builds only.
-option(C62_NXDN_DIAG "Log NXDN messages other than VCALL" OFF)
+option(C62_NXDN_DIAG "Log the NXDN messages of a call" OFF)
 # C62_TETRA: TETRA TMO downlink and DMO receive mode ("T" under key 5), decoded with
 #   libtetra, which west fetches to modules/lib/libtetra.
 option(C62_TETRA "TETRA receive mode" ON)
@@ -180,8 +182,13 @@ option(C62_DSTAR "D-STAR conventional mode" OFF)
 option(C62_NXDN "NXDN conventional mode" OFF)
 option(C62_DPMR "dPMR direct mode" OFF)
 option(C62_YSF "C4FM / YSF mode" ON)
-option(C62_DMR "DMR direct mode (Tier I/II simplex, hotspot)" OFF)
+option(C62_DMR "DMR receive (Super62 DmrDemod/DmrLink stack)" OFF)
+option(C62_DMR_VOICE "DMR/P25 speech via mbelib-neo" OFF)
+option(C62_DMR_TX "DMR transmit (Super62 mobile/direct)" OFF)
+option(C62_P25 "P25 Phase 1 receive mode" OFF)
 option(C62_MBE "Download an optional AMBE vocoder into the build tree" OFF)
+set(C62_DMR_TX_SRC 37271 CACHE STRING "DMR TX default radio ID if unset")
+set(C62_DMR_TX_TG 37270 CACHE STRING "DMR TX default talkgroup if unset")
 set(C62_MBE_URL
     "https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz"
     CACHE STRING "Vocoder archive. Fetched only when C62_MBE=ON")
@@ -199,9 +206,15 @@ if(C62_MBE)
   set(C62_DPMR ON)
   set(C62_YSF ON)
   set(C62_DMR ON)
+  set(C62_DMR_VOICE ON)
+  # TX stays on OpenRTX dv_link (channel TG/CC/TS, mbevocoder).
+  set(C62_DMR_TX OFF)
+  set(C62_P25 ON)
 endif()
 
-if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF OR C62_DMR)
+# D-STAR / NXDN / dPMR / YSF still use dv_link + mbevocoder.
+# DMR OpMode uses the Super62 demod stack; keep dmr.c in dv_link for Auto.
+if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/fsk4.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/dv/gmsk.c
@@ -241,15 +254,114 @@ if(C62_YSF)
   target_compile_definitions(app PRIVATE CONFIG_YSF)
 endif()
 if(C62_DMR)
-  # DMR rides on the C4FM modem: same pulse, rate and dibit map.
-  if(NOT C62_YSF)
-    target_sources(app PRIVATE
-      ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/ysf_modem.c)
-  endif()
+  # Super62 DMR physical + link layer on the flat 48 kHz discriminator.
   target_sources(app PRIVATE
-    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/dmr.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrFec.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrDemod.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrLink.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrStatus.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrVoice.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrSpeech.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrCrypt.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)
-  target_compile_definitions(app PRIVATE CONFIG_DMR)
+  # Legacy layer-2 kept for Auto/dv_link when those modes are built.
+  if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF)
+    if(NOT C62_YSF)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/ysf_modem.c)
+    endif()
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/dmr.c)
+    target_compile_definitions(app PRIVATE CONFIG_DMR)
+  else()
+    target_compile_definitions(app PRIVATE CONFIG_DMR)
+  endif()
+  target_compile_definitions(app PRIVATE CONFIG_DMR_RX)
+  if(C62_DMR_TX)
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrTx.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrMod.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrTxVoice.c)
+    target_compile_definitions(app PRIVATE CONFIG_DMR_TX
+      C62_DMR_TX_SRC=${C62_DMR_TX_SRC} C62_DMR_TX_TG=${C62_DMR_TX_TG})
+  endif()
+  if(C62_P25)
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Coding.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Demod.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Link.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25P2.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Status.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Trunk.c
+      ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_P25.cpp)
+    target_compile_definitions(app PRIVATE CONFIG_P25_RX)
+  endif()
+  if(C62_DMR_VOICE)
+    set(MBELIB_NEO ${OPENRTX_ROOT}/lib/mbelib-neo)
+    set(MBELIB_SOURCES
+        ${MBELIB_NEO}/src/core/mbelib.c
+        ${MBELIB_NEO}/src/core/mbe_voiced.c
+        ${MBELIB_NEO}/src/core/mbe_pcm_convert.c
+        ${MBELIB_NEO}/src/core/mbe_adaptive.c
+        ${MBELIB_NEO}/src/core/mbe_subframe.c
+        ${MBELIB_NEO}/src/core/mbe_unvoiced_fft.c
+        ${MBELIB_NEO}/src/core/mbe_cpu.c
+        ${MBELIB_NEO}/src/ambe/ambe3600x2450.c
+        ${MBELIB_NEO}/src/ambe/ambe3600x2400.c
+        ${MBELIB_NEO}/src/ambe/ambe_common.c
+        ${MBELIB_NEO}/src/ecc/ecc.c
+        ${MBELIB_NEO}/src/ecc/ecc_const.c
+        ${MBELIB_NEO}/src/ecc/ecc_soft.c
+        ${MBELIB_NEO}/src/ecc/ecc_soft_search.c
+        ${MBELIB_NEO}/src/imbe/imbe7200x4400.c
+        ${MBELIB_NEO}/pffft/src/pffft.c
+        ${MBELIB_NEO}/pffft/src/pffft_common.c
+        ${MBELIB_NEO}/openrtx_alloc.c)
+    if(C62_DMR_TX)
+      list(APPEND MBELIB_SOURCES
+          ${MBELIB_NEO}/src/ambe/ambe3600x2450_enc.c
+          ${MBELIB_NEO}/src/ambe/ambe3600x2400_enc.c
+          ${MBELIB_NEO}/src/ambe/ambe_encoder.c
+          ${MBELIB_NEO}/src/ambe/ambe_enc_search.c
+          ${MBELIB_NEO}/src/core/mbe_encoder.c
+          ${MBELIB_NEO}/src/core/mbe_speech_analysis.c
+          ${MBELIB_NEO}/src/core/mbe_tone_detect.c
+          ${MBELIB_NEO}/src/core/mbe_tone_fit.c)
+    endif()
+    set(MBELIB_DOUBLE_SOURCES
+        ${MBELIB_NEO}/pffft/src/pffft.c
+        ${MBELIB_NEO}/pffft/src/pffft_common.c
+        ${MBELIB_NEO}/openrtx_alloc.c)
+    set(MBELIB_FLOAT_SOURCES ${MBELIB_SOURCES})
+    list(REMOVE_ITEM MBELIB_FLOAT_SOURCES ${MBELIB_DOUBLE_SOURCES})
+    set_source_files_properties(${MBELIB_FLOAT_SOURCES} PROPERTIES
+      COMPILE_OPTIONS
+        "-include;${MBELIB_NEO}/openrtx_float.h;-fsingle-precision-constant")
+    add_library(mbelib_neo STATIC ${MBELIB_SOURCES})
+    target_compile_options(mbelib_neo PRIVATE
+      $<TARGET_PROPERTY:zephyr_interface,INTERFACE_COMPILE_OPTIONS>
+      -O2 -w -include ${MBELIB_NEO}/openrtx_alloc.h
+      -ffp-contract=fast -fno-math-errno)
+    target_compile_definitions(mbelib_neo PRIVATE
+      $<TARGET_PROPERTY:zephyr_interface,INTERFACE_COMPILE_DEFINITIONS>
+      MBE_OPENRTX MBE_STATIC PFFFT_STATIC_DEFINE PFFFT_SIMD_DISABLE=1)
+    target_include_directories(mbelib_neo PRIVATE
+      $<TARGET_PROPERTY:zephyr_interface,INTERFACE_INCLUDE_DIRECTORIES>
+      ${MBELIB_NEO}/include
+      ${MBELIB_NEO}/src/internal
+      ${MBELIB_NEO}/pffft/include
+      ${MBELIB_NEO}/pffft/include/pffft
+      ${MBELIB_NEO}/pffft/src)
+    target_include_directories(mbelib_neo SYSTEM PRIVATE
+      $<TARGET_PROPERTY:zephyr_interface,INTERFACE_SYSTEM_INCLUDE_DIRECTORIES>)
+    target_link_libraries(app PRIVATE mbelib_neo)
+    target_include_directories(app PRIVATE ${MBELIB_NEO}/include)
+    target_compile_definitions(app PRIVATE MBE_STATIC CONFIG_DMR_VOICE)
+    if(C62_DMR_TX)
+      target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER)
+      target_compile_definitions(app PRIVATE CONFIG_DMR_TX_VOICE)
+    endif()
+  endif()
 endif()
 # Radiosonde receive (Menu > Apps > Sonde M20): the M20 decoder of the
 #   UV-K1/K5 v3 sonde overlay on the flat 48 kHz discriminator.
@@ -540,10 +652,17 @@ ${mbe_loop}"
   target_compile_definitions(app PRIVATE CONFIG_MBE)
 endif()
 
+# mbelib-neo (DMR/P25) and mbevocoder (D-STAR/NXDN/YSF) both export the
+# classic mbelib IMBE/AMBE C API. Prefer mbelib_neo's definitions.
+if(TARGET mbelib_neo AND TARGET mbevocoder)
+  zephyr_ld_options(-Wl,--allow-multiple-definition)
+endif()
+
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}), D-STAR ${C62_DSTAR}, "
                "NXDN ${C62_NXDN}, dPMR ${C62_DPMR}, YSF ${C62_YSF}, "
-               "DMR ${C62_DMR}, vocoder ${C62_MBE}, "
+               "DMR ${C62_DMR} (voice ${C62_DMR_VOICE}, tx ${C62_DMR_TX}), "
+               "P25 ${C62_P25}, vocoder ${C62_MBE}, "
                "REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "
                "(${C62_BASEBAND_DUMP_BAUD} baud, format "

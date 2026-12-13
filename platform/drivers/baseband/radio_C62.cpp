@@ -163,6 +163,9 @@ static bool flatMode(enum opmode mode)
         || (mode == OPMODE_DPMR) || (mode == OPMODE_YSF)
         || (mode == OPMODE_DMR)
 #endif
+#ifdef CONFIG_P25_RX
+        || (mode == OPMODE_P25)
+#endif
 #ifdef CONFIG_DVAUTO
         || (mode == OPMODE_AUTO)
 #endif

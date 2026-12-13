@@ -14,6 +14,7 @@
 #include "core/state.h"
 #include "core/battery.h"
 #include "core/spectrum.h"
+#include "core/identity.h"
 #include "hwconfig.h"
 #include "interfaces/platform.h"
 #include "interfaces/nvmem.h"
@@ -85,6 +86,32 @@ void state_init()
     if (identity_migrate(&state.identities, state.settings.callsign,
                          &state.dv, state.dmr.my_id))
         nvm_writeIdentities(&state.identities);
+    /*
+     * Splash and M17 use settings.callsign. The source of truth is the
+     * default identity: keep settings in step (and persist if it lagged).
+     */
+    {
+        identity_t id;
+        char       call[sizeof(state.settings.callsign)];
+        size_t     n = 0;
+
+        identity_resolve(&state.identities, 0, &id);
+        while (n < IDENTITY_CALL_LEN && n + 1 < sizeof(call) &&
+               id.callsign[n] != '\0' && id.callsign[n] != ' ')
+        {
+            call[n] = id.callsign[n];
+            n++;
+        }
+        call[n] = '\0';
+        if (n > 0 &&
+            strncmp(state.settings.callsign, call, sizeof(call)) != 0)
+        {
+            memset(state.settings.callsign, 0,
+                   sizeof(state.settings.callsign));
+            memcpy(state.settings.callsign, call, n);
+            nvm_writeSettings(&state.settings);
+        }
+    }
 
     /* First start: the preset scan ranges. */
     if (nvm_readScanRanges(&state.scan_ranges) < 0)

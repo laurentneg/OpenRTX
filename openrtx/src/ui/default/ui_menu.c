@@ -376,6 +376,17 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
                 case CH_DISPLAY_LABEL:
                     sniprintf(buf, max_len, "%s", currentLanguage->labelOnly);
                     break;
+                case CH_DISPLAY_NUM:
+                    sniprintf(buf, max_len, "%s", currentLanguage->numOnly);
+                    break;
+                case CH_DISPLAY_LABEL_NUM:
+                    sniprintf(buf, max_len, "%s",
+                              currentLanguage->labelAndNum);
+                    break;
+                case CH_DISPLAY_LABEL_FREQ_NUM:
+                    sniprintf(buf, max_len, "%s",
+                              currentLanguage->labelFreqAndNum);
+                    break;
                 default:
                     sniprintf(buf, max_len, "%s",
                               currentLanguage->labelAndFreq);
@@ -1457,6 +1468,9 @@ static const char *_ui_macroModeName(uint8_t mode)
         case OPMODE_USB:   return "USB";
         case OPMODE_LSB:   return "LSB";
         case OPMODE_DMR:   return "DMR";
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:   return "P25";
+#endif
         case OPMODE_M17:   return "M17";
         case OPMODE_TETRA: return "TETRA";
         case OPMODE_AUTO:  return "Auto";
@@ -1484,8 +1498,8 @@ static void _ui_macroRowsOther(const channel_t *ch, point_t row2)
         case OPMODE_DMR:
             _ui_macroCell(row1, 0, '1', ((ch->nxdn_96 & 0x90u) == 0x90u)
                                             ? "Priv" : "Grp");
-            _ui_macroCell(row1, 1, '2', "CC-");
-            _ui_macroCell(row1, 2, '3', "CC+");
+            _ui_macroCell(row1, 1, '2', "TG-");
+            _ui_macroCell(row1, 2, '3', "TG+");
             sniprintf(v, sizeof(v), "TS%u",
                       ((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u);
             _ui_macroCell(row2, 0, '4', v);

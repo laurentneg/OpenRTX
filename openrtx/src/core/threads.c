@@ -418,6 +418,15 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.rxToneEn    = 0;
                 rtx_cfg.txToneEn    = 0;
                 rtx_cfg.toneEn      = false;
+#ifdef CONFIG_KISS_TNC
+                /*
+                 * KISS keys the PA itself. The UI forces txDisable on
+                 * every screen outside VFO/MEM, including this app.
+                 */
+                if (app_mode == OPMODE_KISS)
+                    rtx_cfg.txDisable = ch_snap.rx_only ||
+                        !freq_tx_permitted(rtx_cfg.txFrequency, false);
+#endif
             }
 
             /*

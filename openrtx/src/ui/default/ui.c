@@ -80,6 +80,9 @@
 #ifdef CONFIG_KISS_TNC
 #include "rtx/kiss_tnc.h"
 #endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+#include "c62_codeplug_link.h"
+#endif
 #include "core/mem_list.h"
 #include "core/scan.h"
 #ifdef CONFIG_DVAUTO
@@ -846,6 +849,62 @@ static uint8_t _ui_dmrFlags(const channel_t *ch)
     return (ch->nxdn_96 & 0x80u) ? ch->nxdn_96 : (uint8_t) 0x81u;
 }
 
+#ifdef CONFIG_DMR
+/**
+ * Step the DMR called ID through contacts, else by one (for TX TG).
+ */
+static void _ui_dmrStepTg(channel_t *ch, int dir)
+{
+    bool priv = (ch->nxdn_96 & 0x90u) == 0x90u;
+    uint32_t cur = (ch->dpmr_called & DMR_ID_MAX) |
+                   (priv ? DMR_CONTACT_PRIVATE : 0u);
+    int at = -1;
+    int i;
+    int found = 0;
+
+    for (i = 0; i < DMR_CONTACT_MAX; i++)
+    {
+        if (state.dmr.contacts[i].id != 0 &&
+            state.dmr.contacts[i].id == cur)
+        {
+            at = i;
+            break;
+        }
+    }
+    for (i = 0; i < DMR_CONTACT_MAX; i++)
+    {
+        if (at < 0)
+            at = dir > 0 ? 0 : DMR_CONTACT_MAX - 1;
+        else
+            at = (at + (dir > 0 ? 1 : DMR_CONTACT_MAX - 1)) %
+                 DMR_CONTACT_MAX;
+        if (state.dmr.contacts[at].id != 0)
+        {
+            uint32_t id = state.dmr.contacts[at].id;
+            uint8_t f = _ui_dmrFlags(ch) & (uint8_t) ~0x10u;
+
+            if (id & DMR_CONTACT_PRIVATE)
+                f |= 0x10u;
+            ch->nxdn_96 = f;
+            ch->dpmr_called = id & DMR_ID_MAX;
+            found = 1;
+            break;
+        }
+    }
+    if (!found)
+    {
+        uint32_t id = ch->dpmr_called & DMR_ID_MAX;
+
+        if (dir > 0)
+            id = (id >= DMR_ID_MAX) ? 1u : id + 1u;
+        else
+            id = (id <= 1u) ? DMR_ID_MAX : id - 1u;
+        ch->dpmr_called = id;
+        ch->nxdn_96 = _ui_dmrFlags(ch);
+    }
+}
+#endif
+
 static void _ui_cycle_mode(channel_t *ch, bool macro)
 {
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
@@ -922,6 +981,18 @@ static void _ui_cycle_mode(channel_t *ch, bool macro)
 #endif
 #ifdef CONFIG_DMR
     if (ch->mode == OPMODE_DMR) {
+#ifdef CONFIG_P25_RX
+        ch->mode = OPMODE_P25;
+#elif defined(CONFIG_M17)
+        ch->mode = OPMODE_M17;
+#else
+        ch->mode = OPMODE_FM;
+#endif
+        return;
+    }
+#endif
+#ifdef CONFIG_P25_RX
+    if (ch->mode == OPMODE_P25) {
 #ifdef CONFIG_M17
         ch->mode = OPMODE_M17;
 #else
@@ -2123,12 +2194,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
 #endif
 #ifdef CONFIG_DMR
-            /* DMR: colour code down. */
+            /* DMR: talkgroup / contact down (TX destination). */
             if (mch->mode == OPMODE_DMR)
             {
-                uint8_t f = _ui_dmrFlags(mch);
-
-                mch->nxdn_96 = (uint8_t) ((f & 0xF0u) | ((f + 15u) & 15u));
+                _ui_dmrStepTg(mch, -1);
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -2168,12 +2237,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
 #endif
 #ifdef CONFIG_DMR
-            /* DMR: colour code up. */
+            /* DMR: talkgroup / contact up (TX destination). */
             if (mch->mode == OPMODE_DMR)
             {
-                uint8_t f = _ui_dmrFlags(mch);
-
-                mch->nxdn_96 = (uint8_t) ((f & 0xF0u) | ((f + 1u) & 15u));
+                _ui_dmrStepTg(mch, 1);
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -2471,6 +2538,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
 #endif
 #ifdef CONFIG_DMR
             modes[n++] = OPMODE_DMR;
+#endif
+#ifdef CONFIG_P25_RX
+            modes[n++] = OPMODE_P25;
 #endif
 #ifdef CONFIG_M17
             modes[n++] = OPMODE_M17;
@@ -3039,7 +3109,27 @@ void ui_drawSplashScreen()
     #endif
 
     gfx_print(logo_orig, logo_font, TEXT_ALIGN_CENTER, yellow_fab413, "O P N\nR T X");
-    gfx_print(call_orig, call_font, TEXT_ALIGN_CENTER, color_white, state.settings.callsign);
+    {
+        const char *call = state.settings.callsign;
+#ifdef CONFIG_IDENTITIES
+        identity_t id;
+        char       buf[sizeof(state.settings.callsign)];
+        size_t     n = 0;
+
+        identity_resolve(&state.identities, 0, &id);
+        while (n < IDENTITY_CALL_LEN && n + 1 < sizeof(buf) &&
+               id.callsign[n] != '\0' && id.callsign[n] != ' ')
+        {
+            buf[n] = id.callsign[n];
+            n++;
+        }
+        buf[n] = '\0';
+        if (n > 0)
+            call = buf;
+#endif
+        gfx_print(call_orig, call_font, TEXT_ALIGN_CENTER, color_white,
+                  call);
+    }
 
     vp_announceSplashScreen();
 }
@@ -3498,7 +3588,7 @@ static void _ui_sondeEvent(kbd_msg_t msg, bool *sync_rtx)
         off -= SONDE_STEP;
     else if (msg.keys & KEY_4)
         off = 0;
-    else if (msg.keys & KEY_6)
+    else if ((msg.keys & KEY_6) && !msg.long_press)
         sonde_rx_setSerial(!sonde_rx_serial());
     if (off > SONDE_OFFSET)
         off = SONDE_OFFSET;
@@ -3522,10 +3612,26 @@ static void _ui_kissEvent(kbd_msg_t msg, bool *sync_rtx)
         state.ui_screen = MENU_APPS;
         return;
     }
+    if (msg.long_press)
+        return;
     if (msg.keys & KEY_2)
         kiss_tnc_sendTest(state.settings.callsign);
     else if (msg.keys & KEY_3)
         kiss_tnc_setRxOnly(!kiss_tnc_rxOnly());
+}
+#endif
+
+#ifdef CONFIG_C62_CODEPLUG_LINK
+/* PC link: CHIRP / scripts talk on the cable; Esc leaves. */
+static void _ui_codeplugEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    c62_codeplug_link_poll();
+    if (msg.keys & KEY_ESC)
+    {
+        c62_codeplug_link_stop();
+        _ui_appStop(sync_rtx);
+        state.ui_screen = MENU_APPS;
+    }
 }
 #endif
 
@@ -3546,6 +3652,8 @@ static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
                 sonde_rx_clear();
                 state.app_opmode = OPMODE_SONDE;
                 state.app_rx_offset = 0;
+                /* Positions for the Android app on the programming cable. */
+                sonde_rx_setSerial(true);
                 state.ui_screen = APP_SONDE;
                 *sync_rtx = true;
                 break;
@@ -3555,7 +3663,18 @@ static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
                 kiss_tnc_clear();
                 state.app_opmode = OPMODE_KISS;
                 state.app_rx_offset = 0;
+                /* Menus force txDisable; KISS transmits host frames. */
+                state.txDisable = false;
                 state.ui_screen = APP_KISS;
+                *sync_rtx = true;
+                break;
+#endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+            case APP_ITEM_CODEPLUG:
+                state.app_opmode = OPMODE_NONE;
+                state.app_rx_offset = 0;
+                c62_codeplug_link_start();
+                state.ui_screen = APP_CODEPLUG;
                 *sync_rtx = true;
                 break;
 #endif
@@ -4425,6 +4544,7 @@ static void _ui_identityMirrorDefault(void)
     if (id->dstar_sfx[0] != '\0')
         memcpy(state.dv.dstar_sfx, id->dstar_sfx, IDENTITY_SFX_LEN);
     nvm_writeDvConfig(&state.dv);
+    nvm_writeSettings(&state.settings);
 }
 
 /* Memory channels that transmit with identity slot + 1. */
@@ -6696,7 +6816,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             break;
                         case D_CH_DISPLAY:
                             if (state.settings.ch_display == 0)
-                                state.settings.ch_display = CH_DISPLAY_LABEL_FREQ;
+                                state.settings.ch_display =
+                                    CH_DISPLAY_COUNT - 1;
                             else
                                 state.settings.ch_display -= 1;
                             break;
@@ -6742,7 +6863,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             break;
                         case D_CH_DISPLAY:
                             state.settings.ch_display =
-                                (state.settings.ch_display + 1) % 3;
+                                (state.settings.ch_display + 1) %
+                                CH_DISPLAY_COUNT;
                             break;
                         case D_HEADER:
                             _ui_toggleHeader();
@@ -7186,6 +7308,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #ifdef CONFIG_KISS_TNC
             case APP_KISS:
                 _ui_kissEvent(msg, sync_rtx);
+                break;
+#endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+            case APP_CODEPLUG:
+                _ui_codeplugEvent(msg, sync_rtx);
                 break;
 #endif
 
@@ -8491,9 +8618,19 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 break;
         }
 
-        // Enable Tx only if in MAIN_VFO or MAIN_MEM states
-        bool inMemOrVfo = (state.ui_screen == MAIN_VFO) || (state.ui_screen == MAIN_MEM);
-        if ((macro_menu == true) || ((inMemOrVfo == false) && (state.txDisable == false)))
+        /*
+         * Enable Tx only on MAIN_VFO / MAIN_MEM, or in an app that keys
+         * the PA itself (KISS TNC). Menus and other screens keep TX off.
+         */
+        bool inMemOrVfo = (state.ui_screen == MAIN_VFO) ||
+                          (state.ui_screen == MAIN_MEM);
+        bool appMayTx = false;
+#ifdef CONFIG_KISS_TNC
+        appMayTx = (state.ui_screen == APP_KISS);
+#endif
+        if ((macro_menu == true) ||
+            ((inMemOrVfo == false) && !appMayTx &&
+             (state.txDisable == false)))
         {
             state.txDisable = true;
             *sync_rtx = true;
@@ -8777,6 +8914,11 @@ bool ui_updateGUI()
 #ifdef CONFIG_KISS_TNC
         case APP_KISS:
             ui_drawKiss();
+            break;
+#endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+        case APP_CODEPLUG:
+            ui_drawCodeplug();
             break;
 #endif
         case MENU_RANGES:

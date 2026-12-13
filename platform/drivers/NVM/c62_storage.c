@@ -39,6 +39,7 @@ static c62_storage_t store;
 static c62_storage_t snap;
 static bool          store_loaded;
 static bool          store_dirty;
+static bool          store_hold;
 static bool          slot_valid;
 static int           active_slot;
 static uint32_t      active_seq;
@@ -426,12 +427,19 @@ void c62_storage_poll(void)
     bool due;
 
     pthread_mutex_lock(&store_lock);
-    due = store_loaded && store_dirty &&
+    due = store_loaded && store_dirty && !store_hold &&
           (getTick() - dirty_tick) >= 1000;
     pthread_mutex_unlock(&store_lock);
 
     if (due)
         c62_storage_save();
+}
+
+void c62_storage_hold(bool hold)
+{
+    pthread_mutex_lock(&store_lock);
+    store_hold = hold;
+    pthread_mutex_unlock(&store_lock);
 }
 
 void c62_storage_lock(void)

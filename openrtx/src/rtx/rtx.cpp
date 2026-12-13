@@ -30,6 +30,9 @@
 #ifdef CONFIG_DMR
 #include "rtx/OpMode_DMR.hpp"
 #endif
+#ifdef CONFIG_P25_RX
+#include "rtx/OpMode_P25.hpp"
+#endif
 #ifdef CONFIG_DVAUTO
 #include "rtx/OpMode_AUTO.hpp"
 #endif
@@ -83,6 +86,9 @@ static OpMode_YSF ysfMode;
 #endif
 #ifdef CONFIG_DMR
 static OpMode_DMR dmrMode;
+#endif
+#ifdef CONFIG_P25_RX
+static OpMode_P25 p25Mode;
 #endif
 #ifdef CONFIG_DVAUTO
 static OpMode_AUTO autoMode;
@@ -277,6 +283,9 @@ void rtx_task()
 #endif
 #ifdef CONFIG_DMR
                 case OPMODE_DMR:   currMode = &dmrMode;   break;
+#endif
+#ifdef CONFIG_P25_RX
+                case OPMODE_P25:   currMode = &p25Mode;   break;
 #endif
 #ifdef CONFIG_DVAUTO
                 case OPMODE_AUTO:  currMode = &autoMode;  break;

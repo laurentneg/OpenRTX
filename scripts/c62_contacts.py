@@ -12,9 +12,12 @@ The output is written at 0x2C0000: 16 KiB of erased journal, which
 drops the edits made on the radio, then the image at 0x2C4000. With
 --keep-journal the output is only the image, written at 0x2C4000.
 
-`export` reads the image back from a flash dump, the storage partition
-or a built file, applies the edits the radio journalled, and writes the
-same CSV columns.
+Live transfer (radio ON, Menu > Apps > PC link): pass `-p COMx` /
+`-p /dev/ttyUSB0` to `build` or `export` instead of using cskburn.
+
+`export` reads the image back from a flash dump, the storage partition,
+a built file, or the radio over PC link, applies the edits the radio
+journalled, and writes the same CSV columns.
 
 Image layout, little endian:
   header  32 bytes: "OCDB", version u16, record size u16, count u32,
@@ -301,6 +304,26 @@ def capacity(index=True):
     return (IMAGE_MAX - HDR_SIZE) // per
 
 
+def _bar(cur, total):
+    pct = 100.0 * cur / total if total else 0
+    sys.stderr.write("\r  %6.1f%%  (%u / %u)" % (pct, cur, total))
+    sys.stderr.flush()
+    if cur >= total:
+        sys.stderr.write("\n")
+
+
+def _ocpl(port, baud=115200):
+    # Same directory as this script
+    import os
+    scripts = os.path.dirname(os.path.abspath(__file__))
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import c62_codeplug as ocpl
+    link = ocpl.Ocpl(port, baud)
+    link.hello()
+    return link
+
+
 def cmd_build(args):
     contacts, warnings = read_csv(args.csv)
     for w in warnings:
@@ -312,30 +335,76 @@ def cmd_build(args):
               % (len(contacts), len(image), IMAGE_MAX,
                  capacity(not args.no_index)), file=sys.stderr)
         return 1
-    addr = PART_OFF + IMAGE_OFF
+    part_off = IMAGE_OFF
     if not args.keep_journal:
         image = b"\xff" * JOURNAL_SIZE + image
-        addr = PART_OFF + JOURNAL_OFF
+        part_off = JOURNAL_OFF
+    flash_addr = PART_OFF + part_off
+
+    if args.port:
+        link = _ocpl(args.port, args.baud)
+        try:
+            print("PC link: writing %d bytes at partition+0x%X"
+                  % (len(image), part_off), file=sys.stderr)
+            link.write_range(part_off, image, _bar, commit=True)
+            print("%d contacts written; radio reboots" % len(contacts))
+        finally:
+            link.close()
+        if args.out:
+            with open(args.out, "wb") as f:
+                f.write(image)
+        return 0
+
+    if not args.out:
+        print("error: give an output file, or -p PORT for PC link",
+              file=sys.stderr)
+        return 1
     with open(args.out, "wb") as f:
         f.write(image)
     print("%d contacts, %d bytes, write at 0x%X:" % (len(contacts),
-                                                    len(image), addr))
+                                                    len(image), flash_addr))
+    print("  # PC link (radio: Menu > Apps > PC link):")
+    print("  python3 scripts/c62_contacts.py build %s -p /dev/ttyUSB0"
+          % args.csv)
+    print("  # or burn mode:")
     print("  cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v 0x%x %s"
-          % (addr, args.out))
+          % (flash_addr, args.out))
     return 0
 
 
 def cmd_export(args):
-    with open(args.image, "rb") as f:
-        blob = f.read()
+    if args.port:
+        if len(args.paths) != 1:
+            print("error: export -p PORT CSV", file=sys.stderr)
+            return 1
+        csv_path = args.paths[0]
+        link = _ocpl(args.port, args.baud)
+        try:
+            print("PC link: reading contacts area", file=sys.stderr)
+            # Journal + image only (not the whole 640 KiB)
+            blob = link.read_range(JOURNAL_OFF, PART_SIZE - JOURNAL_OFF,
+                                   _bar)
+            # Pad so split_input sees a storage-partition layout
+            blob = (b"\xff" * JOURNAL_OFF) + blob
+        finally:
+            link.close()
+    else:
+        if len(args.paths) != 2:
+            print("error: export IMAGE CSV, or export -p PORT CSV",
+                  file=sys.stderr)
+            return 1
+        image_path, csv_path = args.paths
+        with open(image_path, "rb") as f:
+            blob = f.read()
+
     journal, image = split_input(blob)
     contacts = parse_image(image)
     ops = parse_journal(journal) if journal else []
     contacts = apply_journal(contacts, ops)
-    if args.csv == "-":
+    if csv_path == "-":
         write_csv(contacts, sys.stdout)
     else:
-        with open(args.csv, "w", newline="", encoding="utf-8") as f:
+        with open(csv_path, "w", newline="", encoding="utf-8") as f:
             write_csv(contacts, f)
     print("%d contacts, %d edits from the radio" % (len(contacts),
                                                    len(ops)),
@@ -346,20 +415,28 @@ def cmd_export(args):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    b = sub.add_parser("build", help="CSV to contacts image")
+    b = sub.add_parser("build", help="CSV to contacts image / radio")
     b.add_argument("csv")
-    b.add_argument("out")
+    b.add_argument("out", nargs="?", default=None,
+                   help="output .bin (optional with -p)")
+    b.add_argument("-p", "--port",
+                   help="PC link serial port (radio: Apps > PC link)")
+    b.add_argument("-b", "--baud", type=int, default=115200)
     b.add_argument("--keep-journal", action="store_true",
                    help="write only the image, keep the radio's edits")
     b.add_argument("--no-index", action="store_true",
                    help="leave out the callsign index (no callsign search)")
-    e = sub.add_parser("export", help="dump or image to CSV")
-    e.add_argument("image")
-    e.add_argument("csv")
+    e = sub.add_parser("export",
+                       help="IMAGE CSV, or -p PORT CSV (PC link)")
+    e.add_argument("paths", nargs="+",
+                   help="IMAGE CSV, or CSV alone with -p")
+    e.add_argument("-p", "--port",
+                   help="PC link serial port (radio: Apps > PC link)")
+    e.add_argument("-b", "--baud", type=int, default=115200)
     args = p.parse_args(argv)
     try:
         return cmd_build(args) if args.cmd == "build" else cmd_export(args)
-    except (OSError, ValueError) as err:
+    except (OSError, ValueError, TimeoutError, ImportError) as err:
         print("error: %s" % err, file=sys.stderr)
         return 1
 

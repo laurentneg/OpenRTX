@@ -1845,25 +1845,52 @@ static void pull_dmr(rtxStatus_t *status)
             size_t p;
             size_t first = DMR_LEAD + DMR_SYNC_AT;
 
-            /* The CACH in front of the burst says its timeslot. */
+            /*
+             * The CACH in front of the burst says its timeslot. Keep at
+             * least one full 60 ms frame so both slots stay visible: a
+             * window of one slot alone left RX stuck on the wrong TS.
+             */
             if (dmr_dn < DMR_CACH_DIBITS + DMR_BURST_DIBITS)
                 return;
             for (p = DMR_CACH_DIBITS + DMR_SYNC_AT;
-                 p + DMR_BURST_DIBITS - DMR_SYNC_AT <= dmr_dn; p++) {
+                 p + DMR_BURST_DIBITS - DMR_SYNC_AT <= dmr_dn; ) {
                 sync = dmr_lock_sync(p, &inv);
                 if (sync != DMR_SYNC_NONE) {
+                    size_t burst = p - DMR_SYNC_AT;
+
                     if (inv)
                         dmr_flip_all();
-                    if (dmr_on_slot(status, p - DMR_SYNC_AT, sync))
+                    if (dmr_on_slot(status, burst, sync))
                         break;
                     if (inv)
                         dmr_flip_all();
+                    /*
+                     * Wrong timeslot (direct TS sync or CACH). Skip this
+                     * 30 ms slot so the other one can be searched; leaving
+                     * the rejected burst in a one-slot keep window locked
+                     * acquisition on the idle filler forever. Leave
+                     * DMR_CACH_DIBITS in front of the next burst so its
+                     * sync stays at the first search index (66).
+                     */
+                    {
+                        size_t next = burst + DMR_SLOT_DIBITS;
+
+                        if (next <= dmr_dn && next >= DMR_CACH_DIBITS)
+                            dmr_drop(next - DMR_CACH_DIBITS);
+                        else if (burst + 1 <= dmr_dn)
+                            dmr_drop(burst + 1);
+                        else
+                            dmr_drop(dmr_dn);
+                    }
                     sync = DMR_SYNC_NONE;
+                    p = DMR_CACH_DIBITS + DMR_SYNC_AT;
+                    continue;
                 }
+                p++;
             }
             if (p + DMR_BURST_DIBITS - DMR_SYNC_AT > dmr_dn) {
-                /* Keep what a sync could still start in. */
-                size_t keep = DMR_CACH_DIBITS + DMR_BURST_DIBITS;
+                /* A sync may still start in the last full frame. */
+                size_t keep = DMR_CACH_DIBITS + DMR_FRAME_DIBITS;
 
                 if (dmr_dn > keep)
                     dmr_drop(dmr_dn - keep);
