@@ -58,6 +58,26 @@ void dmrStatus_reset(uint32_t freq)
     pthread_mutex_unlock(&statusMutex);
 }
 
+/* Talkgroups received (the channel's RX list), unless any is taken */
+static bool tgAny = true;
+static uint32_t tgList[32];
+static uint8_t tgCount;
+static uint32_t ownId;
+
+void dmrStatus_setTalkgroups(bool any, const uint32_t *tgs, uint8_t n,
+                             uint32_t own)
+{
+    if (n > sizeof(tgList) / sizeof(tgList[0]))
+        n = sizeof(tgList) / sizeof(tgList[0]);
+    pthread_mutex_lock(&statusMutex);
+    tgAny = any || tgs == NULL;
+    tgCount = tgAny ? 0 : n;
+    if (tgCount != 0)
+        memcpy(tgList, tgs, tgCount * sizeof(tgList[0]));
+    ownId = own & 0xFFFFFFu;
+    pthread_mutex_unlock(&statusMutex);
+}
+
 void dmrStatus_setFilter(uint8_t slots, uint8_t colourCode)
 {
     slotFilter = (slots <= DMR_SLOTS_2) ? slots : DMR_SLOTS_BOTH;
@@ -74,7 +94,17 @@ bool dmrStatus_wanted(const struct dmrCall *c)
         return false;
     if (cc != 0 && c->colourCode != cc - 1)
         return false;
-    return true;
+    if (tgAny)
+        return true;
+    /* Until the link control names it, a call is not known to be ours */
+    if (!c->ids)
+        return false;
+    if (!c->group)
+        return ownId != 0 && c->dst == ownId;
+    for (uint8_t i = 0; i < tgCount; i++)
+        if (tgList[i] == c->dst)
+            return true;
+    return false;
 }
 
 /** Add a call that ended to the recent ones, newest first */
