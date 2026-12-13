@@ -68,6 +68,23 @@ OP_FM = 1
 OP_M17 = 3
 OP_TETRA = 4
 OP_AM = 5
+# Every mode of a channel: OpenMode name, mode byte, CHIRP mode
+OPEN_MODES = {
+    "FM": 1, "DMR": 2, "M17": 3, "T": 4, "AM": 5, "DSTAR": 6, "NXDN": 7,
+    "DPMR": 8, "USB": 9, "LSB": 10, "YSF": 11, "AUTO": 12, "P25": 15,
+}
+OPEN_NAME = {v: k for k, v in OPEN_MODES.items()}
+CHIRP_MODE = {
+    "AM": "AM", "USB": "USB", "LSB": "LSB", "DMR": "DMR", "DSTAR": "DV",
+    "YSF": "DN", "NXDN": "NXDN", "P25": "P25", "AUTO": "Auto",
+    "M17": "DIG", "T": "DIG", "DPMR": "DIG",
+}
+# CHIRP mode to OpenMode; DIG is M17, TETRA or dPMR (OpenMode says)
+FROM_CHIRP = {
+    "FM": "FM", "NFM": "FM", "WFM": "FM", "AM": "AM", "NAM": "AM",
+    "USB": "USB", "LSB": "LSB", "DMR": "DMR", "DV": "DSTAR", "DN": "YSF",
+    "NXDN": "NXDN", "P25": "P25", "Auto": "AUTO",
+}
 BW_NARROW = 0
 BW_WIDE = 1
 
@@ -319,23 +336,17 @@ def channel_row(img, index, ids=None, sl=None):
     tx = struct.unpack_from("<I", img, base + 10)[0]
     name = cstr(bytes(img[base + 16:base + 48]))[:16]
     fm = img[base + 89:base + 91]
-    rx_en = fm[0] & 1
     rx_tone = (fm[0] >> 1) & 0x7F
-    tx_en = fm[1] & 1
     tx_tone = (fm[1] >> 1) & 0x7F
+    # A tone index past the table is no tone
+    rx_en = fm[0] & 1 and rx_tone < len(TONES)
+    tx_en = fm[1] & 1 and tx_tone < len(TONES)
     can = img[base + 89] & 0x0F
-    if mode == OP_M17:
-        open_mode = "M17"
-        chirp_mode = "FM"
-    elif mode == OP_TETRA:
-        open_mode = "T"
-        chirp_mode = "FM"
-    elif mode == OP_AM:
-        open_mode = "AM"
-        chirp_mode = "AM"
-    else:
-        open_mode = "FM"
+    open_mode = OPEN_NAME.get(mode, "FM")
+    if open_mode == "FM":
         chirp_mode = "NFM" if bw == BW_NARROW else "FM"
+    else:
+        chirp_mode = CHIRP_MODE[open_mode]
     duplex = ""
     offset = 0.0
     if rx and tx and tx != rx:
@@ -413,16 +424,13 @@ def apply_row(img, row):
     if len(img) >= CH_DV + CH_COUNT * CH_DV_SIZE:
         dv = CH_DV + index * CH_DV_SIZE
         img[dv:dv + CH_DV_SIZE] = b"\x00" * CH_DV_SIZE
-    open_mode = (row.get("OpenMode") or "FM").strip().upper()
+    open_mode = (row.get("OpenMode") or "").strip().upper()
     chirp_mode = (row.get("Mode") or "FM").strip().upper()
-    if open_mode in ("T", "TETRA"):
-        mode = OP_TETRA
-    elif open_mode == "M17":
-        mode = OP_M17
-    elif open_mode == "AM" or chirp_mode == "AM":
-        mode = OP_AM
-    else:
-        mode = OP_FM
+    if open_mode == "TETRA":
+        open_mode = "T"
+    if open_mode in ("", "FM") and chirp_mode == "AM":
+        open_mode = "AM"
+    mode = OPEN_MODES.get(open_mode, OP_FM)
     bw = BW_NARROW if chirp_mode == "NFM" else BW_WIDE
     letter = (row.get("Module") or "").strip().upper()[:1]
     mod = (ord(letter) - ord("A") + 1) if ("A" <= letter <= "Z") else 0
