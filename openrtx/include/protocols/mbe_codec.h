@@ -95,6 +95,17 @@ int mbe_prepare_imbe_vw(void);
  */
 int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air);
 
+/**
+ * \brief Encode one P25 Phase 1 voice frame: IMBE 7200x4400, with the
+ * YSF VW encoder (mbe_prepare_imbe_vw first).
+ *
+ * @param pcm: 160 samples at 8 kHz.
+ * @param bits: 144 bits, one a byte: the eight codewords as sent,
+ * before the interleave.
+ * @return 0 on success, -1 when the encoder is not ready.
+ */
+int mbe_encode_imbe_p25(const int16_t *pcm, uint8_t *bits);
+
 #ifdef __cplusplus
 }
 #endif

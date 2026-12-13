@@ -69,6 +69,13 @@ int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air)
     return -1;
 }
 
+int mbe_encode_imbe_p25(const int16_t *pcm, uint8_t *bits)
+{
+    (void) pcm;
+    (void) bits;
+    return -1;
+}
+
 #else
 
 #include <mbelib/mbelib.h>
@@ -417,6 +424,29 @@ int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air)
     for (i = 0; i < 144; i++) {
         if (raw[i])
             air[i >> 3] = (uint8_t) (air[i >> 3] | (0x80u >> (i & 7)));
+    }
+    return 0;
+}
+
+/*
+ * P25 Phase 1 voice: the same IMBE encoder as YSF VW (one mode runs at
+ * a time), its eight codewords as sent (23, 23, 23, 23, 15, 15, 15, 7
+ * bits, each from its highest bit), one bit a byte; P25Tx interleaves
+ * them. dmrSpeech_imbe reads them back the same way.
+ */
+int mbe_encode_imbe_p25(const int16_t *pcm, uint8_t *bits)
+{
+    static const uint8_t len[8] = { 23, 23, 23, 23, 15, 15, 15, 7 };
+    char fr[8][23];
+    unsigned i, j, k = 0;
+
+    if (imbe_vw == NULL || pcm == NULL || bits == NULL)
+        return -1;
+    if (mbe_encoderEncodeImbeFrame(imbe_vw, pcm, fr) != 0)
+        return -1;
+    for (i = 0; i < 8; i++) {
+        for (j = 0; j < len[i]; j++)
+            bits[k++] = (uint8_t) (fr[i][len[i] - 1 - j] & 1);
     }
     return 0;
 }
