@@ -33,6 +33,10 @@ extern "C" {
 /* TETRA: burst sync on DMO, and on a TMO cell the time for its voice
  * (traffic seen within a second) to show */
 #define SCAN_CONFIRM_TETRA_MS  1500
+/* DMR and P25: the receiver settles and locks, then the call must be
+ * named (DMR link control, 360 ms in late entry; P25 LDU1) before the
+ * filter can take it */
+#define SCAN_CONFIRM_DMR_MS    1500
 
 /*
  * Probe threshold of a digital channel (not Auto). The digital modes have
