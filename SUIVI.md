@@ -1234,6 +1234,40 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**13/12 (45), TETRA, M17, scan, CHIRP, filtre DMR, trous de canaux, P25 TX (non flashé).**
+- TETRA : label de 16 caractères par groupe (Réglages > Numérique >
+  TETRA > Groupes : OK = label, OK long = GSSI, P1 label, P2 vide),
+  affiché sur la carte d'appel ; ligne de debug retirée (`611ab9ed`,
+  `fb9b0688`).
+- M17 et TETRA sur la carte d'appel moderne (`fb9b0688`).
+- Scan et double veille : DMR, P25 et TETRA s'arrêtent sur un signal
+  (`b9ac67ae`, `aef2c219`). En mode Signal, DMR ne s'arrête que sur un
+  appel qui passe le filtre CC/TG, C4FM sur le DG-ID du canal, P25 sur
+  son NAC ; Porteuse s'arrête sur tout (`74d9da21`, `6b1ee0a4`).
+- Filtre DMR : la voix ne vérifiait que CC et slot, l'autre TG
+  s'entendait avec Moni TG off. Elle suit maintenant l'appel affiché ;
+  entrée tardive muette jusqu'au LC ; CC inconnu muet si Moni CC off
+  (`284fe141`, test `d6f73039`).
+- Canaux : Haut/Bas sautent les emplacements vides (bouclage, double
+  veille, banque) ; un numéro vide affiche `CH n empty` (`32914882`,
+  test `bd190582` avec les canaux 1, 2, 5, 9).
+- CHIRP : tous les modes (DIG + OpenMode pour M17/TETRA/dPMR), champs
+  numériques par canal, onglet Réglages (radio, numérique, contacts et
+  listes DMR, groupes et listes TETRA, identités, banques, plages de
+  scan), aller-retour sans perte vérifié sur le dump du 09/12 et sur des
+  octets aléatoires (`21a74191`, `5a76a88d`, `81683957`). L'ancien pilote
+  effaçait les données numériques d'un canal modifié. Fichier :
+  `~/c62/chirp_20261213-1210/chirp_c62_openrtx_single.py`.
+- P25 : émission Phase 1 en conventionnel (HDU, LDU1/LDU2, TDULC+TDU,
+  IMBE par l'encodeur C4FM VW, modem C4FM à 1800 Hz), NAC et TG par
+  canal, NAC filtré en réception, réglages Suivre/Chiffrés/TG appliqués
+  (ils ne l'étaient jamais), menu Réglages > Numérique > P25, carte
+  d'appel (`d8241d66`, `0db0dcd4`, `6b1ee0a4`, `d0b9d25c`, test
+  `c08f929f`). Émission non testée sur l'air.
+- Auto : toujours D-STAR, NXDN 6.25, C4FM, DMR et FM ; P25, M17,
+  TETRA et dPMR n'y sont pas.
+- Guide utilisateur mis à jour (`95cfe4ee`, `88606d69`).
+
 **13/12 (44), validations, poids du firmware, DMR RX (non flashé).**
 - Validé par Laurent le 13/12 : Sonde M20 → appli Android (point 1) et
   bulles du quick menu (point 4). Le (43) a été flashé le 13/12 à 08:23
