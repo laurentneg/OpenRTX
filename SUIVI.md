@@ -1234,6 +1234,28 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**13/12 (44), validations, poids du firmware, DMR RX (non flashé).**
+- Validé par Laurent le 13/12 : Sonde M20 → appli Android (point 1) et
+  bulles du quick menu (point 4). Le (43) a été flashé le 13/12 à 08:23
+  (`caacd30d`, `~/c62/flash_ui_20261213-0906`).
+- CHIRP : un seul fichier à charger, `chirp_c62_openrtx_single.py`
+  (`scripts/make_chirp_module.py`, `33b3410a`), copié dans
+  `~/c62/chirp_20261213/`.
+- Poids : l'import Super62 ajoutait `lib/mbelib-neo` 2.6.13 (180 Ko de
+  flash) alors que mbevocoder porte déjà la même API mbelib-neo (AMBE+2
+  et IMBE en décision souple). Les deux étaient liés avec
+  `--allow-multiple-definition` : la première définition gagnait, donc
+  D-STAR/NXDN/C4FM décodaient déjà avec la copie Super62, mêlée aux
+  objets de mbevocoder. DMR et P25 décodent maintenant avec mbevocoder
+  ; `lib/mbelib-neo` n'est construit qu'avec `C62_DMR_TX` (éteint).
+  FLASH 862 520 → 799 964 octets (-62,5 Ko), RAM -2,5 Ko, DTCM +1,5 Ko,
+  PSRAM +18 Ko (`32b2cb9d`). À réécouter : DMR, P25, D-STAR, NXDN, C4FM.
+- DMR RX (Super62) : jouait tout appel du bon CC et n'affichait que des
+  numéros. Il applique maintenant la liste RX du canal, Moni TG et l'ID
+  propre, et met les noms des contacts dans la carte d'appel
+  (`4e0e7050`, `1fcd47c6`). L'émission passe toujours par `dv_io`/`dmr.c`.
+- Skills c62-dmr et c62-ui mis à jour (`185329b8`).
+
 **13/12 (43), reprise du travail de Laurent, Sonde, CHIRP, quick menu, KISS (non flashé).**
 Travail non commité de Laurent (DMR RX de Super62, P25 RX, PC link et
 pilote CHIRP) commité tel quel (`5af9c24d`) sur la branche
