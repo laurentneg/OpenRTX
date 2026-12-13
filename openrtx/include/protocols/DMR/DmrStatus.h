@@ -111,6 +111,18 @@ void dmrStatus_setDemod(float symbolError, bool inverted, uint32_t good,
 void dmrStatus_setFilter(uint8_t slots, uint8_t colourCode);
 
 /**
+ * Set the talkgroup filter (the channel's receive list, as dv_link had
+ * it): a group call is taken only to one of the talkgroups, a private
+ * call only to this radio.
+ *
+ * @param any: take every call (Moni TG).
+ * @param tgs: the talkgroups, n of them.
+ * @param own: this radio's ID.
+ */
+void dmrStatus_setTalkgroups(bool any, const uint32_t *tgs, uint8_t n,
+                             uint32_t own);
+
+/**
  * @return true if the filters let a call through.
  */
 bool dmrStatus_wanted(const struct dmrCall *c);
