@@ -1234,6 +1234,23 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**14/12 (49), P25 : silence = câble, hotspot muet = déviation (non flashé).**
+- Capture série (`~/c62/p25_tx_audio_20261214-0650.log`) : encodeur à
+  l'heure, micro à crête ~14 / 32767 : le câble dans la prise accessoires
+  coupait le micro. Sans câble, le son revient (Laurent).
+- Hotspot toujours muet ; OpenWebRX lit TG 10184 pour 10200 (un bit) et
+  un ID qui change : erreurs de bits sur l'air.
+- Trames comparées bit à bit aux encodeurs de MMDVMHost (NID, HDU Golay
+  + RS, LC LDU1 Hamming + RS, ES LDU2) : identiques ; test ajouté
+  (`882a16ca`). Le codage n'est pas en cause.
+- Cause trouvée : P25 absent des modes numériques du pilote C62, émis avec
+  le mot de déviation M17 (0x1582, 23000 = 2400 Hz) alors que dv_link
+  dimensionne pour le mot C4FM (23000 = 2700 Hz) : symboles extérieurs à
+  ~1600 Hz au lieu de 1800. Mot C4FM pour P25 (`9524c11b`).
+- Rappel : en P25, l'« ID » est l'ID d'unité (24 bits, ici l'ID DMR) ;
+  MMDVMHost refuse en silence un ID absent de DMRIds.dat.
+- Dossier `~/c62/flash_ui_20261214-0711`. FLASH 807 784 o.
+
 **13/12 (48), P25 en émission sans son sur OpenWebRX avec 383afad9 (ouvert).**
 - Retour de Laurent : OpenWebRX se déclenche et affiche le bon TG, mais
   plus de son (il en avait avec d636052d).
