@@ -2969,7 +2969,11 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_own);
             break;
         case CE_DPMR_CALLED:
-            sniprintf(buf, max_len, "%lu", (unsigned long) ch->dpmr_called);
+            /* P25 sends the talkgroup's 16 bits */
+            sniprintf(buf, max_len, "%lu",
+                      (unsigned long) ((ch->mode == OPMODE_P25)
+                                           ? (ch->dpmr_called & 0xFFFFu)
+                                           : ch->dpmr_called));
             break;
         case CE_P25_NAC:
             /* 0 is the default NAC, $293 */
@@ -3086,7 +3090,7 @@ void _ui_drawChannelEdit(ui_state_t *ui_state)
 
         if (f == CE_DSTAR_UR || f == CE_DSTAR_RPT1 ||
             f == CE_DSTAR_RPT2 || f == CE_YSF_DEST ||
-            f == CE_DPMR_OWN || f == CE_DPMR_CALLED || f == CE_P25_NAC)
+            f == CE_DPMR_OWN || f == CE_P25_NAC)
         {
             title[0] = '\0';
             _ui_getCeEntryName(title, sizeof(title), ui_state->menu_selected);

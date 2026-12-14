@@ -842,13 +842,42 @@ static void _ui_airband_entered(channel_t *ch, freq_t previous, bool direct)
 #endif
 }
 
-static bool _ui_step_pair(channel_t *ch, int dir)
+/* A long press on Up/Down moves the VFO by 1 MHz */
+#define VFO_BIG_STEP 1000000u
+
+/* Move one frequency by 1 MHz, if the radio receives there. */
+static bool _ui_step_big(freq_t *freq, int dir)
+{
+    freq_t next;
+
+    if (dir < 0 && *freq < VFO_BIG_STEP)
+        return false;
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+    next = freq_rx_step(*freq, (dir > 0) ? (int32_t) VFO_BIG_STEP
+                                         : -(int32_t) VFO_BIG_STEP,
+                        state.settings.extendedRx);
+#else
+    next = (dir > 0) ? (*freq + VFO_BIG_STEP) : (*freq - VFO_BIG_STEP);
+#endif
+    if (!_ui_freq_check_limits(next))
+        return false;
+    *freq = next;
+    return true;
+}
+
+/** Up/Down on a VFO: one step, or 1 MHz on a long press. */
+static bool _ui_step_pair(channel_t *ch, int dir, bool big)
 {
     freq_t rx = ch->rx_frequency;
     freq_t tx = ch->tx_frequency;
     freq_t prev = rx;
 
-    if (!_ui_step_one(&rx, dir) || !_ui_step_one(&tx, dir))
+    if (big)
+    {
+        if (!_ui_step_big(&rx, dir) || !_ui_step_big(&tx, dir))
+            return false;
+    }
+    else if (!_ui_step_one(&rx, dir) || !_ui_step_one(&tx, dir))
         return false;
     ch->rx_frequency = rx;
     ch->tx_frequency = tx;
@@ -1246,6 +1275,29 @@ static void _ui_textInputConfirm(char *buf);
  */
 enum { NUM_KEY_OTHER = 0, NUM_KEY_CHANGED, NUM_KEY_DONE, NUM_KEY_CANCEL };
 
+/* A long Up/Down on a numeric field: this many at a time */
+#define NUM_LONG_STEP 10
+
+/*
+ * Up/Down held on a numeric field or a VFO: the long press comes again
+ * every KEY_REPEAT_MS until the key is let go or the screen changes.
+ */
+#define KEY_REPEAT_MS 250
+static uint32_t  key_rep_msg = 0;
+static uint32_t  key_rep_keys = 0;
+static long long key_rep_tick = 0;
+static uint8_t   key_rep_screen = 0;
+
+static void _ui_keyRepeatArm(kbd_msg_t msg)
+{
+    if (!msg.long_press || (msg.keys != KEY_UP && msg.keys != KEY_DOWN))
+        return;
+    key_rep_msg = msg.value;
+    key_rep_keys = msg.keys;
+    key_rep_tick = getTick();
+    key_rep_screen = state.ui_screen;
+}
+
 static numEdit_t num_edit;
 
 static char      num_bubble[24];
@@ -1306,7 +1358,12 @@ static int _ui_numEditKey(kbd_msg_t msg, uint32_t *v, uint32_t min,
         }
         return NUM_KEY_CHANGED;
     }
-    numEdit_stepped(&num_edit);
+    /* Up/Down start a new number; a key let go changes nothing */
+    if (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT))
+    {
+        numEdit_stepped(&num_edit);
+        _ui_keyRepeatArm(msg);
+    }
     return NUM_KEY_OTHER;
 }
 
@@ -2002,6 +2059,37 @@ static void _ui_identityStep(channel_t *ch, int dir)
 }
 
 
+/*
+ * Bounds of the numeric fields, from the protocols:
+ * - C4FM DG-ID: 00 to 99 (Yaesu DG-ID function);
+ * - NXDN RAN: 6 bits, 0 to 63; unit and group IDs: 16 bits, 1 to 65519
+ *   for stations, 65520 to 65535 kept for special calls (65535: all),
+ *   so the called ID goes to 65535;
+ * - P25 NAC 12 bits ($000 to $FFF), talkgroup 16 bits (1 to 65535,
+ *   $FFFF all), unit ID 24 bits;
+ * - DMR colour code 0 to 15, IDs and talkgroups 24 bits;
+ * - dPMR IDs 24 bits; M17 CAN 0 to 15; TETRA ISSI/GSSI 24 bits.
+ */
+#define YSF_DGID_MAX 99
+#define NXDN_ID_MAX  65535
+#define NXDN_UNIT_MAX 65519
+#define DPMR_ID_MAX  16777215u
+#define P25_TG_MAX   65535u
+
+/* A DG-ID stepped: one step wraps round, a long one stops at the ends */
+static uint8_t _ui_dgidStep(uint8_t g, int dir)
+{
+    int v = (int) g + dir;
+
+    if (g > YSF_DGID_MAX)
+        v = (dir > 0) ? 0 : YSF_DGID_MAX;
+    else if (v < 0)
+        v = (dir == -1) ? YSF_DGID_MAX : 0;
+    else if (v > YSF_DGID_MAX)
+        v = (dir == 1) ? 0 : YSF_DGID_MAX;
+    return (uint8_t) v;
+}
+
 static bool _ui_dvTextField(const ui_state_t *ui)
 {
     /* dPMR row 0 is the identity, picked with Up/Down. */
@@ -2019,11 +2107,12 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
         return;
     if (ui->dv_page == 2 && ui->menu_selected == 0)
     {
+        /* One step wraps round, a long one stops at the ends */
         v = (int) ch->nxdn_ran + dir;
         if (v < 0)
-            v = 63;
+            v = (dir == -1) ? 63 : 0;
         if (v > 63)
-            v = 0;
+            v = (dir == 1) ? 0 : 63;
         ch->nxdn_ran = (uint8_t) v;
     }
     else if ((ui->dv_page == 2 && ui->menu_selected == 1) ||
@@ -2037,14 +2126,15 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
         v = (int) ch->nxdn_dst + dir;
         if (v < 0)
             v = 0;
-        if (v > 65519)
-            v = 65519;
+        if (v > NXDN_ID_MAX)
+            v = NXDN_ID_MAX;
         ch->nxdn_dst = (uint16_t) v;
     }
     else if (ui->dv_page == 4 && ui->menu_selected < 2)
     {
         uint8_t g = ui->menu_selected ? ch->ysf_tx_dgid : ch->ysf_rx_dgid;
-        g = (uint8_t) ((g + (dir > 0 ? 1 : 127)) & 127);
+
+        g = _ui_dgidStep(g, dir);
         if (ui->menu_selected)
             ch->ysf_tx_dgid = g;
         else
@@ -2061,7 +2151,7 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
 
 /*
  * The numeric rows of the digital pages: NXDN RAN (0 to 63) and called
- * ID (0 to 65519), C4FM DG-ID RX and TX (0 to 127). The own IDs are the
+ * ID (0 to 65535), C4FM DG-ID RX and TX (0 to 99). The own IDs are the
  * identity's, picked with Up/Down.
  */
 static bool _ui_dvNumField(const ui_state_t *ui, uint32_t *v, uint32_t *min,
@@ -2078,12 +2168,12 @@ static bool _ui_dvNumField(const ui_state_t *ui, uint32_t *v, uint32_t *min,
     else if (ui->dv_page == 2 && ui->menu_selected == 2)
     {
         *v = ch->nxdn_dst;
-        *max = 65519;
+        *max = NXDN_ID_MAX;
     }
     else if (ui->dv_page == 4 && ui->menu_selected < 2)
     {
         *v = ui->menu_selected ? ch->ysf_tx_dgid : ch->ysf_rx_dgid;
-        *max = 127;
+        *max = YSF_DGID_MAX;
     }
     else
         return false;
@@ -2159,9 +2249,14 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
             dir = -1;
         else if (msg.keys & KEY_ENTER || msg.keys & KEY_ESC)
             ui_state.edit_mode = false;
-        if (dir != 0 && msg.long_press && ui_state.dv_page == 2 &&
-            ui_state.menu_selected == 2)
-            dir *= 100;
+        /* Long press on a number: by 10 (repeated while held) */
+        {
+            uint32_t nv, nmin, nmax;
+
+            if (dir != 0 && msg.long_press &&
+                _ui_dvNumField(&ui_state, &nv, &nmin, &nmax))
+                dir *= NUM_LONG_STEP;
+        }
         if (dir != 0)
             _ui_dvStepNumber(&ui_state, dir, sync_rtx);
         return;
@@ -2348,8 +2443,9 @@ static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
             dir = -1;
         if (dir == 0)
             return;
-        if (msg.long_press && !nac)
-            dir *= 100;
+        /* Long press: by 10, by $10 for the NAC (repeated while held) */
+        if (msg.long_press)
+            dir *= nac ? 16 : NUM_LONG_STEP;
         if (nac)
             v = (v + 0x1000u + (uint32_t) dir) & 0xFFFu;
         else
@@ -2900,8 +2996,7 @@ static int _ui_ceIsDvText(uint8_t field)
 {
     return field == CE_DSTAR_UR || field == CE_DSTAR_RPT1 ||
            field == CE_DSTAR_RPT2 || field == CE_YSF_DEST ||
-           field == CE_DPMR_OWN || field == CE_DPMR_CALLED ||
-           field == CE_P25_NAC;
+           field == CE_DPMR_OWN || field == CE_P25_NAC;
 }
 
 static int _ui_ceIsList(uint8_t field)
@@ -2916,13 +3011,15 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_DMR_TS || field == CE_NXDN_BW ||
            field == CE_FM_BW ||
            field == CE_DMR_TG || field == CE_DMR_LIST ||
+           field == CE_DPMR_CALLED ||
            field == CE_IDENTITY || field == CE_POWER ||
            field == CE_FM_CTCSS || field == CE_FM_CTCSS_EN;
 }
 
 /*
  * The channel editor's numeric rows, typed or stepped: NXDN RAN, source
- * and called IDs, C4FM DG-IDs, DMR colour code and talkgroup.
+ * and called IDs, C4FM DG-IDs, M17 CAN, DMR colour code and talkgroup,
+ * dPMR called ID, P25 talkgroup.
  */
 static bool _ui_ceNumField(const channel_t *ch, uint8_t field, uint32_t *v,
                            uint32_t *min, uint32_t *max)
@@ -2936,19 +3033,33 @@ static bool _ui_ceNumField(const channel_t *ch, uint8_t field, uint32_t *v,
             return true;
         case CE_NXDN_SRC:
             *v = ch->nxdn_src;
-            *max = 65519;
+            *max = NXDN_UNIT_MAX;
             return true;
         case CE_NXDN_DST:
             *v = ch->nxdn_dst;
-            *max = 65519;
+            *max = NXDN_ID_MAX;
             return true;
         case CE_YSF_RX:
             *v = ch->ysf_rx_dgid;
-            *max = 127;
+            *max = YSF_DGID_MAX;
             return true;
         case CE_YSF_TX:
             *v = ch->ysf_tx_dgid;
-            *max = 127;
+            *max = YSF_DGID_MAX;
+            return true;
+        case CE_DPMR_CALLED:
+            /* The P25 talkgroup (16 bits), or the dPMR called ID */
+            if (ch->mode == OPMODE_P25)
+            {
+                *v = ch->dpmr_called & 0xFFFFu;
+                *min = 1;
+                *max = P25_TG_MAX;
+            }
+            else
+            {
+                *v = ch->dpmr_called & DPMR_ID_MAX;
+                *max = DPMR_ID_MAX;
+            }
             return true;
         case CE_M17_CAN:
             *v = ch->m17.txCan;
@@ -2982,6 +3093,9 @@ static void _ui_ceSetNum(channel_t *ch, uint8_t field, uint32_t v)
             break;
         case CE_NXDN_DST:
             ch->nxdn_dst = (uint16_t) v;
+            break;
+        case CE_DPMR_CALLED:
+            ch->dpmr_called = v;
             break;
         case CE_YSF_RX:
             ch->ysf_rx_dgid = (uint8_t) v;
@@ -3164,37 +3278,52 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
 #endif
             break;
         case CE_NXDN_RAN:
+            /* One step wraps round, a long one stops at the ends */
             v = (int) ch->nxdn_ran + dir;
             if (v < 0)
-                v = 63;
+                v = (dir == -1) ? 63 : 0;
             if (v > 63)
-                v = 0;
+                v = (dir == 1) ? 0 : 63;
             ch->nxdn_ran = (uint8_t) v;
             break;
         case CE_NXDN_SRC:
             v = (int) ch->nxdn_src + dir;
             if (v < 0)
                 v = 0;
-            if (v > 65519)
-                v = 65519;
+            if (v > NXDN_UNIT_MAX)
+                v = NXDN_UNIT_MAX;
             ch->nxdn_src = (uint16_t) v;
             break;
         case CE_NXDN_DST:
             v = (int) ch->nxdn_dst + dir;
             if (v < 0)
                 v = 0;
-            if (v > 65519)
-                v = 65519;
+            if (v > NXDN_ID_MAX)
+                v = NXDN_ID_MAX;
             ch->nxdn_dst = (uint16_t) v;
             break;
         case CE_YSF_RX:
-            ch->ysf_rx_dgid = (uint8_t) ((ch->ysf_rx_dgid +
-                                          (dir > 0 ? 1 : 127)) & 127);
+            ch->ysf_rx_dgid = _ui_dgidStep(ch->ysf_rx_dgid, dir);
             break;
         case CE_YSF_TX:
-            ch->ysf_tx_dgid = (uint8_t) ((ch->ysf_tx_dgid +
-                                          (dir > 0 ? 1 : 127)) & 127);
+            ch->ysf_tx_dgid = _ui_dgidStep(ch->ysf_tx_dgid, dir);
             break;
+        case CE_DPMR_CALLED:
+        {
+            /* dPMR called ID, or the P25 talkgroup */
+            uint32_t vmin, vmax, cur;
+            int64_t t;
+
+            if (!_ui_ceNumField(ch, field, &cur, &vmin, &vmax))
+                break;
+            t = (int64_t) cur + dir;
+            if (t < (int64_t) vmin)
+                t = vmin;
+            if (t > (int64_t) vmax)
+                t = vmax;
+            ch->dpmr_called = (uint32_t) t;
+            break;
+        }
         case CE_YSF_DEV:
             ch->ysf_narrow = ch->ysf_narrow ? 0 : 1;
             break;
@@ -3407,10 +3536,10 @@ static void _ui_ceApplyText(channel_t *ch, uint8_t field)
             ch->nxdn_ran = (uint8_t) _ui_parseU(s, 63);
             break;
         case CE_NXDN_SRC:
-            ch->nxdn_src = (uint16_t) _ui_parseU(s, 65535);
+            ch->nxdn_src = (uint16_t) _ui_parseU(s, NXDN_UNIT_MAX);
             break;
         case CE_NXDN_DST:
-            ch->nxdn_dst = (uint16_t) _ui_parseU(s, 65535);
+            ch->nxdn_dst = (uint16_t) _ui_parseU(s, NXDN_ID_MAX);
             break;
         case CE_DSTAR_UR:
             _ui_pad8(ch->dstar_ur, s);
@@ -3422,10 +3551,10 @@ static void _ui_ceApplyText(channel_t *ch, uint8_t field)
             _ui_pad8(ch->dstar_rpt2, s);
             break;
         case CE_YSF_RX:
-            ch->ysf_rx_dgid = (uint8_t) _ui_parseU(s, 127);
+            ch->ysf_rx_dgid = (uint8_t) _ui_parseU(s, YSF_DGID_MAX);
             break;
         case CE_YSF_TX:
-            ch->ysf_tx_dgid = (uint8_t) _ui_parseU(s, 127);
+            ch->ysf_tx_dgid = (uint8_t) _ui_parseU(s, YSF_DGID_MAX);
             break;
         case CE_YSF_DEST:
         {
@@ -6407,6 +6536,9 @@ void ui_updateFSM(bool *sync_rtx)
         /* A key let go ends the repeat of a long Up/Down. */
         if (list_rep_key != 0 && !(m.keys & list_rep_key))
             list_rep_key = 0;
+        /* Another key, or none: the long Up/Down repeat stops. */
+        if (key_rep_keys != 0 && m.value != key_rep_msg)
+            key_rep_keys = 0;
     }
     _ui_updateFSMEvent(sync_rtx);
     _ui_menuTransition(old, old_sel, back);
@@ -6714,7 +6846,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         else
                         {
                             channel_t *fch = dual_watch_focus_channel();
-                            if (_ui_step_pair(fch, +1)) {
+                            if (_ui_step_pair(fch, +1, msg.long_press)) {
+                                _ui_keyRepeatArm(msg);
                                 _ui_focusChannelChanged(fch, sync_rtx);
                                 vp_announceFrequencies(fch->rx_frequency,
                                                        fch->tx_frequency,
@@ -6734,7 +6867,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         else
                         {
                             channel_t *fch = dual_watch_focus_channel();
-                            if (_ui_step_pair(fch, -1)) {
+                            if (_ui_step_pair(fch, -1, msg.long_press)) {
+                                _ui_keyRepeatArm(msg);
                                 _ui_focusChannelChanged(fch, sync_rtx);
                                 vp_announceFrequencies(fch->rx_frequency,
                                                        fch->tx_frequency,
@@ -8254,11 +8388,19 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     {
                         bool up = (msg.keys & (KEY_UP | KNOB_RIGHT)) != 0;
 
+                        uint32_t st = msg.long_press ? NUM_LONG_STEP : 1u;
+
+                        /* Long press: by 10, again while held */
                         numEdit_stepped(&num_edit);
-                        if (up && ui_state.new_offset < 16777215u)
-                            ui_state.new_offset++;
-                        else if (!up && ui_state.new_offset > 0)
-                            ui_state.new_offset--;
+                        _ui_keyRepeatArm(msg);
+                        if (up)
+                            ui_state.new_offset = (ui_state.new_offset > 16777215u - st)
+                                                      ? 16777215u
+                                                      : ui_state.new_offset + st;
+                        else
+                            ui_state.new_offset = (ui_state.new_offset < st)
+                                                      ? 0u
+                                                      : ui_state.new_offset - st;
                     }
                     else if (msg.keys & KEY_ENTER)
                     {
@@ -8321,11 +8463,19 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     /* GSSI being edited: Up/Down step it */
                     bool up = (msg.keys & (KEY_UP | KNOB_RIGHT)) != 0;
 
+                    uint32_t st = msg.long_press ? NUM_LONG_STEP : 1u;
+
+                    /* Long press: by 10, again while held */
                     numEdit_stepped(&num_edit);
-                    if (up && ui_state.new_offset < 16777215u)
-                        ui_state.new_offset++;
-                    else if (!up && ui_state.new_offset > 0)
-                        ui_state.new_offset--;
+                    _ui_keyRepeatArm(msg);
+                    if (up)
+                        ui_state.new_offset = (ui_state.new_offset > 16777215u - st)
+                                                  ? 16777215u
+                                                  : ui_state.new_offset + st;
+                    else
+                        ui_state.new_offset = (ui_state.new_offset < st)
+                                                  ? 0u
+                                                  : ui_state.new_offset - st;
                 }
                 else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(TETRA_GROUP_MAX);
@@ -8572,6 +8722,20 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                                              : 0)
                                 : (pch->dpmr_called & 0xFFFFu));
                     }
+                }
+                else if (input_isNumberPressed(msg) && !msg.long_press &&
+                         ui_state.menu_selected >= P25_S_NAC &&
+                         dual_watch_focus_channel()->mode == OPMODE_P25)
+                {
+                    /* A digit on the NAC or the talkgroup starts typing */
+                    const channel_t *pch = dual_watch_focus_channel();
+
+                    ui_state.edit_mode = true;
+                    _ui_numEditBegin(
+                        ui_state.menu_selected == P25_S_NAC
+                            ? ((pch->nxdn_src <= 0xFFFu) ? pch->nxdn_src : 0)
+                            : (pch->dpmr_called & 0xFFFFu));
+                    _ui_p25SettingsEdit(msg, sync_rtx);
                 }
                 else if (msg.keys & KEY_ENTER)
                 {
@@ -8898,6 +9062,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             case MENU_CHANNEL_EDIT:
             {
                 channel_t *ech = &ui_state.edit_channel;
+                uint32_t ce_nv, ce_min, ce_max;
                 uint8_t nfields = _ui_channelEditFieldCount(ech);
                 uint8_t field = _ui_channelEditFieldId(ech,
                                                       ui_state.menu_selected);
@@ -8975,9 +9140,12 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     int r = NUM_KEY_OTHER;
                     bool num = _ui_ceNumField(ech, field, &nv, &nmin, &nmax);
 
-                    if (msg.long_press &&
-                        (field == CE_NXDN_SRC || field == CE_NXDN_DST))
-                        step = 100;
+                    /* Long press: 10 at a time, again while held */
+                    if (msg.long_press && num &&
+                        (field == CE_NXDN_RAN || field == CE_NXDN_SRC ||
+                         field == CE_NXDN_DST || field == CE_YSF_RX ||
+                         field == CE_YSF_TX || field == CE_DPMR_CALLED))
+                        step = NUM_LONG_STEP;
                     if (num)
                     {
                         r = _ui_numEditKey(msg, &nv, nmin, nmax, 10);
@@ -9037,6 +9205,18 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     else if (input_isCharPressed(msg))
                         _ui_textInputKeypad(ui_state.new_callsign, maxlen,
                                             msg, true);
+                }
+                else if (!ui_state.edit_mode && !msg.long_press &&
+                         input_isNumberPressed(msg) && _ui_ceIsList(field) &&
+                         _ui_ceNumField(ech, field, &ce_nv, &ce_min,
+                                        &ce_max))
+                {
+                    /* A digit on a numeric row starts typing it */
+                    ui_state.edit_mode = true;
+                    _ui_numEditBegin(ce_nv);
+                    if (_ui_numEditKey(msg, &ce_nv, ce_min, ce_max, 10) ==
+                        NUM_KEY_CHANGED)
+                        _ui_ceSetNum(ech, field, ce_nv);
                 }
                 else if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                 {
@@ -9497,6 +9677,22 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
         if (kbd_lit && _ui_timerElapsed(state.settings.kbd_timer,
                                         now - last_key_tick))
             _ui_setKbdLight(false);
+
+        /*
+         * Up/Down held on a numeric field or a VFO: the long press again,
+         * once no key event waits (a key let go stops it first).
+         */
+        if (key_rep_keys != 0)
+        {
+            if (state.ui_screen != key_rep_screen)
+                key_rep_keys = 0;
+            else if ((now - key_rep_tick) >= KEY_REPEAT_MS &&
+                     evQueue_wrPos == evQueue_rdPos)
+            {
+                key_rep_tick = now;
+                ui_pushEvent(EVENT_KBD, key_rep_msg);
+            }
+        }
 
         /* Up/Down held in a list: repeat the 15-row jump. */
         if (list_rep_key != 0)
