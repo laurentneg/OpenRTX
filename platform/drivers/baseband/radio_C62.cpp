@@ -214,7 +214,12 @@ static bool dvMode(enum opmode mode)
 {
     return (mode == OPMODE_DSTAR) || (mode == OPMODE_NXDN) ||
            (mode == OPMODE_DPMR) || (mode == OPMODE_YSF) ||
-           (mode == OPMODE_DMR);
+           (mode == OPMODE_DMR)
+#ifdef CONFIG_P25_RX
+           /* P25 transmits through dv_link like C4FM */
+           || (mode == OPMODE_P25)
+#endif
+           ;
 }
 
 /*
@@ -223,8 +228,9 @@ static bool dvMode(enum opmode mode)
  * 2700/2400 (0x633) and the samples keep the M17 peak (23000 counts at
  * 2700 Hz), narrow halves the samples. Words from 0x7c0 up gave
  * garbled or no audio on the FT5D (0x7c0, 0x843, 0xf80 tried).
- * DMR uses the C4FM word too, with samples scaled to 1944 Hz, and
- * NXDN 12.5 kHz with samples scaled to 2400 Hz.
+ * DMR uses the C4FM word too, with samples scaled to 1944 Hz, P25
+ * with samples scaled to 1800 Hz, and NXDN 12.5 kHz with samples scaled
+ * to 2400 Hz.
  * The other modes keep 0x582.
  */
 /* NXDN 12.5 kHz (4800 sym/s), from bit 6 of the channel's NXDN byte. */
@@ -238,6 +244,10 @@ static uint16_t dvDeviationWord(void)
 {
     if (radioMode == OPMODE_YSF || radioMode == OPMODE_DMR || dvNxdn96())
         return 0x1633u;
+#ifdef CONFIG_P25_RX
+    if (radioMode == OPMODE_P25)
+        return 0x1633u;
+#endif
     return 0x1582u;
 }
 
