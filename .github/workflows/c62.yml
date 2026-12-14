@@ -5,6 +5,10 @@
 # Retevis C62 firmware: built with the Docker image of scripts/c62 (ListenAI
 # Zephyr fork, fetched by west), as scripts/c62/README.md describes. The
 # artifact holds both images cskburn flashes: zephyr.bin and the DSP image.
+# Default options only: the vocoders (C62_MBE) cannot be distributed in a
+# firmware image, so this build has no D-STAR, NXDN, dPMR, DMR or P25 and
+# nothing is published as a release. Build those modes yourself, see
+# scripts/c62/README.md.
 
 name: "Build C62"
 
@@ -12,7 +16,7 @@ on:
   push:
   pull_request:
 
-# A newer push to the same branch replaces the build (and the pre-release)
+# A newer push to the same branch replaces the build
 concurrency:
   group: c62-${{ github.ref }}
   cancel-in-progress: true
@@ -22,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
-      contents: write # The c62-latest pre-release
+      contents: read
     steps:
       # west wants a workspace folder that holds the OpenRTX checkout. Full
       # history and OpenRTX's release tags: the firmware's version string
@@ -105,19 +109,3 @@ jobs:
           name: openrtx-c62
           path: c62/
           if-no-files-found: error
-
-      # A download for everyone, without a GitHub account and without
-      # expiry: the c62-latest pre-release, replaced at each push to the
-      # c62_full_modes branch, at fixed URLs such as
-      # https://github.com/<owner>/OpenRTX/releases/download/c62-latest/zephyr.bin
-      - name: Publish the c62-latest pre-release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/c62_full_modes'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          gh release delete c62-latest --repo "$REPO" --cleanup-tag --yes || true
-          gh release create c62-latest c62/* --repo "$REPO" \
-              --target "$GITHUB_SHA" --prerelease \
-              --title "C62 latest build ($(git -C OpenRTX describe --tags --always))" \
-              --notes-file c62/FLASHING.txt
