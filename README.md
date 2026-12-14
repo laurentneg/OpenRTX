@@ -54,10 +54,9 @@ Status details, per mode, are in the [user guide](docs/c62-user-guide.md).
 
 ## Quick start
 
-**Get the firmware.** Each push of this branch builds `zephyr.bin` and
-`dsp_firmware.bin` in GitHub Actions, published as the
-[`c62-latest`](https://github.com/laurentneg/OpenRTX/releases/tag/c62-latest)
-pre-release. To build it yourself (Docker only):
+**Build the firmware.** There is no prebuilt release: the digital voice
+modes need AMBE/IMBE vocoders, which cannot be shipped in a distributed
+firmware. Build it yourself, with Docker only:
 
 ```bash
 mkdir c62-ws && cd c62-ws
@@ -67,9 +66,13 @@ docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work \
     openrtx-c62 c62-build -DC62_MBE=ON
 ```
 
-`-DC62_MBE=ON` downloads the mbevocoder (not shipped here) and turns on
-D-STAR, NXDN, dPMR, DMR and P25. Without it the build has FM, AM, SSB,
-C4FM, M17 and TETRA.
+`-DC62_MBE=ON` downloads the mbevocoder while configuring and turns on
+D-STAR, NXDN, dPMR, DMR, P25 and Auto. Without it the firmware has FM,
+AM, USB/LSB, C4FM, M17 and TETRA. A firmware built with the vocoder is
+for your own radio only: do not publish it. Details and offline options:
+[scripts/c62/README.md](scripts/c62/README.md#all-modes-build-with-the-vocoder).
+The images are `OpenRTX/build_c62/zephyr/zephyr.bin` and
+`dsp_firmware.bin`.
 
 **Flash** with [cskburn](https://github.com/LISTENAI/cskburn/releases) over
 the Kenwood programming cable, radio in burn mode (off, hold the lower side

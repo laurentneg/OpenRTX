@@ -6,18 +6,14 @@
 
 # Retevis C62: build, flash, capture RX baseband
 
-## Prebuilt firmware
+## No prebuilt firmware
 
-Every push builds the C62 firmware in GitHub Actions (the "Build C62"
-workflow, with the Docker image below and the default options). The latest
-build of the `c62_full_modes` branch is the
-[`c62-latest`](https://github.com/laurentneg/OpenRTX/releases/tag/c62-latest)
-pre-release, downloadable without a GitHub account:
-[`zephyr.bin`](https://github.com/laurentneg/OpenRTX/releases/download/c62-latest/zephyr.bin),
-[`dsp_firmware.bin`](https://github.com/laurentneg/OpenRTX/releases/download/c62-latest/dsp_firmware.bin),
-their SHA-256 sums and `FLASHING.txt`. Flash them as in section 2.
-Builds of other branches and pull requests are in the `openrtx-c62` artifact
-of their run (a GitHub account is needed to download artifacts).
+The digital voice modes need AMBE/IMBE vocoders, which cannot be shipped
+in a firmware that is distributed. So there is no release: build the
+firmware yourself, with the vocoder option below if you want D-STAR,
+NXDN, dPMR, DMR and P25. Every push still builds the default firmware in
+GitHub Actions (the "Build C62" workflow, without vocoder) to check that
+it compiles.
 
 ## 1. Build with Docker
 
@@ -49,6 +45,34 @@ The outputs are:
 
 Run the same `docker run` command after each code change. The build is
 incremental.
+
+### All modes: build with the vocoder
+
+The default build has FM, AM, USB/LSB, C4FM, M17 and TETRA. Add
+`-DC62_MBE=ON` for D-STAR, NXDN (6.25 and 12.5 kHz), dPMR, DMR, P25 and
+the Auto mode:
+
+```bash
+docker run --rm -it --user "$(id -u):$(id -g)" \
+    -v "$PWD":/work openrtx-c62 c62-build -DC62_MBE=ON
+```
+
+While configuring, CMake downloads the
+[mbevocoder](https://github.com/srcejon/mbevocoder) archive into
+`build_c62/mbe/` and builds it into the firmware; it is not in this
+repository and west does not fetch it. `C62_MBE=ON` turns on
+`C62_DSTAR`, `C62_NXDN`, `C62_DPMR`, `C62_YSF`, `C62_DMR`,
+`C62_DMR_VOICE` and `C62_P25` (P25 transmit included); Auto is built
+when D-STAR, NXDN, C4FM and DMR are all there.
+
+- Offline, or to pin a version: `-DC62_MBE_DIR=/path/to/mbevocoder`
+  (an extracted tree, relative to the repository or absolute), or
+  `-DC62_MBE_URL=<archive URL>` with `-DC62_MBE_REV=<tag>`.
+- CMake remembers the option in `build_c62`: later runs of the plain
+  command keep the vocoder. Pass `-DC62_MBE=OFF` or delete
+  `OpenRTX/build_c62` to go back.
+- The resulting `zephyr.bin` holds the vocoder: keep it for your own
+  radio, do not publish it.
 
 **Build options** go after the image name, for example:
 
