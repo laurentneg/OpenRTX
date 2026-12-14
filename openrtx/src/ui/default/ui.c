@@ -214,8 +214,7 @@ const char *display_items[] =
     "Keypad",
     "Battery Icon",
     "Ch Display",
-    "Header",
-    "Style"
+    "Header"
 };
 
 #ifdef CONFIG_GPS
@@ -430,7 +429,7 @@ static event_t evQueue[MAX_NUM_EVENTS];
 static layout_t layout_full;
 static layout_t layout_slim;
 
-/* Menu layout of the Modern style: 11 px title bar, 6 pt title. */
+/* Menu layout: 11 px title bar, 6 pt title. */
 static void _ui_slimLayout(layout_t *slim, const layout_t *full)
 {
     int16_t up;
@@ -4725,13 +4724,6 @@ static void _ui_toggleHeader(void)
     state.settings.header_set = 1;
 }
 
-static void _ui_toggleStyle(void)
-{
-    state.settings.ui_style = (state.settings.ui_style == UI_STYLE_MODERN)
-                                  ? UI_STYLE_CLASSIC
-                                  : UI_STYLE_MODERN;
-}
-
 /* The callsign of the settings is the default identity's callsign. */
 static void _ui_identityDefaultCall(const char *call)
 {
@@ -7416,9 +7408,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         case D_HEADER:
                             _ui_toggleHeader();
                             break;
-                        case D_STYLE:
-                            _ui_toggleStyle();
-                            break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
                     }
@@ -7460,9 +7449,6 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             break;
                         case D_HEADER:
                             _ui_toggleHeader();
-                            break;
-                        case D_STYLE:
-                            _ui_toggleStyle();
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
@@ -9530,9 +9516,8 @@ bool ui_updateGUI()
         _ui_slimLayout(&layout_slim, &layout_full);
         layout_ready = true;
     }
-    /* Modern menus: the title in an 11 px bar, the rows moved up. */
-    bool slim = ui_theme()->slim_titles &&
-                _ui_slimScreen(last_state.ui_screen);
+    /* Menus: the title in an 11 px bar, the rows moved up. */
+    bool slim = _ui_slimScreen(last_state.ui_screen);
     layout = slim ? layout_slim : layout_full;
     // Draw current GUI page
     switch(last_state.ui_screen)

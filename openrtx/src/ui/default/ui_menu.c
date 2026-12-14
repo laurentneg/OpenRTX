@@ -399,10 +399,6 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
                           ? currentLanguage->headerCompact
                           : currentLanguage->headerFull);
             return 0;
-        case D_STYLE:
-            sniprintf(buf, max_len, "%s",
-                      ui_styleModern() ? "Modern" : "Classic");
-            return 0;
     }
     sniprintf(buf, max_len, "%d", value);
     return 0;

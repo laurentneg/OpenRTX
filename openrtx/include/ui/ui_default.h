@@ -272,8 +272,7 @@ enum displayItems
     D_KBD,
     D_BATTERY,
     D_CH_DISPLAY,
-    D_HEADER,
-    D_STYLE
+    D_HEADER
 };
 
 #ifdef CONFIG_GPS

@@ -160,8 +160,7 @@ void ui_drawRangesList(void)
         if (sel)
             fg = ui_drawSelection((int16_t)y, ROW_H, false);
         if (slot + 1 == t->def)
-            star(7, (int16_t)(y + ROW_H / 2),
-                 (sel && !ui_theme()->sel_stripe) ? fg : star_col);
+            star(7, (int16_t)(y + ROW_H / 2), star_col);
 
         /* Label first, the bounds in what is left. */
         scan_range_label(rg, buf, sizeof(buf));

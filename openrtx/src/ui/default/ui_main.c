@@ -547,8 +547,8 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
     uint16_t base = (uint16_t)(1 + gfx_getFontAscent(fs));
     const channel_t *fch = &last_state.channel;
     const ui_theme_t *th = ui_theme();
-    color_t badge_col = th->badge;
-    color_t badge_fg = color_white;
+    color_t badge_col;
+    color_t badge_fg;
     const char *badge;
     uint16_t x = pad;
     uint16_t right = (uint16_t)(CONFIG_SCREEN_WIDTH - pad);
@@ -558,13 +558,10 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
         last_state.dw_focus_b != last_state.dw_side_b)
         fch = &last_state.dw_channel;
 
-    /* Mode badge, in the colour of the mode with the Modern style */
+    /* Mode badge, in the colour of the mode */
     badge = _ui_modeBadge(fch);
-    if (th->mode_badges)
-    {
-        badge_col = ui_modeColour(fch->mode);
-        badge_fg = th->badge_text;
-    }
+    badge_col = ui_modeColour(fch->mode);
+    badge_fg = th->badge_text;
     {
         uint16_t tw = gfx_getTextWidth(fs, badge);
 
@@ -1212,10 +1209,7 @@ static uint16_t _ui_drawModeChip(uint16_t x, uint16_t y, uint8_t mode,
 {
     const ui_theme_t *th = ui_theme();
 
-    if (th->mode_badges)
-        return _ui_drawChipFg(x, y, ui_modeColour(mode), th->badge_text,
-                              text);
-    return _ui_drawChip(x, y, th->badge, text);
+    return _ui_drawChipFg(x, y, ui_modeColour(mode), th->badge_text, text);
 }
 
 /**
@@ -3444,8 +3438,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     {
         gfx_print((point_t){ (int16_t)x, (int16_t)base1 }, fs,
                   TEXT_ALIGN_LEFT,
-                  ui_theme()->mode_badges ? ui_modeColour(ch->mode)
-                                          : color_white,
+                  ui_modeColour(ch->mode),
                   "%s", mode);
         x = (uint16_t)(x + gfx_getTextWidth(fs, mode) + 5);
     }
@@ -3555,8 +3548,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
         side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
         gfx_print((point_t){ (uint16_t)(pad + side_w + 4), by },
                   FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                  ui_theme()->mode_badges ? ui_modeColour(ch->mode)
-                                          : color_white,
+                  ui_modeColour(ch->mode),
                   "%s", mode_tag);
 #ifdef CONFIG_TETRA
         if (ch->mode == OPMODE_TETRA)
