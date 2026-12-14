@@ -1,12 +1,12 @@
 ---
 name: c62-ui
-description: Work on the C62 user interface of OpenRTX (branch ui-refonte): compact header, Modern style, dual watch panels, caller card, contacts database, identities, spectrum analyser, emulator captures. Use before any UI change on the C62.
+description: Work on the C62 user interface of OpenRTX (branch c62_full_modes): compact header, mode colours, dual watch panels, caller card, contacts database, identities, spectrum analyser, emulator captures. Use before any UI change on the C62.
 ---
 
-# C62 user interface (ui-refonte)
+# C62 user interface
 
-Load `c62-workflow` too. Worktree: `/home/laurent/OpenRTX-ui`, branch
-`ui-refonte`.
+Load `c62-workflow` too. Branch `c62_full_modes` (it merges the former
+`ui-refonte` work).
 
 ## State
 
@@ -18,7 +18,7 @@ Load `c62-workflow` too. Worktree: `/home/laurent/OpenRTX-ui`, branch
 | 4 | Caller card + "last heard" line | Flashed, not tested on the air |
 | 5 | Contacts database (13,032 + 96 edits journal) | Flashed; database not imported on the radio |
 | 6 | Named identities (8) | Flashed |
-| 7 | Style Classic / Modern (`ui_theme.c`) | Flashed |
+| 7 | Modern style (`ui_theme.c`); Classic removed 14 Dec | Flashed |
 | 15-16 | Spectrum keys reworked (df99ed93), memory spectrum | 7cb024f7 flashed 11 Dec, validated |
 | 16-24 | Scan (VFO ranges, banks, Skip scan, Menu > Scan), list navigation, CH n entry | 7cb024f7 flashed 11 Dec, validated |
 | 32 | Apps: Sonde M20, KISS TNC; M17 identity; screen buffer in PSRAM | Built (8722d232), not flashed |
@@ -35,7 +35,7 @@ Load `c62-workflow` too. Worktree: `/home/laurent/OpenRTX-ui`, branch
 - `openrtx/src/ui/default/ui.c` (key handling, menus), `ui_main.c`
   (main screens, header, caller card), `ui_menu.c` (menus, channel editor,
   Digital pages), `ui_contacts.c`, `ui_identities.c`, `ui_theme.c` (all
-  colours, one table per style).
+  colours, one table).
 - `openrtx/src/core/contacts.c`; `scripts/c62_contacts.py` (+
   `test_c62_contacts.py`); `scripts/c62_chirp.py` (`Identity` column,
   images v4-v8).
@@ -52,8 +52,8 @@ Load `c62-workflow` too. Worktree: `/home/laurent/OpenRTX-ui`, branch
    `contacts_journal.bin`, `identities.bin`).
 2. Screenshots before/after into `captures/<feature>/`, with a
    `comparaison.png` / `planche.png` board for Laurent.
-3. Classic style must stay pixel-identical when a Modern-only change is
-   made: compare emulator captures.
+3. Compare emulator captures before and after: only the screen touched
+   may change.
 4. Unit tests: `meson test -C build_linux` (`Contacts Test`, `Identity
    Test`), `python3 scripts/test_c62_contacts.py`, `test_c62_chirp.py`.
 5. On the radio: the screens touched, in each mode and in dual watch.

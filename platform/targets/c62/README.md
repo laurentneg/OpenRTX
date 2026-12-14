@@ -179,13 +179,13 @@ An `import` without `--from` erases the whole partition, contacts
 included. Read the partition first and pass it with `--from`, or write
 the contacts again afterwards.
 
-## Display style
+## Display
 
-Settings > Display > Style picks Classic (the default look) or Modern.
-Modern uses the compact header unless Header was set in the menu,
-colours badges and edges by mode (DMR violet, NXDN green, C4FM cyan,
-D-STAR yellow, M17 pink, dPMR blue, TETRA brick, analog grey), and
-marks the selected menu row with an orange stripe. All colours are in
+The header is compact (mode badge and S-meter in an 11 px bar) unless
+Settings > Display > Header is set to Full. Badges and edges take the
+colour of their mode (DMR violet, NXDN green, C4FM cyan, D-STAR yellow,
+M17 pink, dPMR blue, TETRA brick, analog grey) and an orange stripe
+marks the selected menu row. All colours are in
 `openrtx/src/ui/default/ui_theme.c`.
 
 ## Identities
