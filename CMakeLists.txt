@@ -150,6 +150,7 @@ target_sources(app
     openrtx/src/ui/default/ui_ranges.c
     openrtx/src/ui/default/ui_apps.c
     openrtx/src/ui/default/ui_banks.c
+    openrtx/src/ui/default/ui_numedit.c
     openrtx/src/ui/default/ui_theme.c
     openrtx/src/ui/default/ui_menu.c
     openrtx/src/ui/default/ui_strings.c

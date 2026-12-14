@@ -94,6 +94,7 @@ ui_src_default = ['openrtx/src/ui/default/ui.c',
                   'openrtx/src/ui/default/ui_ranges.c',
                   'openrtx/src/ui/default/ui_apps.c',
                   'openrtx/src/ui/default/ui_banks.c',
+                  'openrtx/src/ui/default/ui_numedit.c',
                   'openrtx/src/ui/default/ui_theme.c',
                   'openrtx/src/ui/default/ui_menu.c',
                   'openrtx/src/ui/default/ui_strings.c']
@@ -1420,6 +1421,12 @@ scan_ranges_test = executable('scan_ranges_test',
                                          'tests/unit/scan_ranges.cpp'],
                               kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Numeric entry of the UI (tests/unit/num_edit.cpp)
+num_edit_test = executable('num_edit_test',
+                           sources : ['openrtx/src/ui/default/ui_numedit.c',
+                                      'tests/unit/num_edit.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan decisions (tests/unit/scan_fsm.cpp)
 scan_fsm_test = executable('scan_fsm_test',
                            sources : ['openrtx/src/core/scan_fsm.c',
@@ -1494,6 +1501,7 @@ test('Sonde M20 Test',       sonde_m20_test)
 test('AFSK KISS Test',       afsk_kiss_test)
 test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
+test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)
