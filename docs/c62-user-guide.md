@@ -1,7 +1,7 @@
 # OpenRTX on the Retevis C62: user guide
 
 This guide covers the OpenRTX firmware for the Retevis C62 as built from the
-`ui-refonte` branch (December 2026, up to commit `c677368c`). It describes the keys, the screens and
+`c62_full_modes` branch (December 2026). It describes the keys, the screens and
 every operating mode. Build and flash steps are in
 `scripts/c62/README.md`; the day-to-day test log is `SUIVI.md` (French).
 
@@ -54,17 +54,17 @@ the 1750 Hz tone: holding it neither starts a scan nor copies a VFO.
 
 *Settings > Display > Header*:
 
-- **Full** (default): the original layout, S-meter at the bottom.
-- **Compact**: an 11-pixel bar at the top with the mode badge (FM, NFM, AM,
+- **Compact** (default): an 11-pixel bar at the top with the mode badge (FM, NFM, AM,
   USB, LSB, DMR, NXDN, C4FM, DSTR, dPMR, M17, TETRA, AUTO), an 8-bar
   S-meter (white up to S9, red above), the value (S0…S9, S9+10…), the
   squelch level as a yellow line under the bars, the lock and the battery.
   The frequency gets the freed space.
+- **Full**: the original layout, S-meter at the bottom.
 
-*Settings > Display > Style*: **Classic** (default) or **Modern**. Modern
-uses the compact header, colours each mode (DMR purple, NXDN green, C4FM
-cyan, D-STAR yellow, M17 pink, dPMR blue, TETRA brick, FM grey), orange for
-the PTT side and the selected line, red for TX.
+Each mode has its colour (DMR purple, NXDN green, C4FM cyan, D-STAR
+yellow, M17 pink, dPMR blue, TETRA brick, FM grey) on the mode badge and
+the caller card; orange marks the PTT side and the selected line, red
+TX. All colours are in `openrtx/src/ui/default/ui_theme.c`.
 
 ### Long channel labels
 
