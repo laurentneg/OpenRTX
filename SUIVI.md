@@ -3,7 +3,8 @@
 Fichier de reprise : ce qui a été demandé, ce qui est fait, ce qui reste à
 tester. Mettre à jour à chaque essai sur la radio.
 
-- Machine : Linux, dépôt `~/OpenRTX`, branche `c62_tetra_f4alt_spectrum_am`.
+- Machine : Linux, dépôt `~/OpenRTX`, branche `c62_full_modes` (réunit
+  `ui-refonte-wip-laurent-20261213` et `c62_tetra_f4alt_spectrum_am`, 14/12).
 - Build : depuis `~`, `sudo docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work openrtx-c62 c62-build -DC62_MBE=ON`
 - Flash (radio en mode burn) :
   `sudo cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x100000 OpenRTX/build_c62/zephyr/dsp_firmware.bin 0x000000 OpenRTX/build_c62/zephyr/zephyr.bin`
@@ -1834,3 +1835,17 @@ Banc : « D-STAR » → message → « F4ABC > CQCQCQ ». Build OK.
   l'ordre et exacts. Build OK.
 - À tester : VW vers le FT5D et OpenWebRX (OpenWebRX saute les 3
   premiers blocs de la 1re trame, sans effet).
+
+**14/12, branche `c62_full_modes`.** Une seule branche pour tout le
+travail C62 : `ui-refonte-wip-laurent-20261213` (3e1cdd6f) + le dump
+baseband désactivé par défaut de `c62_tetra_f4alt_spectrum_am`
+(91672a06) ; le reste de cette branche y était déjà (cherry-picks). Les
+branches `c62_tetra_f4alt_spectrum` (AFC TETRA) et `test_enhance_am`
+(USB/LSB, limites de fréquence) sont remplacées par des versions plus
+récentes. Style Classique supprimé : l'IHM moderne est la seule
+(Réglages > Affichage > Style disparaît, en-tête compact par défaut tant
+que Header n'est pas choisi, bits de réglage gardés en réserve). README
+réécrit pour le C62, docs mises à jour, publication de C62 Studio sur
+GitHub Pages (workflow `c62-studio-pages.yml`), pré-version
+`c62-latest` construite depuis `c62_full_modes`. Build C62 complet
+(`-DC62_MBE=ON`) : FLASH 77,1 %, RAM 71,3 %. Non flashé.

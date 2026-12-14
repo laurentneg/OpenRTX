@@ -21,6 +21,7 @@ every operating mode. Build and flash steps are in
 | dPMR | yes | yes | Untested |
 | C4FM (YSF) | yes | yes | DN working; repeater RX works on a strong enough signal; *VW/V1 without audio on OpenWebRX* |
 | DMR Tier I/II (direct) | yes | yes | *Not working in the current build* |
+| P25 Phase 1 | yes | yes | RX working; TX deviation fixed 14 Dec, to be confirmed on the air |
 | M17 | yes | yes | Working (frozen) |
 | TETRA (TMO and DMO) | yes | no | Working (frozen) |
 | Auto (multi-mode detect) | yes | in the detected mode | Validated |
