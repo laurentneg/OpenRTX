@@ -539,6 +539,11 @@ void spectrum_hop(rtxStatus_t *st)
     if (freq == 0 || !freq_in_band(freq))
     {
         write_sample(seen, index, SPECTRUM_FLOOR_DBM);
+        /*
+         * Let the other threads run: a list with nothing to probe (all
+         * excluded) would else spin the RTX thread and hang the radio.
+         */
+        delayMs(1);
         return;
     }
 
