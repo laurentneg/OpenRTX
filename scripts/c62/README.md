@@ -58,7 +58,8 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 ```
 
 While configuring, CMake downloads the
-[mbevocoder](https://github.com/srcejon/mbevocoder) archive into
+[mbevocoder](https://github.com/srcejon/mbevocoder) archive
+(<https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz>) into
 `build_c62/mbe/` and builds it into the firmware; it is not in this
 repository and west does not fetch it. `C62_MBE=ON` turns on
 `C62_DSTAR`, `C62_NXDN`, `C62_DPMR`, `C62_YSF`, `C62_DMR`,
