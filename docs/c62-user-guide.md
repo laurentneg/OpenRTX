@@ -188,7 +188,8 @@ Text entry: the cursor starts after the last character. A key appends,
 P2 deletes one character. Frequencies: Enter accepts the digits typed so
 far and fills the missing zeros.
 
-Numbers (IDs, talkgroups, colour codes, C4FM DG-IDs, NXDN RAN, P25 NAC),
+Numbers (IDs, talkgroups, colour codes, C4FM DG-IDs, NXDN RAN, P25 NAC,
+M17 CAN, TETRA ISSI and GSSIs),
 in the settings and the channel editor: Enter, then Up/Down to step or
 the keypad to type. The first digit replaces the value, the next ones
 are added. A digit that would go past the field's maximum is refused
