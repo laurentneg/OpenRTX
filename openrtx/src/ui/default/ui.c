@@ -2907,6 +2907,10 @@ static bool _ui_ceNumField(const channel_t *ch, uint8_t field, uint32_t *v,
             *v = ch->ysf_tx_dgid;
             *max = 127;
             return true;
+        case CE_M17_CAN:
+            *v = ch->m17.txCan;
+            *max = 15;
+            return true;
 #ifdef CONFIG_DMR
         case CE_DMR_CC:
             *v = _ui_dmrFlags(ch) & 15u;
@@ -2941,6 +2945,10 @@ static void _ui_ceSetNum(channel_t *ch, uint8_t field, uint32_t v)
             break;
         case CE_YSF_TX:
             ch->ysf_tx_dgid = (uint8_t) v;
+            break;
+        case CE_M17_CAN:
+            ch->m17.txCan = (uint8_t) v;
+            ch->m17.rxCan = (uint8_t) v;
             break;
 #ifdef CONFIG_DMR
         case CE_DMR_CC:
@@ -7779,7 +7787,26 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             }
                             break;
                         case M17_CAN:
-                            if(msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
+                        {
+                            /* Typed (0 to 15) or Up/Down */
+                            channel_t *mch = dual_watch_focus_channel();
+                            uint32_t can = mch->m17.txCan;
+                            int r = NUM_KEY_OTHER;
+
+                            if (mch->mode == OPMODE_M17)
+                                r = _ui_numEditKey(msg, &can, 0, 15, 10);
+                            if (r == NUM_KEY_CHANGED || r == NUM_KEY_CANCEL)
+                            {
+                                mch->m17.txCan = (uint8_t) can;
+                                mch->m17.rxCan = (uint8_t) can;
+                                _ui_storeFocusM17(mch, sync_rtx);
+                            }
+                            if (r != NUM_KEY_OTHER)
+                            {
+                                if (r != NUM_KEY_CHANGED)
+                                    ui_state.edit_mode = false;
+                            }
+                            else if(msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
                                 _ui_changeM17Can(-1, sync_rtx);
                             else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                                 _ui_changeM17Can(+1, sync_rtx);
@@ -7788,6 +7815,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             else if(msg.keys & KEY_ESC)
                                 ui_state.edit_mode = false;
                             break;
+                        }
                         case M17_CAN_RX:
                             if(msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT ||
                                 (ui_state.edit_mode &&
@@ -7810,6 +7838,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     {
                         // Enable edit mode
                         ui_state.edit_mode = true;
+                        if (ui_state.menu_selected == M17_CAN)
+                            _ui_numEditBegin(
+                                dual_watch_focus_channel()->m17.txCan);
 
                         if(ui_state.menu_selected == M17_METATEXT)
                         {
@@ -8147,6 +8178,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             {
                                 ui_state.new_offset = tch->tetra.issi;
                                 ui_state.input_position = 0;
+                                _ui_numEditBegin(tch->tetra.issi);
                             }
                             else
                             {
@@ -8171,8 +8203,26 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     }
                     else if (input_isNumberPressed(msg))
                     {
-                        _ui_numberInputKeypad(&ui_state.new_offset, msg);
-                        ui_state.input_position += 1;
+                        /* 24 bits; past them, refused with a bubble */
+                        uint32_t v = ui_state.new_offset;
+
+                        if (_ui_numEditKey(msg, &v, 0, 16777215u, 10) ==
+                            NUM_KEY_CHANGED)
+                        {
+                            ui_state.new_offset = v;
+                            ui_state.input_position += 1;
+                        }
+                    }
+                    else if (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_DOWN |
+                                         KNOB_LEFT))
+                    {
+                        bool up = (msg.keys & (KEY_UP | KNOB_RIGHT)) != 0;
+
+                        numEdit_stepped(&num_edit);
+                        if (up && ui_state.new_offset < 16777215u)
+                            ui_state.new_offset++;
+                        else if (!up && ui_state.new_offset > 0)
+                            ui_state.new_offset--;
                     }
                     else if (msg.keys & KEY_ENTER)
                     {
@@ -8200,6 +8250,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         ui_state.new_offset =
                             state.tetra_groups[ui_state.menu_selected].gssi;
                         ui_state.input_position = 0;
+                        _ui_numEditBegin(ui_state.new_offset);
                     }
                     else if (msg.keys & KEY_ENTER)
                     {
@@ -8226,6 +8277,19 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         _ui_textInputKeypad(ui_state.new_channel_name,
                                             TETRA_GROUP_NAME_SIZE - 1,
                                             msg, false);
+                }
+                else if (ui_state.edit_mode &&
+                         (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_DOWN |
+                                      KNOB_LEFT)))
+                {
+                    /* GSSI being edited: Up/Down step it */
+                    bool up = (msg.keys & (KEY_UP | KNOB_RIGHT)) != 0;
+
+                    numEdit_stepped(&num_edit);
+                    if (up && ui_state.new_offset < 16777215u)
+                        ui_state.new_offset++;
+                    else if (!up && ui_state.new_offset > 0)
+                        ui_state.new_offset--;
                 }
                 else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     _ui_menuUp(TETRA_GROUP_MAX);
@@ -8268,8 +8332,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     }
                     else if (input_isNumberPressed(msg))
                     {
-                        _ui_numberInputKeypad(&ui_state.new_offset, msg);
-                        ui_state.input_position += 1;
+                        uint32_t v = ui_state.new_offset;
+
+                        if (_ui_numEditKey(msg, &v, 0, 16777215u, 10) ==
+                            NUM_KEY_CHANGED)
+                        {
+                            ui_state.new_offset = v;
+                            ui_state.input_position += 1;
+                        }
                     }
                 }
                 else if ((msg.keys & KEY_F2) &&
@@ -8309,6 +8379,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     ui_state.new_offset =
                         state.tetra_groups[ui_state.menu_selected].gssi;
                     ui_state.input_position = 0;
+                    _ui_numEditBegin(ui_state.new_offset);
                 }
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(SETTINGS_TETRA);
@@ -9048,6 +9119,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         case CE_TETRA_LIST:
                         case CE_MODE:
                             ui_state.edit_mode = !ui_state.edit_mode;
+                            if (ui_state.edit_mode && field == CE_M17_CAN)
+                                _ui_numEditBegin(ech->m17.txCan);
                             break;
                         case CE_BANKS:
                             ui_bnk.chk_pos = 0;
