@@ -72,6 +72,7 @@
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
 #include "ui/ui_ranges.h"
+#include "ui/ui_numedit.h"
 #include "ui/ui_banks.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_apps.h"
@@ -1223,6 +1224,80 @@ static void _ui_menuUp(uint8_t menu_entries);
 static void _ui_menuDown(uint8_t menu_entries);
 static void _ui_textInputConfirm(char *buf);
 
+/*
+ * Numeric fields (IDs, talkgroups, colour codes, DG-IDs, RAN, NAC): one
+ * way to type them, everywhere. Up/Down step as before; a digit typed
+ * replaces the value, the next ones are appended; a value past the
+ * field's maximum is refused with a bubble ("Max ..."), the value kept;
+ * Enter takes the value, or refuses one under the minimum ("Min ...");
+ * Esc puts back the value the edit started with.
+ */
+enum { NUM_KEY_OTHER = 0, NUM_KEY_CHANGED, NUM_KEY_DONE, NUM_KEY_CANCEL };
+
+static numEdit_t num_edit;
+
+static char      num_bubble[24];
+static long long num_bubble_end;
+#define NUM_BUBBLE_MS 1500
+
+static void _ui_numEditBegin(uint32_t v)
+{
+    numEdit_begin(&num_edit, v);
+}
+
+static void _ui_numBubble(const char *what, uint32_t v, uint8_t base)
+{
+    if (base == 16)
+        sniprintf(num_bubble, sizeof(num_bubble), "%s %03lX", what,
+                  (unsigned long) v);
+    else
+        sniprintf(num_bubble, sizeof(num_bubble), "%s %lu", what,
+                  (unsigned long) v);
+    num_bubble_end = getTick() + NUM_BUBBLE_MS;
+}
+
+/**
+ * \brief One key of a numeric field being edited.
+ *
+ * @param msg: the key.
+ * @param v: the value shown, updated by a digit or by Esc.
+ * @param min, max: the field's bounds.
+ * @param base: 10, or 16 (digits 0 to 9 typed, A to F by Up/Down).
+ * @return NUM_KEY_CHANGED (a digit, *v new), NUM_KEY_DONE (Enter, *v in
+ * bounds), NUM_KEY_CANCEL (Esc, *v back to the start), or NUM_KEY_OTHER
+ * (anything else: Up/Down, which the caller steps, start a new number).
+ */
+static int _ui_numEditKey(kbd_msg_t msg, uint32_t *v, uint32_t min,
+                          uint32_t max, uint8_t base)
+{
+    if (msg.keys & KEY_ESC)
+    {
+        *v = numEdit_cancel(&num_edit);
+        return NUM_KEY_CANCEL;
+    }
+    if (msg.keys & KEY_ENTER)
+    {
+        if (numEdit_enter(*v, min) != NUM_EDIT_OK)
+        {
+            _ui_numBubble("Min", min, base);
+            return NUM_KEY_OTHER;
+        }
+        return NUM_KEY_DONE;
+    }
+    if (input_isNumberPressed(msg))
+    {
+        if (numEdit_digit(&num_edit, v, input_getPressedNumber(msg), max,
+                          base) != NUM_EDIT_OK)
+        {
+            _ui_numBubble("Max", max, base);
+            return NUM_KEY_OTHER;
+        }
+        return NUM_KEY_CHANGED;
+    }
+    numEdit_stepped(&num_edit);
+    return NUM_KEY_OTHER;
+}
+
 /**
  * Snapshot the edit-focus VFO (A or B) for later restore from MEM.
  */
@@ -1949,6 +2024,56 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
         cps_writeChannel(*ch, _ui_focusMemSlot());
 }
 
+/*
+ * The numeric rows of the digital pages: NXDN RAN (0 to 63) and called
+ * ID (0 to 65519), C4FM DG-ID RX and TX (0 to 127). The own IDs are the
+ * identity's, picked with Up/Down.
+ */
+static bool _ui_dvNumField(const ui_state_t *ui, uint32_t *v, uint32_t *min,
+                           uint32_t *max)
+{
+    const channel_t *ch = dual_watch_focus_channel();
+
+    *min = 0;
+    if (ui->dv_page == 2 && ui->menu_selected == 0)
+    {
+        *v = ch->nxdn_ran;
+        *max = 63;
+    }
+    else if (ui->dv_page == 2 && ui->menu_selected == 2)
+    {
+        *v = ch->nxdn_dst;
+        *max = 65519;
+    }
+    else if (ui->dv_page == 4 && ui->menu_selected < 2)
+    {
+        *v = ui->menu_selected ? ch->ysf_tx_dgid : ch->ysf_rx_dgid;
+        *max = 127;
+    }
+    else
+        return false;
+    return true;
+}
+
+static void _ui_dvSetNum(const ui_state_t *ui, uint32_t v, bool *sync_rtx)
+{
+    channel_t *ch = dual_watch_focus_channel();
+
+    if (ui->dv_page == 2 && ui->menu_selected == 0)
+        ch->nxdn_ran = (uint8_t) v;
+    else if (ui->dv_page == 2 && ui->menu_selected == 2)
+        ch->nxdn_dst = (uint16_t) v;
+    else if (ui->dv_page == 4 && ui->menu_selected == 0)
+        ch->ysf_rx_dgid = (uint8_t) v;
+    else if (ui->dv_page == 4 && ui->menu_selected == 1)
+        ch->ysf_tx_dgid = (uint8_t) v;
+    else
+        return;
+    _ui_focusChannelChanged(ch, sync_rtx);
+    if (_ui_focusIsMem())
+        cps_writeChannel(*ch, _ui_focusMemSlot());
+}
+
 static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
 {
     int rows = _ui_dvPageRows(ui_state.dv_page);
@@ -1980,44 +2105,18 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
 
     if (ui_state.edit_mode)
     {
-        if (ui_state.dv_page == 2 && ui_state.menu_selected != 1 &&
-            ui_state.menu_selected <= 2 && input_isNumberPressed(msg))
-        {
-            channel_t *ch = dual_watch_focus_channel();
-            unsigned digit = input_getPressedNumber(msg);
-            unsigned long cur = 0;
-            unsigned long max = 63;
+        uint32_t nv, nmin, nmax;
 
-            if (ui_state.menu_selected == 0)
-                cur = ch->nxdn_ran;
-            else if (ui_state.menu_selected == 1)
-            {
-                cur = ch->nxdn_src;
-                max = 65519;
-            }
-            else
-            {
-                cur = ch->nxdn_dst;
-                max = 65519;
-            }
-            if (ui_state.input_position == 0)
-                cur = digit;
-            else
-            {
-                cur = cur * 10u + digit;
-                if (cur > max)
-                    cur = digit;
-            }
-            ui_state.input_position = 1;
-            if (ui_state.menu_selected == 0)
-                ch->nxdn_ran = (uint8_t) cur;
-            else if (ui_state.menu_selected == 1)
-                ch->nxdn_src = (uint16_t) cur;
-            else
-                ch->nxdn_dst = (uint16_t) cur;
-            _ui_focusChannelChanged(ch, sync_rtx);
-            if (_ui_focusIsMem())
-                cps_writeChannel(*ch, _ui_focusMemSlot());
+        if (_ui_dvNumField(&ui_state, &nv, &nmin, &nmax))
+        {
+            int r = _ui_numEditKey(msg, &nv, nmin, nmax, 10);
+
+            if (r == NUM_KEY_CHANGED || r == NUM_KEY_CANCEL)
+                _ui_dvSetNum(&ui_state, nv, sync_rtx);
+            if (r == NUM_KEY_DONE || r == NUM_KEY_CANCEL)
+                ui_state.edit_mode = false;
+            if (r != NUM_KEY_OTHER)
+                return;
         }
         if (msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
             dir = 1;
@@ -2029,10 +2128,7 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
             ui_state.menu_selected == 2)
             dir *= 100;
         if (dir != 0)
-        {
-            ui_state.input_position = 0;
             _ui_dvStepNumber(&ui_state, dir, sync_rtx);
-        }
         return;
     }
 
@@ -2050,9 +2146,11 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
     }
     else if (msg.keys & KEY_ENTER)
     {
+        uint32_t nv, nmin, nmax;
+
         ui_state.edit_mode = true;
-        if (ui_state.dv_page == 2 && ui_state.menu_selected <= 2)
-            ui_state.input_position = 0;
+        if (_ui_dvNumField(&ui_state, &nv, &nmin, &nmax))
+            _ui_numEditBegin(nv);
         if (_ui_dvTextField(&ui_state))
         {
             channel_t *ch = dual_watch_focus_channel();
@@ -2135,39 +2233,35 @@ static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
 {
     channel_t *ch = dual_watch_focus_channel();
     bool cc = ui_state.menu_selected == DMR_S_CC;
+    uint32_t v = cc ? (uint32_t) (_ui_dmrFlags(ch) & 15u)
+                    : (uint32_t) (ch->dpmr_called & DMR_ID_MAX);
     int dir = 0;
+    int r;
 
-    if (ch->mode != OPMODE_DMR || (msg.keys & (KEY_ENTER | KEY_ESC)))
+    if (ch->mode != OPMODE_DMR)
     {
         ui_state.edit_mode = false;
         return;
     }
-    if (input_isNumberPressed(msg))
+    r = _ui_numEditKey(msg, &v, cc ? 0 : 1, cc ? 15 : DMR_ID_MAX, 10);
+    if (r == NUM_KEY_CHANGED || r == NUM_KEY_CANCEL)
     {
-        unsigned long max = cc ? 15ul : DMR_ID_MAX;
-        unsigned long cur = cc ? (unsigned long) (_ui_dmrFlags(ch) & 15u)
-                               : (unsigned long) (ch->dpmr_called &
-                                                  DMR_ID_MAX);
-        unsigned long d = input_getPressedNumber(msg);
-
-        cur = (ui_state.input_position == 0) ? d : cur * 10ul + d;
-        if (cur > max)
-            cur = d;
-        ui_state.input_position = 1;
         if (cc)
-            ch->nxdn_96 = (uint8_t) ((_ui_dmrFlags(ch) & 0xF0u) | cur);
+            ch->nxdn_96 = (uint8_t) ((_ui_dmrFlags(ch) & 0xF0u) | v);
         else
-            ch->dpmr_called = (uint32_t) cur;
+            ch->dpmr_called = v;
         _ui_dmrFocusSave(ch, sync_rtx);
-        return;
     }
+    if (r == NUM_KEY_DONE || r == NUM_KEY_CANCEL)
+        ui_state.edit_mode = false;
+    if (r != NUM_KEY_OTHER)
+        return;
     if (msg.keys & (KEY_UP | KNOB_RIGHT))
         dir = 1;
     else if (msg.keys & (KEY_DOWN | KNOB_LEFT))
         dir = -1;
     if (dir == 0)
         return;
-    ui_state.input_position = 0;
     if (cc)
     {
         uint8_t f = _ui_dmrFlags(ch);
@@ -2185,7 +2279,8 @@ static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
  * Settings > Digital > P25, NAC or talkgroup of the channel in use (a
  * VFO's too). The NAC: hexadecimal digits typed (0 to 9; A to F with
  * Up/Down), 000 for any NAC (transmitting $293). The talkgroup:
- * decimal, 1 to 65535. Enter or Esc ends; a memory channel is saved.
+ * decimal, 1 to 65535. Enter takes the value, Esc puts the old one
+ * back; a memory channel is saved.
  */
 static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
 {
@@ -2194,27 +2289,23 @@ static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
     uint32_t v = nac ? ((ch->nxdn_src <= 0xFFFu) ? ch->nxdn_src : 0)
                      : (ch->dpmr_called & 0xFFFFu);
     int dir = 0;
+    int r;
 
-    if (ch->mode != OPMODE_P25 || (msg.keys & (KEY_ENTER | KEY_ESC)))
+    if (ch->mode != OPMODE_P25)
     {
         ui_state.edit_mode = false;
         return;
     }
-    if (input_isNumberPressed(msg))
+    r = _ui_numEditKey(msg, &v, nac ? 0 : 1, nac ? 0xFFFu : 65535u,
+                       nac ? 16 : 10);
+    if (r == NUM_KEY_DONE)
     {
-        uint32_t d = input_getPressedNumber(msg);
-
-        if (nac)
-            v = (ui_state.input_position == 0) ? d : ((v << 4) | d) & 0xFFFu;
-        else
-        {
-            v = (ui_state.input_position == 0) ? d : v * 10u + d;
-            if (v > 65535u)
-                v = d;
-        }
-        ui_state.input_position = 1;
+        ui_state.edit_mode = false;
+        return;
     }
-    else
+    if (r == NUM_KEY_CANCEL)
+        ui_state.edit_mode = false;
+    else if (r == NUM_KEY_OTHER)
     {
         if (msg.keys & (KEY_UP | KNOB_RIGHT))
             dir = 1;
@@ -2224,7 +2315,6 @@ static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
             return;
         if (msg.long_press && !nac)
             dir *= 100;
-        ui_state.input_position = 0;
         if (nac)
             v = (v + 0x1000u + (uint32_t) dir) & 0xFFFu;
         else
@@ -2785,6 +2875,84 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_DMR_TG || field == CE_DMR_LIST ||
            field == CE_IDENTITY || field == CE_POWER ||
            field == CE_FM_CTCSS || field == CE_FM_CTCSS_EN;
+}
+
+/*
+ * The channel editor's numeric rows, typed or stepped: NXDN RAN, source
+ * and called IDs, C4FM DG-IDs, DMR colour code and talkgroup.
+ */
+static bool _ui_ceNumField(const channel_t *ch, uint8_t field, uint32_t *v,
+                           uint32_t *min, uint32_t *max)
+{
+    *min = 0;
+    switch (field)
+    {
+        case CE_NXDN_RAN:
+            *v = ch->nxdn_ran;
+            *max = 63;
+            return true;
+        case CE_NXDN_SRC:
+            *v = ch->nxdn_src;
+            *max = 65519;
+            return true;
+        case CE_NXDN_DST:
+            *v = ch->nxdn_dst;
+            *max = 65519;
+            return true;
+        case CE_YSF_RX:
+            *v = ch->ysf_rx_dgid;
+            *max = 127;
+            return true;
+        case CE_YSF_TX:
+            *v = ch->ysf_tx_dgid;
+            *max = 127;
+            return true;
+#ifdef CONFIG_DMR
+        case CE_DMR_CC:
+            *v = _ui_dmrFlags(ch) & 15u;
+            *max = 15;
+            return true;
+        case CE_DMR_TG:
+            *v = ch->dpmr_called & DMR_ID_MAX;
+            *min = 1;
+            *max = DMR_ID_MAX;
+            return true;
+#endif
+        default:
+            return false;
+    }
+}
+
+static void _ui_ceSetNum(channel_t *ch, uint8_t field, uint32_t v)
+{
+    switch (field)
+    {
+        case CE_NXDN_RAN:
+            ch->nxdn_ran = (uint8_t) v;
+            break;
+        case CE_NXDN_SRC:
+            ch->nxdn_src = (uint16_t) v;
+            break;
+        case CE_NXDN_DST:
+            ch->nxdn_dst = (uint16_t) v;
+            break;
+        case CE_YSF_RX:
+            ch->ysf_rx_dgid = (uint8_t) v;
+            break;
+        case CE_YSF_TX:
+            ch->ysf_tx_dgid = (uint8_t) v;
+            break;
+#ifdef CONFIG_DMR
+        case CE_DMR_CC:
+            ch->nxdn_96 = (uint8_t) ((_ui_dmrFlags(ch) & 0xF0u) | (v & 15u));
+            break;
+        case CE_DMR_TG:
+            ch->dpmr_called = v;
+            break;
+#endif
+        default:
+            break;
+    }
 }
 
 /*
@@ -8286,10 +8454,16 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                          ui_state.menu_selected >= P25_S_NAC)
                 {
                     /* Typed, or Up/Down; Enter or Esc ends */
-                    if (dual_watch_focus_channel()->mode == OPMODE_P25)
+                    const channel_t *pch = dual_watch_focus_channel();
+
+                    if (pch->mode == OPMODE_P25)
                     {
                         ui_state.edit_mode = true;
-                        ui_state.input_position = 0;
+                        _ui_numEditBegin(
+                            ui_state.menu_selected == P25_S_NAC
+                                ? ((pch->nxdn_src <= 0xFFFu) ? pch->nxdn_src
+                                                             : 0)
+                                : (pch->dpmr_called & 0xFFFFu));
                     }
                 }
                 else if (msg.keys & KEY_ENTER)
@@ -8367,7 +8541,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             if (fch->mode != OPMODE_DMR)
                                 break;
                             ui_state.edit_mode = true;
-                            ui_state.input_position = 0;
+                            _ui_numEditBegin(
+                                ui_state.menu_selected == DMR_S_CC
+                                    ? (uint32_t) (_ui_dmrFlags(fch) & 15u)
+                                    : (uint32_t) (fch->dpmr_called &
+                                                  DMR_ID_MAX));
                             break;
                         case DMR_S_CONTACTS:
                             ui_state.menu_selected = 0;
@@ -8686,61 +8864,29 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 else if (ui_state.edit_mode && _ui_ceIsList(field))
                 {
                     int step = 1;
+                    uint32_t nv, nmin, nmax;
+                    int r = NUM_KEY_OTHER;
+                    bool num = _ui_ceNumField(ech, field, &nv, &nmin, &nmax);
 
                     if (msg.long_press &&
                         (field == CE_NXDN_SRC || field == CE_NXDN_DST))
                         step = 100;
-                    if ((field == CE_NXDN_RAN || field == CE_NXDN_SRC ||
-                         field == CE_NXDN_DST || field == CE_DMR_TG) &&
-                        input_isNumberPressed(msg))
+                    if (num)
                     {
-                        unsigned digit = input_getPressedNumber(msg);
-                        unsigned long cur = ech->nxdn_ran;
-                        unsigned long max = 63;
-
-                        if (field == CE_DMR_TG)
-                        {
-                            cur = ech->dpmr_called;
-                            max = DMR_ID_MAX;
-                        }
-                        else if (field == CE_NXDN_SRC)
-                        {
-                            cur = ech->nxdn_src;
-                            max = 65519;
-                        }
-                        else if (field == CE_NXDN_DST)
-                        {
-                            cur = ech->nxdn_dst;
-                            max = 65519;
-                        }
-                        if (ui_state.input_position == 0)
-                            cur = digit;
-                        else
-                        {
-                            cur = cur * 10u + digit;
-                            if (cur > max)
-                                cur = digit;
-                        }
-                        ui_state.input_position = 1;
-                        if (field == CE_DMR_TG)
-                            ech->dpmr_called = (uint32_t) cur;
-                        else if (field == CE_NXDN_RAN)
-                            ech->nxdn_ran = (uint8_t) cur;
-                        else if (field == CE_NXDN_SRC)
-                            ech->nxdn_src = (uint16_t) cur;
-                        else
-                            ech->nxdn_dst = (uint16_t) cur;
+                        r = _ui_numEditKey(msg, &nv, nmin, nmax, 10);
+                        if (r == NUM_KEY_CHANGED || r == NUM_KEY_CANCEL)
+                            _ui_ceSetNum(ech, field, nv);
+                        if (r == NUM_KEY_DONE || r == NUM_KEY_CANCEL)
+                            ui_state.edit_mode = false;
+                    }
+                    if (r != NUM_KEY_OTHER || (num && (msg.keys & KEY_ENTER)))
+                    {
+                        /* Typed, taken, put back, or under the minimum */
                     }
                     else if (msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
-                    {
-                        ui_state.input_position = 0;
                         _ui_ceListStep(ech, field, step);
-                    }
                     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
-                    {
-                        ui_state.input_position = 0;
                         _ui_ceListStep(ech, field, -step);
-                    }
                     else if (msg.keys & KEY_ENTER || msg.keys & KEY_ESC)
                     {
                         ui_state.edit_mode = false;
@@ -8919,13 +9065,13 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             }
                             else if (_ui_ceIsList(field))
                             {
+                                uint32_t nv, nmin, nmax;
+
                                 ui_state.edit_mode = !ui_state.edit_mode;
                                 if (ui_state.edit_mode &&
-                                    (field == CE_NXDN_RAN ||
-                                     field == CE_NXDN_SRC ||
-                                     field == CE_NXDN_DST ||
-                                     field == CE_DMR_TG))
-                                    ui_state.input_position = 0;
+                                    _ui_ceNumField(ech, field, &nv, &nmin,
+                                                   &nmax))
+                                    _ui_numEditBegin(nv);
                             }
                             break;
                         case CE_SAVE:
@@ -9575,6 +9721,10 @@ bool ui_updateGUI()
         if (getTick() < range_bubble_end)
             _ui_drawBubble(range_bubble);
     }
+
+    /* A number refused while typing (out of bounds), on any screen */
+    if (getTick() < num_bubble_end)
+        _ui_drawBubble(num_bubble);
 
     if (ui_state.tx_prohibit_until != 0 &&
         getTick() < ui_state.tx_prohibit_until)
