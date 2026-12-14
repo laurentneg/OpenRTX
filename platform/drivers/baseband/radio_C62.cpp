@@ -502,11 +502,11 @@ void radio_enableRx()
         } else {
             bk4819_set_sideband(&c62_bk4819, 0);
             /*
-             * The manual RSSI ladder hunted (RSSI falls with the gain)
-             * and its lowest step (-58 dB) still let strong carriers
-             * saturate the detector.
+             * Software AGC (radio_amAgcTick()). The chip AGC followed the
+             * speech envelope: loud speech or a near AM station cut the
+             * gain, the RSSI fell with it and the squelch closed.
              */
-            bk4819_set_am_agc(&c62_bk4819);
+            bk4819_am_fix_start(&c62_bk4819);
         }
     } else {
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
@@ -716,13 +716,38 @@ rssi_t radio_getRssi()
             if (idx >= 4)
                 idx -= 8;
             csk6_am_diag_take(&peak, &clips);
-            printk("am: rssi %d agc idx %d sig %u peak %d clip %d\n",
-                   bk4819_get_rssi(&c62_bk4819), idx,
+            printk("am: rssi %d cut %d agc idx %d sig %u peak %d clip %d\n",
+                   bk4819_get_rssi(&c62_bk4819), bk4819_am_fix_cut_db(), idx,
                    (unsigned)((r7e >> 5) & 0x7f), peak, clips);
         }
     }
 #endif
+    /*
+     * AM: the RSSI is read after the gain the AGC removed. Add it back,
+     * so the squelch, S-meter and scan see the antenna level.
+     */
+    if (radioMode == OPMODE_AM && radioStatus == RX)
+        return bk4819_get_rssi(&c62_bk4819) + bk4819_am_fix_cut_db();
     return bk4819_get_rssi(&c62_bk4819);
+}
+
+/*
+ * AM gain loop, from the analog mode every 30 ms in AM receive, in the rtx
+ * thread like radio_getRssi(). The step is measured, so a late call does
+ * not slow the hold down.
+ */
+void radio_amAgcTick(void)
+{
+    static int64_t last;
+    int64_t now = k_uptime_get();
+    int64_t elapsed = now - last;
+
+    last = now;
+    if (radioMode != OPMODE_AM || radioStatus != RX)
+        return;
+    if (elapsed < 0 || elapsed > 1000)
+        elapsed = 30;
+    bk4819_am_fix_tick(&c62_bk4819, (uint16_t) elapsed);
 }
 
 enum opstatus radio_getStatus()
