@@ -1846,6 +1846,8 @@ récentes. Style Classique supprimé : l'IHM moderne est la seule
 (Réglages > Affichage > Style disparaît, en-tête compact par défaut tant
 que Header n'est pas choisi, bits de réglage gardés en réserve). README
 réécrit pour le C62, docs mises à jour, publication de C62 Studio sur
-GitHub Pages (workflow `c62-studio-pages.yml`), pré-version
-`c62-latest` construite depuis `c62_full_modes`. Build C62 complet
+GitHub Pages (workflow `c62-studio-pages.yml`). Pas de pré-version
+publiée (Laurent, 14/12) : les vocodeurs ne peuvent pas être distribués
+dans un firmware ; la CI ne fait que vérifier le build par défaut et les
+README expliquent le build avec `-DC62_MBE=ON`. Build C62 complet
 (`-DC62_MBE=ON`) : FLASH 77,1 %, RAM 71,3 %. Non flashé.
