@@ -238,11 +238,7 @@ void ui_drawContactsList(const char *typing)
         mw = gfx_getTextWidth(FONT_SIZE_6PT, mode);
         x_tag = (uint16_t)(CONFIG_SCREEN_WIDTH - 7 - mw);
 
-        /* Classic leaves a gap for the scroll bar. */
-        if (sel && !ui_theme()->sel_stripe)
-            gfx_drawRect((point_t){ 0, (int16_t)y }, CONFIG_SCREEN_WIDTH - 4,
-                         LIST_ROW_H, color_white, true);
-        else if (sel)
+        if (sel)
             fg = ui_drawSelection((int16_t)y, LIST_ROW_H, false);
         gfx_drawRect((point_t){ 0, (int16_t)(y + 2) }, 2, LIST_ROW_H - 4, col,
                      true);
@@ -264,7 +260,7 @@ void ui_drawContactsList(const char *typing)
                    sel ? fg : grey, buf);
         }
         textAt(x_tag, (uint16_t)(y + 3 + asc6), FONT_SIZE_6PT,
-               (sel && !ui_theme()->sel_stripe) ? fg : col, mode);
+               col, mode);
     }
 
     /* Scroll bar */

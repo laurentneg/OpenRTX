@@ -65,7 +65,7 @@ try { tz.set(cp.img, 99); } catch (e) { threw = true; }
 ok(threw, "out of range refused");
 
 // Bitfields sharing a byte
-const style = C.radioFields().find((f) => f.key === "ui_style");
+const style = C.radioFields().find((f) => f.key === "header_set");
 const resume = C.radioFields().find((f) => f.key === "scan_resume");
 const range = C.radioFields().find((f) => f.key === "scan_range");
 if (style.fits(cp.img)) {

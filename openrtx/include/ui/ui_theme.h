@@ -12,8 +12,8 @@
 #include "core/graphics.h"
 
 /*
- * Colours of the default UI, one table per style (Settings > Display >
- * Style). Change a colour here, nowhere else.
+ * Colours of the default UI, one table (ui_theme.c). Change a colour
+ * there, nowhere else.
  */
 
 /** Mode colours, index of ui_theme_t.mode. */
@@ -45,27 +45,20 @@ typedef struct
     color_t chip;           /**< Neutral chip (lists, cards)            */
     color_t mark_vfo;       /**< "VFO" chip                             */
     color_t mark_mem;       /**< Channel number chip                    */
-    color_t badge;          /**< Mode chip when mode_badges is false    */
     color_t badge_text;     /**< Text on a mode-coloured chip           */
     color_t sel_bg;         /**< Selected menu row                      */
     color_t sel_text;       /**< Text of the selected row               */
     color_t star;           /**< Default identity                       */
     color_t mode[UI_MC_COUNT];
-    bool    mode_badges;    /**< Mode chips in the mode colour          */
-    bool    sel_stripe;     /**< Selected row: stripe, not inverted     */
-    bool    slim_titles;    /**< Menu titles in an 11 px bar            */
 }
 ui_theme_t;
 
-/** Colours of the style in use. */
+/** Colours of the UI. */
 const ui_theme_t *ui_theme(void);
-
-/** True with the Modern style. */
-bool ui_styleModern(void);
 
 /**
  * Compact header on the main screens: the Header setting once chosen,
- * otherwise what the style prefers.
+ * otherwise compact.
  */
 bool ui_headerCompactWanted(void);
 
@@ -73,8 +66,8 @@ bool ui_headerCompactWanted(void);
 color_t ui_modeColour(uint8_t opmode);
 
 /**
- * Background of a selected list row: inverted (Classic) or a tinted row
- * with a 3 px stripe (Modern), hollow while editing.
+ * Background of a selected list row: a tinted row with a 3 px stripe,
+ * outlined while editing.
  *
  * @return colour of the text on that row.
  */
