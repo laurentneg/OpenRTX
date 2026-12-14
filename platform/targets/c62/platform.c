@@ -15,6 +15,7 @@
 #include <zephyr/drivers/uart.h>
 #include <zephyr/drivers/pinctrl.h>
 #include <zephyr/kernel.h>
+#include <zephyr/sys/reboot.h>
 #include <interfaces/audio.h>
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -252,8 +253,12 @@ void platform_terminate()
     /*
      * C62 does not have a proper power on/off mechanism and the MCU is
      * always powered. Thus, for turn off, perform a system reset.
+     * sys_reboot() goes through the CSK6 SoC code, which also resets the
+     * peripherals and pulls the boot pins up; NVIC_SystemReset() alone
+     * resets the core only, and the radio could stay frozen on its last
+     * screen after a PC link commit.
      */
-    NVIC_SystemReset();
+    sys_reboot(SYS_REBOOT_COLD);
     while (1)
         ;
 }
