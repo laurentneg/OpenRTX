@@ -1234,6 +1234,24 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**14/12 (50), saisie clavier des champs numériques, carte P25 (non flashé).**
+- Demande de Laurent : pouvoir taper au clavier les ID (DG-ID C4FM RX/TX
+  et tous les champs numériques), flèches gardées.
+- Module commun `ui_numedit` (`fb3db735`, test « Num Edit Test ») : un
+  chiffre remplace la valeur puis s'ajoute ; au-delà du max, refusé avec
+  une bulle « Max … » ; Entrée refuse sous le min (« Min 1 » pour un TG) ;
+  Échap remet la valeur d'avant ; Haut/Bas repart d'un nouveau nombre.
+- Branché partout (`e1f0ac5a`) : Réglages > Numérique (RAN et ID appelé
+  NXDN, DG-ID C4FM RX/TX, CC et TG DMR, NAC et TG P25) et éditeur de canal
+  (RAN/ID NXDN, DG-ID C4FM, CC et TG DMR). Nouveaux au clavier : DG-ID et
+  CC DMR de l'éditeur. Bulle visible sur tous les écrans. Hors champ :
+  menu rapide (ses touches sont les chiffres), M17 et TETRA (gelés),
+  identités (déjà au clavier).
+- Carte P25 : chemin relu (6ec38bcd, sur le poste depuis 383afad9) ; VFO,
+  canal, scan et double veille passent par `_ui_callShown` → état P25.
+- Dossier `~/c62/flash_ui_20261214-0945` (remplace flash_ui_20261214-0711, déviation P25
+  comprise). FLASH 808 192 o.
+
 **14/12 (49), P25 : silence = câble, hotspot muet = déviation (non flashé).**
 - Capture série (`~/c62/p25_tx_audio_20261214-0650.log`) : encodeur à
   l'heure, micro à crête ~14 / 32767 : le câble dans la prise accessoires
