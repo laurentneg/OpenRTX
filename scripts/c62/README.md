@@ -10,11 +10,11 @@
 
 Every push builds the C62 firmware in GitHub Actions (the "Build C62"
 workflow, with the Docker image below and the default options). The latest
-build of the `c62/tetra` branch is the
-[`c62-latest`](https://github.com/sp5wwp/OpenRTX/releases/tag/c62-latest)
+build of the `c62_full_modes` branch is the
+[`c62-latest`](https://github.com/laurentneg/OpenRTX/releases/tag/c62-latest)
 pre-release, downloadable without a GitHub account:
-[`zephyr.bin`](https://github.com/sp5wwp/OpenRTX/releases/download/c62-latest/zephyr.bin),
-[`dsp_firmware.bin`](https://github.com/sp5wwp/OpenRTX/releases/download/c62-latest/dsp_firmware.bin),
+[`zephyr.bin`](https://github.com/laurentneg/OpenRTX/releases/download/c62-latest/zephyr.bin),
+[`dsp_firmware.bin`](https://github.com/laurentneg/OpenRTX/releases/download/c62-latest/dsp_firmware.bin),
 their SHA-256 sums and `FLASHING.txt`. Flash them as in section 2.
 Builds of other branches and pull requests are in the `openrtx-c62` artifact
 of their run (a GitHub account is needed to download artifacts).
@@ -30,7 +30,7 @@ CSK6 modules, next to the OpenRTX checkout, so make a folder to hold both:
 
 ```bash
 mkdir c62-ws && cd c62-ws
-git clone -b c62/tetra https://github.com/sp5wwp/OpenRTX.git
+git clone -b c62_full_modes https://github.com/laurentneg/OpenRTX.git
 
 # Build the image once (5-10 minutes, ~2 GB)
 docker build -t openrtx-c62 OpenRTX/scripts/c62
@@ -60,13 +60,16 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | Option | Default | Effect |
 |---|---|---|
 | `C62_WIDE_RX` | `ON` | M17-mode RX uses BK4819 `REG_43 = 0x7e28`, the widest documented filter (see section 4) |
-| `C62_BASEBAND_DUMP` | `ON` | Send raw 48 kHz RX audio over the UART. The console log is muted after audio starts |
+| `C62_BASEBAND_DUMP` | `OFF` | Send raw 48 kHz RX audio over the UART. The console log is muted after audio starts |
 | `C62_BASEBAND_DUMP_BAUD` | `115200` | UART baud rate during the dump |
-| `C62_BASEBAND_DUMP_BURST` | `ON` | Record 1 MiB (10.4 s) to PSRAM, send it, repeat |
+| `C62_BASEBAND_DUMP_BURST` | `OFF` | Record 1 MiB (10.4 s) to PSRAM, send it, repeat |
 | `C62_BASEBAND_DUMP_FORMAT` | `1` | `1` = 16-bit samples, `2` = 12-bit packed (13.9 s per burst) |
 | `C62_TETRA` | `ON` | TETRA receive mode "T" (section 5), with libtetra |
 | `C62_TETRA_SPEECH` | `ON` | Play clear TETRA speech, with OpenACELP (section 5) |
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 6). PTT does not work in these builds |
+| `C62_MBE` | `OFF` | Download the mbevocoder (not shipped) and turn on D-STAR, NXDN, dPMR, DMR and P25. Use `-DC62_MBE=ON` for a build with every mode |
+| `C62_YSF` | `ON` | C4FM / YSF mode |
+| `C62_SONDE`, `C62_KISS_TNC` | `ON` | Apps: M20 radiosonde receiver, KISS TNC |
 | `C62_REG43_SWEEP` | `OFF` | Cycle `REG_43` through 7 test values in M17 RX |
 | `C62_REG43_SWEEP_MS` | `1400` | Recorded time per sweep value (one burst covers all 7 values) |
 
@@ -100,6 +103,10 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all \
 ```
 
 ## 3. Capture the RX baseband
+
+The dump is off by default (it costs D-STAR its timing): build with
+`-DC62_BASEBAND_DUMP=ON -DC62_BASEBAND_DUMP_BURST=ON` for a capture, and
+flash a normal build afterwards.
 
 The dump uses the UART TX line on the Kenwood connector, which is the line
 your programming cable receives on. Put the radio in **M17 mode** on the

@@ -11,7 +11,12 @@ computer: the page runs entirely in the browser.
 
 ## Run
 
-Open `index.html` in Chrome, or serve the folder:
+The page is online at <https://laurentneg.github.io/OpenRTX/>, published
+from the `c62_full_modes` branch by the "C62 Studio on GitHub Pages"
+workflow (`.github/workflows/c62-studio-pages.yml`; the repository's
+Settings > Pages > Source must be "GitHub Actions").
+
+Locally, open `index.html` in Chrome, or serve the folder:
 
     python3 -m http.server 8000 -d scripts/c62/studio
 

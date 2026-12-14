@@ -1,36 +1,115 @@
-# OpenRTX
-## Modular Open Source Radio Firmware
+# OpenRTX for the Retevis C62
 
-OpenRTX is a free and open source firmware for digital amateur radio devices, top-down designed
-with modularity, flexibility and performance in mind.
+Multi-mode firmware for the Retevis C62 handheld, built on
+[OpenRTX](https://openrtx.org), the modular open source firmware for
+amateur radio. This branch, `c62_full_modes`, gathers all the C62 work:
+every operating mode, the new user interface, the PC tools and the
+C62 Studio web page.
 
-This firmware is *highly experimental* and currently under development, this means
-that it may not have all the expected functionalities. Anyway, contributions and testing will be warmly welcomed and accepted!
+> **Experimental firmware.** Back up your radio's own 4 MiB flash before
+> the first flash and keep it: a C62 can only be restored from its own
+> backup. See the disclaimer at the end.
 
-For hardware and software documentation visit [openrtx.org](https://openrtx.org). For currently supported devices and their features, see the [Development Status](https://openrtx.org/#/dev_status?id=current-support) page.
+## Modes
 
-## Obtaining the firmware
+| Mode | RX | TX | Status |
+|---|---|---|---|
+| FM (wide / narrow), 1750 Hz tone | yes | yes | Working |
+| AM (airband) | yes | no | Validated |
+| USB / LSB | yes | no | Validated |
+| D-STAR | yes | yes | Working (MMDVM hotspot) |
+| NXDN 6.25 kHz and 12.5 kHz | yes | yes | Validated |
+| C4FM / YSF (DN and VW) | yes | yes | Working |
+| DMR Tier I/II direct, repeater RX | yes | yes | Open |
+| P25 Phase 1 (conventional, trunking follow) | yes | yes | RX working, TX to be confirmed |
+| dPMR | yes | yes | Untested |
+| M17 | yes | yes | Working |
+| TETRA (TMO and DMO, clear speech) | yes | no | Working |
+| Auto (D-STAR, NXDN, C4FM, DMR detect) | yes | in the detected mode | Validated |
 
-**Warning: Read the disclaimer section first!**
+Status details, per mode, are in the [user guide](docs/c62-user-guide.md).
 
-Pre-built binary images of the OpenRTX firmware for each one of the supported devices are available on [the releases page](https://github.com/OpenRTX/OpenRTX/releases): to flash them to your radio, you can use the OEM firmware upgrade tool or — alternatively and for TYT MD-3x0 and MD-UV3x0 radios only — you can also use the [radio_tool](https://github.com/v0l/radio_tool) program or tarxvf's web based flashing tool [dmr.tools](https://dmr.tools).
+## Features
 
-Between releases, pre-built binary images containing the latest firmware updates are available through nightly builds from the master branch.
-The nightly builds are available here:
-- on [Phil DF5PMF's page](https://openrtx.schinken-radio.de/nightly/)
-- on the [OpenRTX nightly builds page](https://files.openrtx.org/nightly/)
+- Interface: compact header with S-meter, one colour per mode, dual watch
+  (Disp / Recv), caller card and last heard line, quick menu (MONI + key),
+  keypad entry of every ID, talkgroup and code.
+- Contacts database (up to 13,032 entries, with edits on the radio) and
+  up to 8 named identities (callsign, DMR ID, NXDN, dPMR, TETRA ISSI).
+- Scan of VFO ranges and memory banks, with Skip scan; spectrum analyser
+  (long press on 5).
+- Apps: Meteomodem M20 radiosonde receiver, 1200 baud KISS TNC (APRS),
+  PC link for CHIRP and C62 Studio.
 
-Finally, the instructions on how to compile the OpenRTX firmware for hardware as well as emulation on Linux, are available on the [compilation instructions](https://openrtx.org/#/compiling) page on our website.
+## Documentation
 
-Have a look at the the [dedicated page](https://openrtx.org/#/user_guide) for detailed instructions on flashing the firmware to your radio, look at the OpenRTX website or reach out to us on our channels!
+| Document | Content |
+|---|---|
+| [docs/c62-user-guide.md](docs/c62-user-guide.md) | User guide: keys, screens, each mode, contacts, identities, scan, apps, console |
+| [scripts/c62/README.md](scripts/c62/README.md) | Build with Docker, build options, flash with cskburn, RX baseband capture |
+| [platform/targets/c62/README.md](platform/targets/c62/README.md) | Target notes: DSP firmware, simulator, flash layout, CHIRP and CSV tools, identities, contacts |
+| [scripts/c62/studio/README.md](scripts/c62/studio/README.md) | C62 Studio: codeplug editor and firmware flasher in the browser |
+| [SUIVI.md](SUIVI.md) | Work log, in French: every change and on-air test |
+| [AGENTS.md](AGENTS.md), [docs/claude-skills](docs/claude-skills) | Notes for contributors and coding agents |
 
-## M17 support
+## Quick start
 
-From the release version 0.3.3 onwards the OpenRTX firmware provides experimental support for the M17 digital voice mode.
+**Get the firmware.** Each push of this branch builds `zephyr.bin` and
+`dsp_firmware.bin` in GitHub Actions, published as the
+[`c62-latest`](https://github.com/laurentneg/OpenRTX/releases/tag/c62-latest)
+pre-release. To build it yourself (Docker only):
 
-For information on the radios that currently support M17, see the [Development Status](https://openrtx.org/#/dev_status?id=modes) page on our website.
+```bash
+mkdir c62-ws && cd c62-ws
+git clone -b c62_full_modes https://github.com/laurentneg/OpenRTX.git
+docker build -t openrtx-c62 OpenRTX/scripts/c62
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work \
+    openrtx-c62 c62-build -DC62_MBE=ON
+```
 
-To make the digital mode work, some modding is required: Refer to the [dedicated page](https://openrtx.org/#/M17/m17?id=hardware-modifications) on our website for the details on that.
+`-DC62_MBE=ON` downloads the mbevocoder (not shipped here) and turns on
+D-STAR, NXDN, dPMR, DMR and P25. Without it the build has FM, AM, SSB,
+C4FM, M17 and TETRA.
+
+**Flash** with [cskburn](https://github.com/LISTENAI/cskburn/releases) over
+the Kenwood programming cable, radio in burn mode (off, hold the lower side
+key, power on, release; the screen stays dark; enter burn mode again before
+each command):
+
+```bash
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --read 0x0:0x400000:backup.bin
+cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all \
+    0x100000 dsp_firmware.bin 0x000000 zephyr.bin
+```
+
+C62 Studio can do both steps from the browser.
+
+**Program channels** with one of:
+
+- [C62 Studio](https://laurentneg.github.io/OpenRTX/), in Chrome or Edge
+  (Web Serial): channels, settings, DMR contacts and RX lists, TETRA,
+  identities, banks, scan ranges, contacts database, CSV, firmware.
+  Nothing leaves your computer.
+- CHIRP with the `scripts/chirp_c62_openrtx.py` module (radio in Menu >
+  Apps > PC link).
+- The command line tools `scripts/c62_codeplug.py`, `c62_chirp.py` (CSV)
+  and `c62_contacts.py` (contacts database).
+
+**Try it without a radio**: the Linux simulator shows the C62 screen and
+menus.
+
+```bash
+meson setup build_linux
+meson compile -C build_linux openrtx_linux_c62
+./build_linux/openrtx_linux_c62
+```
+
+## Upstream OpenRTX
+
+OpenRTX also runs on the TYT MD-3x0 / MD-UV3x0 / MD-9600, Radioddity
+GD-77, Baofeng DM-1801 / DM-1701, Module17 and CS7000. For those radios,
+the M17 mode and the official releases, see [openrtx.org](https://openrtx.org)
+and [github.com/OpenRTX/OpenRTX](https://github.com/OpenRTX/OpenRTX).
 
 ## Disclaimer
 
