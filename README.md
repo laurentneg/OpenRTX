@@ -66,8 +66,21 @@ docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work \
     openrtx-c62 c62-build -DC62_MBE=ON
 ```
 
-`-DC62_MBE=ON` downloads the mbevocoder while configuring and turns on
-D-STAR, NXDN, dPMR, DMR, P25 and Auto. Without it the firmware has FM,
+No separate download is needed: with `-DC62_MBE=ON`, CMake fetches the
+vocoder itself while configuring, from
+<https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz>
+(the `C62_MBE_URL` default), and turns on D-STAR, NXDN, dPMR, DMR, P25
+and Auto. To use a copy you downloaded yourself (offline build, pinned
+version), extract it and pass its folder instead:
+
+```bash
+curl -L -o mbevocoder.tar.gz \
+    https://github.com/srcejon/mbevocoder/archive/refs/heads/main.tar.gz
+tar xzf mbevocoder.tar.gz -C OpenRTX     # gives OpenRTX/mbevocoder-main
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD":/work \
+    openrtx-c62 c62-build -DC62_MBE=ON -DC62_MBE_DIR=mbevocoder-main
+```
+ Without it the firmware has FM,
 AM, USB/LSB, C4FM, M17 and TETRA. A firmware built with the vocoder is
 for your own radio only: do not publish it. Details and offline options:
 [scripts/c62/README.md](scripts/c62/README.md#all-modes-build-with-the-vocoder).
