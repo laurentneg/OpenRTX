@@ -1875,3 +1875,20 @@ publiée (Laurent, 14/12) : les vocodeurs ne peuvent pas être distribués
 dans un firmware ; la CI ne fait que vérifier le build par défaut et les
 README expliquent le build avec `-DC62_MBE=ON`. Build C62 complet
 (`-DC62_MBE=ON`) : FLASH 77,1 %, RAM 71,3 %. Non flashé.
+
+**14/12 soir, champs numériques (`e7ad1564`).** « P25 > Talkgroup
+n'accepte qu'un chiffre » : le relâchement de la touche (événement
+clavier sans touche) remettait la saisie à zéro, chaque chiffre
+remplaçait donc la valeur ; touchait tous les champs (TG/NAC P25, CC et
+TG DMR, RAN et IDs NXDN, DG-ID C4FM, ISSI/GSSI TETRA). Seuls Haut/Bas
+démarrent maintenant un nouveau nombre. Appui long Haut/Bas : ±10 (NAC
+±$10), VFO ±1 MHz, répété toutes les 250 ms tant que la touche est
+tenue. Un chiffre sur une ligne numérique (éditeur de canal, Réglages >
+Numérique > P25) démarre la saisie. Bornes : DG-ID 0-99 (était 127), ID
+appelé NXDN 0-65535 (65535 = appel général), ID propre NXDN 0-65519, TG
+P25 1-65535 aussi dans l'éditeur de canal (il était saisi comme un ID
+dPMR 24 bits puis tronqué à 16 bits à l'émission). P25 TX : TG transmis
+= celui du canal (trames identiques à MMDVMHost) ; 10184 vu par
+OpenWebRX pour 10200 = un bit faux à la réception, à confirmer avec le
+journal MMDVMHost du hotspot. Build `c62/flash_ui_20261214-2239`, non
+flashé.
