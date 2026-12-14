@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# C62 Studio on GitHub Pages: the static page of scripts/c62/studio, served
+# over HTTPS so that Web Serial works, at
+# https://<owner>.github.io/OpenRTX/
+# Repository settings > Pages > Source must be "GitHub Actions".
+
+name: "C62 Studio on GitHub Pages"
+
+on:
+  push:
+    branches: [c62_full_modes]
+    paths:
+      - "scripts/c62/studio/**"
+      - ".github/workflows/c62-studio-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: c62-studio-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # The page's codeplug and flasher logic, without a radio
+      - name: Test
+        run: |
+          node scripts/c62/studio/test_core.js
+          node scripts/c62/studio/test_csk.js
+
+      # Only what the browser loads: no tests, no Python
+      - name: Collect the page
+        run: |
+          mkdir _site
+          cd scripts/c62/studio
+          cp index.html app.js c62core.js csk.js burner.js NOTICE \
+             README.md ../../../_site/
+          touch ../../../_site/.nojekyll
+
+      - name: Upload
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
