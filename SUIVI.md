@@ -1234,6 +1234,13 @@ ajoutés au Scan Test (96 assertions, 17 cas).
   - « appel pour nous » (groupe de la liste du canal), calculé dans le
     décodeur.
 
+**14/12 (51), saisie clavier étendue à M17 et TETRA (non flashé).**
+- Laurent lève la restriction pour ce lot : CAN M17 (Réglages > Numérique
+  > M17 et éditeur de canal) tapable 0 à 15 ; ISSI et GSSI TETRA (déjà
+  au clavier) prennent Haut/Bas et la bulle « Max 16777215 ». Interface
+  seule, modems inchangés.
+- Dossier `~/c62/flash_ui_20261214-0947` (remplace flash_ui_20261214-0945). FLASH 808 664 o.
+
 **14/12 (50), saisie clavier des champs numériques, carte P25 (non flashé).**
 - Demande de Laurent : pouvoir taper au clavier les ID (DG-ID C4FM RX/TX
   et tous les champs numériques), flèches gardées.
