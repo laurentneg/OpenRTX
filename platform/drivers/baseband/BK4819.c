@@ -491,6 +491,119 @@ void bk4819_set_am_agc(const struct BK4819 *dev)
 }
 
 /*
+ * AM software AGC, after the "AM fix" of the UV-K5/K1 custom firmware
+ * (OneOfEleven). The chip AGC follows the AM envelope: on a strong
+ * carrier or loud speech it drops the gain by tens of dB, the RSSI
+ * (read after the gain) falls with it and the RF squelch closes. Here
+ * the chip AGC is held on REG_13 and the gain is set from the RSSI:
+ * fast down when the RSSI goes above the target, up again after a hold.
+ *
+ * REG_13 fields: LNA short (9:8) 0/-28, 1/-24, 2/-19, 3/0 dB; LNA (7:5)
+ * -24, -19, -14, -9, -6, -4, -2, 0 dB; mixer (4:3) -8, -6, -3, 0 dB;
+ * PGA (2:0) -33, -27, -21, -15, -9, -6, -3, 0 dB. Steps of 3 or 4 dB,
+ * front end cut first. The last step is the stock 0x03BE (-7 dB), the
+ * highest gain AM had so far: weak signals are unchanged.
+ */
+static const struct {
+    uint16_t reg;
+    int8_t db;
+} bk4819_am_fix_table[] = {
+    { 0x0000, -93 }, { 0x0100, -89 }, { 0x0028, -86 }, { 0x0101, -83 },
+    { 0x0029, -80 }, { 0x0102, -77 }, { 0x002A, -74 }, { 0x0103, -71 },
+    { 0x002B, -68 }, { 0x0104, -65 }, { 0x0105, -62 }, { 0x0106, -59 },
+    { 0x0107, -56 }, { 0x002F, -53 }, { 0x0037, -50 }, { 0x003F, -47 },
+    { 0x014F, -44 }, { 0x0157, -41 }, { 0x015F, -38 }, { 0x00B7, -35 },
+    { 0x00BF, -32 }, { 0x01D7, -29 }, { 0x01DF, -26 }, { 0x02BF, -23 },
+    { 0x034F, -20 }, { 0x0357, -17 }, { 0x035F, -14 }, { 0x03CE, -11 },
+    { 0x03BE, -7 },
+};
+
+#define BK4819_AM_FIX_STEPS                                                    \
+    (sizeof(bk4819_am_fix_table) / sizeof(bk4819_am_fix_table[0]))
+#define BK4819_AM_FIX_TOP (BK4819_AM_FIX_STEPS - 1)
+/* RSSI target, raw units (0.5 dB, dBm + 160): -89 dBm, where the AM
+ * detector starts to saturate. */
+#define BK4819_AM_FIX_TARGET ((-89 + 160) * 2)
+/* Above this excess (dB) jump straight to the right step, 8 dB short. */
+#define BK4819_AM_FIX_JUMP_DB 10
+/* Gain goes back up only 7 dB or more below the target ... */
+#define BK4819_AM_FIX_HYST_DB 6
+/* ... and 300 ms after the last cut or the last level near the target. */
+#define BK4819_AM_FIX_HOLD_MS 300
+
+static uint8_t bk4819_am_fix_index = BK4819_AM_FIX_TOP;
+static uint16_t bk4819_am_fix_prev_rssi;
+static uint16_t bk4819_am_fix_hold;
+
+static void bk4819_am_fix_write(const struct BK4819 *dev)
+{
+    BK4819_writeReg(dev, BK4819_REG_13,
+                    bk4819_am_fix_table[bk4819_am_fix_index].reg);
+}
+
+void bk4819_am_fix_start(const struct BK4819 *dev)
+{
+    uint16_t value;
+
+    bk4819_am_fix_index = BK4819_AM_FIX_TOP;
+    bk4819_am_fix_prev_rssi = 0;
+    bk4819_am_fix_hold = 0;
+    bk4819_am_fix_write(dev);
+
+    /* Chip AGC held on index 3, the REG_13 step. */
+    value = BK4819_readReg(dev, BK4819_REG_7E);
+    value &= (uint16_t) ~BK4819_REG7E_AGC_INDEX_MASK;
+    value |= BK4819_REG7E_AGC_HOLD | BK4819_REG7E_AGC_INDEX_3;
+    BK4819_writeReg(dev, BK4819_REG_7E, value);
+}
+
+void bk4819_am_fix_tick(const struct BK4819 *dev, uint16_t elapsed_ms)
+{
+    uint16_t raw = bk4819_get_rssi_raw(dev);
+    uint8_t index = bk4819_am_fix_index;
+    uint16_t rssi;
+    int diff;
+
+    rssi = (bk4819_am_fix_prev_rssi > 0)
+         ? (uint16_t) ((bk4819_am_fix_prev_rssi + raw) / 2u)
+         : raw;
+    bk4819_am_fix_prev_rssi = raw;
+    diff = ((int) rssi - BK4819_AM_FIX_TARGET) / 2;
+
+    if (bk4819_am_fix_hold > elapsed_ms)
+        bk4819_am_fix_hold -= elapsed_ms;
+    else
+        bk4819_am_fix_hold = 0;
+
+    if (diff > 0) {
+        if (diff >= BK4819_AM_FIX_JUMP_DB) {
+            int want = bk4819_am_fix_table[index].db - diff + 8;
+
+            while (index > 0 && bk4819_am_fix_table[index].db > want)
+                index--;
+        } else if (index > 0) {
+            index--;
+        }
+    }
+
+    if (index != bk4819_am_fix_index || diff >= -BK4819_AM_FIX_HYST_DB)
+        bk4819_am_fix_hold = BK4819_AM_FIX_HOLD_MS;
+    else if (bk4819_am_fix_hold == 0 && index < BK4819_AM_FIX_TOP)
+        index++;
+
+    if (index != bk4819_am_fix_index) {
+        bk4819_am_fix_index = index;
+        bk4819_am_fix_write(dev);
+    }
+}
+
+int bk4819_am_fix_cut_db(void)
+{
+    return bk4819_am_fix_table[BK4819_AM_FIX_TOP].db
+         - bk4819_am_fix_table[bk4819_am_fix_index].db;
+}
+
+/*
  * USB/LSB: the chip AGC with the AM gain table and thresholds.
  * The fixed SSB gain held before, 0x013B on every step, is -58 dB (LNA
  * short -24, LNA -19, mixer 0, PGA -15): nothing came out of it. The FM

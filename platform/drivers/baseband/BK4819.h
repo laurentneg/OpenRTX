@@ -472,6 +472,32 @@ void bk4819_set_manual_gain(const struct BK4819 *dev, uint8_t index);
 void bk4819_set_am_agc(const struct BK4819 *dev);
 
 /**
+ * \brief AM software AGC: hold the chip AGC and start at the stock
+ * gain. Call after bk4819_set_am(dev, true), each time RX is set up;
+ * bk4819_set_am(dev, false) restores the FM values.
+ *
+ * @param dev: BK4819 device.
+ */
+void bk4819_am_fix_start(const struct BK4819 *dev);
+
+/**
+ * \brief One AM AGC step from the RSSI: cut fast on a strong signal,
+ * raise slowly. Call in AM receive only, from the thread that owns the
+ * chip.
+ *
+ * @param dev: BK4819 device.
+ * @param elapsed_ms: time since the previous call.
+ */
+void bk4819_am_fix_tick(const struct BK4819 *dev, uint16_t elapsed_ms);
+
+/**
+ * \brief Gain the AM AGC has removed, in dB, to add to the RSSI.
+ *
+ * @return 0 at the stock gain, up to 86.
+ */
+int bk4819_am_fix_cut_db(void);
+
+/**
  * \brief Let the chip AGC run in USB/LSB, with the AM gain table and
  * thresholds. Call after bk4819_set_am(dev, true); bk4819_set_am(dev,
  * false) restores the FM values.

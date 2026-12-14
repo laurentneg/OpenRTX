@@ -86,6 +86,30 @@ REG_49 plus bas (par ex. 40/24).
 `am_lowpass`, chemin AM de `radio_C62.cpp`) sans demande expresse de
 Laurent.
 
+### Voix forte ou poste AM proche : l'audio coupe (demandé le 14/12/2026)
+
+Cause : l'AGC de la puce suit l'enveloppe AM. Sur une voix forte ou une
+porteuse puissante elle baisse le gain de plusieurs dizaines de dB ; le
+RSSI est lu après ce gain, il chute aussi, passe sous le squelch, et
+l'audio se coupe.
+
+Correctif (AM seulement, USB/LSB inchangés) :
+- `BK4819.c/.h` : AGC logicielle `bk4819_am_fix_*()`, reprise de
+  l'« AM fix » du firmware UV-K5/K1 custom. AGC de la puce bloquée sur
+  REG_13 ; table de 29 pas de 3-4 dB, de -93 dB au gain d'origine
+  0x03BE (-7 dB, inchangé pour les signaux faibles). Cible RSSI -89 dBm :
+  baisse immédiate au-dessus (saut direct si +10 dB), remontée d'un pas
+  par tick seulement 7 dB sous la cible et 300 ms après la dernière baisse.
+- `radio_C62.cpp` : `radio_amAgcTick()` (toutes les 30 ms en réception AM)
+  et RSSI AM corrigé du gain retiré : squelch, S-mètre et scan voient le
+  niveau antenne. Le log `-DC62_AM_DIAG=ON` affiche aussi `cut` (dB retirés).
+
+Tests à faire : station AM forte (voix forte) et porteuse proche, plus de
+coupure ni de saturation ; signal faible inchangé ; S-mètre cohérent ;
+AM -> FM -> USB -> AM. Réglages : si ça sature encore, baisser la cible
+(`BK4819_AM_FIX_TARGET`, par ex. -95 dBm) ; si le son pompe, allonger
+`BK4819_AM_FIX_HOLD_MS`.
+
 ## USB/LSB
 
 ### Demandé
