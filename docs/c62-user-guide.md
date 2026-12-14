@@ -188,6 +188,13 @@ Text entry: the cursor starts after the last character. A key appends,
 P2 deletes one character. Frequencies: Enter accepts the digits typed so
 far and fills the missing zeros.
 
+Numbers (IDs, talkgroups, colour codes, C4FM DG-IDs, NXDN RAN, P25 NAC),
+in the settings and the channel editor: Enter, then Up/Down to step or
+the keypad to type. The first digit replaces the value, the next ones
+are added. A digit that would go past the field's maximum is refused
+with a bubble ("Max 127"); Enter takes the value (a talkgroup of 0 is
+refused, "Min 1"); Esc puts back the value from before the edit.
+
 Saving the Auto VFO into a channel stores the detected mode and its
 settings.
 
@@ -268,8 +275,8 @@ Settings > Digital > DMR:
   its calls pass whatever the slot setting.
 - **Colour code**, **Timeslot**, **Talkgroup**: those of the channel in use,
   a VFO's too (the only place a VFO's colour code is set). Enter, then
-  digits or Up/Down (the talkgroup steps through the contacts), Enter or
-  Esc to finish; a memory channel is saved. "-" when the channel in use
+  digits or Up/Down (the talkgroup steps through the contacts), Enter to
+  keep, Esc to put the old value back; a memory channel is saved. "-" when the channel in use
   is not DMR.
 - **RX list**: None or one of the 8 lists, for the channel in use (a VFO's
   too); Enter steps through them. With Moni TG off the channel hears its
