@@ -151,6 +151,22 @@ On a memory channel, **Up / Down** (and the knob) go to the next channel
 there is, skipping empty slots and wrapping from the last to the first;
 in a bank, to the bank's next channel. A typed number that names an empty
 slot shows `CH n empty` and the channel stays.
+
+**Roaming banks** (trunked networks: TETRA, DMR... with one
+network on several frequencies). In the bank card (`#`), *Roaming*
+sets how often the other channels of the bank are checked (Off, 15 s,
+30 s, 60 s, 2 min) and *Weak sig* the level under which the signal is
+weak (-120 to -100 dBm, -110 by default). Banks made before have
+roaming Off. Selecting a roaming bank tunes its strongest channel. On a
+channel of a roaming bank (with that bank or All channels selected),
+the channel number shows `R`: while no voice is received or sent, and
+2 s after it, the radio reads every channel of the bank (twice, about
+20 ms a channel, receiver muted) and moves to one at least 6 dB
+stronger than the current one. A check comes at the set interval, and
+sooner when the signal stays weak for 3 s or the digital receiver loses
+its sync 3 times in 10 s (then every 5 s, 10 s, ... up to the interval
+while nothing better is found). Never during a call, a scan, the
+spectrum, dual watch *Recv* or in the menus.
 | Contacts | Contact database (section 6) |
 | Identities | Named identities (section 7) |
 | GPS | If fitted |
