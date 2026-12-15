@@ -1906,3 +1906,13 @@ tirets cyan au-dessus du tracé sur chaque colonne qui contient un canal.
 Vérifié dans l'émulateur (captures `c62/spectre_waterfall_20261215.png`,
 ASAN propre en parcourant les vues, déplacements, zoom et colonnes).
 Non flashé.
+
+**15/12 matin, retours sur le waterfall et le single watch.** Laurent :
+waterfall presque noir et barres minuscules en vue double. Le waterfall
+ne dépend plus de l'échelle des barres : couleur selon la puissance
+seule, échelle fixe -130 à -60 dBm en racine carrée des dB (bruit du
+récepteur en bleu, signaux faibles en cyan). En vue double, barres sur
+la moitié haute et en échelle racine carrée. Single watch : `*` échange
+les deux VFO mais l'écran (fréquence / canal) restait celui de l'ancien
+VFO ; l'écran et le mode de saisie suivent maintenant le VFO affiché.
+Vérifié dans l'émulateur. Non flashé.

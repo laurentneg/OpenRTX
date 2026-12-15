@@ -423,11 +423,14 @@ marked *Skip scan* left out), centred and cyclic.
 The bottom line shows the step, the column count (x19…x159) and SCAN/HOLD
 (HOLD AM / USB / LSB when listening in those modes).
 
-**Waterfall.** One line per complete sweep, newest at the top, coloured
-from black (floor) through blue, cyan and yellow to red (top of the
-scale). It uses the same vertical range as the bars (2 / 8), slides with
-the centre and starts again after a zoom or a column change. It stops
-while HOLD listens.
+**Waterfall.** One line per complete sweep, newest at the top. The
+colour is the signal strength alone, on a fixed scale from -130 dBm
+(black) through blue (receiver noise), cyan and yellow to red (-60 dBm
+and above); the 2 / 8 range does not change it. It slides with the
+centre and starts again after a zoom or a column change. It stops while
+HOLD listens. With both views the bars take the upper half on a
+compressed (square-root) scale, so weak signals stay visible and strong
+ones no longer fill the height.
 
 **Memory channels.** From the VFO, the centre frequency of a memory
 channel shows the channel name in yellow, with the MHz on the right.
