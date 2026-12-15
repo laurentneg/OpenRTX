@@ -102,7 +102,7 @@ int main()
         sym.insert(sym.end(), buf, buf + m);
     }
     m = p25Tx_tdu(0x293, buf); sym.insert(sym.end(), buf, buf + m);
-    ysf_mod md; ysf_mod_init(&md, (23000 * 256 / 2700) * 1800 / 2700);
+    ysf_mod md; ysf_mod_init(&md, (23000 * 256 / 2700) * 1800 / 2700); ysf_mod_set_pulse(&md, YSF_PULSE_P25);
     std::vector<int16_t> s8; int16_t o[16];
     for (int i = 0; i < 200; i++) { size_t k = ysf_mod_dibit(&md, (uint8_t)(i & 1 ? 1 : 3), o); s8.insert(s8.end(), o, o + k); }
     for (uint8_t d : sym) { size_t k = ysf_mod_dibit(&md, d, o); s8.insert(s8.end(), o, o + k); }

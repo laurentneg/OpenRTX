@@ -74,10 +74,21 @@ typedef struct {
     uint32_t samples;      /* samples produced */
     int32_t gain_q8;       /* output LSB per Hz, Q8 */
     ysf_hpf_inverse pre;   /* pre-compensation of the transmit audio path's high-pass */
+    uint8_t pulse;         /* ysf_pulse: the transmit pulse */
 } ysf_mod;
+
+/* Transmit pulses. YSF_PULSE_C4FM (the default after ysf_mod_init) is the
+ * table above, YSF and NXDN 12.5 kHz. P25 and DMR take their standard
+ * shaping (scripts/gen_c4fm_tx_pulses.py): P25 a raised cosine times
+ * x/sin(x) for its receivers' one-symbol integration, DMR a root-raised
+ * cosine for its receivers' matched filter. Both undo the C62 codec's
+ * 8 kHz sample-and-hold. */
+enum ysf_pulse { YSF_PULSE_C4FM = 0, YSF_PULSE_P25 = 1, YSF_PULSE_DMR = 2 };
 
 /* gain_q8: output units per Hz of deviation x 256 (256 = 1 LSB per Hz) */
 void ysf_mod_init(ysf_mod *m, int32_t gain_q8);
+/* Picks the transmit pulse (enum ysf_pulse), after ysf_mod_init */
+void ysf_mod_set_pulse(ysf_mod *m, uint8_t pulse);
 /* One dibit in; writes the samples now complete (0, 1 or 2) to out. The
  * pulse looks four symbols ahead: samples lag the symbols by four symbols. */
 size_t ysf_mod_dibit(ysf_mod *m, uint8_t dibit, int16_t out[4]);
