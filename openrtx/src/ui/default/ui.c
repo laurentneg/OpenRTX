@@ -6351,6 +6351,12 @@ static void _ui_bankEditEvent(kbd_msg_t msg)
             _ui_bankSave();
         else if (ui_bnk.row == BKE_CHANNELS)
             _ui_bankChannelsOpen();
+        else if (ui_bnk.row == BKE_ROAM)
+            scan_bank_set_roam(&ui_bnk.cur,
+                scan_bank_roam_next(scan_bank_roam(&ui_bnk.cur), 1));
+        else if (ui_bnk.row == BKE_WEAK)
+            scan_bank_set_weak(&ui_bnk.cur,
+                scan_bank_weak_next(scan_bank_weak(&ui_bnk.cur), 1));
         else
         {
             size_t sz = sizeof(ui_state.new_channel_name);
@@ -6362,6 +6368,18 @@ static void _ui_bankEditEvent(kbd_msg_t msg)
                 _ui_textInputResume(b);
             ui_bnk.typing = true;
         }
+    }
+    else if ((msg.keys & (KEY_LEFT | KEY_RIGHT)) &&
+             (ui_bnk.row == BKE_ROAM || ui_bnk.row == BKE_WEAK))
+    {
+        int dir = (msg.keys & KEY_LEFT) ? -1 : 1;
+
+        if (ui_bnk.row == BKE_ROAM)
+            scan_bank_set_roam(&ui_bnk.cur,
+                scan_bank_roam_next(scan_bank_roam(&ui_bnk.cur), dir));
+        else
+            scan_bank_set_weak(&ui_bnk.cur,
+                scan_bank_weak_next(scan_bank_weak(&ui_bnk.cur), dir));
     }
     else if (msg.keys & KEY_ESC)
     {
