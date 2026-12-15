@@ -47,6 +47,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/identity.c',
                'openrtx/src/core/mem_step.c',
                'openrtx/src/core/freq_limits.c',
+               'openrtx/src/core/chan_plans.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
                'openrtx/src/core/input.c',
@@ -1437,6 +1438,11 @@ freq_limits_test = executable('freq_limits_test',
                               sources : unit_test_src + ['tests/unit/freq_limits.cpp'],
                               kwargs  : unit_test_opts)
 
+chan_plans_test = executable('chan_plans_test',
+                             sources : ['openrtx/src/core/chan_plans.c',
+                                        'tests/unit/chan_plans.cpp'],
+                             kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Baseband replay (tests/platform/M17Replay.hpp): a command line tool and a
 # unit test replaying a committed recording through the same class. The test
 # gets the asset directory as an absolute path so it does not depend on the
@@ -1495,6 +1501,7 @@ test('DSP Oversampling Test', dsp_oversampling_test)
 test('GFX Text Test',        gfx_text_test)
 test('Spectrum Bin Test',    spectrum_test)
 test('Frequency Limits Test', freq_limits_test)
+test('Channel Plans Test',    chan_plans_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
 test('Sonde M20 Test',       sonde_m20_test)
