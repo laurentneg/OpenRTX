@@ -112,6 +112,7 @@ enum uiScreen
 #ifdef CONFIG_C62_CODEPLUG_LINK
     APP_CODEPLUG,
 #endif
+    MENU_CHAN_PLANS,  /* Quick menu, long 5: the VFO's channel plan */
 };
 
 /* Banks made on the radio (core/scan_banks.h), and Skip scan. */
@@ -496,5 +497,15 @@ extern const color_t color_dim;
  * @return true for FM, AM, USB, LSB and Auto; false for the digital modes.
  */
 bool ui_modeHasSquelch(uint8_t mode);
+
+/**
+ * \brief Label of a VFO tuned to a channel of its channel plan.
+ *
+ * @param ch: the VFO.
+ * @param buf: the label ("Marine 16"), when it is in a plan.
+ * @param len: size of buf.
+ * @return true when the VFO is on a channel of its plan.
+ */
+bool ui_planLabel(const channel_t *ch, char *buf, size_t len);
 
 #endif /* UI_DEFAULT_H */
