@@ -16,6 +16,8 @@ enum bankEditRow
 {
     BKE_LABEL = 0,
     BKE_CHANNELS,
+    BKE_ROAM,           /**< Roaming: Off, or the check interval    */
+    BKE_WEAK,           /**< Weak signal that starts a check        */
     BKE_SAVE,
     BKE_ROWS
 };

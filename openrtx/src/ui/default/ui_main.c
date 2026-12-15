@@ -6,6 +6,7 @@
 
 #include "core/mem_list.h"
 #include "core/scan.h"
+#include "core/roam.h"
 #include "ui/ui_theme.h"
 #include "interfaces/platform.h"
 #include "interfaces/cps_io.h"
@@ -1693,7 +1694,11 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
             if (ch >= 0)
                 index = (uint16_t)ch;
         }
-        sniprintf(buf, len, "%u", (unsigned)(index + 1));
+        /* R: the channel roams over its bank (core/roam.h). */
+        if (roam_is_on() && side < 0)
+            sniprintf(buf, len, "%u R", (unsigned)(index + 1));
+        else
+            sniprintf(buf, len, "%u", (unsigned)(index + 1));
     }
     else if (side == 1 || (side < 0 && last_state.dw_side_b))
         sniprintf(buf, len, "VFO B");

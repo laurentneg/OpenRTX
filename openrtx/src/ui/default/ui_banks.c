@@ -113,7 +113,7 @@ void ui_drawBanksOverlay(uint8_t selected)
 void ui_drawBankEdit(const char *typing)
 {
     static const char *const labels[BKE_ROWS] = {
-        "Label", "Channels", "Save",
+        "Label", "Channels", "Roaming", "Weak sig", "Save",
     };
     uint16_t asc = gfx_getFontAscent(FONT_SIZE_8PT);
     char buf[24];
@@ -139,12 +139,31 @@ void ui_drawBankEdit(const char *typing)
             snprintf(buf, sizeof(buf), "%s", typing);
         else if (r == BKE_LABEL)
             scan_bank_label(&ui_bnk.cur, buf, sizeof(buf));
+        else if (r == BKE_ROAM)
+        {
+            uint32_t ms = scan_bank_roam_ms(scan_bank_roam(&ui_bnk.cur));
+
+            if (ms == 0)
+                snprintf(buf, sizeof(buf), "Off");
+            else if (ms >= 60000)
+                snprintf(buf, sizeof(buf), "%lu min",
+                         (unsigned long)(ms / 60000));
+            else
+                snprintf(buf, sizeof(buf), "%lu s",
+                         (unsigned long)(ms / 1000));
+        }
+        else if (r == BKE_WEAK)
+            snprintf(buf, sizeof(buf), "%d dBm",
+                     scan_bank_weak_dbm(scan_bank_weak(&ui_bnk.cur)));
         else
             snprintf(buf, sizeof(buf), "%u >", scan_bank_size(&ui_bnk.cur));
         gfx_print((point_t){ 4, (int16_t)(y + 2 + asc) }, FONT_SIZE_8PT,
                   TEXT_ALIGN_RIGHT, fg, "%s", buf);
     }
-    hint("OK on Channels: tick them");
+    if (ui_bnk.row == BKE_ROAM || ui_bnk.row == BKE_WEAK)
+        hint("OK: change  Roaming: trunk sites");
+    else
+        hint("OK on Channels: tick them");
     notice();
 }
 
