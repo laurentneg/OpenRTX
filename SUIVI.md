@@ -1892,3 +1892,17 @@ dPMR 24 bits puis tronqué à 16 bits à l'émission). P25 TX : TG transmis
 OpenWebRX pour 10200 = un bit faux à la réception, à confirmer avec le
 journal MMDVMHost du hotspot. Build `c62/flash_ui_20261214-2239`, non
 flashé.
+
+**15/12, analyseur de spectre : waterfall et noms des canaux.** Demande
+de Laurent : un waterfall activable, spectre seul, waterfall seul ou les
+deux, et le label du canal quand une fréquence affichée est celle d'un
+canal mémoire. Touche 0 dans l'analyseur et Réglages > Radio > Spec.
+View (Spectrum / Waterfall / Both, gardé dans 2 bits libres des réglages,
+pas de changement de taille). Le waterfall garde une ligne par balayage
+complet (112 lignes, 18 Ko en PSRAM sur le C62), glisse avec le centre
+comme les barres et suit l'échelle 2 / 8. Depuis le VFO : nom du canal
+en jaune quand le centre est la fréquence d'un canal (à 50 Hz près),
+tirets cyan au-dessus du tracé sur chaque colonne qui contient un canal.
+Vérifié dans l'émulateur (captures `c62/spectre_waterfall_20261215.png`,
+ASAN propre en parcourant les vues, déplacements, zoom et colonnes).
+Non flashé.

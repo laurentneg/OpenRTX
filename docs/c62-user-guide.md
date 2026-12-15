@@ -163,7 +163,8 @@ slot shows `CH n empty` and the channel stays.
 **Settings > Radio**: Offset, Direction, Step, Dual Watch (OFF / Disp /
 Recv), DW Hold,
 Extended RX (wider receive coverage; when on, frequency stepping jumps
-the 620-840 MHz gap), Tone Burst, Spectrum Cols, Spectrum Jump.
+the 620-840 MHz gap), Tone Burst, Spectrum Cols, Spectrum Jump, Spec.
+View (Spectrum / Waterfall / Both).
 
 **Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Narrow 12.5 /
 Wide 25 kHz).
@@ -417,9 +418,23 @@ marked *Skip scan* left out), centred and cyclic.
 | 7 / 9 | Finer / wider step (VFO only) |
 | 2 / 8 | Vertical range 80 / 60 / 40 / 20 dB |
 | # | **Freeze (HOLD)** and listen to the centre column, in the mode of the starting VFO or channel (AM, USB, LSB, otherwise FM); press again to resume the sweep |
+| 0 | View: spectrum bars, waterfall, or both (bars above the waterfall); kept like *Spec. View* in Settings > Radio |
 
 The bottom line shows the step, the column count (x19…x159) and SCAN/HOLD
 (HOLD AM / USB / LSB when listening in those modes).
+
+**Waterfall.** One line per complete sweep, newest at the top, coloured
+from black (floor) through blue, cyan and yellow to red (top of the
+scale). It uses the same vertical range as the bars (2 / 8), slides with
+the centre and starts again after a zoom or a column change. It stops
+while HOLD listens.
+
+**Memory channels.** From the VFO, the centre frequency of a memory
+channel shows the channel name in yellow, with the MHz on the right.
+A cyan tick above the plot marks every column that holds a memory
+channel (every channel, banks and *Skip scan* ignored). With the
+waterfall alone, the same strip shows the centre (yellow) and the sweep
+position (green).
 
 ## 9. Scan
 
