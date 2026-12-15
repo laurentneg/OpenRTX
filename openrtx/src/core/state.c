@@ -51,6 +51,8 @@ void state_init()
     if (state.settings.spectrum_jump < SPECTRUM_JUMP_MIN ||
         state.settings.spectrum_jump > SPECTRUM_JUMP_MAX)
         state.settings.spectrum_jump = SPECTRUM_JUMP_DEFAULT;
+    if (state.settings.spectrum_view >= SPEC_VIEW_COUNT)
+        state.settings.spectrum_view = SPEC_VIEW_SPECTRUM;
     if (state.settings.header_style > HEADER_COMPACT)
         state.settings.header_style = HEADER_FULL;
 

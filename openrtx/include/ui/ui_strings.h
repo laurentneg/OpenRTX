@@ -160,6 +160,10 @@ typedef struct
     const char *numOnly;
     const char *labelAndNum;
     const char *labelFreqAndNum;
+    const char *spectrumView;
+    const char *specViewSpectrum;
+    const char *specViewWaterfall;
+    const char *specViewBoth;
 }
 stringsTable_t;
 

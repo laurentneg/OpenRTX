@@ -155,5 +155,9 @@ const stringsTable_t spanishStrings =
     .numOnly           = "Numero",
     .labelAndNum       = "Etiq+num",
     .labelFreqAndNum   = "Etq+fre+n",
+    .spectrumView      = "Vista esp.",
+    .specViewSpectrum  = "Espectro",
+    .specViewWaterfall = "Cascada",
+    .specViewBoth      = "Ambos",
 };
 #endif  // SPANISHSTRINGS_H

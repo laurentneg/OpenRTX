@@ -105,6 +105,7 @@ extern void _ui_drawMainVFO(ui_state_t* ui_state);
 extern void _ui_drawMainVFOInput(ui_state_t* ui_state);
 extern void _ui_drawMainMEM(ui_state_t* ui_state);
 extern void _ui_drawSpectrum(ui_state_t* ui_state);
+extern void _ui_spectrumNamesReset(void);
 /* UI menu functions, their implementation is in "ui_menu.c" */
 extern void _ui_drawMenuTop(ui_state_t* ui_state);
 extern void _ui_drawMenuBank(ui_state_t* ui_state);
@@ -254,6 +255,7 @@ const char *settings_radio_items[] =
 #endif
     "Spectrum Cols",
     "Spectrum Jump",
+    "Spec. View",
 };
 
 const char * settings_m17_items[] =
@@ -4664,6 +4666,10 @@ static void _ui_enterSpectrum(void)
             return;
         }
     }
+    /* Every memory channel, to name the frequencies the VFO shows. */
+    if (!scan_is_on())
+        mem_list_all(&mem_list);
+    _ui_spectrumNamesReset();
     spectrum_start(ch->rx_frequency, step, state.settings.spectrum_bins);
     state.ui_screen = MAIN_SPECTRUM;
 }
@@ -4867,6 +4873,20 @@ static void _ui_spectrumMove(int cols)
         _ui_specMemMove(cols);
     else
         _ui_spectrum_nudge(cols);
+}
+
+/* 0 and the menu: spectrum, waterfall, both, kept in the settings. */
+static void _ui_spectrumView(bool next)
+{
+    uint8_t v = state.settings.spectrum_view;
+
+    if (v >= SPEC_VIEW_COUNT)
+        v = SPEC_VIEW_SPECTRUM;
+    if (next)
+        v = (uint8_t)((v + 1) % SPEC_VIEW_COUNT);
+    else
+        v = (uint8_t)((v + SPEC_VIEW_COUNT - 1) % SPEC_VIEW_COUNT);
+    state.settings.spectrum_view = v;
 }
 
 /* 2: taller bars (smaller range), 8: back towards the full scale. */
@@ -7883,6 +7903,15 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             state.settings.spectrum_jump = j;
                             break;
                         }
+                        case R_SPECTRUM_VIEW:
+                            if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                msg.keys & KNOB_RIGHT)
+                                _ui_spectrumView(true);
+                            else if (msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT ||
+                                     msg.keys & KNOB_LEFT)
+                                _ui_spectrumView(false);
+                            break;
                         default:
                             state.ui_screen = SETTINGS_RADIO;
                     }
@@ -9508,7 +9537,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 /*
                  * Menu/OK leaves on the centre, Esc where it started,
                  * 5 undoes everything, P1/P2 columns, 1/3 one column,
-                 * 4/6 the jump, 7/9 zoom, 2/8 vertical scale, # listen.
+                 * 4/6 the jump, 7/9 zoom, 2/8 vertical scale, # listen,
+                 * 0 spectrum / waterfall / both.
                  */
                 if (msg.keys & KEY_F1)
                     f1Handled = true;
@@ -9576,6 +9606,10 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 else if (msg.keys & (KEY_2 | KEY_8))
                 {
                     _ui_spectrumRange((msg.keys & KEY_2) != 0);
+                }
+                else if (msg.keys & KEY_0)
+                {
+                    _ui_spectrumView(true);
                 }
                 /* Release of 4/6: a short press jumps once. */
                 if (spec_fkey != 0 && !(msg.keys & spec_fkey))

@@ -474,6 +474,10 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         sniprintf(buf, max_len, "%s", currentLanguage->spectrumJump);
         return 0;
     }
+    if (index == R_SPECTRUM_VIEW) {
+        sniprintf(buf, max_len, "%s", currentLanguage->spectrumView);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -564,6 +568,17 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             if (j < SPECTRUM_JUMP_MIN || j > SPECTRUM_JUMP_MAX)
                 j = SPECTRUM_JUMP_DEFAULT;
             sniprintf(buf, max_len, "%u", (unsigned)j);
+            return 0;
+        }
+        case R_SPECTRUM_VIEW:
+        {
+            const char *v = currentLanguage->specViewSpectrum;
+
+            if (last_state.settings.spectrum_view == SPEC_VIEW_WATERFALL)
+                v = currentLanguage->specViewWaterfall;
+            else if (last_state.settings.spectrum_view == SPEC_VIEW_BOTH)
+                v = currentLanguage->specViewBoth;
+            sniprintf(buf, max_len, "%s", v);
             return 0;
         }
     }
