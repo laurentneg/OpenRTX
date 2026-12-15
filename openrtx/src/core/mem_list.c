@@ -179,6 +179,27 @@ uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
     return list->count;
 }
 
+uint16_t mem_list_all(memList_t *list)
+{
+    channel_t ch;
+    uint16_t pos;
+
+    list->count = 0;
+    list->bank_enabled = false;
+    list->bank = 0;
+    for (uint16_t i = 0; i < MEM_SLOTS && list->count < MEM_LIST_MAX; i++)
+    {
+        if (cps_readChannel(&ch, i) == -1)
+        {
+            if (MEM_SLOTS_FIXED)
+                continue;
+            break;
+        }
+        add(list, i, &ch, 0xffff, &pos);
+    }
+    return list->count;
+}
+
 int mem_list_read(const memList_t *list, uint16_t pos, channel_t *ch)
 {
     int idx;
