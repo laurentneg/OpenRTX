@@ -4034,8 +4034,71 @@ static bool _ui_spectrumMarked(uint8_t col)
     return (spec_names.marks[col / 8] & (1u << (col % 8))) != 0;
 }
 
+/* Integer square root, for the compressed scales. */
+static uint32_t _ui_isqrt(uint32_t v)
+{
+    uint32_t r = 0;
+    uint32_t bit = 1u << 30;
+
+    while (bit > v)
+        bit >>= 2;
+    while (bit != 0)
+    {
+        if (v >= r + bit)
+        {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        }
+        else
+            r >>= 1;
+        bit >>= 2;
+    }
+    return r;
+}
+
 /*
- * Waterfall colour of a level, 0 (floor) to 255 (top of the range):
+ * Bar height on a square-root scale of the dB above the floor: weak
+ * signals stand out, strong ones no longer fill the height. Used when the
+ * waterfall leaves the bars little room.
+ */
+static uint16_t _ui_rssi_px_sqrt(int16_t dbm, uint16_t height, int16_t floor,
+                                 int16_t range)
+{
+    uint32_t frac;
+
+    if (range <= 0)
+        range = 1;
+    if (dbm <= floor)
+        return 0;
+    if (dbm > floor + range)
+        dbm = (int16_t)(floor + range);
+    frac = (uint32_t)(dbm - floor) * 65535u / (uint32_t)range;
+    return (uint16_t)(_ui_isqrt(frac) * height / 256u);
+}
+
+/*
+ * Waterfall scale, in dBm: fixed, so a colour is a signal strength
+ * whatever the bars show. The receiver noise sits just above the bottom.
+ */
+#define WF_LOW_DBM  (-130)
+#define WF_HIGH_DBM (-60)
+
+/* Waterfall level 0-255 of a stored cell, square-root of the dB. */
+static uint8_t _ui_wfLevel(uint8_t cell)
+{
+    int32_t db = (int32_t)cell + SPECTRUM_FLOOR_DBM - WF_LOW_DBM;
+    uint32_t t;
+
+    if (db <= 0)
+        return 0;
+    if (db >= WF_HIGH_DBM - WF_LOW_DBM)
+        return 255;
+    t = _ui_isqrt((uint32_t)db * 65535u / (WF_HIGH_DBM - WF_LOW_DBM));
+    return (uint8_t)(t > 255 ? 255 : t);
+}
+
+/*
+ * Waterfall colour of a level, 0 (bottom of the scale) to 255 (top):
  * black, blue, cyan, yellow, red.
  */
 static color_t _ui_wfColour(uint8_t t)
@@ -4097,14 +4160,19 @@ static void _ui_spectrumNamedTop(const char *name, freq_t center)
 static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
                              uint8_t n, uint16_t x0, uint16_t bar_w,
                              uint16_t top, uint16_t h, int16_t floor,
-                             int16_t range, uint8_t head, bool hold)
+                             int16_t range, uint8_t head, bool hold,
+                             bool sqrt_scale)
 {
     uint8_t mid = (uint8_t)(n / 2);
 
     for (uint8_t i = 0; i < n; i++)
     {
-        uint16_t ph = _ui_rssi_px(peak[i], h, floor, range);
-        uint16_t lh = _ui_rssi_px(live[i], h, floor, range);
+        uint16_t ph = sqrt_scale
+                          ? _ui_rssi_px_sqrt(peak[i], h, floor, range)
+                          : _ui_rssi_px(peak[i], h, floor, range);
+        uint16_t lh = sqrt_scale
+                          ? _ui_rssi_px_sqrt(live[i], h, floor, range)
+                          : _ui_rssi_px(live[i], h, floor, range);
         point_t origin;
         color_t live_col = color_white;
 
@@ -4137,10 +4205,12 @@ static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
     }
 }
 
-/* Waterfall rows, newest at the top, one pixel per sweep. */
+/*
+ * Waterfall rows, newest at the top, one pixel per sweep. Coloured by
+ * the signal strength alone, not by the scale of the bars.
+ */
 static void _ui_spectrumWaterfall(uint8_t n, uint16_t x0, uint16_t bar_w,
-                                  uint16_t top, uint16_t h, int16_t floor,
-                                  int16_t range)
+                                  uint16_t top, uint16_t h)
 {
     static uint8_t row[SPECTRUM_BINS_MAX];
     uint8_t rows = spectrum_wf_rows();
@@ -4153,18 +4223,13 @@ static void _ui_spectrumWaterfall(uint8_t n, uint16_t x0, uint16_t bar_w,
             break;
         for (uint8_t i = 0; i < n; i++)
         {
-            int32_t t;
+            uint8_t t = _ui_wfLevel(row[i]);
 
-            if (row[i] == 0)
+            if (t == 0)
                 continue;
-            t = ((int32_t)row[i] + SPECTRUM_FLOOR_DBM - floor) * 255 / range;
-            if (t <= 0)
-                continue;
-            if (t > 255)
-                t = 255;
             gfx_drawRect((point_t){ (int16_t)(x0 + i * bar_w),
                                     (int16_t)(top + r) },
-                         bar_w, 1, _ui_wfColour((uint8_t)t), true);
+                         bar_w, 1, _ui_wfColour(t), true);
         }
     }
 }
@@ -4268,26 +4333,28 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     switch (view)
     {
         case SPEC_VIEW_WATERFALL:
-            _ui_spectrumWaterfall(n, x0, bar_w, plot_top, plot_h, floor,
-                                  range);
+            _ui_spectrumWaterfall(n, x0, bar_w, plot_top, plot_h);
             break;
         case SPEC_VIEW_BOTH:
         {
-            /* Bars on the upper 40 %, a 1 px gap, the waterfall below. */
-            uint16_t bars_h = (uint16_t)(plot_h * 2 / 5);
+            /*
+             * Bars on the upper half, on a square-root scale so weak
+             * signals still show in the smaller height, a 1 px gap, the
+             * waterfall below.
+             */
+            uint16_t bars_h = (uint16_t)(plot_h / 2);
             uint16_t wf_top = (uint16_t)(plot_top + bars_h + 1);
 
             _ui_spectrumBars(live, peak, n, x0, bar_w, plot_top, bars_h,
-                             floor, range, head, hold);
+                             floor, range, head, hold, true);
             if (plot_bot > wf_top)
                 _ui_spectrumWaterfall(n, x0, bar_w, wf_top,
-                                      (uint16_t)(plot_bot - wf_top), floor,
-                                      range);
+                                      (uint16_t)(plot_bot - wf_top));
             break;
         }
         default:
             _ui_spectrumBars(live, peak, n, x0, bar_w, plot_top, plot_h,
-                             floor, range, head, hold);
+                             floor, range, head, hold, false);
             break;
     }
 
