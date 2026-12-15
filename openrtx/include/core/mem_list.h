@@ -73,6 +73,15 @@ uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
                         bool (*keep)(const channel_t *ch));
 
 /**
+ * Fill a list with every memory channel, banks and "Skip scan" ignored:
+ * the spectrum names the frequencies that are memory channels.
+ *
+ * @param list: list to fill.
+ * @return number of channels listed.
+ */
+uint16_t mem_list_all(memList_t *list);
+
+/**
  * @param bank_enabled: false for all the channels.
  * @param bank: bank, 0-based.
  * @param ch: channel number.

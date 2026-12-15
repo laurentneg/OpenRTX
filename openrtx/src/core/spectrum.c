@@ -33,6 +33,21 @@ static uint8_t listen_mode = OPMODE_FM;
 static uint32_t sweeps;
 static freq_t list_freq[SPECTRUM_BINS_MAX];
 
+/*
+ * Waterfall: one row per complete sweep, newest at wf_head. A cell is the
+ * level above SPECTRUM_FLOOR_DBM in dB, 0 for nothing heard. 18 KB, so
+ * in PSRAM where the platform has it.
+ */
+#if defined(PLATFORM_C62)
+#define WF_RAM __attribute__((section(".psram_section")))
+#else
+#define WF_RAM
+#endif
+
+static uint8_t wf[SPECTRUM_WF_ROWS][SPECTRUM_BINS_MAX] WF_RAM;
+static uint8_t wf_head;
+static uint8_t wf_rows;
+
 static void ensure_lock(void)
 {
     if (lock_ready)
@@ -109,7 +124,52 @@ static void clear_bins(void)
         peak_dbm[i] = SPECTRUM_FLOOR_DBM;
     }
     scan_index = 0;
+    wf_rows = 0;
     epoch++;
+}
+
+/* Store the sweep just finished as the newest waterfall row. */
+static void wf_push(void)
+{
+    uint8_t *row;
+
+    wf_head = (uint8_t)((wf_head + 1) % SPECTRUM_WF_ROWS);
+    row = wf[wf_head];
+    for (uint8_t i = 0; i < count; i++)
+    {
+        int lvl = live_dbm[i] - SPECTRUM_FLOOR_DBM;
+
+        if (lvl < 0)
+            lvl = 0;
+        if (lvl > 255)
+            lvl = 255;
+        row[i] = (uint8_t)lvl;
+    }
+    if (wf_rows < SPECTRUM_WF_ROWS)
+        wf_rows++;
+}
+
+/* Slide every waterfall row like the bars, empty cells coming in. */
+static void wf_slide(int bins)
+{
+    int n = count;
+
+    for (uint8_t r = 0; r < wf_rows; r++)
+    {
+        uint8_t *row = wf[(wf_head + SPECTRUM_WF_ROWS - r) %
+                          SPECTRUM_WF_ROWS];
+
+        if (bins > 0)
+        {
+            memmove(row, row + bins, (size_t)(n - bins));
+            memset(row + n - bins, 0, (size_t)bins);
+        }
+        else
+        {
+            memmove(row - bins, row, (size_t)(n + bins));
+            memset(row, 0, (size_t)(-bins));
+        }
+    }
 }
 
 static uint8_t index_of_step(freq_t step)
@@ -157,6 +217,7 @@ static void slide_bins(int bins)
             peak_dbm[i] = SPECTRUM_FLOOR_DBM;
         }
     }
+    wf_slide(bins);
     epoch++;
 }
 
@@ -503,7 +564,10 @@ static void write_sample(uint32_t seen, uint8_t index, rssi_t sample)
             peak_dbm[index] = live_dbm[index];
         scan_index = (uint8_t)((index + 1) % count);
         if (scan_index == 0)
+        {
             sweeps++;
+            wf_push();
+        }
     }
     pthread_mutex_unlock(&lock);
 }
@@ -585,6 +649,35 @@ void spectrum_hop(rtxStatus_t *st)
 #endif
 
     write_sample(seen, index, sample);
+}
+
+uint8_t spectrum_wf_rows(void)
+{
+    uint8_t n;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    n = wf_rows;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+bool spectrum_wf_row(uint8_t age, uint8_t *dst, uint8_t n)
+{
+    bool ok;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    ok = age < wf_rows;
+    if (ok)
+    {
+        if (n > count)
+            n = count;
+        memcpy(dst, wf[(wf_head + SPECTRUM_WF_ROWS - age) % SPECTRUM_WF_ROWS],
+               n);
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
 }
 
 void spectrum_set_listen_mode(uint8_t mode)

@@ -30,6 +30,9 @@ extern "C" {
  */
 #define SPECTRUM_SETTLE_MS 5
 
+/** Waterfall history, in sweeps: enough for the whole screen height. */
+#define SPECTRUM_WF_ROWS 112
+
 /** Peak-hold decay applied once per sweep, in dB. */
 #define SPECTRUM_PEAK_DECAY_DB 2
 
@@ -196,6 +199,21 @@ uint8_t spectrum_scan_pos(void);
  * @param n: number of bins to copy.
  */
 void spectrum_copy(int16_t *live, int16_t *peak, uint8_t n);
+
+/** @return number of waterfall rows stored, up to SPECTRUM_WF_ROWS. */
+uint8_t spectrum_wf_rows(void);
+
+/**
+ * Copy one waterfall row: the levels of one complete sweep, in dB above
+ * SPECTRUM_FLOOR_DBM (0: nothing heard). The rows slide and clear with
+ * the bars.
+ *
+ * @param age: 0 for the latest sweep, 1 for the one before, and so on.
+ * @param dst: destination, n bytes.
+ * @param n: number of columns to copy.
+ * @return false when there is no such row yet.
+ */
+bool spectrum_wf_row(uint8_t age, uint8_t *dst, uint8_t n);
 
 /**
  * Tune one bin and store its raw RSSI. Called only from the RTX thread.
