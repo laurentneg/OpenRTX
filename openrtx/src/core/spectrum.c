@@ -31,6 +31,7 @@ static int16_t peak_dbm[SPECTRUM_BINS_MAX];
 static bool list_mode;
 static uint8_t listen_mode = OPMODE_FM;
 static uint32_t sweeps;
+static uint32_t starts;   /* spectrum_start*() calls, see spectrum_starts() */
 static freq_t list_freq[SPECTRUM_BINS_MAX];
 
 /*
@@ -297,6 +298,7 @@ void spectrum_start(freq_t center, freq_t step, uint8_t bins)
     step_hz = step ? step : 12500;
     list_mode = false;
     active = true;
+    starts++;
     holding = false;
     park_due = false;
     af_muted = false;
@@ -323,6 +325,7 @@ void spectrum_start_list(const freq_t *freqs, uint8_t n)
     copy_list(freqs, n);
     list_mode = true;
     active = true;
+    starts++;
     holding = false;
     park_due = false;
     af_muted = false;
@@ -357,6 +360,17 @@ uint32_t spectrum_sweeps(void)
     ensure_lock();
     pthread_mutex_lock(&lock);
     n = sweeps;
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+uint32_t spectrum_starts(void)
+{
+    uint32_t n;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    n = starts;
     pthread_mutex_unlock(&lock);
     return n;
 }

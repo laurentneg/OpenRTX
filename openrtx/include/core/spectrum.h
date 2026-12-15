@@ -140,6 +140,12 @@ void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift);
  */
 uint32_t spectrum_sweeps(void);
 
+/**
+ * @return the number of spectrum_start() and spectrum_start_list() calls
+ * since boot: a user of the sweep tells whether it is still its own.
+ */
+uint32_t spectrum_starts(void);
+
 /** @return true while the columns come from a table (memory scan). */
 bool spectrum_is_list(void);
 

@@ -5,6 +5,7 @@
  */
 
 #include "core/scan.h"
+#include "core/roam.h"
 #include "hwconfig.h"
 #include <pthread.h>
 #include "core/ui.h"
@@ -555,6 +556,7 @@ void *ui_threadFunc(void *arg)
         if(!spectrum_is_active() && !scan_is_on())
             dual_watch_task(&sync_rtx);
         scan_task(&sync_rtx);
+        roam_task(&sync_rtx);
         pthread_mutex_unlock(&state_mutex);
 
         // Update UI and render on screen, if necessary
