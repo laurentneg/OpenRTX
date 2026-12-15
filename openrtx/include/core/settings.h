@@ -139,7 +139,8 @@ typedef struct
     uint8_t  p25NoFollow   : 1,   // trunked: stay on control channel
              p25HideEnc    : 1,   // encrypted calls not shown/played
              p25Listed     : 1,   // trunked: only listed talkgroups
-             _p25Reserved  : 5;
+             spectrum_view : 2,   // spec_view_t: spectrum, waterfall, both
+             _p25Reserved  : 3;
 }
 __attribute__((packed)) settings_t;
 
@@ -152,6 +153,15 @@ __attribute__((packed)) settings_t;
 #define SPECTRUM_JUMP_MIN     2
 #define SPECTRUM_JUMP_MAX     50
 
+/* Spectrum analyser view, settings.spectrum_view. */
+typedef enum
+{
+    SPEC_VIEW_SPECTRUM = 0,       // bars only
+    SPEC_VIEW_WATERFALL,          // waterfall only
+    SPEC_VIEW_BOTH,               // bars above the waterfall
+    SPEC_VIEW_COUNT
+}
+spec_view_t;
 
 static const settings_t default_settings =
 {
@@ -201,6 +211,8 @@ static const settings_t default_settings =
     0,                            // P25 follow trunked calls
     0,                            // P25 show encrypted
     0,                            // P25 all talkgroups
+    SPEC_VIEW_SPECTRUM,           // Spectrum bars only
+    0,                            // not used
 };
 
 /*

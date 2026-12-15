@@ -3953,10 +3953,227 @@ static void _ui_format_step(char *buf, size_t len, freq_t step)
         sniprintf(buf, len, "%lu.%02lu kHz", khz, frac / 10u);
 }
 
+/*
+ * Memory channels seen by the VFO analyser: the name of the centre when
+ * it is a channel frequency, and the columns that hold a channel. Worked
+ * out again only when the centre, the step or the columns change.
+ */
+static struct
+{
+    bool valid;
+    freq_t center;
+    freq_t step;
+    uint8_t n;
+    char name[CPS_STR_SIZE];
+    uint8_t marks[(SPECTRUM_BINS_MAX + 7) / 8];
+}
+spec_names;
+
+/* The channel list changed (spectrum opened): look again. */
+void _ui_spectrumNamesReset(void)
+{
+    spec_names.valid = false;
+}
+
+/* A channel within 50 Hz of the centre names it. */
+#define SPEC_NAME_TOL_HZ 50
+
+static void _ui_spectrumNames(freq_t center, freq_t step, uint8_t n)
+{
+    freq_t lo;
+    bool named = false;
+
+    if (spec_names.valid && spec_names.center == center &&
+        spec_names.step == step && spec_names.n == n)
+        return;
+    spec_names.valid = true;
+    spec_names.center = center;
+    spec_names.step = step;
+    spec_names.n = n;
+    spec_names.name[0] = '\0';
+    memset(spec_names.marks, 0, sizeof(spec_names.marks));
+    if (step == 0 || n == 0 || n > SPECTRUM_BINS_MAX)
+        return;
+
+    lo = spectrum_bin_freq(center, step, n, 0);
+    for (uint16_t k = 0; k < mem_list.count; k++)
+    {
+        freq_t f = mem_list.freq[k];
+        int64_t d = (int64_t)f - (int64_t)center;
+        int64_t col;
+
+        if (!named && d >= -SPEC_NAME_TOL_HZ && d <= SPEC_NAME_TOL_HZ)
+        {
+            channel_t ch;
+
+            if (mem_list_read(&mem_list, k, &ch) == 0)
+            {
+                if (ch.name[0] != '\0')
+                    sniprintf(spec_names.name, sizeof(spec_names.name),
+                              "%s", ch.name);
+                else
+                    sniprintf(spec_names.name, sizeof(spec_names.name),
+                              "CH%u", (unsigned)(mem_list.sel[k] + 1));
+                named = true;
+            }
+        }
+
+        /* Column whose half-step either side holds the channel. */
+        d = (int64_t)f - (int64_t)lo + (int64_t)(step / 2);
+        if (d < 0)
+            continue;
+        col = d / (int64_t)step;
+        if (col >= n)
+            continue;
+        spec_names.marks[col / 8] |= (uint8_t)(1u << (col % 8));
+    }
+}
+
+static bool _ui_spectrumMarked(uint8_t col)
+{
+    return (spec_names.marks[col / 8] & (1u << (col % 8))) != 0;
+}
+
+/*
+ * Waterfall colour of a level, 0 (floor) to 255 (top of the range):
+ * black, blue, cyan, yellow, red.
+ */
+static color_t _ui_wfColour(uint8_t t)
+{
+    static const uint8_t stops[5][3] =
+    {
+        {   0,   0,   0 },
+        {   0,  30, 200 },
+        {   0, 200, 230 },
+        { 250, 220,   0 },
+        { 255,  40,   0 },
+    };
+    uint8_t seg = (uint8_t)(t / 64);
+    uint16_t frac = (uint16_t)(t % 64);
+    color_t c;
+
+    if (seg >= 4)
+    {
+        seg = 3;
+        frac = 64;
+    }
+    else if (t == 255)
+        frac = 64;
+    c.r = (uint8_t)(stops[seg][0] +
+                    ((int)stops[seg + 1][0] - stops[seg][0]) * frac / 64);
+    c.g = (uint8_t)(stops[seg][1] +
+                    ((int)stops[seg + 1][1] - stops[seg][1]) * frac / 64);
+    c.b = (uint8_t)(stops[seg][2] +
+                    ((int)stops[seg + 1][2] - stops[seg][2]) * frac / 64);
+    c.alpha = 255;
+    return c;
+}
+
+/* Name in yellow on the left, the MHz in small print on the right. */
+static void _ui_spectrumNamedTop(const char *name, freq_t center)
+{
+    const fontSize_t fs = FONT_SIZE_8PT;
+    char mhz[16];
+    char fit[CPS_STR_SIZE];
+    uint16_t mw;
+    uint16_t room;
+
+    sniprintf(mhz, sizeof(mhz), "%lu.%04lu",
+              (unsigned long)(center / 1000000u),
+              (unsigned long)((center % 1000000u) / 100u));
+    mw = gfx_getTextWidth(FONT_SIZE_6PT, mhz);
+    room = (CONFIG_SCREEN_WIDTH > mw + 10)
+               ? (uint16_t)(CONFIG_SCREEN_WIDTH - mw - 10)
+               : 0;
+    _ui_truncateToWidth(fit, sizeof(fit), fs, name, room);
+    gfx_print((point_t){ 2, layout.line1_pos.y }, fs, TEXT_ALIGN_LEFT,
+              yellow_fab413, "%s", fit);
+    gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 2 - mw),
+                         layout.line1_pos.y }, FONT_SIZE_6PT,
+              TEXT_ALIGN_LEFT, color_white, "%s", mhz);
+}
+
+/* Spectrum bars of the columns, bottom at top + h. */
+static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
+                             uint8_t n, uint16_t x0, uint16_t bar_w,
+                             uint16_t top, uint16_t h, int16_t floor,
+                             int16_t range, uint8_t head, bool hold)
+{
+    uint8_t mid = (uint8_t)(n / 2);
+
+    for (uint8_t i = 0; i < n; i++)
+    {
+        uint16_t ph = _ui_rssi_px(peak[i], h, floor, range);
+        uint16_t lh = _ui_rssi_px(live[i], h, floor, range);
+        point_t origin;
+        color_t live_col = color_white;
+
+        /*
+         * Colour the bar itself: yellow = tuned centre, green = scan
+         * head. No full-height vertical markers.
+         */
+        if (!hold && i == head)
+            live_col = color_green;
+        else if (i == mid)
+            live_col = yellow_fab413;
+
+        origin.x = (int16_t)(x0 + i * bar_w);
+        if (ph > 0)
+        {
+            origin.y = (int16_t)(top + h - ph);
+            gfx_drawRect(origin, bar_w, ph, color_grey, true);
+        }
+        if (lh > 0)
+        {
+            origin.y = (int16_t)(top + h - lh);
+            gfx_drawRect(origin, bar_w, lh, live_col, true);
+        }
+        else if ((!hold && i == head) || i == mid)
+        {
+            /* Quiet bin: still show a 1 px tip so the marker moves. */
+            origin.y = (int16_t)(top + h - 1);
+            gfx_drawRect(origin, bar_w, 1, live_col, true);
+        }
+    }
+}
+
+/* Waterfall rows, newest at the top, one pixel per sweep. */
+static void _ui_spectrumWaterfall(uint8_t n, uint16_t x0, uint16_t bar_w,
+                                  uint16_t top, uint16_t h, int16_t floor,
+                                  int16_t range)
+{
+    static uint8_t row[SPECTRUM_BINS_MAX];
+    uint8_t rows = spectrum_wf_rows();
+
+    if (h > rows)
+        h = rows;
+    for (uint16_t r = 0; r < h; r++)
+    {
+        if (!spectrum_wf_row((uint8_t)r, row, n))
+            break;
+        for (uint8_t i = 0; i < n; i++)
+        {
+            int32_t t;
+
+            if (row[i] == 0)
+                continue;
+            t = ((int32_t)row[i] + SPECTRUM_FLOOR_DBM - floor) * 255 / range;
+            if (t <= 0)
+                continue;
+            if (t > 255)
+                t = 255;
+            gfx_drawRect((point_t){ (int16_t)(x0 + i * bar_w),
+                                    (int16_t)(top + r) },
+                         bar_w, 1, _ui_wfColour((uint8_t)t), true);
+        }
+    }
+}
+
 void _ui_drawSpectrum(ui_state_t *ui_state)
 {
     static int16_t live[SPECTRUM_BINS_MAX];
     static int16_t peak[SPECTRUM_BINS_MAX];
+    static const color_t mark_col = { 0, 200, 230, 255 };
     char step_buf[16];
     uint8_t n = spectrum_bin_count();
     uint8_t i;
@@ -3966,6 +4183,10 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     uint16_t bar_w;
     uint16_t x0;
     uint16_t text_y;
+    uint8_t head = 0;
+    uint8_t view = last_state.settings.spectrum_view;
+    bool hold = spectrum_is_hold();
+    bool strip;
     const char *tag;
     freq_t center = spectrum_get_center();
     freq_t step = spectrum_get_step();
@@ -3975,33 +4196,19 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
     if (range <= 0 || range > SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
         range = SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM;
+    if (view >= SPEC_VIEW_COUNT)
+        view = SPEC_VIEW_SPECTRUM;
+    if (!mem)
+        _ui_spectrumNames(center, step, n);
 
     gfx_clearScreen();
     _ui_drawMainTop(ui_state);
     if (mem)
-    {
         /* Memory channels: the name of the centre one and its MHz. */
-        const fontSize_t fs = FONT_SIZE_8PT;
-        char mhz[16];
-        char fit[CPS_STR_SIZE];
-        uint16_t mw;
-        uint16_t room;
-
-        sniprintf(mhz, sizeof(mhz), "%lu.%04lu",
-                  (unsigned long)(center / 1000000u),
-                  (unsigned long)((center % 1000000u) / 100u));
-        mw = gfx_getTextWidth(FONT_SIZE_6PT, mhz);
-        room = (CONFIG_SCREEN_WIDTH > mw + 10)
-                   ? (uint16_t)(CONFIG_SCREEN_WIDTH - mw - 10)
-                   : 0;
-        _ui_truncateToWidth(fit, sizeof(fit), fs, ui_state->spec_mem_name,
-                            room);
-        gfx_print((point_t){ 2, layout.line1_pos.y }, fs, TEXT_ALIGN_LEFT,
-                  yellow_fab413, "%s", fit);
-        gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 2 - mw),
-                             layout.line1_pos.y }, FONT_SIZE_6PT,
-                  TEXT_ALIGN_LEFT, color_white, "%s", mhz);
-    }
+        _ui_spectrumNamedTop(ui_state->spec_mem_name, center);
+    else if (spec_names.name[0] != '\0')
+        /* VFO on a memory channel frequency: its name too. */
+        _ui_spectrumNamedTop(spec_names.name, center);
     else
         _ui_drawMhzCentered(layout.line1_pos.y, layout.line1_font, center);
 
@@ -4013,72 +4220,75 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
      * HOLD: the sweep is stopped and the radio listens to the centre;
      * its column follows the received level instead of the last sweep.
      */
-    if (spectrum_is_hold())
+    if (hold)
     {
         live[n / 2] = (int16_t)last_state.rssi;
         if (live[n / 2] > peak[n / 2])
             peak[n / 2] = live[n / 2];
     }
+    else
+        head = (uint8_t)((spectrum_scan_pos() + n - 1) % n);
     floor = _ui_spectrumFloor(live, n, range);
     text_y = (uint16_t)(CONFIG_SCREEN_HEIGHT - 2);
     plot_top = (uint16_t)(layout.line2_pos.y);
     plot_bot = (uint16_t)(text_y - gfx_getFontHeight(FONT_SIZE_6PT));
-    if (plot_bot <= plot_top)
-        plot_h = 1;
-    else
-        plot_h = (uint16_t)(plot_bot - plot_top);
 
     bar_w = (uint16_t)(CONFIG_SCREEN_WIDTH / n);
     if (bar_w < 1)
         bar_w = 1;
     x0 = (uint16_t)((CONFIG_SCREEN_WIDTH - bar_w * n) / 2);
 
+    /*
+     * Marker strip above the plot: memory channels (VFO analyser) and,
+     * without bars to colour, the centre and the scan head.
+     */
+    strip = !mem || view == SPEC_VIEW_WATERFALL;
+    if (strip && plot_bot > plot_top + 6)
     {
-        uint8_t mid = (uint8_t)(n / 2);
-        uint8_t head = 0;
-
-        if (!spectrum_is_hold() && n > 0)
-        {
-            uint8_t pos = spectrum_scan_pos();
-            head = (uint8_t)((pos + n - 1) % n);
-        }
-
         for (i = 0; i < n; i++)
         {
-            uint16_t ph = _ui_rssi_px(peak[i], plot_h, floor, range);
-            uint16_t lh = _ui_rssi_px(live[i], plot_h, floor, range);
-            point_t origin;
-            color_t live_col = color_white;
+            color_t c;
 
-            /*
-             * Colour the bar itself: yellow = tuned centre, green = scan
-             * head. No full-height vertical markers.
-             */
-            if (!spectrum_is_hold() && i == head)
-                live_col = color_green;
-            else if (i == mid)
-                live_col = yellow_fab413;
-
-            if (ph > 0)
-            {
-                origin.x = (int16_t)(x0 + i * bar_w);
-                origin.y = (int16_t)(plot_top + plot_h - ph);
-                gfx_drawRect(origin, bar_w, ph, color_grey, true);
-            }
-            if (lh > 0)
-            {
-                origin.x = (int16_t)(x0 + i * bar_w);
-                origin.y = (int16_t)(plot_top + plot_h - lh);
-                gfx_drawRect(origin, bar_w, lh, live_col, true);
-            }
-            else if ((!spectrum_is_hold() && i == head) || i == mid)
-            {
-                /* Quiet bin: still show a 1 px tip so the marker moves. */
-                origin.x = (int16_t)(x0 + i * bar_w);
-                origin.y = (int16_t)(plot_top + plot_h - 1);
-                gfx_drawRect(origin, bar_w, 1, live_col, true);
-            }
+            if (view == SPEC_VIEW_WATERFALL && !hold && i == head)
+                c = color_green;
+            else if (view == SPEC_VIEW_WATERFALL && i == n / 2)
+                c = yellow_fab413;
+            else if (!mem && _ui_spectrumMarked(i))
+                c = mark_col;
+            else
+                continue;
+            gfx_drawRect((point_t){ (int16_t)(x0 + i * bar_w),
+                                    (int16_t)plot_top },
+                         bar_w, 2, c, true);
         }
+        plot_top = (uint16_t)(plot_top + 3);
+    }
+    plot_h = (plot_bot > plot_top) ? (uint16_t)(plot_bot - plot_top) : 1;
+
+    switch (view)
+    {
+        case SPEC_VIEW_WATERFALL:
+            _ui_spectrumWaterfall(n, x0, bar_w, plot_top, plot_h, floor,
+                                  range);
+            break;
+        case SPEC_VIEW_BOTH:
+        {
+            /* Bars on the upper 40 %, a 1 px gap, the waterfall below. */
+            uint16_t bars_h = (uint16_t)(plot_h * 2 / 5);
+            uint16_t wf_top = (uint16_t)(plot_top + bars_h + 1);
+
+            _ui_spectrumBars(live, peak, n, x0, bar_w, plot_top, bars_h,
+                             floor, range, head, hold);
+            if (plot_bot > wf_top)
+                _ui_spectrumWaterfall(n, x0, bar_w, wf_top,
+                                      (uint16_t)(plot_bot - wf_top), floor,
+                                      range);
+            break;
+        }
+        default:
+            _ui_spectrumBars(live, peak, n, x0, bar_w, plot_top, plot_h,
+                             floor, range, head, hold);
+            break;
     }
 
     if (mem)
@@ -4090,7 +4300,7 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     gfx_print((point_t){ 2, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
               color_white, "%s", step_buf);
     tag = "SCAN";
-    if (spectrum_is_hold())
+    if (hold)
     {
         switch (spectrum_rx_mode())
         {

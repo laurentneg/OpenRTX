@@ -155,5 +155,9 @@ const stringsTable_t englishStrings =
     .numOnly           = "Number",
     .labelAndNum       = "Label+num",
     .labelFreqAndNum   = "Lbl+fre+n",
+    .spectrumView      = "Spec. View",
+    .specViewSpectrum  = "Spectrum",
+    .specViewWaterfall = "Waterfall",
+    .specViewBoth      = "Both",
 };
 #endif  // ENGLISHSTRINGS_H

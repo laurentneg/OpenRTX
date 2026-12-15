@@ -306,6 +306,7 @@ enum settingsRadioItems
 #endif
     R_SPECTRUM_BINS,
     R_SPECTRUM_JUMP,
+    R_SPECTRUM_VIEW,
 };
 
 enum dvMenuKind
