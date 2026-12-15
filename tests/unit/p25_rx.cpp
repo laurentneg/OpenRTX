@@ -583,6 +583,7 @@ TEST_CASE("P25 transmitter: dv_link's modem through the receiver",
 
     ysf_mod m;
     ysf_mod_init(&m, (23000 * 256 / 2700) * 1800 / 2700);
+    ysf_mod_set_pulse(&m, YSF_PULSE_P25);
     std::vector<int16_t> s8;
     int16_t out[16];
     for (int i = 0; i < 200; i++) { /* carrier before the call */
@@ -616,12 +617,27 @@ TEST_CASE("P25 transmitter: dv_link's modem through the receiver",
             double w = 0.5 + 0.5 * cos(M_PI * x / (half + 1));
             acc += s8[i] * sinc * w;
         }
-        s48[o] = (int16_t)(acc / 6);
+        s48[o] = (int16_t)std::max(-32767.0, std::min(32767.0, acc / 6));
     }
     feedSamples(l, s48);
 
-    REQUIRE(countCalls(seen, P25_CALL_START) == 1);
-    const p25Call *e = lastCall(seen);
+    /*
+     * The call, on its NAC. On the digital silence after it the
+     * receiver's flywheel frames read an all-zero NID, a valid word
+     * (NAC 0, HDU): calls of NAC 0 there are the receiver's, not the
+     * transmitter's (the radio's discriminator never gives silence).
+     */
+    int starts = 0;
+    const p25Call *e = nullptr;
+    for (auto &ev : seen.events) {
+        if (ev.type != P25_EV_CALL || ev.nac != c.nac)
+            continue;
+        if (ev.u.call.what == P25_CALL_START)
+            starts++;
+        e = &ev.u.call.call;
+    }
+    REQUIRE(starts == 1);
+    REQUIRE(e != nullptr);
     REQUIRE(e->ids);
     REQUIRE(e->nac == c.nac);
     REQUIRE(e->src == c.src);
@@ -634,6 +650,118 @@ TEST_CASE("P25 transmitter: dv_link's modem through the receiver",
     REQUIRE(errs <= (int)(voice.size() * P25_IMBE_BITS / 200));
     /* Standard polarity: +3 is the highest frequency */
     REQUIRE_FALSE(l.demod.inverted);
+}
+
+/*
+ * The transmit pulses against the receivers they are made for, through
+ * the C62 codec's sample-and-hold (each 8 kHz sample played six times
+ * at 48 kHz): P25 into a one-symbol integrator (TIA-102 C4FM, MMDVM's
+ * boxcar), DMR into a root-raised cosine 0.2. At the best instant, the
+ * worst distance of a symbol from its level, in units of the +1 level
+ * (the decisions sit 1 unit away). The C4FM pulse (RRC x sin(x)/x),
+ * which P25 and DMR used before, closes the P25 eye and leaves DMR
+ * with little margin.
+ */
+namespace
+{
+double pulseEye(uint8_t pulse, bool integrate)
+{
+    const int sps = 10; /* 48 kHz */
+    const int n = 3000;
+    std::mt19937 rng(7);
+    std::vector<int> lv(n);
+    static const int level[4] = { 1, 3, -1, -3 };
+    ysf_mod m;
+    ysf_mod_init(&m, 853); /* +1 is 3000 counts, no high-pass inverse */
+    ysf_mod_set_pulse(&m, pulse);
+    std::vector<double> s48;
+    int16_t out[16];
+    for (int i = 0; i < n; i++) {
+        uint8_t d = (uint8_t)(rng() & 3);
+        lv[i] = level[d];
+        size_t k = ysf_mod_dibit(&m, d, out);
+        for (size_t j = 0; j < k; j++)
+            s48.insert(s48.end(), 6, out[j] / 3000.0);
+    }
+    std::vector<double> h;
+    if (integrate) {
+        h.assign(sps, 1.0 / sps);
+    } else {
+        const double a = 0.2;
+        double sum = 0;
+        for (int i = -8 * sps; i <= 8 * sps; i++) {
+            double t = (double)i / sps, v;
+            if (i == 0)
+                v = 1 - a + 4 * a / M_PI;
+            else if (fabs(fabs(t) - 1 / (4 * a)) < 1e-9)
+                v = a / sqrt(2.0)
+                  * ((1 + 2 / M_PI) * sin(M_PI / (4 * a))
+                     + (1 - 2 / M_PI) * cos(M_PI / (4 * a)));
+            else
+                v = (sin(M_PI * t * (1 - a))
+                     + 4 * a * t * cos(M_PI * t * (1 + a)))
+                  / (M_PI * t * (1 - pow(4 * a * t, 2)));
+            h.push_back(v);
+            sum += v;
+        }
+        for (double &v : h)
+            v /= sum;
+    }
+    int hl = (int)h.size();
+    double best = 1e9;
+    std::vector<double> prev, mid;
+    /* Symbol k is at sample 10 k; the hold delays it 2.5 samples */
+    for (int delay = -sps; delay <= sps; delay++) {
+        std::vector<double> y;
+        for (int k = 50; k < n - 50; k++) {
+            long c = (long)k * sps + delay + hl / 2;
+            double acc = 0;
+            for (int j = 0; j < hl; j++) {
+                long i = c - j;
+                if (i >= 0 && i < (long)s48.size())
+                    acc += s48[i] * h[j];
+            }
+            y.push_back(acc);
+        }
+        /* The hold's delay is a half sample: the mean of two instants */
+        for (int half = 0; half < 2; half++) {
+            std::vector<double> &z = half ? mid : y;
+            if (half) {
+                if (prev.empty())
+                    break;
+                z.resize(y.size());
+                for (size_t i = 0; i < y.size(); i++)
+                    z[i] = 0.5 * (y[i] + prev[i]);
+            }
+            double num = 0, den = 0;
+            for (size_t i = 0; i < z.size(); i++) {
+                num += z[i] * lv[i + 50];
+                den += (double)lv[i + 50] * lv[i + 50];
+            }
+            double g = num / den, worst = 0;
+            for (size_t i = 0; i < z.size(); i++)
+                worst = std::max(worst, fabs(z[i] / g - lv[i + 50]));
+            best = std::min(best, worst);
+        }
+        prev = y;
+    }
+    return best;
+}
+} // namespace
+
+TEST_CASE("P25 and DMR transmit pulses open their receivers' eye",
+          "[p25][tx]")
+{
+    double p25 = pulseEye(YSF_PULSE_P25, true);
+    double c4fmIntoP25 = pulseEye(YSF_PULSE_C4FM, true);
+    double dmr = pulseEye(YSF_PULSE_DMR, false);
+    double c4fmIntoDmr = pulseEye(YSF_PULSE_C4FM, false);
+    INFO("P25 " << p25 << " (C4FM pulse " << c4fmIntoP25 << "), DMR " << dmr
+                << " (C4FM pulse " << c4fmIntoDmr << ")");
+    REQUIRE(p25 < 0.6);
+    REQUIRE(c4fmIntoP25 > 1.0);
+    REQUIRE(dmr < 0.3);
+    REQUIRE(c4fmIntoDmr > 2 * dmr);
 }
 
 /*

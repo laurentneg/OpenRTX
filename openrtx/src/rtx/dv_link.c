@@ -1440,8 +1440,8 @@ static int pull_ysf(rtxStatus_t *status)
 #ifdef CONFIG_DMR
 /*
  * DMR: 4FSK at 4800 symbols/s, root-raised cosine 0.2, outer symbols
- * at 1944 Hz. Same pulse, rate and dibit map as C4FM, so the C4FM
- * modem carries it with a smaller gain. One slot is followed: its
+ * at 1944 Hz. Same rate and dibit map as C4FM, so the C4FM modem
+ * carries it with a smaller gain and DMR's own pulse. One slot is followed: its
  * bursts come every 288 symbols (60 ms). The other slot is another
  * call, the hotspot's filler, or no carrier at all (a radio in direct
  * mode keys 30 ms out of 60), so the demodulator only adapts on the
@@ -2200,6 +2200,8 @@ void dv_link_reset(int new_kind, int rate)
 #endif
 #ifdef CONFIG_DMR
     ysf_mod_init(&dmr_txm, DMR_TX_GAIN);
+    /* DMR's root-raised cosine, not the C4FM pulse (RRC x sin(x)/x) */
+    ysf_mod_set_pulse(&dmr_txm, YSF_PULSE_DMR);
     ysf_hpf_inverse_init(&dmr_txm.pre, 40, YSF_TX_LEAK);
     ysf_demod_init(&dmr_rxm);
     dmr_rxm.onset_reacquire = true;
@@ -2222,6 +2224,11 @@ void dv_link_reset(int new_kind, int rate)
 #endif
 #ifdef DV_P25
     ysf_mod_init(&p25_txm, P25_TX_GAIN);
+    /*
+     * P25's raised cosine x x/sin(x): its receivers integrate over a
+     * symbol. The C4FM pulse (RRC x sin(x)/x) closed their eye.
+     */
+    ysf_mod_set_pulse(&p25_txm, YSF_PULSE_P25);
     ysf_hpf_inverse_init(&p25_txm.pre, 40, YSF_TX_LEAK);
     p25_mic_n = 0;
     p25_hold_n = 0;
@@ -3814,7 +3821,7 @@ static size_t nx96_tx(int16_t *out, size_t cap, rtxStatus_t *status)
  * repeater: an HDU, then LDU1 and LDU2 in turn (nine IMBE frames each,
  * 180 ms), and at the end a TDULC and a TDU. C4FM at 4800 symbols/s,
  * the outer symbol at 1800 Hz: the C4FM modem with a smaller gain, the
- * same dibit map. The channel gives the NAC (0 for $293) in the NXDN
+ * same dibit map and P25's own pulse. The channel gives the NAC (0 for $293) in the NXDN
  * source and the talkgroup in the dPMR called ID; the source is the
  * radio ID.
  */
