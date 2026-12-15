@@ -69,6 +69,7 @@
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
+#include "core/chan_plans.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
 #include "ui/ui_ranges.h"
@@ -867,12 +868,103 @@ static bool _ui_step_big(freq_t *freq, int dir)
     return true;
 }
 
+/*
+ * Channel plans (core/chan_plans.h): a VFO put in one with a long 5 in
+ * the quick menu tunes the plan's channels, receive only. The VFO as it
+ * was is kept in RAM and comes back when the plan is left; each plan
+ * starts again on its last channel. A VFO tuned away from its channel
+ * (a frequency typed, a scan) has left the plan.
+ */
+static struct
+{
+    uint8_t   plan;
+    uint16_t  chan;
+    bool      saved;
+    channel_t ch;       /* The VFO before the plan */
+}
+plan_vfo[2];
+static uint16_t plan_last[CHPLAN_NUM];
+
+/* VFO A (0) or B (1) of a channel of the state, -1 for a memory. */
+static int _ui_vfoSide(const channel_t *ch)
+{
+    channel_t *a;
+    channel_t *b;
+    int side;
+
+    dual_watch_get_ab(&a, &b);
+    if (ch == a)
+        side = 0;
+    else if (ch == b)
+        side = 1;
+    else
+        return -1;
+    if ((ch == &state.channel) ? state.channel_is_mem : state.dw_is_mem)
+        return -1;
+    return side;
+}
+
+/* The plan a VFO is in, CHPLAN_OFF if none (or tuned away from it). */
+static uint8_t _ui_planOn(const channel_t *ch)
+{
+    int side = _ui_vfoSide(ch);
+
+    if (side < 0 || plan_vfo[side].plan == CHPLAN_OFF)
+        return CHPLAN_OFF;
+    if (ch->rx_frequency !=
+        chanPlan_freq(plan_vfo[side].plan, plan_vfo[side].chan))
+    {
+        plan_vfo[side].plan = CHPLAN_OFF;
+        plan_vfo[side].saved = false;
+        return CHPLAN_OFF;
+    }
+    return plan_vfo[side].plan;
+}
+
+/* A VFO in a plan to one of its channels. */
+static void _ui_planTune(channel_t *ch, uint16_t chan)
+{
+    int side = _ui_vfoSide(ch);
+    uint8_t plan = plan_vfo[side].plan;
+
+    plan_vfo[side].chan = chan;
+    plan_last[plan] = chan;
+    ch->rx_frequency = chanPlan_freq(plan, chan);
+    ch->tx_frequency = ch->rx_frequency;
+}
+
+bool ui_planLabel(const channel_t *ch, char *buf, size_t len)
+{
+    for (int s = 0; s < 2; s++)
+    {
+        uint8_t plan = plan_vfo[s].plan;
+
+        if (plan != CHPLAN_OFF &&
+            chanPlan_freq(plan, plan_vfo[s].chan) == ch->rx_frequency)
+        {
+            sniprintf(buf, len, "%s %u", chanPlan_name(plan),
+                      (unsigned) plan_vfo[s].chan);
+            return true;
+        }
+    }
+    return false;
+}
+
 /** Up/Down on a VFO: one step, or 1 MHz on a long press. */
 static bool _ui_step_pair(channel_t *ch, int dir, bool big)
 {
     freq_t rx = ch->rx_frequency;
     freq_t tx = ch->tx_frequency;
     freq_t prev = rx;
+    uint8_t plan = _ui_planOn(ch);
+
+    /* In a plan: channels, by 10 on a long press */
+    if (plan != CHPLAN_OFF)
+    {
+        _ui_planTune(ch, chanPlan_step(plan, plan_vfo[_ui_vfoSide(ch)].chan,
+                                       big ? dir * 10 : dir));
+        return true;
+    }
 
     if (big)
     {
@@ -2598,6 +2690,110 @@ static void _ui_quickValue(const channel_t *ch, uint8_t key)
         _ui_quickNotice(t);
 }
 
+/* First channel of a plan never used: the calling or a common one */
+static uint16_t _ui_planHome(uint8_t plan)
+{
+    if (plan_last[plan] != 0)
+        return plan_last[plan];
+    if (plan == CHPLAN_MARINE)
+        return 16;
+    if (plan == CHPLAN_CB)
+        return 19;
+    return chanPlan_first(plan);
+}
+
+/**
+ * Put the VFO in focus in a channel plan, or back as it was (CHPLAN_OFF).
+ * A plan entered from another keeps the VFO saved by the first.
+ */
+static void _ui_planSet(uint8_t plan, bool *sync_rtx)
+{
+    channel_t *ch = dual_watch_focus_channel();
+    int side = _ui_vfoSide(ch);
+    uint8_t cur;
+    uint16_t chan;
+
+    if (side < 0)
+    {
+        _ui_quickNotice("Channels: VFO only");
+        return;
+    }
+    cur = _ui_planOn(ch);
+    if (plan == cur)
+        return;
+    if (plan == CHPLAN_OFF)
+    {
+        if (plan_vfo[side].saved)
+            *ch = plan_vfo[side].ch;
+        plan_vfo[side].plan = CHPLAN_OFF;
+        plan_vfo[side].saved = false;
+    }
+    else
+    {
+        if (chanPlan_extended(plan) && !state.settings.extendedRx)
+        {
+            _ui_quickNotice("Needs extended RX");
+            return;
+        }
+        if (cur == CHPLAN_OFF)
+        {
+            plan_vfo[side].ch = *ch;
+            plan_vfo[side].saved = true;
+        }
+        if (!chanPlan_fromFreq(plan, ch->rx_frequency, &chan))
+            chan = _ui_planHome(plan);
+        ch->mode = OPMODE_FM;
+        ch->bandwidth = chanPlan_bandwidth(plan);
+        ch->fm.rxToneEn = 0;
+        ch->fm.txToneEn = 0;
+        plan_vfo[side].plan = plan;
+        _ui_planTune(ch, chan);
+    }
+    _ui_focusChannelChanged(ch, sync_rtx);
+}
+
+static int _ui_planEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index >= CHPLAN_NUM)
+        return -1;
+    sniprintf(buf, max_len, "%s", chanPlan_name(index));
+    return 0;
+}
+
+/* Quick menu, long 5: the list of plans, the current one selected */
+static void _ui_planList(void)
+{
+    channel_t *ch = dual_watch_focus_channel();
+
+    if (_ui_vfoSide(ch) < 0)
+    {
+        _ui_quickNotice("Channels: VFO only");
+        return;
+    }
+    macro_latched = false;
+    macro_menu = false;
+    ui_state.menu_selected = _ui_planOn(ch);
+    state.ui_screen = MENU_CHAN_PLANS;
+}
+
+static void _ui_planListEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (msg.keys & (KEY_UP | KNOB_LEFT))
+        _ui_menuUp(CHPLAN_NUM);
+    else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        _ui_menuDown(CHPLAN_NUM);
+    else if (msg.keys & KEY_ESC)
+        state.ui_screen = MAIN_VFO;
+    else if (msg.keys & KEY_ENTER)
+    {
+        state.ui_screen = MAIN_VFO;
+        _ui_planSet(ui_state.menu_selected, sync_rtx);
+    }
+}
+
+/* Key 5 of the quick menu: next mode once let go, the plans when held */
+static bool quick5_armed;
+
 static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 {
     channel_t *mch = dual_watch_focus_channel();
@@ -2621,6 +2817,29 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
         ui_state.input_number = 0;
 #else // CONFIG_UI_NO_KEYBOARD
     ui_state.input_number = input_getPressedNumber(msg);
+    /*
+     * 5: armed on the press, the next mode once let go; held, the list
+     * of channel plans (and nothing more when let go).
+     */
+    if (msg.long_press && (msg.keys & KEY_5))
+    {
+        if (quick5_armed)
+        {
+            quick5_armed = false;
+            _ui_planList();
+        }
+        return;
+    }
+    if (ui_state.input_number == 5)
+    {
+        quick5_armed = true;
+        return;
+    }
+    if (quick5_armed && !(msg.keys & KEY_5))
+    {
+        quick5_armed = false;
+        ui_state.input_number = 5;
+    }
 #endif // CONFIG_UI_NO_KEYBOARD
     // CTCSS Encode/Decode Selection
     enum vpQueueFlags queueFlags = vp_getVoiceLevelQueueFlags();
@@ -6383,6 +6602,7 @@ static struct
     bool      pending;      /* main screen: still to be loaded */
     bool      missing;      /* the number asked does not exist */
     bool      done;         /* main screen: loaded, next digit restarts */
+    bool      plan;         /* a channel of the VFO's plan, not a memory */
     long long tick;
 }
 num_in;
@@ -6485,16 +6705,52 @@ static void _ui_memGoto(bool *sync_rtx)
                            vp_getVoiceLevelQueueFlags());
 }
 
-/* Digits, OK and Esc on a main screen whose focus is a memory. */
+/* A VFO in a channel plan: digits type a channel, not a frequency. */
+static bool _ui_focusPlanVfo(void)
+{
+    return _ui_planOn(dual_watch_focus_channel()) != CHPLAN_OFF;
+}
+
+/* Typed number to a channel of the VFO's plan, if it is one */
+static void _ui_planGoto(bool *sync_rtx)
+{
+    channel_t *fch = dual_watch_focus_channel();
+    uint8_t plan = _ui_planOn(fch);
+
+    num_in.pending = false;
+    num_in.done = true;
+    num_in.tick = getTick();
+    num_in.missing = plan == CHPLAN_OFF ||
+                     chanPlan_freq(plan, num_in.value) == 0;
+    if (num_in.missing)
+        return;
+    num_in.len = 0;
+    _ui_planTune(fch, num_in.value);
+    _ui_focusChannelChanged(fch, sync_rtx);
+}
+
+/* Typed number taken: a memory, or a channel of the VFO's plan. */
+static void _ui_numGoto(bool *sync_rtx)
+{
+    if (num_in.plan)
+        _ui_planGoto(sync_rtx);
+    else
+        _ui_memGoto(sync_rtx);
+}
+
+/*
+ * Digits, OK and Esc on a main screen whose focus is a memory, or a VFO
+ * in a channel plan.
+ */
 static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
 {
-    if (ui_state.edit_mode || !_ui_focusIsMem())
+    if (ui_state.edit_mode || (!_ui_focusIsMem() && !_ui_focusPlanVfo()))
         return false;
     if (num_in.pending && num_in.screen == state.ui_screen)
     {
         if (msg.keys & KEY_ENTER)
         {
-            _ui_memGoto(sync_rtx);
+            _ui_numGoto(sync_rtx);
             return true;
         }
         if (msg.keys & KEY_ESC)
@@ -6508,6 +6764,7 @@ static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
         return false;
     _ui_numDigit(input_getPressedNumber(msg));
     num_in.pending = true;
+    num_in.plan = _ui_focusPlanVfo();
     return true;
 }
 
@@ -6533,8 +6790,14 @@ static void _ui_drawNumEntry(void)
     uint16_t w, h = 20;
     int16_t x, y = (int16_t)(CONFIG_SCREEN_HEIGHT / 2 - h / 2);
 
-    if (num_in.missing && !num_in.pending)
+    if (num_in.missing && !num_in.pending && num_in.plan)
+        sniprintf(txt, sizeof(txt), "No CH %u", (unsigned)num_in.value);
+    else if (num_in.missing && !num_in.pending)
         sniprintf(txt, sizeof(txt), "CH %u empty", (unsigned)num_in.value);
+    else if (num_in.plan)
+        sniprintf(txt, sizeof(txt), "%s %u%s",
+                  chanPlan_name(_ui_planOn(dual_watch_focus_channel())),
+                  (unsigned)num_in.value, num_in.pending ? "_" : "");
     else
         sniprintf(txt, sizeof(txt), "CH %u%s", (unsigned)num_in.value,
                   num_in.pending ? "_" : "");
@@ -8125,6 +8388,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 _ui_menuAppsEvent(msg, sync_rtx);
                 break;
 #endif
+            case MENU_CHAN_PLANS:
+                _ui_planListEvent(msg, sync_rtx);
+                break;
 #ifdef CONFIG_SONDE
             case APP_SONDE:
                 _ui_sondeEvent(msg, sync_rtx);
@@ -9658,7 +9924,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
          */
         {
             channel_t *fch = dual_watch_focus_channel();
-            bool rx_only = !freq_mode_tx_allowed(fch->mode);
+            bool rx_only = !freq_mode_tx_allowed(fch->mode) ||
+                           _ui_planOn(fch) != CHPLAN_OFF;
 
             if (rx_only && inMemOrVfo && !macro_menu)
             {
@@ -9753,10 +10020,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 
         /* Channel number typed on a main screen: load it once done. */
         if (num_in.pending &&
-            (state.ui_screen != num_in.screen || !_ui_focusIsMem()))
+            (state.ui_screen != num_in.screen ||
+             (num_in.plan ? !_ui_focusPlanVfo() : !_ui_focusIsMem())))
             _ui_numCancel();
         else if (num_in.pending && (now - num_in.tick) >= NUM_ENTRY_MS)
-            _ui_memGoto(sync_rtx);
+            _ui_numGoto(sync_rtx);
 
         /* 4/6 held in the spectrum: repeat the jump. */
         if (state.ui_screen == MAIN_SPECTRUM && spec_fkey != 0 &&
@@ -9937,6 +10205,12 @@ bool ui_updateGUI()
             _ui_drawMenuList(ui_state.menu_selected, ui_appsEntryName);
             break;
 #endif
+        case MENU_CHAN_PLANS:
+            gfx_clearScreen();
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      color_white, "Channels");
+            _ui_drawMenuList(ui_state.menu_selected, _ui_planEntryName);
+            break;
 #ifdef CONFIG_SONDE
         case APP_SONDE:
             ui_drawSonde();

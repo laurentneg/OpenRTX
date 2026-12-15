@@ -1909,6 +1909,7 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     fontSize_t fs[3];
     char label[CPS_STR_SIZE];
     char num[8];
+    char plab[16];
     int n = 0;
     freq_t freq = ptt ? ch->tx_frequency : ch->rx_frequency;
     const uint16_t gap = 1;
@@ -1929,6 +1930,11 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     }
     else
         want_freq = true;
+
+    /* A VFO in a channel plan: its channel above the frequency */
+    plab[0] = '\0';
+    if (!mem && ui_planLabel(ch, plab, sizeof(plab)))
+        want_title = true;
 
     if (info_scan && !ptt && h >= 8)
     {
@@ -1955,7 +1961,8 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     num[0] = '\0';
     if (want_title)
     {
-        sniprintf(label, sizeof(label), "%s", ch->name);
+        sniprintf(label, sizeof(label), "%s",
+                  (plab[0] != '\0') ? plab : ch->name);
         kind[n] = INFO_TITLE;
         /* Width must not shrink the font: the label is clipped later. */
         text[n] = "M";
