@@ -447,6 +447,16 @@ const TABLES = [
         return [
             new Field("used", "Active", "sl", o + 10, "bool"),
             new Field("label", "Nom", "sl", o, "str", {size: 10}),
+            // Byte 11 (scan_banks.h): roaming check, weak signal level
+            new Field("roam", "Roaming", "sl", o + 11, "list",
+                      {width: 4, options: ["Off", "15 s", "30 s", "60 s",
+                                           "2 min"],
+                       values: [0, 2, 1, 3, 4]}),
+            new Field("roam_weak", "Signal faible (dBm)", "sl", o + 11,
+                      "list", {shift: 4, width: 4,
+                               options: ["-120", "-115", "-110", "-105",
+                                         "-100"],
+                               values: [4, 3, 0, 1, 2]}),
         ];
     }},
     {key: "ranges", title: "Plages de scan", area: "sl",

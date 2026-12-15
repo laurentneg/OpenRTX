@@ -149,6 +149,24 @@ if (rl[1].fits(cp.img)) {
     ok(rl[1].get(cp.img) === "1;5;32", "mask with bit 32");
 }
 
+// Roaming of a bank: byte 11, the two nibbles apart; a bank saved
+// before roaming (byte 11 zero) reads Off and -110 dBm
+if (cp.sl) {
+    const bk = C.TABLES.find((t) => t.key === "banks").cols(0);
+    const roam = bk.find((f) => f.key === "roam");
+    const weak = bk.find((f) => f.key === "roam_weak");
+    const o = roam.off;
+    const was = cp.sl[o];
+    cp.sl[o] = 0;
+    ok(roam.get(cp.sl) === 0 && weak.get(cp.sl) === 2, "old bank: no roaming");
+    roam.set(cp.sl, 2);     /* "30 s" */
+    weak.set(cp.sl, 1);     /* "-115" */
+    ok(cp.sl[o] === 0x31, "roaming 30 s, -115 dBm in byte 11");
+    roam.set(cp.sl, 0);
+    ok(cp.sl[o] === 0x30 && weak.get(cp.sl) === 1, "roaming off keeps level");
+    cp.sl[o] = was;
+}
+
 // CSV round trip
 const csv = cp.exportCsv();
 const sealed2 = cp.seal();
