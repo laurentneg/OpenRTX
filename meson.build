@@ -40,6 +40,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/spectrum.c',
                'openrtx/src/core/mem_list.c',
                'openrtx/src/core/scan_fsm.c',
+               'openrtx/src/core/roam_fsm.c',
                'openrtx/src/core/scan_ranges.c',
                'openrtx/src/core/scan_banks.c',
                'openrtx/src/core/scan.c',
@@ -1446,6 +1447,13 @@ num_edit_test = executable('num_edit_test',
                                       'tests/unit/num_edit.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Roaming decisions (tests/unit/roam_fsm.cpp)
+roam_fsm_test = executable('roam_fsm_test',
+                           sources : ['openrtx/src/core/roam_fsm.c',
+                                      'openrtx/src/core/scan_banks.c',
+                                      'tests/unit/roam_fsm.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan decisions (tests/unit/scan_fsm.cpp)
 scan_fsm_test = executable('scan_fsm_test',
                            sources : ['openrtx/src/core/scan_fsm.c',
@@ -1531,6 +1539,7 @@ test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
+test('Roaming Test',         roam_fsm_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)
 test('Channel Step Test',    mem_step_test)

@@ -119,6 +119,96 @@ void scan_banks_forget(scanBankTable_t *t, uint16_t ch)
     set_bit(t->skip, ch, false);
 }
 
+/* Codes in the order shown, and their values. */
+static const uint8_t  roam_order[SCAN_BANK_ROAM_CODES] = { 0, 2, 1, 3, 4 };
+static const uint32_t roam_ms[SCAN_BANK_ROAM_CODES] = {
+    0, 30000, 15000, 60000, 120000
+};
+static const uint8_t  weak_order[SCAN_BANK_WEAK_CODES] = { 4, 3, 0, 1, 2 };
+static const int16_t  weak_dbm[SCAN_BANK_WEAK_CODES] = {
+    -110, -105, -100, -115, -120
+};
+
+uint8_t scan_bank_roam(const scanBank_t *b)
+{
+    uint8_t c = b->flags & SCAN_BANK_ROAM_MASK;
+
+    /* A code this firmware does not know is no roaming. */
+    return (c < SCAN_BANK_ROAM_CODES) ? c : 0;
+}
+
+void scan_bank_set_roam(scanBank_t *b, uint8_t code)
+{
+    if (code >= SCAN_BANK_ROAM_CODES)
+        code = 0;
+    b->flags = (uint8_t)((b->flags & ~SCAN_BANK_ROAM_MASK) | code);
+}
+
+uint32_t scan_bank_roam_ms(uint8_t code)
+{
+    return (code < SCAN_BANK_ROAM_CODES) ? roam_ms[code] : 0;
+}
+
+static uint8_t next_in(const uint8_t *order, uint8_t n, uint8_t code,
+                       int dir)
+{
+    uint8_t i = 0;
+
+    while (i < n && order[i] != code)
+        i++;
+    if (i >= n)
+        i = 0;
+    i = (uint8_t)((i + n + (dir < 0 ? -1 : 1)) % n);
+    return order[i];
+}
+
+uint8_t scan_bank_roam_next(uint8_t code, int dir)
+{
+    return next_in(roam_order, SCAN_BANK_ROAM_CODES, code, dir);
+}
+
+uint8_t scan_bank_weak(const scanBank_t *b)
+{
+    uint8_t c = (uint8_t)(b->flags >> SCAN_BANK_WEAK_SHIFT);
+
+    return (c < SCAN_BANK_WEAK_CODES) ? c : 0;
+}
+
+void scan_bank_set_weak(scanBank_t *b, uint8_t code)
+{
+    if (code >= SCAN_BANK_WEAK_CODES)
+        code = 0;
+    b->flags = (uint8_t)((b->flags & SCAN_BANK_ROAM_MASK) |
+                         (code << SCAN_BANK_WEAK_SHIFT));
+}
+
+int16_t scan_bank_weak_dbm(uint8_t code)
+{
+    return weak_dbm[(code < SCAN_BANK_WEAK_CODES) ? code : 0];
+}
+
+uint8_t scan_bank_weak_next(uint8_t code, int dir)
+{
+    return next_in(weak_order, SCAN_BANK_WEAK_CODES, code, dir);
+}
+
+uint8_t scan_banks_roam_slot(const scanBankTable_t *t, uint16_t ch,
+                             uint8_t sel_slot)
+{
+    if (sel_slot < SCAN_BANK_MAX)
+    {
+        const scanBank_t *b = &t->b[sel_slot];
+
+        if (scan_bank_roam(b) != 0 && scan_bank_has(b, ch))
+            return sel_slot;
+        return SCAN_BANK_MAX;
+    }
+    for (uint8_t i = 0; i < SCAN_BANK_MAX; i++)
+        if (scan_bank_roam(&t->b[i]) != 0 && scan_bank_has(&t->b[i], ch))
+            return i;
+    return SCAN_BANK_MAX;
+}
+
 void scan_bank_label(const scanBank_t *b, char *buf, size_t len)
 {
     size_t n = strnlen(b->label, SCAN_BANK_LABEL_LEN);
