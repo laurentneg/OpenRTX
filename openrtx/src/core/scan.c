@@ -5,6 +5,7 @@
  */
 
 #include "core/scan.h"
+#include "core/chan_plans.h"
 #include "core/dual_watch.h"
 #include "core/freq_limits.h"
 #include "core/mem_list.h"
@@ -36,6 +37,14 @@ static uint16_t  home_index;
 static freq_t    vfo_lo;
 static freq_t    vfo_step;
 
+/*
+ * A VFO in a channel plan (Marine, PMR446, CB) scans the plan's
+ * channels, in channel order and round from the last to the first, not
+ * a frequency range. plan_req is what the UI asked for the next start.
+ */
+static uint8_t   plan_req = CHPLAN_OFF;
+static uint8_t   plan_src = CHPLAN_OFF;
+
 static freq_t    batch_freq[SCAN_BATCH + 1];
 static bool      batch_w;       /* last slot: the other dual-watch side */
 static uint16_t  batch_first;
@@ -58,6 +67,8 @@ static freq_t entry_freq(uint16_t e)
 {
     if (mem_src)
         return mem_list.freq[e];
+    if (plan_src != CHPLAN_OFF)
+        return chanPlan_freq(plan_src, chanPlan_at(plan_src, e));
     return vfo_lo + (freq_t)e * vfo_step;
 }
 
@@ -403,15 +414,28 @@ static void act(scanAction_t a, bool *sync_rtx)
     }
 }
 
+void scan_set_plan(uint8_t plan)
+{
+    plan_req = (plan < CHPLAN_NUM) ? plan : CHPLAN_OFF;
+}
+
 bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
 {
     uint16_t total;
     uint16_t first;
+    uint16_t chan;
+    uint8_t  plan;
 
     if (on)
+    {
+        plan_req = CHPLAN_OFF;
         return true;
+    }
     if (spectrum_is_active())
+    {
+        plan_req = CHPLAN_OFF;
         return false;
+    }
 
     /*
      * Dual watch: scan the focused side, which takes the receiver. Only
@@ -430,6 +454,9 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
     home_is_mem = state.channel_is_mem;
     home_index = state.channel_index;
     mem_src = home_is_mem;
+    plan_src = CHPLAN_OFF;
+    plan = plan_req;
+    plan_req = CHPLAN_OFF;
 
     if (mem_src)
     {
@@ -438,6 +465,15 @@ bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx)
         total = mem_list_build(&mem_list, state.bank_enabled, state.bank,
                                home_index, &pos, keep_for_scan);
         first = (uint16_t)(pos + 1);
+    }
+    else if (plan != CHPLAN_OFF &&
+             chanPlan_fromFreq(plan, home.rx_frequency, &chan) &&
+             chanPlan_index(plan, chan, &first))
+    {
+        /* The plan's channels, from the one after the VFO's */
+        plan_src = plan;
+        total = chanPlan_count(plan);
+        first = (uint16_t)((first + 1) % total);
     }
     else
     {
@@ -477,7 +513,7 @@ bool scan_cycle_range(bool up, char *name, size_t len, bool *sync_rtx)
     uint16_t first = 0;
     bool     down;
 
-    if (!on || mem_src)
+    if (!on || mem_src || plan_src != CHPLAN_OFF)
         return false;
     spectrum_stop();
     scan_side(sync_rtx);
@@ -772,7 +808,8 @@ void scan_view(scanView_t *view)
     view->side_b = scan_side_b;
     view->watching = fsm.watching;
     view->down = fsm.down;
-    if (!mem_src)
+    view->plan = plan_src;
+    if (!mem_src && plan_src == CHPLAN_OFF)
     {
         view->lo = vfo_lo;
         view->step = vfo_step;

@@ -131,6 +131,48 @@ bool chanPlan_fromFreq(uint8_t plan, freq_t freq, uint16_t *chan)
     return false;
 }
 
+uint16_t chanPlan_count(uint8_t plan)
+{
+    uint16_t hi = lastChan(plan);
+    uint16_t n = 0;
+
+    for (uint16_t c = chanPlan_first(plan); c != 0 && c <= hi; c++) {
+        if (chanPlan_freq(plan, c) != 0)
+            n++;
+    }
+    return n;
+}
+
+uint16_t chanPlan_at(uint8_t plan, uint16_t idx)
+{
+    uint16_t hi = lastChan(plan);
+
+    for (uint16_t c = chanPlan_first(plan); c != 0 && c <= hi; c++) {
+        if (chanPlan_freq(plan, c) == 0)
+            continue;
+        if (idx == 0)
+            return c;
+        idx--;
+    }
+    return 0;
+}
+
+bool chanPlan_index(uint8_t plan, uint16_t chan, uint16_t *idx)
+{
+    uint16_t hi = lastChan(plan);
+    uint16_t n = 0;
+
+    if (chanPlan_freq(plan, chan) == 0)
+        return false;
+    for (uint16_t c = chanPlan_first(plan); c != 0 && c < chan && c <= hi;
+         c++) {
+        if (chanPlan_freq(plan, c) != 0)
+            n++;
+    }
+    *idx = n;
+    return true;
+}
+
 uint8_t chanPlan_bandwidth(uint8_t plan)
 {
     /* Marine is 25 kHz FM (+-5 kHz); PMR446 and CB 12.5 kHz (+-2.5) */

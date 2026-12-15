@@ -44,3 +44,45 @@ TEST_CASE("PMR446 and CB channels", "[chanplan]")
     REQUIRE(chanPlan_extended(CHPLAN_CB));
     REQUIRE(!chanPlan_extended(CHPLAN_PMR446));
 }
+
+TEST_CASE("Channel plan lists for the VFO scan", "[chanplan][scan]")
+{
+    uint16_t i = 0;
+
+    REQUIRE(chanPlan_count(CHPLAN_OFF) == 0);
+    REQUIRE(chanPlan_count(CHPLAN_MARINE) == 57);
+    REQUIRE(chanPlan_count(CHPLAN_PMR446) == 16);
+    REQUIRE(chanPlan_count(CHPLAN_CB) == 40);
+
+    /* Marine: 1 to 28, then 60 to 88, nothing in between */
+    REQUIRE(chanPlan_at(CHPLAN_MARINE, 0) == 1);
+    REQUIRE(chanPlan_at(CHPLAN_MARINE, 27) == 28);
+    REQUIRE(chanPlan_at(CHPLAN_MARINE, 28) == 60);
+    REQUIRE(chanPlan_at(CHPLAN_MARINE, 56) == 88);
+    REQUIRE(chanPlan_at(CHPLAN_MARINE, 57) == 0);
+    REQUIRE(chanPlan_index(CHPLAN_MARINE, 16, &i));
+    REQUIRE(i == 15);
+    REQUIRE(chanPlan_index(CHPLAN_MARINE, 60, &i));
+    REQUIRE(i == 28);
+    REQUIRE(!chanPlan_index(CHPLAN_MARINE, 40, &i));
+    REQUIRE(!chanPlan_index(CHPLAN_OFF, 1, &i));
+
+    /* Every position is a channel of the plan, and back */
+    for (uint8_t p = CHPLAN_MARINE; p < CHPLAN_NUM; p++) {
+        for (uint16_t k = 0; k < chanPlan_count(p); k++) {
+            uint16_t c = chanPlan_at(p, k);
+            uint16_t back = 0xffff;
+            uint16_t c2 = 0;
+
+            REQUIRE(c != 0);
+            REQUIRE(chanPlan_freq(p, c) != 0);
+            REQUIRE(chanPlan_index(p, c, &back));
+            REQUIRE(back == k);
+            REQUIRE(chanPlan_fromFreq(p, chanPlan_freq(p, c), &c2));
+            REQUIRE(c2 == c);
+            /* The next position is the next channel up, the last wraps */
+            REQUIRE(chanPlan_at(p, (uint16_t)((k + 1) % chanPlan_count(p)))
+                    == chanPlan_step(p, c, 1));
+        }
+    }
+}

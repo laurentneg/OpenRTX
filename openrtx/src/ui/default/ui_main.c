@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/chan_plans.h"
 #include "core/mem_list.h"
 #include "core/scan.h"
 #include "core/roam.h"
@@ -1749,6 +1750,8 @@ static freq_t    scan_flash_freq;
 static long long scan_flash_until;
 static long long scan_dot_drawn = -1;
 static bool      scan_flash_drawn;
+static uint8_t   scan_flash_plan;     /* chanPlan of the flashed freq */
+static uint8_t   scan_track_plan;
 
 /*
  * The first step of a new MHz in the sweep direction: the one that was
@@ -1778,6 +1781,7 @@ static freq_t _ui_scanMhzStep(const scanView_t *v, uint32_t mhz)
 
 static void _ui_scanFlash(freq_t f, long long now)
 {
+    scan_flash_plan = CHPLAN_OFF;
     scan_flash_freq = f;
     scan_flash_until = now + SCAN_FLASH_MS;
 }
@@ -1809,13 +1813,37 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
      * A new range (P1/P2) resets the MHz tracking so the first pass
      * still flashes each MHz. Narrow ranges skip start and wrap flashes.
      */
-    if (!v.mem && v.freq != 0 && v.phase == SCAN_SWEEP)
+    /*
+     * A VFO in a channel plan scans its channels: the channel reached is
+     * shown, with its frequency, at the start and at each new ten.
+     */
+    if (v.plan != CHPLAN_OFF && v.freq != 0 && v.phase == SCAN_SWEEP)
+    {
+        uint16_t chan = 0;
+        bool range_new = !scan_prev_valid || v.plan != scan_track_plan;
+
+        if (chanPlan_fromFreq(v.plan, v.freq, &chan) &&
+            (range_new || chan / 10u != scan_flash_mhz))
+        {
+            _ui_scanFlash(v.freq, now);
+            scan_flash_plan = v.plan;
+            scan_flash_mhz = chan / 10u;
+        }
+        scan_track_plan = v.plan;
+        scan_track_lo = 0;
+        scan_track_total = v.total;
+        scan_prev_valid = true;
+        scan_prev_pos = v.pos;
+        scan_prev_down = v.down;
+    }
+    else if (!v.mem && v.freq != 0 && v.phase == SCAN_SWEEP)
     {
         uint32_t mhz = (uint32_t)(v.freq / 1000000u);
         uint16_t jump = (v.pos > scan_prev_pos)
                             ? (uint16_t)(v.pos - scan_prev_pos)
                             : (uint16_t)(scan_prev_pos - v.pos);
         bool range_new = !scan_prev_valid || v.lo != scan_track_lo ||
+                         scan_track_plan != CHPLAN_OFF ||
                          v.total != scan_track_total ||
                          v.down != scan_prev_down;
         bool narrow = v.step != 0 && v.total > 1 &&
@@ -1834,6 +1862,7 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
             scan_flash_mhz = mhz;
             scan_track_lo = v.lo;
             scan_track_total = v.total;
+            scan_track_plan = CHPLAN_OFF;
         }
         else if (wrap)
         {
@@ -1954,8 +1983,20 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
                 _ui_drawScanning(y, h, txt);
                 return;
             }
-            /* The frequency reached, alone, as a VFO shows it. */
+            /*
+             * The frequency reached, alone, as a VFO shows it; in a
+             * channel plan its channel above it.
+             */
+            uint16_t pc = 0;
+
             want_title = false;
+            if (scan_flash_plan != CHPLAN_OFF &&
+                chanPlan_fromFreq(scan_flash_plan, ff, &pc))
+            {
+                sniprintf(plab, sizeof(plab), "%s %u",
+                          chanPlan_name(scan_flash_plan), (unsigned)pc);
+                want_title = true;
+            }
             want_num = false;
             want_freq = true;
             freq = ff;

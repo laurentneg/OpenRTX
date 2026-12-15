@@ -74,6 +74,7 @@ typedef struct
     bool        down;       /**< sweeping toward lower entries    */
     freq_t      lo;         /**< VFO scan: first entry, and the   */
     uint32_t    step;       /**< step of the grid                 */
+    uint8_t     plan;       /**< chanPlan scanned by a VFO, or 0  */
     char        name[CPS_STR_SIZE];
 }
 scanView_t;
@@ -89,6 +90,16 @@ scanView_t;
  * @return true when the scan runs.
  */
 bool scan_start(bool (*valid)(const channel_t *ch), bool *sync_rtx);
+
+/**
+ * Make the next scan_start of a VFO scan the channels of a channel plan
+ * (core/chan_plans.h) instead of a frequency range: one channel after
+ * the other in channel order, round from the last to the first. Only
+ * when the VFO is on a channel of that plan; used by that start only.
+ *
+ * @param plan: a chanPlan, CHPLAN_OFF for a frequency range.
+ */
+void scan_set_plan(uint8_t plan);
 
 /**
  * Stop the scan.

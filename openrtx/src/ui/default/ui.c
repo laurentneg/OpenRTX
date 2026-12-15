@@ -872,8 +872,9 @@ static bool _ui_step_big(freq_t *freq, int dir)
  * Channel plans (core/chan_plans.h): a VFO put in one with a long 5 in
  * the quick menu tunes the plan's channels, receive only. The VFO as it
  * was is kept in RAM and comes back when the plan is left; each plan
- * starts again on its last channel. A VFO tuned away from its channel
- * (a frequency typed, a scan) has left the plan.
+ * starts again on its last channel. A VFO tuned to another of the
+ * plan's channels (a scan of the plan, a frequency typed) stays in it,
+ * on that channel; tuned away from the plan's channels it has left it.
  */
 static struct
 {
@@ -908,12 +909,20 @@ static int _ui_vfoSide(const channel_t *ch)
 static uint8_t _ui_planOn(const channel_t *ch)
 {
     int side = _ui_vfoSide(ch);
+    uint16_t chan;
 
     if (side < 0 || plan_vfo[side].plan == CHPLAN_OFF)
         return CHPLAN_OFF;
     if (ch->rx_frequency !=
         chanPlan_freq(plan_vfo[side].plan, plan_vfo[side].chan))
     {
+        /* Another channel of the plan: a scan of it stopped there */
+        if (chanPlan_fromFreq(plan_vfo[side].plan, ch->rx_frequency, &chan))
+        {
+            plan_vfo[side].chan = chan;
+            plan_last[plan_vfo[side].plan] = chan;
+            return plan_vfo[side].plan;
+        }
         plan_vfo[side].plan = CHPLAN_OFF;
         plan_vfo[side].saved = false;
         return CHPLAN_OFF;
@@ -947,7 +956,35 @@ bool ui_planLabel(const channel_t *ch, char *buf, size_t len)
             return true;
         }
     }
+
+    /* A scan of a plan, on one of its channels */
+    if (scan_is_on())
+    {
+        scanView_t v;
+        uint16_t chan;
+
+        scan_view(&v);
+        if (v.plan != CHPLAN_OFF &&
+            chanPlan_fromFreq(v.plan, ch->rx_frequency, &chan))
+        {
+            sniprintf(buf, len, "%s %u", chanPlan_name(v.plan),
+                      (unsigned) chan);
+            return true;
+        }
+    }
     return false;
+}
+
+/*
+ * Start a scan from the focused channel: a VFO in a channel plan scans
+ * the plan's channels.
+ */
+static bool _ui_channelValidConst(const channel_t *ch);
+
+static bool _ui_scanStart(bool *sync_rtx)
+{
+    scan_set_plan(_ui_planOn(dual_watch_focus_channel()));
+    return scan_start(_ui_channelValidConst, sync_rtx);
 }
 
 /** Up/Down on a VFO: one step, or 1 MHz on a long press. */
@@ -4448,7 +4485,7 @@ no_scan:
         if (msg.long_press)
         {
             hash_armed = false;
-            if (scan_start(_ui_channelValidConst, sync_rtx))
+            if (_ui_scanStart(sync_rtx))
                 state.txDisable = false;
         }
         else
@@ -4759,7 +4796,7 @@ static void _ui_menuScanEvent(kbd_msg_t msg, bool *sync_rtx)
         state.ui_screen = ui_state.last_main_state;
         if (state.ui_screen != MAIN_VFO && state.ui_screen != MAIN_MEM)
             state.ui_screen = state.channel_is_mem ? MAIN_MEM : MAIN_VFO;
-        if (scan_start(_ui_channelValidConst, sync_rtx))
+        if (_ui_scanStart(sync_rtx))
             state.txDisable = false;
     }
 }
