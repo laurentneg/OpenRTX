@@ -153,9 +153,9 @@ extern void _ui_drawChannelDelete(ui_state_t* ui_state);
 extern void _ui_drawChannelEdit(ui_state_t* ui_state);
 extern uint8_t _ui_channelEditFieldCount(const channel_t *ch);
 extern uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index);
+extern bool _ui_labelScrollDue(void);
 #ifdef CONFIG_TETRA
 extern void _ui_drawSettingsTetraListDelete(ui_state_t* ui_state);
-extern bool _ui_labelScrollDue(void);
 extern void _ui_drawSettingsDmr(ui_state_t* ui_state);
 #ifdef CONFIG_P25_RX
 extern void _ui_drawSettingsP25(ui_state_t* ui_state);
@@ -8510,12 +8510,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         ui_state.edit_mode = false;
                         state.ui_screen = SETTINGS_M17;
                     }
+#if defined(CONFIG_TETRA) || defined(CONFIG_TETRA_AFC)
                     else if (kind == DV_KIND_TETRA)
                     {
                         ui_state.menu_selected = 0;
                         ui_state.edit_mode = false;
                         state.ui_screen = SETTINGS_TETRA;
                     }
+#endif
 #ifdef CONFIG_DMR
                     else if (kind == DV_KIND_DMR)
                     {
