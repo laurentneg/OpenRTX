@@ -1366,6 +1366,12 @@ spectrum_test = executable('spectrum_test',
                            sources : unit_test_src + ['tests/unit/spectrum.cpp'],
                            kwargs  : unit_test_opts)
 
+# The microphone's 48 to 8 kHz decimator (tests/unit/mic_decim.cpp)
+mic_decim_test = executable('mic_decim_test',
+                            sources : ['openrtx/src/core/mic_decim.c',
+                                       'tests/unit/mic_decim.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # The M20 radiosonde decoder and its serial frame (tests/unit/sonde_m20.cpp)
 sonde_m20_test = executable('sonde_m20_test',
                             sources : ['openrtx/src/protocols/sonde/decm20.c',
@@ -1530,6 +1536,7 @@ test('DSP Low Pass Decimator Test', dsp_lowpass_test)
 test('DSP DC Block Test',    dsp_dcblock_test)
 test('GFX Text Test',        gfx_text_test)
 test('Spectrum Bin Test',    spectrum_test)
+test('Mic Decimator Test',   mic_decim_test)
 test('Frequency Limits Test', freq_limits_test)
 test('Channel Plans Test',    chan_plans_test)
 test('Contacts Test',        contacts_test)

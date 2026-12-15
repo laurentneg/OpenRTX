@@ -13,6 +13,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/sys_io.h>
 #include <hwconfig.h>
+#include "core/mic_decim.h"
 #include "csk6_codec.h"
 #include "AudioSystem.h"
 #include "AudioTrack.h"
@@ -81,6 +82,8 @@ struct output_state {
 };
 
 static struct input_state inputs[2] __attribute__((section(".psram_section")));
+/* The microphone at 8 kHz goes through a low-pass first (mic_decim.h) */
+static struct micDecim mic_decim;
 static struct output_state outputs[2]
     __attribute__((section(".psram_section")));
 /* Protect routing, endpoint state and worker accesses to application buffers.
@@ -407,10 +410,17 @@ static void capture_frame(void)
             struct input_state *in = &inputs[source];
             struct endpoint *ep = &in->endpoint;
             /* Select every divisor-th sample directly into the caller's
-             * buffer; phase persists across DSP frame boundaries. */
+             * buffer; phase persists across DSP frame boundaries. The
+             * microphone at 8 kHz is low-passed first: one sample in six
+             * alone folded 4 to 24 kHz into the speech (background noise
+             * in every digital mode). */
             if (ep->ctx != NULL && ep->ctx->running) {
+                bool lowpass = source == SOURCE_MIC && ep->divisor == 6;
+                if (lowpass)
+                    micDecim_put(&mic_decim, sample);
                 if (in->phase == 0) {
-                    ep->ctx->buffer[ep->position++] = sample;
+                    ep->ctx->buffer[ep->position++] =
+                        lowpass ? micDecim_out(&mic_decim) : sample;
                     size_t size = ep->ctx->bufSize;
                     if (ep->position == size) {
                         ep->position = 0;
@@ -823,8 +833,11 @@ static int stream_start(uint8_t channel, const void *config,
             ep->boundaries = ep->observed = 0;
             ep->divisor = DSP_SAMPLE_RATE / ctx->sampleRate;
             if (input) {
-                if (!rearm)
+                if (!rearm) {
                     inputs[channel].phase = 0;
+                    if (channel == SOURCE_MIC)
+                        micDecim_reset(&mic_decim);
+                }
             } else {
                 struct output_state *out = &outputs[channel];
                 out->phase = 0;
