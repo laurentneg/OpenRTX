@@ -3995,9 +3995,20 @@ static bool _ui_scanIsVfo(void)
 static void _ui_toggleVfo(bool *sync_rtx)
 {
     if (state.settings.dual_watch)
+    {
         dual_watch_toggle_focus();
-    else
-        dual_watch_swap(sync_rtx);
+        return;
+    }
+    dual_watch_swap(sync_rtx);
+    /*
+     * The other VFO may be in the other mode (frequency or channel):
+     * the screen and the tuner follow it, else the old one stays shown.
+     */
+    if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
+    {
+        state.ui_screen = _ui_focusIsMem() ? MAIN_MEM : MAIN_VFO;
+        state.tuner_mode = _ui_focusIsMem() ? CH : VFO;
+    }
 }
 
 /* A main-screen notice (lock, VFO copy, scan range or bank). */
