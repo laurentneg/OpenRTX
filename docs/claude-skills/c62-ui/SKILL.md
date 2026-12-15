@@ -26,6 +26,7 @@ Load `c62-workflow` too. Branch `c62_full_modes` (it merges the former
 | 34 | Long `*` = lock, long `#` = scan, MONI + 0 = copy VFO | Built (c677368c), not flashed |
 | 43 | Quick menu value bubble (1 s), NXDN 2/3 TG-/+, arrows RAN-/+ (963961bb) | Validated 13 Dec |
 | 43 | PC link screen shown by the host's wake burst; KISS key 4 = baud | Flashed 13 Dec (caacd30d) |
+| 44 | Spectrum waterfall (key 0, Settings > Radio > Spec. View), channel names and ticks on the VFO analyser | Built 15 Dec, not flashed |
 
 9 Dec, Laurent: "tout semble fonctionner". 11 Dec: corrections of
 7cb024f7 validated. Current key map: `docs/c62-user-guide.md` section 1.
