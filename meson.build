@@ -38,6 +38,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/vfo_store.c',
+               'openrtx/src/core/chan_dst.c',
                'openrtx/src/core/spectrum.c',
                'openrtx/src/core/mem_list.c',
                'openrtx/src/core/scan_fsm.c',
@@ -1516,6 +1517,12 @@ vfo_store_test = executable('vfo_store_test',
                                        'tests/unit/vfo_store.cpp'],
                             kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Talkgroup of each digital mode (tests/unit/chan_dst.cpp)
+chan_dst_test = executable('chan_dst_test',
+                           sources : ['openrtx/src/core/chan_dst.c',
+                                      'tests/unit/chan_dst.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan decisions (tests/unit/scan_fsm.cpp)
 scan_fsm_test = executable('scan_fsm_test',
                            sources : ['openrtx/src/core/scan_fsm.c',
@@ -1605,6 +1612,7 @@ test('Scan Banks Test',      scan_banks_test)
 test('Roaming Test',         roam_fsm_test)
 test('Roaming Dual Watch Test', roam_dw_test)
 test('VFO Store Test',       vfo_store_test)
+test('Mode Talkgroup Test',   chan_dst_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)
 test('DMR Repeater Test',    dmr_repeater_test)

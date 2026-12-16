@@ -70,6 +70,7 @@
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
 #include "core/chan_plans.h"
+#include "core/chan_dst.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
 #include "ui/ui_ranges.h"
@@ -3114,7 +3115,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             break;
         case 5:
             /* FM, then AM on the C62, then M17, then TETRA. */
+            chan_dst_prepare(mch);
             _ui_cycle_mode(mch, true);
+            /* Each mode keeps its own talkgroup (core/chan_dst.h) */
+            chan_dst_follow(mch);
             _ui_focusChannelChanged(mch, sync_rtx);
             vp_announceRadioMode(mch->mode, queueFlags);
             break;
@@ -3524,7 +3528,8 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
                 at = (int) n - 1;
             if (at >= (int) n)
                 at = 0;
-            ch->mode = modes[at];
+            /* Each mode keeps its own talkgroup (core/chan_dst.h) */
+            chan_dst_setMode(ch, modes[at]);
 #ifdef CONFIG_P25_RX
             /* The NXDN source field holds the NAC: the default, any */
             if (ch->mode == OPMODE_P25)
