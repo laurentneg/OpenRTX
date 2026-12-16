@@ -107,6 +107,7 @@ target_sources(app
     openrtx/src/core/state.c
     openrtx/src/core/threads.c
     openrtx/src/core/dual_watch.c
+    openrtx/src/core/vfo_store.c
     openrtx/src/core/spectrum.c
     openrtx/src/core/mic_decim.c
     openrtx/src/core/mem_list.c
