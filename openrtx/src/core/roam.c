@@ -41,31 +41,53 @@
 #define ROAM_PROBE_MS   3000    /* a probe that takes longer is left */
 #define ROAM_SYNC_MS    100     /* sync state read every 100 ms */
 
-static roamFsm_t fsm;
-static bool      active;        /* a roaming bank on the channel */
+#define ROAM_SIDE_MS    500     /* receiver settling on a side heard */
 
-/* What roaming started from: a change of any of them starts again. */
-static uint8_t   ctx_slot = SCAN_BANK_MAX;
-static bool      ctx_bank_enabled;
-static uint16_t  ctx_bank;
-static uint16_t  ctx_ch = 0xffff;
-static uint8_t   ctx_flags;
+/*
+ * One roaming per VFO: in dual watch (Recv) the receiver alternates
+ * between A and B, each side may be on a channel of its own roaming
+ * bank, and each roams over its own list while it is the side heard.
+ * Indexed by the A/B side state.channel is on (state.dw_side_b).
+ */
+typedef struct
+{
+    roamFsm_t fsm;
+    bool      active;           /* a roaming bank on the channel */
 
-static uint8_t   n_ch;
-static uint16_t  ch_num[ROAM_MAX];
-static freq_t    ch_freq[ROAM_MAX];
+    /* What roaming started from: a change of any of them starts again. */
+    uint8_t   ctx_slot;
+    bool      ctx_bank_enabled;
+    uint16_t  ctx_bank;
+    uint16_t  ctx_ch;
+    uint8_t   ctx_flags;
+
+    uint8_t   n_ch;
+    uint16_t  ch_num[ROAM_MAX];
+    freq_t    ch_freq[ROAM_MAX];
+
+    bool      was_synced;
+    long long sync_tick;
+    uint32_t  ext_seen;
+}
+roamSide_t;
+
+static roamSide_t sides[2] = {
+    { .ctx_slot = SCAN_BANK_MAX, .ctx_ch = 0xffff },
+    { .ctx_slot = SCAN_BANK_MAX, .ctx_ch = 0xffff },
+};
+static roamSide_t *rs = &sides[0];  /* the side heard now */
+static uint8_t   rs_side;
+static long long side_since;        /* tick the receiver came on it */
 
 static bool      probing;
+static uint8_t   probe_side;
 static uint32_t  probe_owner;   /* spectrum_starts() of the probe */
 static uint32_t  probe_sweeps;
 static long long probe_t0;
 static int32_t   acc[ROAM_MAX];
 static uint8_t   acc_n;
 
-static bool      was_synced;
-static long long sync_tick;
 static volatile uint32_t ext_losses;
-static uint32_t  ext_seen;
 
 void roam_note_sync_lost(void)
 {
@@ -74,7 +96,14 @@ void roam_note_sync_lost(void)
 
 bool roam_is_on(void)
 {
-    return active && n_ch >= 2;
+    return rs->active && rs->n_ch >= 2;
+}
+
+bool roam_side_is_on(bool side_b)
+{
+    const roamSide_t *r = &sides[side_b ? 1 : 0];
+
+    return r->active && r->n_ch >= 2;
 }
 
 bool roam_is_probing(void)
@@ -141,8 +170,8 @@ static uint8_t build_list(uint8_t slot, uint16_t tuned, uint8_t *cur)
             continue;
         if (i == tuned)
             *cur = n;
-        ch_num[n] = i;
-        ch_freq[n] = c.rx_frequency;
+        rs->ch_num[n] = i;
+        rs->ch_freq[n] = c.rx_frequency;
         n++;
     }
     return n;
@@ -159,16 +188,22 @@ static void probe_end(bool *sync_rtx)
     probing = false;
 }
 
+static void leave_side(roamSide_t *r, bool *sync_rtx)
+{
+    if (probing && &sides[probe_side] == r)
+        probe_end(sync_rtx);
+    if (r->active)
+        roam_fsm_stop(&r->fsm);
+    /* The context stays: coming back to it is not a new bank. */
+    r->active = false;
+    r->n_ch = 0;
+}
+
 static void leave(bool *sync_rtx)
 {
-    if (probing)
-        probe_end(sync_rtx);
-    if (active)
-        roam_fsm_stop(&fsm);
+    leave_side(&sides[0], sync_rtx);
+    leave_side(&sides[1], sync_rtx);
     k_valid = false;
-    /* The context stays: coming back to it is not a new bank. */
-    active = false;
-    n_ch = 0;
 }
 
 /* Sync state of the receiver, false when it has none to read. */
@@ -214,21 +249,21 @@ static uint8_t sync_losses(long long now)
     uint32_t ext = ext_losses;
     uint8_t k = 0;
 
-    if (ext != ext_seen)
+    if (ext != rs->ext_seen)
     {
-        uint32_t d = ext - ext_seen;
+        uint32_t d = ext - rs->ext_seen;
 
         k = (d > ROAM_LOSS_MAX) ? ROAM_LOSS_MAX : (uint8_t)d;
-        ext_seen = ext;
+        rs->ext_seen = ext;
     }
-    if (now - sync_tick >= ROAM_SYNC_MS)
+    if (now - rs->sync_tick >= ROAM_SYNC_MS)
     {
         bool s = synced_now();
 
-        sync_tick = now;
-        if (was_synced && !s)
+        rs->sync_tick = now;
+        if (rs->was_synced && !s)
             k++;
-        was_synced = s;
+        rs->was_synced = s;
     }
     return k;
 }
@@ -236,22 +271,23 @@ static uint8_t sync_losses(long long now)
 static void tune(uint8_t idx, bool *sync_rtx)
 {
     channel_t c;
-    int sel = selection_of(ch_num[idx]);
+    int sel = selection_of(rs->ch_num[idx]);
 
-    if (sel < 0 || cps_readChannel(&c, ch_num[idx]) != 0)
+    if (sel < 0 || cps_readChannel(&c, rs->ch_num[idx]) != 0)
         return;
     state.channel = c;
     state.channel_is_mem = true;
     state.channel_index = (uint16_t)sel;
     state.txDisable = !freq_mode_tx_allowed(c.mode);
-    ctx_ch = ch_num[idx];
-    was_synced = false;
+    rs->ctx_ch = rs->ch_num[idx];
+    rs->was_synced = false;
     *sync_rtx = true;
 }
 
 static void probe_start(void)
 {
-    spectrum_start_list(ch_freq, n_ch);
+    spectrum_start_list(rs->ch_freq, rs->n_ch);
+    probe_side = rs_side;
     probe_owner = spectrum_starts();
     probe_sweeps = spectrum_sweeps();
     probe_t0 = getTick();
@@ -268,14 +304,14 @@ static void probe_poll(long long now, bool *sync_rtx)
     {
         /* Someone else stopped or took the sweep. */
         probing = false;
-        roam_fsm_abort(&fsm, now);
+        roam_fsm_abort(&rs->fsm, now);
         *sync_rtx = true;
         return;
     }
     if (now - probe_t0 > ROAM_PROBE_MS)
     {
         probe_end(sync_rtx);
-        roam_fsm_abort(&fsm, now);
+        roam_fsm_abort(&rs->fsm, now);
         return;
     }
     if (s == probe_sweeps)
@@ -284,8 +320,8 @@ static void probe_poll(long long now, bool *sync_rtx)
     {
         int16_t live[ROAM_MAX];
 
-        spectrum_copy(live, NULL, n_ch);
-        for (uint8_t i = 0; i < n_ch; i++)
+        spectrum_copy(live, NULL, rs->n_ch);
+        for (uint8_t i = 0; i < rs->n_ch; i++)
             acc[i] += live[i];
     }
     if (++acc_n < ROAM_SWEEPS)
@@ -293,13 +329,13 @@ static void probe_poll(long long now, bool *sync_rtx)
 
     {
         int16_t dbm[ROAM_MAX];
-        uint8_t was = fsm.cur;
+        uint8_t was = rs->fsm.cur;
         uint8_t to;
 
-        for (uint8_t i = 0; i < n_ch; i++)
+        for (uint8_t i = 0; i < rs->n_ch; i++)
             dbm[i] = (int16_t)(acc[i] / ROAM_SWEEPS);
         probe_end(sync_rtx);
-        to = roam_fsm_pick(&fsm, dbm, now);
+        to = roam_fsm_pick(&rs->fsm, dbm, now);
         if (to != was)
             tune(to, sync_rtx);
     }
@@ -309,15 +345,39 @@ void roam_task(bool *sync_rtx)
 {
     long long now = getTick();
     uint8_t sel_slot = SCAN_BANK_MAX;
+    uint8_t side = state.dw_side_b ? 1 : 0;
     uint8_t slot;
     int ch;
 
-    /* Others own the receiver: scan, spectrum, dual watch, menus. */
+    /* Others own the receiver: scan, spectrum, menus. */
     if (scan_is_on() || (!probing && spectrum_is_active()) ||
-        state.settings.dual_watch == DW_RECV || dual_watch_paused())
+        dual_watch_paused())
     {
         leave(sync_rtx);
         return;
+    }
+
+    /* Single watch: only the side heard roams. */
+    if (state.settings.dual_watch == DW_OFF)
+        leave_side(&sides[side ^ 1], sync_rtx);
+
+    /*
+     * Dual watch moved the receiver to the other side (A/B): its own
+     * roaming goes on there. A probe of the side left is given up, and
+     * the receiver settles before its signal and sync are judged.
+     */
+    if (side != rs_side)
+    {
+        if (probing && probe_side != side)
+        {
+            probe_end(sync_rtx);
+            roam_fsm_abort(&rs->fsm, now);
+        }
+        rs_side = side;
+        rs = &sides[side];
+        side_since = now;
+        rs->was_synced = false;
+        rs->ext_seen = ext_losses;
     }
 
     ch = current_channel();
@@ -330,19 +390,20 @@ void roam_task(bool *sync_rtx)
                      : SCAN_BANK_MAX;
     if (slot >= SCAN_BANK_MAX)
     {
-        leave(sync_rtx);
+        leave_side(rs, sync_rtx);
         return;
     }
 
     /* A new bank, a channel picked by hand, the bank edited: start. */
-    if (!active || slot != ctx_slot || (uint16_t)ch != ctx_ch ||
-        state.bank_enabled != ctx_bank_enabled || state.bank != ctx_bank ||
-        state.scan_banks.b[slot].flags != ctx_flags)
+    if (!rs->active || slot != rs->ctx_slot || (uint16_t)ch != rs->ctx_ch ||
+        state.bank_enabled != rs->ctx_bank_enabled ||
+        state.bank != rs->ctx_bank ||
+        state.scan_banks.b[slot].flags != rs->ctx_flags)
     {
         /* A bank just selected takes its strongest, not over a call. */
         bool launched = state.bank_enabled &&
-                        (!ctx_bank_enabled || state.bank != ctx_bank ||
-                         slot != ctx_slot) &&
+                        (!rs->ctx_bank_enabled || state.bank != rs->ctx_bank ||
+                         slot != rs->ctx_slot) &&
                         !platform_getPttStatus() && !dual_watch_rx_active();
         roamCfg_t cfg;
         uint8_t cur;
@@ -354,22 +415,22 @@ void roam_task(bool *sync_rtx)
                            scan_bank_roam(&state.scan_banks.b[slot]));
         cfg.weak_dbm = scan_bank_weak_dbm(
                            scan_bank_weak(&state.scan_banks.b[slot]));
-        n_ch = build_list(slot, (uint16_t)ch, &cur);
-        ctx_slot = slot;
-        ctx_ch = (uint16_t)ch;
-        ctx_bank_enabled = state.bank_enabled;
-        ctx_bank = state.bank;
-        ctx_flags = state.scan_banks.b[slot].flags;
-        active = true;
-        was_synced = false;
-        ext_seen = ext_losses;
-        if (roam_fsm_start(&fsm, &cfg, n_ch, cur, launched, now) ==
+        rs->n_ch = build_list(slot, (uint16_t)ch, &cur);
+        rs->ctx_slot = slot;
+        rs->ctx_ch = (uint16_t)ch;
+        rs->ctx_bank_enabled = state.bank_enabled;
+        rs->ctx_bank = state.bank;
+        rs->ctx_flags = state.scan_banks.b[slot].flags;
+        rs->active = true;
+        rs->was_synced = false;
+        rs->ext_seen = ext_losses;
+        if (roam_fsm_start(&rs->fsm, &cfg, rs->n_ch, cur, launched, now) ==
             ROAM_ACT_PROBE)
             probe_start();
         return;
     }
 
-    if (n_ch < 2)
+    if (rs->n_ch < 2)
         return;
 
     if (probing)
@@ -379,12 +440,19 @@ void roam_task(bool *sync_rtx)
         memset(&in, 0, sizeof(in));
         in.now = now;
         in.ptt = platform_getPttStatus();
-        if (roam_fsm_step(&fsm, &in) == ROAM_ACT_ABORT)
+        if (roam_fsm_step(&rs->fsm, &in) == ROAM_ACT_ABORT)
         {
             probe_end(sync_rtx);
             return;
         }
         probe_poll(now, sync_rtx);
+        return;
+    }
+
+    /* Just back on this side: RSSI and sync still those of the other. */
+    if (now - side_since < ROAM_SIDE_MS)
+    {
+        rs->ext_seen = ext_losses;
         return;
     }
 
@@ -396,7 +464,7 @@ void roam_task(bool *sync_rtx)
         in.voice = dual_watch_rx_active();
         in.rssi = (int16_t)rtx_getRssi();
         in.losses = sync_losses(now);
-        if (roam_fsm_step(&fsm, &in) == ROAM_ACT_PROBE)
+        if (roam_fsm_step(&rs->fsm, &in) == ROAM_ACT_PROBE)
             probe_start();
     }
 }
