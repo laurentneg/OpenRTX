@@ -1430,6 +1430,35 @@ p25_rx_test = executable('p25_rx_test',
                                     'tests/unit/p25_rx.cpp'],
                          kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# D-STAR, dPMR and C4FM transmit, through reference receivers
+# (tests/unit/dv_tx.cpp)
+dv_tx_defs = ['-DCONFIG_YSF', '-DCONFIG_DMR', '-DCONFIG_P25_TX',
+              '-DCONFIG_DSTAR', '-DCONFIG_DPMR', '-DCONFIG_NXDN',
+              '-Dsniprintf=snprintf']
+dv_tx_test = executable('dv_tx_test',
+                        sources : ['openrtx/src/core/dv_config.c',
+                                   'openrtx/src/protocols/DMR/dmr.c',
+                                   'openrtx/src/protocols/DPMR/dpmr.c',
+                                   'openrtx/src/protocols/DSTAR/dstar.c',
+                                   'openrtx/src/protocols/dv/fsk4.c',
+                                   'openrtx/src/protocols/dv/gmsk.c',
+                                   'openrtx/src/protocols/mbe_codec.c',
+                                   'openrtx/src/protocols/NXDN/nxdn.c',
+                                   'openrtx/src/protocols/NXDN/nxdn_l3.c',
+                                   'openrtx/src/protocols/NXDN/nxdn_modem.c',
+                                   'openrtx/src/protocols/P25/P25Coding.c',
+                                   'openrtx/src/protocols/P25/P25Demod.c',
+                                   'openrtx/src/protocols/P25/P25Link.c',
+                                   'openrtx/src/protocols/P25/P25Tx.c',
+                                   'openrtx/src/protocols/YSF/ysf.c',
+                                   'openrtx/src/protocols/YSF/ysf_modem.c',
+                                   'openrtx/src/rtx/dv_link.c',
+                                   'tests/unit/dv_tx.cpp'],
+                        kwargs  : unit_test_opts +
+                                  {'c_args'       : linux_c_args + dv_tx_defs,
+                                   'cpp_args'     : linux_cpp_args + dv_tx_defs,
+                                   'dependencies' : [catch2_dep, threads_dep]})
+
 # Scan banks (tests/unit/scan_banks.cpp)
 scan_banks_test = executable('scan_banks_test',
                              sources : ['openrtx/src/core/scan_banks.c',
@@ -1560,4 +1589,5 @@ test('DMR Slot Test',        dmr_slot_test)
 test('DMR Repeater Test',    dmr_repeater_test)
 test('Channel Step Test',    mem_step_test)
 test('P25 Receive Test',     p25_rx_test, timeout : 120)
+test('DV Transmit Test',     dv_tx_test, timeout : 120)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
