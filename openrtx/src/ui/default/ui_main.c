@@ -1745,6 +1745,7 @@ static long long scan_dot_drawn = -1;
 static bool      scan_flash_drawn;
 static uint8_t   scan_flash_plan;     /* chanPlan of the flashed freq */
 static uint8_t   scan_track_plan;
+static char      scan_flash_txt[8];   /* "1xx" or "2x" of a plan scan */
 
 /*
  * The first step of a new MHz in the sweep direction: the one that was
@@ -1807,20 +1808,27 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
      * still flashes each MHz. Narrow ranges skip start and wrap flashes.
      */
     /*
-     * A VFO in a channel plan scans its channels: the channel reached is
-     * shown, with its frequency, at the start and at each new ten.
+     * A VFO in a channel plan scans its channels: at
+     * the start and at each new hundred of channels ("1xx"), or ten
+     * ("2x") in a plan of less than 100 channels, that number alone for
+     * a moment, "Scanning" the rest of the time. No frequency.
      */
     if (v.plan != CHPLAN_OFF && v.freq != 0 && v.phase == SCAN_SWEEP)
     {
         uint16_t chan = 0;
+        uint16_t n = chanPlan_count(v.plan);
+        uint16_t last = (n > 0) ? chanPlan_at(v.plan, (uint16_t)(n - 1)) : 0;
+        uint16_t unit = (last >= 100) ? 100 : 10;
         bool range_new = !scan_prev_valid || v.plan != scan_track_plan;
 
         if (chanPlan_fromFreq(v.plan, v.freq, &chan) &&
-            (range_new || chan / 10u != scan_flash_mhz))
+            (range_new || chan / unit != scan_flash_mhz))
         {
             _ui_scanFlash(v.freq, now);
             scan_flash_plan = v.plan;
-            scan_flash_mhz = chan / 10u;
+            scan_flash_mhz = chan / unit;
+            sniprintf(scan_flash_txt, sizeof(scan_flash_txt), "%u%s",
+                      (unsigned)(chan / unit), (unit == 100) ? "xx" : "x");
         }
         scan_track_plan = v.plan;
         scan_track_lo = 0;
@@ -1878,6 +1886,13 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
     *flash = scan_flash_drawn && !v.mem;
     *f = scan_flash_freq;
     dots = (unsigned)(scan_dot_drawn % 4);
+    /* A plan: its channel number in place of "Scanning", no frequency */
+    if (*flash && v.plan != CHPLAN_OFF && scan_flash_plan == v.plan)
+    {
+        *flash = false;
+        sniprintf(txt, len, "%s", scan_flash_txt);
+        return true;
+    }
     sniprintf(txt, len, "Scanning%.*s", (int)dots, "...");
     return true;
 }

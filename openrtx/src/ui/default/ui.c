@@ -931,6 +931,8 @@ static void _ui_planTune(channel_t *ch, uint16_t chan)
 
 bool ui_planLabel(const channel_t *ch, char *buf, size_t len)
 {
+    uint16_t c;
+
     for (int s = 0; s < 2; s++)
     {
         uint8_t plan = plan_vfo[s].plan;
@@ -940,6 +942,23 @@ bool ui_planLabel(const channel_t *ch, char *buf, size_t len)
         {
             sniprintf(buf, len, "%s %u", chanPlan_name(plan),
                       (unsigned) plan_vfo[s].chan);
+            return true;
+        }
+    }
+
+    /*
+     * A VFO of a plan that a scan left on another of its channels: still
+     * in the plan (_ui_planOn takes that channel at the next key), shown
+     * as such and not as a plain FM VFO.
+     */
+    for (int s = 0; s < 2; s++)
+    {
+        uint8_t plan = plan_vfo[s].plan;
+
+        if (plan != CHPLAN_OFF &&
+            chanPlan_fromFreq(plan, ch->rx_frequency, &c))
+        {
+            sniprintf(buf, len, "%s %u", chanPlan_name(plan), (unsigned) c);
             return true;
         }
     }
