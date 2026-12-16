@@ -19,6 +19,7 @@
 #include "protocols/P25/P25Tx.h"
 extern "C" {
 #include "protocols/YSF/ysf_modem.h"
+#include "core/mic_decim.h"
 }
 
 #ifndef M_PI
@@ -654,13 +655,13 @@ TEST_CASE("P25 transmitter: dv_link's modem through the receiver",
 
 /*
  * The transmit pulses against the receivers they are made for, through
- * the C62 codec's sample-and-hold (each 8 kHz sample played six times
- * at 48 kHz): P25 into a one-symbol integrator (TIA-102 C4FM, MMDVM's
+ * the C62 codec's 8 to 48 kHz interpolator (txInterp): P25 into a
+ * one-symbol integrator (TIA-102 C4FM, MMDVM's
  * boxcar), DMR into a root-raised cosine 0.2. At the best instant, the
  * worst distance of a symbol from its level, in units of the +1 level
  * (the decisions sit 1 unit away). The C4FM pulse (RRC x sin(x)/x),
- * which P25 and DMR used before, closes the P25 eye and leaves DMR
- * with little margin.
+ * which P25 and DMR used before, all but closes the P25 eye and leaves
+ * DMR with little margin.
  */
 namespace
 {
@@ -676,12 +677,17 @@ double pulseEye(uint8_t pulse, bool integrate)
     ysf_mod_set_pulse(&m, pulse);
     std::vector<double> s48;
     int16_t out[16];
+    txInterp up;
+    txInterp_reset(&up);
     for (int i = 0; i < n; i++) {
         uint8_t d = (uint8_t)(rng() & 3);
         lv[i] = level[d];
         size_t k = ysf_mod_dibit(&m, d, out);
-        for (size_t j = 0; j < k; j++)
-            s48.insert(s48.end(), 6, out[j] / 3000.0);
+        for (size_t j = 0; j < k; j++) {
+            txInterp_put(&up, out[j]);
+            for (unsigned p = 0; p < 6; p++)
+                s48.push_back(txInterp_out(&up, p) / 3000.0);
+        }
     }
     std::vector<double> h;
     if (integrate) {
@@ -710,8 +716,8 @@ double pulseEye(uint8_t pulse, bool integrate)
     int hl = (int)h.size();
     double best = 1e9;
     std::vector<double> prev, mid;
-    /* Symbol k is at sample 10 k; the hold delays it 2.5 samples */
-    for (int delay = -sps; delay <= sps; delay++) {
+    /* Symbol k is at sample 10 k, the interpolator delays it 47.5 */
+    for (int delay = 40; delay <= 60; delay++) {
         std::vector<double> y;
         for (int k = 50; k < n - 50; k++) {
             long c = (long)k * sps + delay + hl / 2;
@@ -723,7 +729,7 @@ double pulseEye(uint8_t pulse, bool integrate)
             }
             y.push_back(acc);
         }
-        /* The hold's delay is a half sample: the mean of two instants */
+        /* The delay is a half sample: the mean of two instants */
         for (int half = 0; half < 2; half++) {
             std::vector<double> &z = half ? mid : y;
             if (half) {
@@ -758,8 +764,8 @@ TEST_CASE("P25 and DMR transmit pulses open their receivers' eye",
     double c4fmIntoDmr = pulseEye(YSF_PULSE_C4FM, false);
     INFO("P25 " << p25 << " (C4FM pulse " << c4fmIntoP25 << "), DMR " << dmr
                 << " (C4FM pulse " << c4fmIntoDmr << ")");
-    REQUIRE(p25 < 0.6);
-    REQUIRE(c4fmIntoP25 > 1.0);
+    REQUIRE(p25 < 0.3);
+    REQUIRE(c4fmIntoP25 > 5 * p25);
     REQUIRE(dmr < 0.3);
     REQUIRE(c4fmIntoDmr > 2 * dmr);
 }

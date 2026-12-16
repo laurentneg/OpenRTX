@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <vector>
 #include "core/mic_decim.h"
 
 namespace
@@ -73,4 +74,48 @@ TEST_CASE("Microphone decimator: DC through, full scale without wrap",
     }
     REQUIRE(hi > 30000);
     REQUIRE(lo < -30000);
+}
+
+namespace
+{
+/* An 8 kHz tone at f through the interpolator: its level at 48 kHz and
+ * that of its first image at 8000 - f (dB against the tone) */
+void interpLevels(double f, double *tone, double *image)
+{
+    struct txInterp t;
+    txInterp_reset(&t);
+    std::vector<double> y;
+    for (int n = 0; n < 8000; n++) {
+        txInterp_put(&t, (int16_t)lrint(16000.0 * sin(2 * M_PI * f * n / 8000)));
+        for (unsigned p = 0; p < 6; p++)
+            y.push_back(txInterp_out(&t, p));
+    }
+    /* Correlate against both frequencies past the start */
+    double l[2];
+    double fq[2] = { f, 8000 - f };
+    for (int i = 0; i < 2; i++) {
+        double re = 0, im = 0;
+        size_t cnt = 0;
+        for (size_t m = 4800; m < y.size(); m++, cnt++) {
+            re += y[m] * cos(2 * M_PI * fq[i] * m / 48000);
+            im += y[m] * sin(2 * M_PI * fq[i] * m / 48000);
+        }
+        double a = 2 * sqrt(re * re + im * im) / cnt;
+        l[i] = 20 * log10(a / 16000.0);
+    }
+    *tone = l[0];
+    *image = l[1];
+}
+} // namespace
+
+TEST_CASE("Transmit interpolator: flat band, no images", "[tx][dsp]")
+{
+    for (double f : { 300.0, 1200.0, 2400.0, 2880.0, 3300.0 }) {
+        double tone, image;
+        interpLevels(f, &tone, &image);
+        INFO("f " << f << ": tone " << tone << " dB, image " << image << " dB");
+        REQUIRE(fabs(tone) < 0.2);
+        /* Six samples held: the image at 5.6 kHz was only 7 dB down */
+        REQUIRE(image < -55);
+    }
 }

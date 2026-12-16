@@ -47,3 +47,33 @@ int16_t micDecim_out(const struct micDecim *d)
         acc = -32768;
     return (int16_t)acc;
 }
+
+void txInterp_reset(struct txInterp *t)
+{
+    memset(t, 0, sizeof(*t));
+}
+
+void txInterp_put(struct txInterp *t, int16_t in)
+{
+    t->pos = (uint8_t)((t->pos + 1) % TX_INTERP_TAPS);
+    t->hist[t->pos] = in;
+    t->hist[t->pos + TX_INTERP_TAPS] = in;
+}
+
+int16_t txInterp_out(const struct txInterp *t, unsigned phase)
+{
+    /* Output 6 n + phase: tap phase + 6 k on input n - k, gain 6 */
+    const int16_t *newest = &t->hist[t->pos + TX_INTERP_TAPS];
+    int32_t acc = 0;
+
+    if (phase > 5)
+        phase = 5;
+    for (unsigned k = 0; k < TX_INTERP_TAPS; k++)
+        acc += (int32_t)newest[-(int)k] * taps[phase + 6 * k];
+    int64_t y = ((int64_t)acc * 6 + (1 << 13)) >> 14;
+    if (y > 32767)
+        y = 32767;
+    if (y < -32767)
+        y = -32767;
+    return (int16_t)y;
+}

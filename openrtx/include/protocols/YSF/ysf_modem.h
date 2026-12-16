@@ -81,8 +81,7 @@ typedef struct {
  * table above, YSF and NXDN 12.5 kHz. P25 and DMR take their standard
  * shaping (scripts/gen_c4fm_tx_pulses.py): P25 a raised cosine times
  * x/sin(x) for its receivers' one-symbol integration, DMR a root-raised
- * cosine for its receivers' matched filter. Both undo the C62 codec's
- * 8 kHz sample-and-hold. */
+ * cosine for its receivers' matched filter. */
 enum ysf_pulse { YSF_PULSE_C4FM = 0, YSF_PULSE_P25 = 1, YSF_PULSE_DMR = 2 };
 
 /* gain_q8: output units per Hz of deviation x 256 (256 = 1 LSB per Hz) */
