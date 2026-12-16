@@ -249,6 +249,23 @@ typedef struct
 __attribute__((packed)) dvChan_t;
 
 /**
+ * Destination (talkgroup, called ID) of each digital mode that keeps it
+ * in dpmr_called. dpmr_called holds the one of the mode in `holder`; the
+ * others wait here until their mode is chosen again (core/chan_dst.h).
+ * All zero (magic 0) in a channel saved before it existed.
+ */
+typedef struct
+{
+    uint8_t  magic;    //< CHAN_DST_MAGIC once set up
+    uint8_t  holder;   //< Mode whose destination dpmr_called holds
+    uint8_t  _spare[2];
+    uint32_t dmr;      //< DMR talkgroup or private ID, 24 bits
+    uint32_t p25;      //< P25 talkgroup, 16 bits
+    uint32_t dpmr;     //< dPMR called ID, 24 bits
+}
+__attribute__((packed)) chModeDst_t; // 16B
+
+/**
  * Global TETRA talkgroup directory entry (GSSI + label).
  */
 typedef struct
@@ -311,7 +328,17 @@ typedef struct
     uint8_t groupList_index;       //< Group List: None, GroupList1...128
 
     char    name[CPS_STR_SIZE];    //< Channel name
-    char    descr[CPS_STR_SIZE];   //< Description of the channel
+    /*
+     * The description is not used by any C62 code path: its first bytes
+     * keep the destination of each digital mode (core/chan_dst.h), so
+     * that a talkgroup set in one mode is not taken by the others. The
+     * stored channel keeps its layout.
+     */
+    union
+    {
+        char        descr[CPS_STR_SIZE]; //< Description of the channel
+        chModeDst_t mode_dst;            //< Destination of each mode
+    };
     geo_t   ch_location;           //< Transmitter geolocation
 
     union
