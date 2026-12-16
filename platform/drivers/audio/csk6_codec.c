@@ -84,6 +84,8 @@ struct output_state {
 static struct input_state inputs[2] __attribute__((section(".psram_section")));
 /* The microphone at 8 kHz goes through a low-pass first (mic_decim.h) */
 static struct micDecim mic_decim;
+/* The 8 kHz transmit stream to 48 kHz through the same low-pass */
+static struct txInterp tx_interp;
 static struct output_state outputs[2]
     __attribute__((section(".psram_section")));
 /* Protect routing, endpoint state and worker accesses to application buffers.
@@ -590,6 +592,15 @@ static int16_t output_sample(unsigned int channel)
     if (ep->ctx == NULL || !ep->ctx->running || out->draining)
         return 0;
     int16_t sample = ep->ctx->buffer[ep->position];
+    /*
+     * Modulation at 8 kHz into the BK4819: interpolated, not each sample
+     * six times (images 7 dB down at 8 kHz - f, droop in the band).
+     */
+    if (channel == SINK_RTX && ep->divisor == 6) {
+        if (out->phase == 0)
+            txInterp_put(&tx_interp, sample);
+        sample = txInterp_out(&tx_interp, out->phase);
+    }
     if (++out->phase == ep->divisor) {
         out->phase = 0;
         ep->position++;
@@ -841,6 +852,8 @@ static int stream_start(uint8_t channel, const void *config,
             } else {
                 struct output_state *out = &outputs[channel];
                 out->phase = 0;
+                if (channel == SINK_RTX)
+                    txInterp_reset(&tx_interp);
                 out->draining = false;
                 out->deadline = 0;
             }

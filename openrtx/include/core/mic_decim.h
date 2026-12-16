@@ -50,6 +50,43 @@ void micDecim_put(struct micDecim *d, int16_t in);
  */
 int16_t micDecim_out(const struct micDecim *d);
 
+/**
+ * Transmit interpolator, 8 kHz to 48 kHz, with the same low-pass: the
+ * codec used to play each 8 kHz sample six times, which left images of
+ * the modulation at 8 kHz +- f only 7 dB down (5.6 kHz for a 2.4 kHz
+ * tone) and a sin(x)/x droop in the band.
+ */
+#define TX_INTERP_TAPS (MIC_DECIM_TAPS / 6)
+
+struct txInterp {
+    int16_t hist[2 * TX_INTERP_TAPS]; /* each sample twice: one window */
+    uint8_t pos;
+};
+
+/**
+ * \brief Clear the interpolator's history.
+ *
+ * @param t: the interpolator.
+ */
+void txInterp_reset(struct txInterp *t);
+
+/**
+ * \brief Put one 8 kHz sample in.
+ *
+ * @param t: the interpolator.
+ * @param in: the sample.
+ */
+void txInterp_put(struct txInterp *t, int16_t in);
+
+/**
+ * \brief One of the six 48 kHz samples after the last one put in.
+ *
+ * @param t: the interpolator.
+ * @param phase: 0 to 5.
+ * @return the sample.
+ */
+int16_t txInterp_out(const struct txInterp *t, unsigned phase);
+
 #ifdef __cplusplus
 }
 #endif
