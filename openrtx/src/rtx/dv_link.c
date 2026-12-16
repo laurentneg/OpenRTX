@@ -4069,7 +4069,15 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
             }
             return w;
         }
-        if (dstar_closing) {
+        /*
+         * PTT released: the superframe is finished first (voice still
+         * queued, then coded silence), so the end pattern follows its
+         * 20th frame. A receiver that takes 21 frames after each data
+         * sync without looking for the end (dsd-fme) read the end
+         * pattern and the silence after it as slow data and voice:
+         * garbled text ("C62  lpO O pO...") and noise at every end.
+         */
+        if (dstar_closing && (dstar_n % 21u) == 0) {
             /*
              * End of transmission: 32 bits of 1010 and the 15-bit end
              * sync (bytes 55 55 55 55 c8 7a sent LSB first), so the
