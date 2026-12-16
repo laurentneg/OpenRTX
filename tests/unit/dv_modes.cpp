@@ -195,3 +195,43 @@ TEST_CASE("D-STAR header through the link without a vocoder", "[dstar]")
     REQUIRE(status.dv_synced == 1);
     REQUIRE(std::strcmp(status.dv_rx, "F4ABC > CQCQCQ") == 0);
 }
+
+TEST_CASE("D-STAR end sync leaves the transmitter whole", "[dstar]")
+{
+    static const uint8_t eot[6] = { 0x55, 0x55, 0x55, 0x55, 0xc8, 0x7a };
+    static int16_t wave[65536];
+    static uint8_t bits[65536 / 10];
+    rtxStatus_t status;
+    size_t n = 0;
+    size_t nb;
+    size_t i;
+    int calls;
+    bool found = false;
+
+    memset(&status, 0, sizeof(status));
+    dv_config_defaults(&status.dv, "F4ABC");
+    dv_link_reset(DV_KIND_DSTAR, 4800);
+    n = dv_link_tx(NULL, wave, 8192, &status);
+    REQUIRE(n > 0);
+    dv_link_end();
+    for (calls = 0; calls < 100 && !dv_link_finished(); calls++) {
+        size_t w = dv_link_tx(NULL, wave + n, 8192, &status);
+
+        REQUIRE(n + w + 8192 <= sizeof(wave) / sizeof(wave[0]));
+        n += w;
+    }
+    REQUIRE(dv_link_finished());
+
+    /* Nothing after: what was sent must hold the whole end sync */
+    nb = gmsk_demod(wave, n, bits, sizeof(bits));
+    REQUIRE(nb >= 48);
+    for (i = 0; i + 48 <= nb && !found; i++) {
+        size_t k;
+
+        for (k = 0; k < 48; k++)
+            if (bits[i + k] != ((eot[k >> 3] >> (k & 7)) & 1u))
+                break;
+        found = (k == 48);
+    }
+    REQUIRE(found);
+}
