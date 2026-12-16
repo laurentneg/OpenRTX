@@ -37,6 +37,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/state.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
+               'openrtx/src/core/vfo_store.c',
                'openrtx/src/core/spectrum.c',
                'openrtx/src/core/mem_list.c',
                'openrtx/src/core/scan_fsm.c',
@@ -1462,6 +1463,12 @@ roam_dw_test = executable('roam_dw_test',
                                      'tests/unit/roam_dw.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# VFO A/B saved by side (tests/unit/vfo_store.cpp)
+vfo_store_test = executable('vfo_store_test',
+                            sources : ['openrtx/src/core/vfo_store.c',
+                                       'tests/unit/vfo_store.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan decisions (tests/unit/scan_fsm.cpp)
 scan_fsm_test = executable('scan_fsm_test',
                            sources : ['openrtx/src/core/scan_fsm.c',
@@ -1547,6 +1554,7 @@ test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
 test('Roaming Test',         roam_fsm_test)
 test('Roaming Dual Watch Test', roam_dw_test)
+test('VFO Store Test',       vfo_store_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)
 test('DMR Repeater Test',    dmr_repeater_test)

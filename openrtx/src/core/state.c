@@ -15,6 +15,7 @@
 #include "core/battery.h"
 #include "core/spectrum.h"
 #include "core/identity.h"
+#include "core/vfo_store.h"
 #include "hwconfig.h"
 #include "interfaces/platform.h"
 #include "interfaces/nvmem.h"
@@ -27,6 +28,18 @@
 state_t state;
 pthread_mutex_t state_mutex;
 static long long int lastUpdate = 0;
+
+/*
+ * The screen saved with side A: its memory screen (MAIN_MEM == 2 in the
+ * default UI, the one value state_init() reads back) when A is on a
+ * memory channel, never when A is a VFO.
+ */
+static uint8_t _state_screenA(const vfoStore_t *st)
+{
+    if (st->mem_a)
+        return 2;
+    return (state.ui_screen == 2) ? 0 : state.ui_screen;
+}
 
 // Commonly used frequency steps, expressed in Hz
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
@@ -185,15 +198,18 @@ void state_terminate()
         state.settings.brightness = 5;
     }
 
-    /* Persist the VFO snapshot; a memory side must not overwrite it. */
-    nvm_writeSettingsAndVfo(&state.settings,
-                            state.channel_is_mem ? &state.vfo_channel
-                                                 : &state.channel);
-    nvm_writeDwChannelData(state.dw_is_mem ? &state.dw_vfo_channel
-                                           : &state.dw_channel);
+    /*
+     * Persist the VFO snapshots, side A then side B whatever side the
+     * receiver is on; a memory side must not overwrite its VFO.
+     */
+    vfoStore_t st;
+
+    vfo_store_get(&state, NULL, false, 0, true, &st);
+    nvm_writeSettingsAndVfo(&state.settings, st.vfo_a);
+    nvm_writeDwChannelData(st.vfo_b);
     nvm_writeTetraGroups(state.tetra_groups);
     nvm_writeTetraLists(state.tetra_lists);
-    nvm_writeUiChannelState(state.channel_index, state.ui_screen,
+    nvm_writeUiChannelState(st.index_a, _state_screenA(&st),
                             state.bank_enabled, state.bank);
     nvm_flush();
     pthread_mutex_destroy(&state_mutex);
@@ -306,40 +322,23 @@ void state_task()
 
 #if defined(PLATFORM_C62)
     {
-        const channel_t *vfo_a = state.channel_is_mem ? &state.vfo_channel
-                                                      : &state.channel;
-        uint16_t ch_index = state.channel_index;
-        const channel_t *scan_ch;
-        bool scan_mem;
-        uint16_t scan_idx;
+        const channel_t *scan_ch = NULL;
+        bool scan_mem = false;
+        uint16_t scan_idx = 0;
+        vfoStore_t st;
 
-        /* While scanning, save the channel the scan started from. */
-        bool scan_in_b = false;
+        if (!scan_home(&scan_ch, &scan_mem, &scan_idx))
+            scan_ch = NULL;
+        vfo_store_get(&state, scan_ch, scan_mem, scan_idx,
+                      scan_on_scan_side(), &st);
 
-        if (scan_home(&scan_ch, &scan_mem, &scan_idx))
-        {
-            if (!scan_on_scan_side())
-                scan_in_b = !scan_mem;
-            else
-            {
-                if (!scan_mem)
-                    vfo_a = scan_ch;
-                ch_index = scan_idx;
-            }
-        }
-        const channel_t *vfo_b = state.dw_is_mem ? &state.dw_vfo_channel
-                                                 : &state.dw_channel;
-
-        if (scan_in_b)
-            vfo_b = scan_ch;
-
-        nvm_writeSettingsAndVfo(&state.settings, vfo_a);
-        nvm_writeDwChannelData(vfo_b);
+        nvm_writeSettingsAndVfo(&state.settings, st.vfo_a);
+        nvm_writeDwChannelData(st.vfo_b);
         nvm_writeTetraGroups(state.tetra_groups);
         nvm_writeTetraLists(state.tetra_lists);
         nvm_writeDvConfig(&state.dv);
         nvm_writeDmrConfig(&state.dmr);
-        nvm_writeUiChannelState(ch_index, state.ui_screen,
+        nvm_writeUiChannelState(st.index_a, _state_screenA(&st),
                                 state.bank_enabled, state.bank);
     }
 #endif
