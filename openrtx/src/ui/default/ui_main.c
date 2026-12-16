@@ -1745,9 +1745,7 @@ static freq_t    scan_flash_freq;
 static long long scan_flash_until;
 static long long scan_dot_drawn = -1;
 static bool      scan_flash_drawn;
-static uint8_t   scan_flash_plan;     /* chanPlan of the flashed freq */
 static uint8_t   scan_track_plan;
-static char      scan_flash_txt[8];   /* "1xx" or "2x" of a plan scan */
 
 /*
  * The first step of a new MHz in the sweep direction: the one that was
@@ -1777,7 +1775,6 @@ static freq_t _ui_scanMhzStep(const scanView_t *v, uint32_t mhz)
 
 static void _ui_scanFlash(freq_t f, long long now)
 {
-    scan_flash_plan = CHPLAN_OFF;
     scan_flash_freq = f;
     scan_flash_until = now + SCAN_FLASH_MS;
 }
@@ -1810,28 +1807,13 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
      * still flashes each MHz. Narrow ranges skip start and wrap flashes.
      */
     /*
-     * A VFO in a channel plan scans its channels: at
-     * the start and at each new hundred of channels ("1xx"), or ten
-     * ("2x") in a plan of less than 100 channels, that number alone for
-     * a moment, "Scanning" the rest of the time. No frequency.
+     * A VFO in a channel plan (Marine, PMR446, CB) scans its channels:
+     * "Scanning" only, with the progress bar; no channel number nor
+     * frequency goes by.
      */
     if (v.plan != CHPLAN_OFF && v.freq != 0 && v.phase == SCAN_SWEEP)
     {
-        uint16_t chan = 0;
-        uint16_t n = chanPlan_count(v.plan);
-        uint16_t last = (n > 0) ? chanPlan_at(v.plan, (uint16_t)(n - 1)) : 0;
-        uint16_t unit = (last >= 100) ? 100 : 10;
-        bool range_new = !scan_prev_valid || v.plan != scan_track_plan;
-
-        if (chanPlan_fromFreq(v.plan, v.freq, &chan) &&
-            (range_new || chan / unit != scan_flash_mhz))
-        {
-            _ui_scanFlash(v.freq, now);
-            scan_flash_plan = v.plan;
-            scan_flash_mhz = chan / unit;
-            sniprintf(scan_flash_txt, sizeof(scan_flash_txt), "%u%s",
-                      (unsigned)(chan / unit), (unit == 100) ? "xx" : "x");
-        }
+        scan_flash_until = 0;
         scan_track_plan = v.plan;
         scan_track_lo = 0;
         scan_track_total = v.total;
@@ -1888,13 +1870,9 @@ static bool _ui_scanShown(bool *flash, freq_t *f, char *txt, size_t len)
     *flash = scan_flash_drawn && !v.mem;
     *f = scan_flash_freq;
     dots = (unsigned)(scan_dot_drawn % 4);
-    /* A plan: its channel number in place of "Scanning", no frequency */
-    if (*flash && v.plan != CHPLAN_OFF && scan_flash_plan == v.plan)
-    {
+    /* A plan: "Scanning" only, never a frequency */
+    if (v.plan != CHPLAN_OFF)
         *flash = false;
-        sniprintf(txt, len, "%s", scan_flash_txt);
-        return true;
-    }
     sniprintf(txt, len, "Scanning%.*s", (int)dots, "...");
     return true;
 }
@@ -2000,20 +1978,8 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
                 _ui_drawScanning(y, h, txt);
                 return;
             }
-            /*
-             * The frequency reached, alone, as a VFO shows it; in a
-             * channel plan its channel above it.
-             */
-            uint16_t pc = 0;
-
+            /* The frequency reached, alone, as a VFO shows it. */
             want_title = false;
-            if (scan_flash_plan != CHPLAN_OFF &&
-                chanPlan_fromFreq(scan_flash_plan, ff, &pc))
-            {
-                sniprintf(plab, sizeof(plab), "%s %u",
-                          chanPlan_name(scan_flash_plan), (unsigned)pc);
-                want_title = true;
-            }
             want_num = false;
             want_freq = true;
             freq = ff;
