@@ -64,10 +64,14 @@ typedef struct {
     uint32_t samples;      /* samples produced */
     int32_t gain_q8;       /* output LSB per Hz, Q8 */
     nxdn_hpf_inverse pre;  /* pre-compensation of the transmit audio path's high-pass */
+    const int16_t *pulse;  /* NULL: NXDN pulse; else 10 rows x 9 taps, Q14 */
 } nxdn_mod;
 
 /* gain_q8: output units per Hz of deviation x 256 (256 = 1 LSB per Hz) */
 void nxdn_mod_init(nxdn_mod *m, int32_t gain_q8);
+/* Another pulse for the same symbol rate (dPMR: root-raised cosine), rows
+ * indexed by sample % 10 as the NXDN table; NULL is the NXDN pulse again. */
+void nxdn_mod_set_pulse(nxdn_mod *m, const int16_t *rows);
 /* One dibit in; writes the samples now complete (0, 3 or 4) to out. The
  * pulse looks four symbols ahead: samples lag the symbols by four symbols. */
 size_t nxdn_mod_dibit(nxdn_mod *m, uint8_t dibit, int16_t out[4]);

@@ -53,6 +53,11 @@ void nxdn_mod_init(nxdn_mod *m, int32_t gain_q8)
     m->gain_q8 = gain_q8;
 }
 
+void nxdn_mod_set_pulse(nxdn_mod *m, const int16_t *rows)
+{
+    m->pulse = rows;
+}
+
 static size_t emit(nxdn_mod *m, int16_t *out)
 {
     /* Symbol k = symbols - 1 just arrived: sample n is complete when floor(0.3 n) + SPAN <= k */
@@ -62,7 +67,8 @@ static size_t emit(nxdn_mod *m, int16_t *out)
         uint32_t n = m->samples;
         int32_t base = (int32_t)(n * 3u / 10u);
         if (base + SPAN > k) break;
-        const int16_t *tab = nxdn_tx_pulse[n % 10u];
+        const int16_t *tab = m->pulse ? m->pulse + (n % 10u) * NXDN_TX_TAPS
+                                      : nxdn_tx_pulse[n % 10u];
         int32_t acc = 0;
         for (int j = -SPAN; j <= SPAN; j++) {
             int32_t idx = base - j;
