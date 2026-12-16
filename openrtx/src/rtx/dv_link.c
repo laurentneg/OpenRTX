@@ -241,6 +241,27 @@ static int      nxdn_hdr_done;
  */
 static pthread_mutex_t enc_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned enc_gen;
+/*
+ * dPMR transmit (ETSI TS 102 658): the encoder thread turns microphone
+ * frames into AMBE+2 frames (DMR bit layout) in dpmr_txq; each 80 ms
+ * payload frame takes four of them, or coded silence. 2400 symbols/s
+ * through the NXDN 6.25 kHz modulator at 8 kHz: same symbol rate,
+ * deviation (+-1050 / +-350 Hz) and root-raised cosine 0.2 shaping.
+ */
+#define DPMR_MIC_RING 5
+#define DPMR_TXQ      8
+/* Preamble bits: the 72 of the standard plus 72 while the PA rises */
+#define DPMR_PREAMBLE 144
+static int16_t  dpmr_mic[DPMR_MIC_RING][MBE_PCM];
+static int      dpmr_mic_n;
+static uint8_t  dpmr_txq[DPMR_TXQ][9];
+static int      dpmr_txq_r;
+static int      dpmr_txq_n;
+static unsigned dpmr_fn;        /* next payload frame, 0..3 */
+static int      dpmr_hdr_done;
+static int      dpmr_closing;
+static int      dpmr_done;
+static nxdn_mod dpmr_txm;
 static int rx_invert;
 static long long meta_tick;
 static nxdn_mod nx_tx;
@@ -2144,6 +2165,17 @@ void dv_link_reset(int new_kind, int rate)
      */
     nxdn_hpf_inverse_init(&nx_tx.pre, 40, NXDN_TX_LEAK);
     nxdn_demod_init(&nx_rxm);
+    nxdn_mod_init(&dpmr_txm, (23000 * 256) / 2400);
+    /* Root-raised cosine 0.2 as clause 14.2.2.2 asks, not NXDN's pulse */
+    nxdn_mod_set_pulse(&dpmr_txm, dpmr_tx_pulse_rows());
+    nxdn_hpf_inverse_init(&dpmr_txm.pre, 40, NXDN_TX_LEAK);
+    dpmr_mic_n = 0;
+    dpmr_txq_r = 0;
+    dpmr_txq_n = 0;
+    dpmr_fn = 0;
+    dpmr_hdr_done = 0;
+    dpmr_closing = 0;
+    dpmr_done = 0;
     /*
      * No RX high-pass inverse: on the C62 flat path it lifts the
      * squelch noise below 40 Hz up to 32x, and the offset it leaves
@@ -2276,6 +2308,16 @@ int dv_link_sample_rate(int mode_kind)
     if (mode_kind == DV_KIND_DSTAR || mode_kind == DV_KIND_AUTO)
         return 8000;
     return 48000;
+}
+
+int dv_link_tx_sample_rate(int mode_kind)
+{
+    /* D-STAR: 48 kHz GMSK. dPMR: the 8 kHz NXDN 6.25 kHz modulator. */
+    if (mode_kind == DV_KIND_DSTAR)
+        return 48000;
+    if (mode_kind == DV_KIND_DPMR)
+        return 8000;
+    return dv_link_sample_rate(mode_kind);
 }
 
 static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
@@ -2965,6 +3007,17 @@ void dv_link_push_mic(const int16_t *mic)
         return;
     }
 #endif
+    if (kind == DV_KIND_DPMR) {
+        if (dpmr_mic_n >= DPMR_MIC_RING) {
+            memmove(dpmr_mic[0], dpmr_mic[1],
+                    (DPMR_MIC_RING - 1) * sizeof(dpmr_mic[0]));
+            dpmr_mic_n = DPMR_MIC_RING - 1;
+        }
+        memcpy(dpmr_mic[dpmr_mic_n], mic, sizeof(dpmr_mic[0]));
+        dpmr_mic_n++;
+        pthread_mutex_unlock(&enc_lock);
+        return;
+    }
     if (kind != DV_KIND_NXDN) {
         pthread_mutex_unlock(&enc_lock);
         return;
@@ -3004,6 +3057,8 @@ void dv_link_end(void)
         nxdn_closing = 1;
     if (kind == DV_KIND_DSTAR && header_sent)
         dstar_closing = 1;
+    if (kind == DV_KIND_DPMR && header_sent)
+        dpmr_closing = 1;
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF && header_sent)
         ysf_closing = 1;
@@ -3038,6 +3093,8 @@ int dv_link_finished(void)
 {
     if (kind == DV_KIND_DSTAR)
         return !header_sent || dstar_done;
+    if (kind == DV_KIND_DPMR)
+        return !header_sent || dpmr_done;
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF)
         return !header_sent || ysf_done;
@@ -3071,6 +3128,8 @@ size_t dv_link_tx_flush(int16_t *out, size_t cap)
     if (kind == DV_KIND_YSF)
         return ysf_mod_flush(&ysf_txm, out);
 #endif
+    if (kind == DV_KIND_DPMR)
+        return nxdn_mod_flush(&dpmr_txm, out);
     if (kind == DV_KIND_NXDN) {
 #ifdef DV_NX96
         if (nx96)
@@ -3358,6 +3417,109 @@ static const uint8_t nxdn_silence[9] = {
     0xb9, 0xe8, 0x81, 0x52, 0x61, 0x73, 0x00, 0x2a, 0x6b
 };
 
+/* One AMBE+2 frame from the encoder thread; 0 when none is waiting. */
+static int dpmr_prime_one(void)
+{
+    int16_t pcm[MBE_PCM];
+    uint8_t frame[9];
+    unsigned gen;
+
+    pthread_mutex_lock(&enc_lock);
+    if (!dpmr_hdr_done || dpmr_mic_n == 0 || dpmr_txq_n >= DPMR_TXQ) {
+        pthread_mutex_unlock(&enc_lock);
+        return 0;
+    }
+    memcpy(pcm, dpmr_mic[0], sizeof(pcm));
+    dpmr_mic_n--;
+    if (dpmr_mic_n > 0)
+        memmove(dpmr_mic[0], dpmr_mic[1],
+                (size_t) dpmr_mic_n * sizeof(dpmr_mic[0]));
+    gen = enc_gen;
+    pthread_mutex_unlock(&enc_lock);
+
+    voice_bits(MBE_PLUS, pcm, frame, sizeof(frame));
+
+    pthread_mutex_lock(&enc_lock);
+    if (gen == enc_gen && dpmr_txq_n < DPMR_TXQ) {
+        memcpy(dpmr_txq[(dpmr_txq_r + dpmr_txq_n) % DPMR_TXQ], frame, 9);
+        dpmr_txq_n++;
+    }
+    pthread_mutex_unlock(&enc_lock);
+    return 1;
+}
+
+static size_t dpmr_send(const uint8_t *dibits, size_t n, int16_t *out,
+                        size_t cap)
+{
+    size_t w = 0;
+    size_t s;
+
+    for (s = 0; s < n && w + 4 <= cap; s++)
+        w += nxdn_mod_dibit(&dpmr_txm, dibits[s], out + w);
+    return w;
+}
+
+/*
+ * A dPMR voice call as ETSI TS 102 658 Mode 1 radios send it: one
+ * header frame, superframes of four 80 ms payload frames, the last
+ * superframe completed with silence, then the end frame. IDs are the
+ * dialled 7-digit numbers mapped to the air interface (B2); the channel
+ * code comes from the transmit frequency (clause 6.1.5.1).
+ */
+static size_t dpmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
+{
+    uint8_t dibits[DPMR_PREAMBLE / 2 + 156];
+    uint32_t called = dpmr_ai_id(status->dv.dpmr_called & 0xffffffu);
+    uint32_t own = dpmr_ai_id(status->dv.dpmr_own & 0xffffffu);
+    uint8_t cc = dpmr_channel_code(status->txFrequency);
+
+    if (cap < 1024)
+        return 0;
+    if (!header_sent) {
+        size_t n;
+
+        header_sent = 1;
+        dpmr_fn = 0;
+        n = dpmr_tx_header(called, own, cc, DPMR_PREAMBLE, dibits);
+        pthread_mutex_lock(&enc_lock);
+        dpmr_hdr_done = 1;
+        pthread_mutex_unlock(&enc_lock);
+        return dpmr_send(dibits, n, out, cap);
+    }
+    if (dpmr_closing && dpmr_fn == 0) {
+        if (dpmr_done)
+            return 0;
+        dpmr_tx_end(dibits);
+        dpmr_done = 1;
+        return dpmr_send(dibits, DPMR_SYMS_END, out, cap);
+    }
+    {
+        uint8_t tch[4][9];
+        unsigned v;
+        int sil = 0;
+
+        pthread_mutex_lock(&enc_lock);
+        st_tx_sf++;
+        for (v = 0; v < 4; v++) {
+            if (dpmr_txq_n > 0) {
+                memcpy(tch[v], dpmr_txq[dpmr_txq_r], 9);
+                dpmr_txq_r = (dpmr_txq_r + 1) % DPMR_TXQ;
+                dpmr_txq_n--;
+            } else {
+                memcpy(tch[v], nxdn_silence, 9);
+                sil = 1;
+            }
+        }
+        if (sil)
+            st_tx_sil++;
+        pthread_mutex_unlock(&enc_lock);
+        dpmr_tx_payload(dpmr_fn, called, own, cc,
+                        (const uint8_t (*)[9]) tch, dibits);
+        dpmr_fn = (dpmr_fn + 1u) & 3u;
+        return dpmr_send(dibits, DPMR_SYMS_FRAME, out, cap);
+    }
+}
+
 static int nxdn_assemble(rtxStatus_t *status,
                          const uint8_t slots[4][9],
                          uint8_t packed[48])
@@ -3469,6 +3631,8 @@ int dv_link_prime(rtxStatus_t *status)
         return dstar_prime_one();
     if (kind == DV_KIND_NXDN)
         return nxdn_one_slot(status);
+    if (kind == DV_KIND_DPMR)
+        return dpmr_prime_one();
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF)
         return ysf_prime_one(status);
@@ -4324,22 +4488,11 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
     }
 #endif
 
-    {
-        dpmr_frame_t frame;
-        uint8_t packed[24];
-        uint8_t dibits[96];
-
-        memset(&frame, 0, sizeof(frame));
-        frame.called = status->dv.dpmr_called & 0xffffffu;
-        frame.own = status->dv.dpmr_own & 0xffffffu;
-        voice_bits(MBE_PLUS, mic, frame.voice, sizeof(frame.voice));
-        if (dpmr_frame_encode(&frame, packed) != 0)
-            return 0;
-        dpmr_bits_to_dibits(packed, dibits);
-        /* dPMR outer symbols are ±1050 Hz, the same family as NXDN 6.25. */
-        fsk4_set_unit((350 * 23000) / 2400);
-        return fsk4_mod(dibits, 96, sym_rate, out, cap);
+    if (kind == DV_KIND_DPMR) {
+        (void) mic;
+        return dpmr_tx(out, cap, status);
     }
+    return 0;
 }
 
 int dv_link_synced(void)
