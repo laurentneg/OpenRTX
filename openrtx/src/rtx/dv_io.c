@@ -57,6 +57,8 @@ static int start_rx;
 static int denied;
 static int deny_ticks;
 static int tx_closing;
+/* Halves played after the last frame, before the stream stops */
+static int tx_tail;
 static int spk_gap;
 
 /*
@@ -664,6 +666,7 @@ void dv_io_begin(int new_kind)
     denied = 0;
     deny_ticks = 0;
     tx_closing = 0;
+    tx_tail = 0;
     spk_gap = 0;
     work_status = NULL;
     if (kind == DV_KIND_DSTAR)
@@ -739,14 +742,42 @@ void dv_io_update(rtxStatus_t *status)
             if (!tx_closing) {
                 dv_link_end();
                 tx_closing = 1;
+                tx_tail = 0;
             }
             /*
              * Every mode now ends with its own closing frame (D-STAR:
              * the end pattern) and drops the carrier once it is out.
              */
+            /*
+             * The last frame filled a half that has only just started
+             * to play, and the modulator still holds its last symbols:
+             * stopping the stream there cut the end-of-call frame (NXDN
+             * TX_REL, the P25 TDU...), and the far receiver, which saw
+             * no end, played noise until it gave up. Its last symbols
+             * out, two more halves (40 ms) so that all of it is heard.
+             * D-STAR keeps its validated ending.
+             */
+            if (tx_id >= 0 && kind != DV_KIND_DSTAR && tx_tail < 2 &&
+                dv_link_finished() && tx_pos >= tx_len) {
+                /* After the flush the signal is back at zero */
+                tx_len = 0;
+                if (tx_tail == 0)
+                    tx_len = dv_link_tx_flush(tx_chunk,
+                                              sizeof(tx_chunk) /
+                                                  sizeof(tx_chunk[0]));
+                memset(tx_chunk + tx_len, 0,
+                       stream_half * sizeof(tx_chunk[0]));
+                tx_len += stream_half;
+                tx_pos = 0;
+                tx_tail++;
+                platform_ledOn(RED);
+                pump_tx(status);
+                return;
+            }
             if (tx_id < 0 ||
                 (dv_link_finished() && tx_pos >= tx_len)) {
                 tx_closing = 0;
+                tx_tail = 0;
                 stop_stream(&tx_path, &tx_id);
                 stop_stream(&mic_path, &mic_id);
                 enc_stop();

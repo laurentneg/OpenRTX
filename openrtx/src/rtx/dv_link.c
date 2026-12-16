@@ -3045,6 +3045,33 @@ int dv_link_finished(void)
     return nxdn_rel_sent;
 }
 
+size_t dv_link_tx_flush(int16_t *out, size_t cap)
+{
+    if (out == NULL || cap < 64)
+        return 0;
+#ifdef DV_P25
+    if (kind == DV_KIND_P25)
+        return ysf_mod_flush(&p25_txm, out);
+#endif
+#ifdef CONFIG_DMR
+    if (kind == DV_KIND_DMR)
+        return ysf_mod_flush(&dmr_txm, out);
+#endif
+#ifdef CONFIG_YSF
+    if (kind == DV_KIND_YSF)
+        return ysf_mod_flush(&ysf_txm, out);
+#endif
+    if (kind == DV_KIND_NXDN) {
+#ifdef DV_NX96
+        if (nx96)
+            return ysf_mod_flush(&nx96_txm, out);
+#endif
+        if (nx_soft)
+            return nxdn_mod_flush(&nx_tx, out);
+    }
+    return 0;
+}
+
 #ifdef CONFIG_YSF
 static size_t ysf_send(const uint8_t packed[YSF_FRAME_BYTES],
                        int16_t *out, size_t cap)
