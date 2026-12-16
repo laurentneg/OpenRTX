@@ -245,6 +245,7 @@ const char *settings_radio_items[] =
     "Spectrum Cols",
     "Spectrum Jump",
     "Spec. View",
+    "TX Freq Corr",
 };
 
 const char * settings_m17_items[] =
@@ -8215,6 +8216,33 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                      msg.keys & KNOB_LEFT)
                                 _ui_spectrumView(false);
                             break;
+                        case R_TX_CORR:
+                        {
+                            /* 10 Hz a press, 100 Hz held */
+                            int c = state.settings.txFreqCorr;
+                            int d = msg.long_press ? 10 : 1;
+
+                            if (c < -TX_FREQ_CORR_MAX ||
+                                c > TX_FREQ_CORR_MAX)
+                                c = 0;
+                            if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                msg.keys & KNOB_RIGHT)
+                                c += d;
+                            else if (msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT ||
+                                     msg.keys & KNOB_LEFT)
+                                c -= d;
+                            if (c > TX_FREQ_CORR_MAX)
+                                c = TX_FREQ_CORR_MAX;
+                            if (c < -TX_FREQ_CORR_MAX)
+                                c = -TX_FREQ_CORR_MAX;
+                            if (c != state.settings.txFreqCorr)
+                            {
+                                state.settings.txFreqCorr = (int8_t) c;
+                                *sync_rtx = true;
+                            }
+                            break;
+                        }
                         default:
                             state.ui_screen = SETTINGS_RADIO;
                     }

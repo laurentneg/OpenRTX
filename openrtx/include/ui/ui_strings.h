@@ -164,6 +164,7 @@ typedef struct
     const char *specViewSpectrum;
     const char *specViewWaterfall;
     const char *specViewBoth;
+    const char *txFreqCorr;
 }
 stringsTable_t;
 

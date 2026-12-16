@@ -475,6 +475,10 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         sniprintf(buf, max_len, "%s", currentLanguage->spectrumView);
         return 0;
     }
+    if (index == R_TX_CORR) {
+        sniprintf(buf, max_len, "%s", currentLanguage->txFreqCorr);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -578,6 +582,10 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", v);
             return 0;
         }
+        case R_TX_CORR:
+            sniprintf(buf, max_len, "%+ld Hz",
+                      (long) tx_freq_corr_hz(last_state.settings.txFreqCorr));
+            return 0;
     }
 
     uint32_t div    = 1;

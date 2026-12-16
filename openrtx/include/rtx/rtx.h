@@ -77,6 +77,7 @@ typedef struct
     char     dstar_msg[21];            /**< D-STAR slow data message   */
     char     nxdn_alias[15];           /**< NXDN talker alias heard    */
     uint8_t  dv_synced;                /**< Header or frame locked     */
+    int16_t  txFreqCorr;               /**< Hz added to the TX tuning  */
 }
 rtxStatus_t;
 
