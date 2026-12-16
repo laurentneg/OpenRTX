@@ -1696,7 +1696,7 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
                 index = (uint16_t)ch;
         }
         /* R: the channel roams over its bank (core/roam.h). */
-        if (roam_is_on() && side < 0)
+        if (side < 0 ? roam_is_on() : roam_side_is_on(side == 1))
             sniprintf(buf, len, "%u R", (unsigned)(index + 1));
         else
             sniprintf(buf, len, "%u", (unsigned)(index + 1));
