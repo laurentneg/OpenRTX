@@ -57,6 +57,17 @@ static int start_rx;
 static int denied;
 static int deny_ticks;
 static int tx_closing;
+/*
+ * End-of-transmission guard. The engine must finish within a few
+ * hundred ms of PTT release (end frame, two tail halves). If it has
+ * not after DV_TX_END_ABORT_MS, the end is asked again (a reset of the
+ * engine may have cleared it); DV_TX_END_FORCE_MS later the
+ * transmitter goes off without it, so that PTT works again.
+ */
+#define DV_TX_END_ABORT_MS 2500
+#define DV_TX_END_FORCE_MS 1000
+static long long tx_close_tick;
+static int tx_aborted;
 /* Halves played after the last frame, before the stream stops */
 static int tx_tail;
 static int spk_gap;
@@ -665,6 +676,7 @@ void dv_io_begin(int new_kind)
     deny_ticks = 0;
     tx_closing = 0;
     tx_tail = 0;
+    tx_aborted = 0;
     spk_gap = 0;
     work_status = NULL;
     if (kind == DV_KIND_DSTAR)
@@ -710,6 +722,20 @@ static int tx_vocoder_ready(void)
     return mbe_can_encode(encode_kind());
 }
 
+/* Transmission over: the streams stop and the radio goes back to RX. */
+static void tx_off(rtxStatus_t *status)
+{
+    tx_closing = 0;
+    tx_tail = 0;
+    tx_aborted = 0;
+    stop_stream(&tx_path, &tx_id);
+    stop_stream(&mic_path, &mic_id);
+    enc_stop();
+    platform_ledOff(RED);
+    status->opStatus = OFF;
+    start_rx = 1;
+}
+
 void dv_io_update(rtxStatus_t *status)
 {
     int want;
@@ -719,8 +745,17 @@ void dv_io_update(rtxStatus_t *status)
 
     work_status = status;
 
+    /*
+     * Never reset the engine under a transmission. In dual watch the
+     * configuration switches back to the receive side on PTT release:
+     * a 12.5 kHz NXDN call whose other side is 6.25 kHz (or the other
+     * way round) reset the engine while it was closing. That cleared
+     * the end request, the engine started a new call that no one ever
+     * ended, and the radio stayed keyed (red LED, PTT ignored) until
+     * it was switched off. The new rate is taken once back in RX.
+     */
     want = rate_of(status);
-    if (want != rate) {
+    if (want != rate && status->opStatus != TX) {
         rate = want;
         dv_link_reset(kind, rate);
     }
@@ -741,6 +776,27 @@ void dv_io_update(rtxStatus_t *status)
                 dv_link_end();
                 tx_closing = 1;
                 tx_tail = 0;
+                tx_close_tick = getTick();
+                tx_aborted = 0;
+            } else {
+                long long late = getTick() - tx_close_tick;
+
+                if (late >= DV_TX_END_ABORT_MS + DV_TX_END_FORCE_MS) {
+#if defined(DV_TX_TIMING)
+                    printf("dv tx: no end after %lld ms, transmitter "
+                           "off\n", late);
+#endif
+                    tx_off(status);
+                    return;
+                }
+                if (!tx_aborted && late >= DV_TX_END_ABORT_MS) {
+#if defined(DV_TX_TIMING)
+                    printf("dv tx: no end after %lld ms, end asked "
+                           "again\n", late);
+#endif
+                    tx_aborted = 1;
+                    dv_link_end();
+                }
             }
             /*
              * Every mode now ends with its own closing frame (D-STAR:
@@ -775,14 +831,7 @@ void dv_io_update(rtxStatus_t *status)
             }
             if (tx_id < 0 ||
                 (dv_link_finished() && tx_pos >= tx_len)) {
-                tx_closing = 0;
-                tx_tail = 0;
-                stop_stream(&tx_path, &tx_id);
-                stop_stream(&mic_path, &mic_id);
-                enc_stop();
-                platform_ledOff(RED);
-                status->opStatus = OFF;
-                start_rx = 1;
+                tx_off(status);
                 return;
             }
             platform_ledOn(RED);
