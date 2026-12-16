@@ -452,6 +452,9 @@ static int ds_dsync_err(size_t pos)
     return err;
 }
 
+/* Idle bits after the D-STAR end sync, to empty the GMSK filter */
+#define DSTAR_EOT_FLUSH_BITS 16
+
 /*
  * D-STAR transmit, 48 kHz GMSK. Not inverted: dsd-fme shows the
  * hotspot's own transmission as "-DSTAR", the same sense the C62
@@ -4071,19 +4074,27 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
              * End of transmission: 32 bits of 1010 and the 15-bit end
              * sync (bytes 55 55 55 55 c8 7a sent LSB first), so the
              * far end closes at once instead of timing out.
+             *
+             * The GMSK filter still holds the last two bits of the end
+             * sync once they are pushed: 16 more bits of 1010 bring
+             * them out. Without them the far end missed the end sync
+             * and played half a second of noise (until its next frame
+             * sync was due) after PTT was released.
              */
             static const uint8_t eot[6] = {
                 0x55, 0x55, 0x55, 0x55, 0xc8, 0x7a
             };
-            uint8_t b[48];
+            uint8_t b[48 + DSTAR_EOT_FLUSH_BITS];
             unsigned i;
 
             if (dstar_done)
                 return 0;
             for (i = 0; i < 48; i++)
                 b[i] = (uint8_t) ((eot[i >> 3] >> (i & 7)) & 1u);
+            for (i = 48; i < sizeof(b); i++)
+                b[i] = (uint8_t) (1u - (i & 1u));
             dstar_done = 1;
-            return ds_gmsk_tx(b, 48, out, cap);
+            return ds_gmsk_tx(b, sizeof(b), out, cap);
         }
         {
             (void) mic;

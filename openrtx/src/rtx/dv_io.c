@@ -755,9 +755,10 @@ void dv_io_update(rtxStatus_t *status)
              * TX_REL, the P25 TDU...), and the far receiver, which saw
              * no end, played noise until it gave up. Its last symbols
              * out, two more halves (40 ms) so that all of it is heard.
-             * D-STAR keeps its validated ending.
+             * D-STAR too: its end sync was cut the same way and the far
+             * end played half a second of noise after PTT release.
              */
-            if (tx_id >= 0 && kind != DV_KIND_DSTAR && tx_tail < 2 &&
+            if (tx_id >= 0 && tx_tail < 2 &&
                 dv_link_finished() && tx_pos >= tx_len) {
                 /* After the flush the signal is back at zero */
                 tx_len = 0;
