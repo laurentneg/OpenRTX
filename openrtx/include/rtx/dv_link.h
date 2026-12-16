@@ -92,6 +92,17 @@ void dv_link_end(void);
 int dv_link_finished(void);
 
 /**
+ * \brief After the last frame: the samples the modulator still holds
+ * (its pulse looks a few symbols ahead), so the end-of-call frame goes
+ * out whole. 0 for the modes without such a modulator (D-STAR).
+ *
+ * @param out: where to write them, at least 64 samples.
+ * @param cap: room in out.
+ * @return the number of samples written.
+ */
+size_t dv_link_tx_flush(int16_t *out, size_t cap);
+
+/**
  * \brief NXDN counters since the last call, then cleared: voice
  * superframes received, received slots dropped, superframes sent and
  * superframes sent as silence because the encoder was behind.
