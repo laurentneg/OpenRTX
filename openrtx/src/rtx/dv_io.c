@@ -183,7 +183,7 @@ static void enc_start(rtxStatus_t *status, int mode_kind)
         return;
     if (mode_kind != DV_KIND_NXDN && mode_kind != DV_KIND_YSF &&
         mode_kind != DV_KIND_DSTAR && mode_kind != DV_KIND_DMR &&
-        mode_kind != DV_KIND_P25)
+        mode_kind != DV_KIND_P25 && mode_kind != DV_KIND_DPMR)
         return;
     enc_status = status;
     enc_quit = 0;
@@ -363,10 +363,11 @@ static void open_rx(int new_rate)
 
 static uint32_t tx_rate_hz(void)
 {
-    /* D-STAR TX uses the 48 kHz GMSK path; RX stays at 8 kHz. */
-    if (kind == DV_KIND_DSTAR)
-        return 48000;
-    return (uint32_t) dv_link_sample_rate(kind);
+    /*
+     * D-STAR TX uses the 48 kHz GMSK path, dPMR the 8 kHz 4FSK one;
+     * their receivers keep their own rates.
+     */
+    return (uint32_t) dv_link_tx_sample_rate(kind);
 }
 
 static void open_tx(rtxStatus_t *status)
@@ -392,8 +393,6 @@ static void open_tx(rtxStatus_t *status)
      */
     sr = tx_rate_hz();
     stream_half = (size_t) sr / 50u;
-    if (kind != DV_KIND_DSTAR)
-        stream_half = half_for_rate();
     if (stream_half > TX_HALF_MAX)
         stream_half = TX_HALF_MAX;
     if (stream_half < 80)
@@ -575,7 +574,6 @@ static void pump_tx(rtxStatus_t *status)
         size_t n;
 
         if (tx_pos >= tx_len) {
-            /* dPMR takes the last microphone frame here. */
             tx_len = dv_link_tx(mic_id >= 0 ? mic_acc : NULL, tx_chunk,
                                 sizeof(tx_chunk) / sizeof(tx_chunk[0]),
                                 status);

@@ -38,6 +38,11 @@ void dv_link_reset(int kind, int sym_rate);
 int dv_link_sample_rate(int kind);
 
 /**
+ * \brief Sample rate of the transmit stream for this mode.
+ */
+int dv_link_tx_sample_rate(int kind);
+
+/**
  * \brief Feed discriminator samples. Updates dv_rx and dv_synced.
  */
 void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status);
