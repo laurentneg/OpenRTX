@@ -27,7 +27,16 @@ extern "C" {
 
 /* Confirmation windows: how long a candidate may take to show a valid
  * signal (squelch with tone, digital sync, M17 LSF). */
-#define SCAN_CONFIRM_ANALOG_MS 150
+/*
+ * Analog: the new channel reaches the RTX thread one UI loop later
+ * (25 ms), the BK4819 retunes (5 ms + PLL), the RSSI filter skips the
+ * reconfigure step and the FM handler runs every 30 ms; the scan reads
+ * the squelch one UI loop after that. 150 ms was often too short, even
+ * at S9, and the sweep went round several times before it stopped. A
+ * CTCSS/DCS channel also waits for the tone decoder (100-250 ms).
+ */
+#define SCAN_CONFIRM_ANALOG_MS 400
+#define SCAN_CONFIRM_TONE_MS   400   /* added with an RX tone */
 #define SCAN_CONFIRM_M17_MS    300
 #define SCAN_CONFIRM_DV_MS     600
 /* TETRA: burst sync on DMO, and on a TMO cell the time for its voice
