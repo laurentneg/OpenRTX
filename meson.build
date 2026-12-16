@@ -1443,6 +1443,14 @@ roam_fsm_test = executable('roam_fsm_test',
                                       'tests/unit/roam_fsm.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Roaming of both VFOs in dual watch (tests/unit/roam_dw.cpp)
+roam_dw_test = executable('roam_dw_test',
+                          sources : ['openrtx/src/core/roam.c',
+                                     'openrtx/src/core/roam_fsm.c',
+                                     'openrtx/src/core/scan_banks.c',
+                                     'tests/unit/roam_dw.cpp'],
+                          kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan decisions (tests/unit/scan_fsm.cpp)
 scan_fsm_test = executable('scan_fsm_test',
                            sources : ['openrtx/src/core/scan_fsm.c',
@@ -1527,6 +1535,7 @@ test('Scan Ranges Test',     scan_ranges_test)
 test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
 test('Roaming Test',         roam_fsm_test)
+test('Roaming Dual Watch Test', roam_dw_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)
 test('Channel Step Test',    mem_step_test)

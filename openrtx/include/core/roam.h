@@ -22,7 +22,8 @@ extern "C" {
  * selected, roams the same way: when no voice is received, the other
  * channels are read now and then, and on a weak signal or repeated
  * sync losses, and the receiver moves to one clearly stronger. Not
- * during a scan, the spectrum, dual watch (Recv), nor in the menus.
+ * during a scan, the spectrum, nor in the menus. In dual watch each
+ * VFO (A, B) roams over its own bank while the receiver is on it.
  * Decisions in core/roam_fsm.h.
  */
 
@@ -34,8 +35,14 @@ extern "C" {
  */
 void roam_task(bool *sync_rtx);
 
-/** @return true while the current channel roams (2 channels or more). */
+/** @return true while the channel heard roams (2 channels or more). */
 bool roam_is_on(void);
+
+/**
+ * @param side_b: VFO B, else VFO A.
+ * @return true while the channel of that VFO roams (2 channels or more).
+ */
+bool roam_side_is_on(bool side_b);
 
 /** @return true while the channels are being read. */
 bool roam_is_probing(void);
