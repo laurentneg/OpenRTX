@@ -78,11 +78,14 @@ typedef struct {
 } ysf_mod;
 
 /* Transmit pulses. YSF_PULSE_C4FM (the default after ysf_mod_init) is the
- * table above, YSF and NXDN 12.5 kHz. P25 and DMR take their standard
- * shaping (scripts/gen_c4fm_tx_pulses.py): P25 a raised cosine times
- * x/sin(x) for its receivers' one-symbol integration, DMR a root-raised
- * cosine for its receivers' matched filter. */
+ * table above, NXDN 12.5 kHz (NXDN's own transmit filter). P25 and DMR
+ * take their standard shaping (scripts/gen_c4fm_tx_pulses.py): P25 a
+ * raised cosine times x/sin(x) for its receivers' one-symbol integration,
+ * DMR a root-raised cosine for its receivers' matched filter. */
 enum ysf_pulse { YSF_PULSE_C4FM = 0, YSF_PULSE_P25 = 1, YSF_PULSE_DMR = 2 };
+/* The DMR pulse is the plain root-raised cosine 0.2 that MMDVM's YSF
+ * transmitter uses too: C4FM (YSF) transmits with it. */
+#define YSF_PULSE_RRC YSF_PULSE_DMR
 
 /* gain_q8: output units per Hz of deviation x 256 (256 = 1 LSB per Hz) */
 void ysf_mod_init(ysf_mod *m, int32_t gain_q8);

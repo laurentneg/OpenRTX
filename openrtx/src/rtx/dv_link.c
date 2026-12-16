@@ -2175,6 +2175,13 @@ void dv_link_reset(int new_kind, int rate)
     auto_fm = 0;
 #ifdef CONFIG_YSF
     ysf_mod_init(&ysf_txm, YSF_TX_GAIN);
+    /*
+     * Root-raised cosine 0.2, as MMDVM's YSFTX sends to Yaesu radios:
+     * MMDVM and dsd-fme receive C4FM through the matching root-raised
+     * cosine. The NXDN pulse (RRC x sin(x)/x) left them an eye with
+     * intersymbol interference near half the level step.
+     */
+    ysf_mod_set_pulse(&ysf_txm, YSF_PULSE_RRC);
     ysf_hpf_inverse_init(&ysf_txm.pre, 40, YSF_TX_LEAK);
     ysf_demod_init(&ysf_rxm);
     /*
@@ -4221,7 +4228,13 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
 
             if (narrow)
                 g /= 2;
-            ysf_mod_init(&ysf_txm, g);
+            /*
+             * The gain only: ysf_mod_init cleared the pulse and the
+             * 40 Hz pre-compensation set by dv_link_reset, so every
+             * call went out without them (eye half shut at the
+             * receiver, FICH and DCH CRC errors).
+             */
+            ysf_txm.gain_q8 = g;
             ysf_narrow_applied = narrow;
         }
         memset(&fich, 0, sizeof(fich));
