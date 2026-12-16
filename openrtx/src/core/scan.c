@@ -155,11 +155,17 @@ static bool carrier_here(void)
                                                  SCAN_DV_DEFAULT_DBM);
 }
 
-static uint32_t confirm_ms(uint8_t mode)
+static uint32_t confirm_ms(const channel_t *ch)
 {
+    uint8_t mode = ch->mode;
+
     switch (mode)
     {
         case OPMODE_FM:
+            /* Tone squelch: the decoder needs its own time */
+            if (ch->fm.rxToneEn)
+                return SCAN_CONFIRM_ANALOG_MS + SCAN_CONFIRM_TONE_MS;
+            return SCAN_CONFIRM_ANALOG_MS;
         case OPMODE_AM:
         case OPMODE_USB:
         case OPMODE_LSB:
@@ -369,7 +375,7 @@ static void listen(void)
                                    (int64_t)home.rx_frequency);
         state.channel = ch;
     }
-    fsm.confirm_ms = confirm_ms(state.channel.mode);
+    fsm.confirm_ms = confirm_ms(&state.channel);
 }
 
 static void act(scanAction_t a, bool *sync_rtx)
