@@ -141,6 +141,13 @@ typedef struct
              p25Listed     : 1,   // trunked: only listed talkgroups
              spectrum_view : 2,   // spec_view_t: spectrum, waterfall, both
              _p25Reserved  : 3;
+    /*
+     * Transmit frequency correction, every mode, in 10 Hz steps
+     * (Settings > Radio > TX Freq Corr). It moves the transmitter only,
+     * to match a hotspot or receiver that is off frequency; the repeater
+     * offset is the channel's. Appended: older saves read 0, no change.
+     */
+    int8_t   txFreqCorr;
 }
 __attribute__((packed)) settings_t;
 
@@ -213,7 +220,20 @@ static const settings_t default_settings =
     0,                            // P25 all talkgroups
     SPEC_VIEW_SPECTRUM,           // Spectrum bars only
     0,                            // not used
+    0,                            // No TX frequency correction
 };
+
+/* TX frequency correction limits, in 10 Hz steps: +-1250 Hz. */
+#define TX_FREQ_CORR_MAX  125
+#define TX_FREQ_CORR_STEP 10
+
+/* The correction in Hz, an out-of-range value counting as none. */
+static inline int32_t tx_freq_corr_hz(int8_t steps)
+{
+    if (steps < -TX_FREQ_CORR_MAX || steps > TX_FREQ_CORR_MAX)
+        return 0;
+    return (int32_t) steps * TX_FREQ_CORR_STEP;
+}
 
 /*
  * FM repeater tone burst, sent with PTT + MONI. 1750 Hz is the

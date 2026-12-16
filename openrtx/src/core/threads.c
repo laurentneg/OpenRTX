@@ -451,6 +451,15 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.txDisable = tx_disable;
 
             /*
+             * TX frequency correction (Settings > Radio), every mode:
+             * the radio driver moves the transmitter alone. The nominal
+             * frequency stays for the band check and the protocols
+             * (dPMR channel code, DMR keys by frequency).
+             */
+            rtx_cfg.txFreqCorr = (int16_t) tx_freq_corr_hz(set_snap.txFreqCorr);
+
+
+            /*
              * An app runs the radio in its own mode, without CTCSS/DCS.
              * PTT is not read there: an app that transmits keys up by
              * itself, where the channel allows it (txDisable kept).

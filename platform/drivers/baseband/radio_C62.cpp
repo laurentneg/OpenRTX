@@ -52,6 +52,18 @@ static void set_tx_power(uint8_t power_percent)
 static const rtxStatus_t
     *config; // Pointer to data structure with radio configuration
 
+/*
+ * The frequency the transmitter is tuned to: the channel's, moved by
+ * the TX frequency correction (a hotspot or receiver off frequency).
+ * The receiver, the band check and the protocols keep the channel's.
+ */
+static freq_t txTuning()
+{
+    int64_t hz = (int64_t) config->txFrequency + config->txFreqCorr;
+
+    return hz < 0 ? 0 : (freq_t) hz;
+}
+
 static enum opstatus radioStatus; // Current operating status
 
 /*
@@ -589,7 +601,7 @@ void radio_enableTx()
      * burst changed (PTT + MONI). Switch the tone, keep the carrier.
      */
     if (radioStatus == TX && toneBurstMode() &&
-        config->txFrequency == lastTxFrequency) {
+        txTuning() == lastTxFrequency) {
         bool want = config->toneEn;
 
         if (want != toneBurstOn)
@@ -613,7 +625,8 @@ void radio_enableTx()
     //Before enable TX path delay to allow hardware to settle
     delayMs(5);
 
-    bk4819_set_freq(&c62_bk4819, config->txFrequency);
+    /* With the TX frequency correction (Settings > Radio) */
+    bk4819_set_freq(&c62_bk4819, txTuning());
 
     if (flatMode(radioMode))
         applyM17Fields(true);
@@ -640,7 +653,7 @@ void radio_enableTx()
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;
-    lastTxFrequency = config->txFrequency;
+    lastTxFrequency = txTuning();
     toneBurstOn = false;
     if (toneBurstMode() && config->toneEn)
         applyToneBurst(true, config->toneHz);
