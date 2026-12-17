@@ -26,8 +26,7 @@
 #define MAX_NUM_EVENTS 16
 
 /* Menu > Apps, when the build has an app (ui/ui_apps.h). */
-#if defined(CONFIG_SONDE) || defined(CONFIG_KISS_TNC) || \
-    defined(CONFIG_C62_CODEPLUG_LINK)
+#if defined(CONFIG_APPS) || defined(CONFIG_C62_CODEPLUG_LINK)
 #define UI_APPS
 #endif
 
@@ -103,11 +102,8 @@ enum uiScreen
 #ifdef UI_APPS
     MENU_APPS,
 #endif
-#ifdef CONFIG_SONDE
-    APP_SONDE,
-#endif
-#ifdef CONFIG_KISS_TNC
-    APP_KISS,
+#ifdef CONFIG_APPS
+    APP_RUN,          /* A loadable app's own screen (core/app_host.h) */
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK
     APP_CODEPLUG,

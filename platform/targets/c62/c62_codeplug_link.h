@@ -25,6 +25,8 @@ extern "C" {
 #define C62_CPL_CODEPLUG_SPAN 0x10000u
 #define C62_CPL_PAGE          4096u
 #define C62_CPL_VERSION       3u
+/* OCPL offsets of the app slots (apps/openrtx_app.h) */
+#define C62_CPL_APPS_BASE     0x80000000u
 
 enum c62_cpl_status {
     C62_CPL_IDLE = 0,

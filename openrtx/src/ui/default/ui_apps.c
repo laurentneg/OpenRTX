@@ -11,11 +11,8 @@
 #include "ui/ui_default.h"
 #include "ui/ui_apps.h"
 #include "ui/ui_theme.h"
-#ifdef CONFIG_SONDE
-#include "rtx/sonde_rx.h"
-#endif
-#ifdef CONFIG_KISS_TNC
-#include "rtx/kiss_tnc.h"
+#ifdef CONFIG_APPS
+#include "core/app_host.h"
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK
 #include "c62_codeplug_link.h"
@@ -24,29 +21,59 @@
 #define grey (ui_theme()->text_soft)
 #define color_dim (ui_theme()->text_dim)
 
-static const char *const app_names[] = {
-#ifdef CONFIG_SONDE
-    "Sonde M20",
+#ifdef CONFIG_APPS
+static appInfo_t apps[OAPP_SLOTS];
 #endif
-#ifdef CONFIG_KISS_TNC
-    "KISS TNC",
+static uint8_t app_count;
+
+void ui_appsRefresh(void)
+{
+#ifdef CONFIG_APPS
+    app_count = app_host_scan(apps, OAPP_SLOTS);
+#else
+    app_count = 0;
+#endif
+}
+
+uint8_t ui_appsCount(void)
+{
+    uint8_t n = app_count;
+
+#ifdef CONFIG_C62_CODEPLUG_LINK
+    n++;
+#endif
+    return n;
+}
+
+int ui_appsSlot(uint8_t index)
+{
+#ifdef CONFIG_APPS
+    if (index < app_count)
+        return apps[index].slot;
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK
-    "PC link",
+    if (index == app_count)
+        return UI_APPS_PC_LINK;
 #endif
-    ""
-};
+    return -1;
+}
 
 int ui_appsEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
-    if (index >= APP_ITEM_COUNT)
-        return -1;
-    snprintf(buf, max_len, "%s", app_names[index]);
-    return 0;
+#ifdef CONFIG_APPS
+    if (index < app_count) {
+        snprintf(buf, max_len, "%s", apps[index].name);
+        return 0;
+    }
+#endif
+#ifdef CONFIG_C62_CODEPLUG_LINK
+    if (index == app_count) {
+        snprintf(buf, max_len, "PC link");
+        return 0;
+    }
+#endif
+    return -1;
 }
-
-#if defined(CONFIG_SONDE) || defined(CONFIG_KISS_TNC) || \
-    defined(CONFIG_C62_CODEPLUG_LINK)
 
 static void textAt(int16_t x, int16_t base, fontSize_t fs, color_t col,
                    const char *s)
@@ -54,214 +81,141 @@ static void textAt(int16_t x, int16_t base, fontSize_t fs, color_t col,
     gfx_print((point_t){ x, base }, fs, TEXT_ALIGN_LEFT, col, "%s", s);
 }
 
-static void textRight(int16_t base, fontSize_t fs, color_t col, const char *s)
+#ifdef CONFIG_APPS
+
+/* ------------------------------------------------ services of the table */
+
+static color_t rgb(uint32_t v)
 {
-    gfx_print((point_t){ 0, base }, fs, TEXT_ALIGN_RIGHT, col, "%s", s);
+    color_t c = { (uint8_t)(v >> 16), (uint8_t)(v >> 8), (uint8_t)v, 255 };
+
+    return c;
 }
 
-/* The RX frequency of the app, "430.0000 MHz". */
-static void freqText(char *buf, size_t len)
+static uint32_t packed(color_t c)
 {
-    uint32_t f = (uint32_t)((int64_t)last_state.channel.rx_frequency
-                            + last_state.app_rx_offset);
-
-    if (last_state.app_rx_offset != 0)
-        snprintf(buf, len, "%lu.%04lu %+ldk", (unsigned long)(f / 1000000u),
-                 (unsigned long)((f % 1000000u) / 100u),
-                 (long)(last_state.app_rx_offset / 1000));
-    else
-        snprintf(buf, len, "%lu.%04lu MHz", (unsigned long)(f / 1000000u),
-                 (unsigned long)((f % 1000000u) / 100u));
+    return ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b;
 }
 
-#endif
-
-#ifdef CONFIG_SONDE
-
-/* "48.8000N" from centi-arcseconds (360000 a degree), 4 decimals. */
-static void coord(char *buf, size_t len, int32_t cas, char pos, char neg)
+static fontSize_t font_of(uint8_t f)
 {
-    uint32_t u = (uint32_t)(cas < 0 ? -(int64_t)cas : cas);
-    uint32_t deg = u / 360000u;
-    uint32_t frac =
-        (uint32_t)(((uint64_t)(u % 360000u) * 10000u + 180000u) / 360000u);
-
-    if (frac >= 10000u) {
-        deg++;
-        frac -= 10000u;
-    }
-    snprintf(buf, len, "%lu.%04lu%c", (unsigned long)deg, (unsigned long)frac,
-             cas < 0 ? neg : pos);
+    return (f < FONT_SIZE_NUM) ? (fontSize_t)f : FONT_SIZE_6PT;
 }
 
-void ui_drawSonde(void)
+static void s_clear(void)
 {
-    const fontSize_t big = FONT_SIZE_8PT;
-    const fontSize_t small = FONT_SIZE_6PT;
-    const int16_t lh = (int16_t)gfx_getFontHeight(big);
-    sondeStatus_t st;
-    char a[24], b[24];
-    int16_t y;
-
-    sonde_rx_get(&st);
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Sonde M20");
-    if (sonde_rx_serial())
-        textAt(3, (int16_t)(layout.top_h - 4), small, color_green, "SER");
-    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
-
-    y = (int16_t)(layout.top_h + 2 + gfx_getFontAscent(big));
-    if (st.frames == 0) {
-        textAt(3, y, big, grey, "Waiting for a frame");
-        y = (int16_t)(y + lh);
-        textAt(3, y, small, color_dim, "Set the VFO on the sonde first");
-    } else {
-        const sonde_info_t *in = &st.info;
-        bool fresh = sonde_rx_active();
-
-        textAt(3, y, big, fresh ? color_white : grey, in->id);
-        y = (int16_t)(y + lh);
-        if (in->flags & SONDE_HAS_POS) {
-            coord(a, sizeof(a), in->latS, 'N', 'S');
-            coord(b, sizeof(b), in->lonS, 'E', 'W');
-            textAt(3, y, big, color_white, a);
-            textRight(y, big, color_white, b);
-        } else {
-            textAt(3, y, big, grey, "No GPS fix");
-        }
-        y = (int16_t)(y + lh);
-        snprintf(a, sizeof(a), "Alt %ld m", (long)in->alt_m);
-        textAt(3, y, big, color_white, a);
-        if (in->flags & SONDE_HAS_VEL) {
-            int v = in->vs_dm;
-
-            snprintf(b, sizeof(b), "VS %c%d.%d", v < 0 ? '-' : '+', abs(v) / 10,
-                     abs(v) % 10);
-            textRight(y, big, color_white, b);
-        }
-        y = (int16_t)(y + lh);
-        if (in->flags & SONDE_HAS_VEL) {
-            snprintf(a, sizeof(a), "HS %u m/s", (unsigned)in->hs_ms);
-            snprintf(b, sizeof(b), "Hdg %u", sonde_heading(in));
-            textAt(3, y, big, color_white, a);
-            textRight(y, big, color_white, b);
-        }
-        y = (int16_t)(y + lh);
-        a[0] = '\0';
-        b[0] = '\0';
-        if (in->flags & SONDE_HAS_TEMP) {
-            int t = in->temp_c10;
-
-            snprintf(a, sizeof(a), "T %s%d.%dC", t < 0 ? "-" : "", abs(t) / 10,
-                     abs(t) % 10);
-        }
-        if ((in->flags & SONDE_HAS_RH) && in->rh <= 100)
-            snprintf(b, sizeof(b), "RH %u%%", (unsigned)in->rh);
-        textAt(3, y, big, color_white, a);
-        textRight(y, big, color_white, b);
-    }
-
-    /* Footer: frequency, offset, RSSI, frames, age of the last one. */
-    y = (int16_t)(CONFIG_SCREEN_HEIGHT - 3 - gfx_getFontHeight(small) - 2);
-    gfx_drawHLine((int16_t)(y - gfx_getFontAscent(small) - 3), 1,
-                  ui_theme()->divider);
-    freqText(a, sizeof(a));
-    textAt(3, y, small, color_white, a);
-    snprintf(b, sizeof(b), "%d dBm", (int)rtx_getRssi());
-    textRight(y, small, color_white, b);
-    y = (int16_t)(y + gfx_getFontHeight(small) + 2);
-    if (st.frames == 0)
-        snprintf(a, sizeof(a), "Frames 0");
-    else {
-        long long age = (getTick() - st.last) / 1000;
-
-        if (age > 999)
-            age = 999;
-        snprintf(a, sizeof(a), "Frames %lu, %ds ago",
-                 (unsigned long)(st.frames % 100000u), (int)age);
-    }
-    textAt(3, y, small, grey, a);
-    textRight(y, small, color_dim, "6:serial");
 }
 
-#endif /* CONFIG_SONDE */
-
-#ifdef CONFIG_KISS_TNC
-
-void ui_drawKiss(void)
+static void s_text(int16_t x, int16_t baseline, uint8_t font, uint8_t align,
+                   uint32_t color, const char *s)
 {
-    const fontSize_t big = FONT_SIZE_8PT;
-    const fontSize_t small = FONT_SIZE_6PT;
-    const int16_t lh = (int16_t)gfx_getFontHeight(big);
-    kissStatus_t st;
-    char a[28], b[16];
-    int16_t y;
-    const char *cap;
-    color_t capc;
+    textAlign_t a = TEXT_ALIGN_LEFT;
 
-    kiss_tnc_get(&st);
-    gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "KISS TNC");
-    if (st.sending) {
-        cap = "TX";
-        capc = color_red;
-    } else {
-        cap = "SER";
-        capc = color_green;
-    }
-    textAt(3, (int16_t)(layout.top_h - 4), small, capc, cap);
-    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
-
-    y = (int16_t)(layout.top_h + 2 + gfx_getFontAscent(big));
-    snprintf(a, sizeof(a), "RX %lu", (unsigned long)(st.rx % 100000u));
-    snprintf(b, sizeof(b), "TX %lu", (unsigned long)(st.tx % 100000u));
-    textAt(3, y, big, color_white, a);
-    textRight(y, big, color_white, b);
-    y = (int16_t)(y + lh);
-    if (st.call[0] != '\0') {
-        snprintf(b, sizeof(b), "%d dBm", (int)st.rssi);
-        textAt(3, y, big, color_white, st.call);
-        textRight(y, big, grey, b);
-    } else {
-        textAt(3, y, big, grey, "Nothing heard yet");
-    }
-    y = (int16_t)(y + lh);
-    if (kiss_tnc_rxOnly())
-        textAt(3, y, big, color_orange, "RX only");
-    if (st.dropped != 0) {
-        snprintf(b, sizeof(b), "Not sent %lu",
-                 (unsigned long)(st.dropped % 10000u));
-        textRight(y, big, color_orange, b);
-    }
-    y = (int16_t)(y + lh);
-    if (st.host_bytes == 0)
-        snprintf(a, sizeof(a), "%lu Bd  host: nothing yet",
-                 (unsigned long)kiss_tnc_baud());
-    else
-        snprintf(a, sizeof(a), "%lu Bd  host: %lu B",
-                 (unsigned long)kiss_tnc_baud(),
-                 (unsigned long)(st.host_bytes % 10000000u));
-    textAt(3, y, small, grey, a);
-    if (st.line_err != 0) {
-        snprintf(b, sizeof(b), "err %lu",
-                 (unsigned long)(st.line_err % 10000u));
-        textRight(y, small, color_orange, b);
-    }
-
-    y = (int16_t)(CONFIG_SCREEN_HEIGHT - 3 - gfx_getFontHeight(small) - 2);
-    gfx_drawHLine((int16_t)(y - gfx_getFontAscent(small) - 3), 1,
-                  ui_theme()->divider);
-    freqText(a, sizeof(a));
-    textAt(3, y, small, color_white, a);
-    snprintf(b, sizeof(b), "%d dBm", (int)rtx_getRssi());
-    textRight(y, small, color_white, b);
-    y = (int16_t)(y + gfx_getFontHeight(small) + 2);
-    textAt(3, y, small, color_dim, "2:test 3:RX only 4:baud");
+    if (s == NULL)
+        return;
+    if (align == OAPP_CENTER)
+        a = TEXT_ALIGN_CENTER;
+    else if (align == OAPP_RIGHT)
+        a = TEXT_ALIGN_RIGHT;
+    gfx_print((point_t){ x, baseline }, font_of(font), a, rgb(color), "%s",
+              s);
 }
 
-#endif /* CONFIG_KISS_TNC */
+static void s_fill(int16_t x, int16_t y, int16_t w, int16_t h,
+                   uint32_t color)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    gfx_drawRect((point_t){ x, y }, (uint16_t)w, (uint16_t)h, rgb(color),
+                 true);
+}
+
+static uint8_t s_font_height(uint8_t font)
+{
+    return gfx_getFontHeight(font_of(font));
+}
+
+static uint8_t s_font_ascent(uint8_t font)
+{
+    return gfx_getFontAscent(font_of(font));
+}
+
+static uint32_t s_theme(uint8_t which)
+{
+    const ui_theme_t *t = ui_theme();
+
+    switch (which) {
+    case OAPP_THEME_SOFT:
+        return packed(t->text_soft);
+    case OAPP_THEME_DIM:
+        return packed(t->text_dim);
+    case OAPP_THEME_DIVIDER:
+        return packed(t->divider);
+    case OAPP_THEME_GOOD:
+        return packed(color_green);
+    case OAPP_THEME_WARN:
+        return packed(color_orange);
+    case OAPP_THEME_BAD:
+        return packed(color_red);
+    case OAPP_THEME_ACCENT:
+        return 0x00C8FFu;
+    default:
+        return packed(t->text);
+    }
+}
+
+static int16_t s_title(const char *title, const char *tag, uint32_t tag_rgb)
+{
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "%s", title != NULL ? title : "");
+    if (tag != NULL && tag[0] != '\0')
+        textAt(3, (int16_t)(layout.top_h - 4), FONT_SIZE_6PT, rgb(tag_rgb),
+               tag);
+    gfx_drawHLine(layout.top_h, layout.hline_h, ui_theme()->divider);
+    return (int16_t)(layout.top_h + layout.hline_h + 1);
+}
+
+static uint32_t s_rx_freq(void)
+{
+    return (uint32_t)((int64_t)last_state.channel.rx_frequency
+                      + last_state.app_rx_offset);
+}
+
+static const char *s_callsign(void)
+{
+    return last_state.settings.callsign;
+}
+
+void app_ui_services(oapp_host_t *h)
+{
+    h->screen_w = CONFIG_SCREEN_WIDTH;
+    h->screen_h = CONFIG_SCREEN_HEIGHT;
+    h->clear = s_clear;
+    h->text = s_text;
+    h->fill = s_fill;
+    h->font_height = s_font_height;
+    h->font_ascent = s_font_ascent;
+    h->theme = s_theme;
+    h->title = s_title;
+    h->redraw = app_ui_redraw;
+    h->rx_freq = s_rx_freq;
+    h->callsign = s_callsign;
+}
+
+void ui_drawAppRun(void)
+{
+    if (app_host_running()) {
+        app_host_draw();
+        return;
+    }
+    gfx_clearScreen();
+    s_title(app_host_name(), NULL, 0);
+    textAt(3, (int16_t)(layout.top_h + 2 + gfx_getFontHeight(FONT_SIZE_8PT)),
+           FONT_SIZE_8PT, grey, app_host_error());
+}
+
+#endif /* CONFIG_APPS */
 
 #ifdef CONFIG_C62_CODEPLUG_LINK
 

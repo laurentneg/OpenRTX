@@ -254,11 +254,21 @@
 			reg = <0x0 DT_SIZE_M(1)>;
 		};
 
-		/* DSP image, copied to PSRAM at boot */
+		/* DSP image, copied to PSRAM at boot: 768 KiB at most, the
+		 * build checks it (the pinned image is 467 KiB).
+		 */
 		dsp_firmware: partition@100000 {
 			label = "dsp_firmware";
-			reg = <0x100000 DT_SIZE_M(1)>;
+			reg = <0x100000 0xc0000>;
 			read-only;
+		};
+
+		/* Loadable apps (apps/openrtx_app.h): 8 slots of 32 KiB,
+		 * written by the PC link.
+		 */
+		apps_partition: partition@1c0000 {
+			label = "apps";
+			reg = <0x1c0000 0x40000>;
 		};
 
 		/* Factory resources left by the OEM firmware */
@@ -307,11 +317,15 @@
 		status = "okay";
 	};
 	
-	/* Leave the top 256 KiB clear for the DSP stack at CP 0x60400000. */
+	/*
+	 * Leave the top 256 KiB clear for the DSP stack at CP 0x60400000,
+	 * and the 128 KiB below it (0x303a0000) to the loadable apps
+	 * (apps/openrtx_app.h, OAPP_RAM_BASE): no Zephyr section goes there.
+	 */
 	psram_ap: psram_ap@30200000 {
 		compatible = "zephyr,memory-region",
 		"listenai,csk6-psram-partition";
-		reg = <0x30200000 0x1c0000>;
+		reg = <0x30200000 0x1a0000>;
 		status = "okay";
 		zephyr,memory-region = "PSRAMAP";
 	};

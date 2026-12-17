@@ -36,11 +36,8 @@
 #ifdef CONFIG_DVAUTO
 #include "rtx/OpMode_AUTO.hpp"
 #endif
-#ifdef CONFIG_SONDE
-#include "rtx/OpMode_SONDE.hpp"
-#endif
-#ifdef CONFIG_KISS_TNC
-#include "rtx/OpMode_KISS.hpp"
+#ifdef CONFIG_APPS
+#include "rtx/OpMode_APP.hpp"
 #endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
@@ -135,11 +132,8 @@ bool rtx_autoDmr()
     return false;
 #endif
 }
-#ifdef CONFIG_SONDE
-static OpMode_SONDE sondeMode;
-#endif
-#ifdef CONFIG_KISS_TNC
-static OpMode_KISS kissMode;
+#ifdef CONFIG_APPS
+static OpMode_APP appMode;
 #endif
 
 
@@ -347,11 +341,8 @@ void rtx_task()
 #ifdef CONFIG_DVAUTO
                 case OPMODE_AUTO:  currMode = &autoMode;  break;
 #endif
-#ifdef CONFIG_SONDE
-                case OPMODE_SONDE: currMode = &sondeMode; break;
-#endif
-#ifdef CONFIG_KISS_TNC
-                case OPMODE_KISS: currMode = &kissMode; break;
+#ifdef CONFIG_APPS
+                case OPMODE_APP:   currMode = &appMode;   break;
 #endif
                 default:   currMode = &noMode;
             }

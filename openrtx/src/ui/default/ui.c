@@ -78,11 +78,8 @@
 #include "ui/ui_banks.h"
 #include "ui/ui_theme.h"
 #include "ui/ui_apps.h"
-#ifdef CONFIG_SONDE
-#include "rtx/sonde_rx.h"
-#endif
-#ifdef CONFIG_KISS_TNC
-#include "rtx/kiss_tnc.h"
+#ifdef CONFIG_APPS
+#include "core/app_host.h"
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK
 #include "c62_codeplug_link.h"
@@ -4559,60 +4556,26 @@ static void _ui_appStop(bool *sync_rtx)
     *sync_rtx = true;
 }
 
-#ifdef CONFIG_SONDE
-/* Sonde M20: Up/Down move the receiver 5 kHz, 4 back to the channel
- * frequency, 6 the serial output, Esc leaves. */
-#define SONDE_STEP   5000
-#define SONDE_OFFSET 50000
-
-static void _ui_sondeEvent(kbd_msg_t msg, bool *sync_rtx)
+#ifdef CONFIG_APPS
+/* A loadable app: Esc leaves, the other keys are the app's. */
+static void _ui_appRunEvent(kbd_msg_t msg, bool *sync_rtx)
 {
-    int32_t off = state.app_rx_offset;
+    int32_t off;
 
     if (msg.keys & KEY_ESC)
     {
+        app_host_exit();
         _ui_appStop(sync_rtx);
         state.ui_screen = MENU_APPS;
+        ui_appsRefresh();
         return;
     }
-    if (msg.keys & (KEY_UP | KNOB_RIGHT))
-        off += SONDE_STEP;
-    else if (msg.keys & (KEY_DOWN | KNOB_LEFT))
-        off -= SONDE_STEP;
-    else if (msg.keys & KEY_4)
-        off = 0;
-    else if ((msg.keys & KEY_6) && !msg.long_press)
-        sonde_rx_setSerial(!sonde_rx_serial());
-    if (off > SONDE_OFFSET)
-        off = SONDE_OFFSET;
-    if (off < -SONDE_OFFSET)
-        off = -SONDE_OFFSET;
-    if (off != state.app_rx_offset)
+    app_host_key(msg.keys, msg.long_press);
+    if (app_host_takeOffset(&off) && off != state.app_rx_offset)
     {
         state.app_rx_offset = off;
         *sync_rtx = true;
     }
-}
-#endif
-
-#ifdef CONFIG_KISS_TNC
-/* KISS TNC: 2 sends a test frame to the host, 3 RX only, Esc leaves. */
-static void _ui_kissEvent(kbd_msg_t msg, bool *sync_rtx)
-{
-    if (msg.keys & KEY_ESC)
-    {
-        _ui_appStop(sync_rtx);
-        state.ui_screen = MENU_APPS;
-        return;
-    }
-    if (msg.long_press)
-        return;
-    if (msg.keys & KEY_2)
-        kiss_tnc_sendTest(state.settings.callsign);
-    else if (msg.keys & KEY_3)
-        kiss_tnc_setRxOnly(!kiss_tnc_rxOnly());
-    else if (msg.keys & KEY_4)
-        kiss_tnc_nextBaud();
 }
 #endif
 
@@ -4666,50 +4629,49 @@ static void _ui_codeplugEvent(kbd_msg_t msg, bool *sync_rtx)
 
 static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
 {
+    uint8_t count = ui_appsCount();
+
     if (msg.keys & (KEY_UP | KNOB_LEFT))
-        _ui_menuUp(APP_ITEM_COUNT);
+        _ui_menuUp(count);
     else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
-        _ui_menuDown(APP_ITEM_COUNT);
+        _ui_menuDown(count);
     else if (msg.keys & KEY_ESC)
         _ui_menuBack(MENU_TOP);
     else if (msg.keys & KEY_ENTER)
     {
-        switch (ui_state.menu_selected)
+        int slot = ui_appsSlot(ui_state.menu_selected);
+
+#ifdef CONFIG_APPS
+        if (slot >= 0)
         {
-#ifdef CONFIG_SONDE
-            case APP_ITEM_SONDE:
-                sonde_rx_clear();
-                state.app_opmode = OPMODE_SONDE;
-                state.app_rx_offset = 0;
-                /* Positions for the Android app on the programming cable. */
-                sonde_rx_setSerial(true);
-                state.ui_screen = APP_SONDE;
-                *sync_rtx = true;
-                break;
-#endif
-#ifdef CONFIG_KISS_TNC
-            case APP_ITEM_KISS:
-                kiss_tnc_clear();
-                state.app_opmode = OPMODE_KISS;
-                state.app_rx_offset = 0;
-                /* Menus force txDisable; KISS transmits host frames. */
+            if (!app_host_launch((uint8_t) slot))
+            {
+                /* The app screen says why (app_host_error()). */
+                state.ui_screen = APP_RUN;
+                return;
+            }
+            state.app_opmode = (app_host_flags() & OAPP_F_RX)
+                               ? OPMODE_APP : OPMODE_NONE;
+            state.app_rx_offset = 0;
+            /* Menus force txDisable; an app that sends needs it off. */
+            if (app_host_flags() & OAPP_F_TX)
                 state.txDisable = false;
-                state.ui_screen = APP_KISS;
-                *sync_rtx = true;
-                break;
+            state.ui_screen = APP_RUN;
+            *sync_rtx = true;
+            return;
+        }
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK
-            case APP_ITEM_CODEPLUG:
-                state.app_opmode = OPMODE_NONE;
-                state.app_rx_offset = 0;
-                c62_codeplug_link_start();
-                state.ui_screen = APP_CODEPLUG;
-                *sync_rtx = true;
-                break;
-#endif
-            default:
-                break;
+        if (slot == UI_APPS_PC_LINK)
+        {
+            state.app_opmode = OPMODE_NONE;
+            state.app_rx_offset = 0;
+            c62_codeplug_link_start();
+            state.ui_screen = APP_CODEPLUG;
+            *sync_rtx = true;
         }
+#endif
+        (void) slot;
     }
 }
 #endif
@@ -7529,6 +7491,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             break;
 #ifdef UI_APPS
                         case M_APPS:
+                            ui_appsRefresh();
                             state.ui_screen = MENU_APPS;
                             break;
 #endif
@@ -8448,14 +8411,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             case MENU_CHAN_PLANS:
                 _ui_planListEvent(msg, sync_rtx);
                 break;
-#ifdef CONFIG_SONDE
-            case APP_SONDE:
-                _ui_sondeEvent(msg, sync_rtx);
-                break;
-#endif
-#ifdef CONFIG_KISS_TNC
-            case APP_KISS:
-                _ui_kissEvent(msg, sync_rtx);
+#ifdef CONFIG_APPS
+            case APP_RUN:
+                _ui_appRunEvent(msg, sync_rtx);
                 break;
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK
@@ -9966,8 +9924,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
         bool inMemOrVfo = (state.ui_screen == MAIN_VFO) ||
                           (state.ui_screen == MAIN_MEM);
         bool appMayTx = false;
-#ifdef CONFIG_KISS_TNC
-        appMayTx = (state.ui_screen == APP_KISS);
+#ifdef CONFIG_APPS
+        appMayTx = (state.ui_screen == APP_RUN) &&
+                   (app_host_flags() & OAPP_F_TX) != 0;
 #endif
         if ((macro_menu == true) ||
             ((inMemOrVfo == false) && !appMayTx &&
@@ -10110,6 +10069,12 @@ bool ui_updateGUI()
          last_state.ui_screen == MAIN_MEM) &&
         _ui_callCardDue())
         redraw_needed = true;
+#ifdef CONFIG_APPS
+    /* An app's screen: when it asks, and a few times a second. */
+    if (!redraw_needed && !standby && last_state.ui_screen == APP_RUN &&
+        app_host_redrawDue())
+        redraw_needed = true;
+#endif
     /* Scanning dots and the frequency shown at each MHz. */
     if (!redraw_needed && !standby &&
         (last_state.ui_screen == MAIN_VFO ||
@@ -10270,14 +10235,9 @@ bool ui_updateGUI()
                       color_white, "Channels");
             _ui_drawMenuList(ui_state.menu_selected, _ui_planEntryName);
             break;
-#ifdef CONFIG_SONDE
-        case APP_SONDE:
-            ui_drawSonde();
-            break;
-#endif
-#ifdef CONFIG_KISS_TNC
-        case APP_KISS:
-            ui_drawKiss();
+#ifdef CONFIG_APPS
+        case APP_RUN:
+            ui_drawAppRun();
             break;
 #endif
 #ifdef CONFIG_C62_CODEPLUG_LINK

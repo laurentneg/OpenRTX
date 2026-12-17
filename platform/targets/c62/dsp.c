@@ -40,6 +40,7 @@ BUILD_ASSERT(AP_RAM_END <= DSP_RAM_START || AP_RAM_START >= DSP_RAM_END,
              "Application SRAM overlaps DSP shared audio bank 4");
 
 #define AP_PSRAM_BASE (0x30000000)
+#define DSP_RAM_CLEAR (0x100000)
 #define CP_PSRAM_BASE (0x60000000)
 
 #define AP_FLASH_BASE DT_REG_ADDR(DT_CHOSEN(zephyr_flash))
@@ -70,9 +71,10 @@ void lsf_dsp_load(const void *addr, uint32_t size)
     __DMB();
 
     /*
-     * size is the flash partition (1 MiB). Only the firmware image is
-     * copied. The rest of that partition is cleared first, so bytes that
-     * do not belong to the DSP image are not left in its RAM.
+     * size is the flash partition (768 KiB, the apps follow it). Only
+     * the firmware image is copied. The first MiB of the DSP RAM is
+     * cleared first, as when the partition was 1 MiB, so bytes that do
+     * not belong to the DSP image are not left in its RAM.
      */
     uint32_t image = size;
 
@@ -80,6 +82,8 @@ void lsf_dsp_load(const void *addr, uint32_t size)
     if (image > C62_DSP_IMAGE_BYTES)
         image = C62_DSP_IMAGE_BYTES;
 #endif
+    if (size < DSP_RAM_CLEAR)
+        size = DSP_RAM_CLEAR;
     memset((void *)AP_PSRAM_BASE, 0x00, size);
     memcpy((void *)AP_PSRAM_BASE, addr, image);
     dcache_clean_range(AP_PSRAM_BASE, AP_PSRAM_BASE + size);
