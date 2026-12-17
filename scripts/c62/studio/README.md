@@ -36,6 +36,11 @@ then open http://localhost:8000. Any static host over HTTPS works too.
   backup first, asks for confirmation, then checks each image by MD5 on
   the radio. Nothing at or above 0x2B0000 can be written (`checkWrite`).
   `burner.js` embeds cskburn's CSK6 RAM loader (Apache-2.0, see NOTICE).
+  The DSP image is limited to 768 KiB (0x100000-0x1BFFFF).
+- **Apps** tab: lists the 8 app slots (flash 0x1C0000, 32 KiB each) over
+  the PC link, installs `.capp` files built by `scripts/c62/build_apps.sh`
+  (CRC checked after writing) and erases slots. No reboot needed. See
+  `apps/README.md`.
 
 ## Tests
 

@@ -35,6 +35,7 @@ const FLASH_SIZE = 0x400000;
 const STORAGE = 0x2B0000;
 const ZEPHYR_ADDR = 0x0;
 const DSP_ADDR = 0x100000;
+const APPS_ADDR = 0x1C0000;   // app slots after the DSP image (c62.dts)
 const BURNER_LOAD = 0x0;      // CSK6 (venus) in cskburn's core.c
 
 class CskError extends Error {}
@@ -79,11 +80,12 @@ function checksum(data) {
  */
 function checkWrite(addr, len) {
     const ok = (addr === ZEPHYR_ADDR && len > 0 && len <= DSP_ADDR) ||
-        (addr === DSP_ADDR && len > 0 && addr + len <= STORAGE);
+        (addr === DSP_ADDR && len > 0 && addr + len <= APPS_ADDR);
     if (!ok)
         throw new CskError("écriture refusée en 0x" + addr.toString(16) +
                            " (" + len + " octets) : seuls 0x0 et 0x100000 " +
-                           "sont permis, jamais à partir de 0x2B0000");
+                           "(768 Kio au plus, les apps suivent) sont " +
+                           "permis, jamais à partir de 0x2B0000");
 }
 
 /* Sanity checks of the two images; returns a list of problems. */
@@ -98,8 +100,8 @@ function checkImage(kind, data) {
             bad.push("pas de table de vecteurs CSK6 au début (reset " +
                      "0x" + reset.toString(16) + ")");
     } else {
-        if (data.length > STORAGE - DSP_ADDR)
-            bad.push("trop grand pour 0x100000-0x2B0000");
+        if (data.length > APPS_ADDR - DSP_ADDR)
+            bad.push("trop grand pour 0x100000-0x1C0000 (les apps suivent)");
         if (!(data[0] === 0x06 && data[1] === 0x11 && data[28] === 0x4F &&
               data[29] === 0x42))
             bad.push("en-tête DSP absent : ce n'est pas dsp_firmware.bin");

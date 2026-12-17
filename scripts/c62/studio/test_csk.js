@@ -23,8 +23,8 @@ ok(K.md5(rnd) === md5n(rnd), "md5 200 kB");
 
 // Guards
 const refuse = (a, n) => { try { K.checkWrite(a, n); return false; } catch (e) { return true; } };
-ok(!refuse(0, 0x100000) && !refuse(0x100000, 0x1B0000), "0x0 and 0x100000 allowed");
-ok(refuse(0x2B0000, 10) && refuse(0, 0x100001) && refuse(0x100000, 0x1B0001) &&
+ok(!refuse(0, 0x100000) && !refuse(0x100000, 0xC0000), "0x0 and 0x100000 allowed");
+ok(refuse(0x2B0000, 10) && refuse(0, 0x100001) && refuse(0x100000, 0xC0001) &&
    refuse(0x1000, 10) && refuse(0x300000, 10), "everything else refused");
 
 /* A CSK6: ROM, then the RAM loader once loaded. */

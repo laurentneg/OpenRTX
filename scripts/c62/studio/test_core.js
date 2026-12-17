@@ -181,7 +181,7 @@ if (outdir) {
 }
 
 // OCPL against a simulated radio
-function fakeRadio(part) {
+function fakeRadio(part, appArea) {
     let cb = null, buf = new Uint8Array(0), woke = false;
     const sent = [];
     const reply = (cmd, pay) => setTimeout(() => cb(C.frame(cmd, pay)), 1);
@@ -203,10 +203,29 @@ function fakeRadio(part) {
                 buf = buf.slice(7 + plen);
                 sent.push(String.fromCharCode(cmd));
                 if (cmd === 0x48 && woke) {
-                    const p = new Uint8Array(11);
+                    const p = new Uint8Array(appArea ? 21 : 11);
                     p[0] = 3; C.put32(p, 1, C.PART_SIZE); C.put16(p, 5, 4096);
                     C.put16(p, 7, 0x10000); C.put16(p, 9, 1024);
+                    if (appArea) {
+                        C.put32(p, 11, 0x80000000); C.put32(p, 15, appArea.length);
+                        p[19] = 8; p[20] = 1;
+                    }
                     reply(0x68, p);
+                } else if ((cmd === 0x52 || cmd === 0x57) && appArea &&
+                           C.u32(pay, 0) >= 0x80000000) {
+                    const off = C.u32(pay, 0) - 0x80000000;
+                    if (cmd === 0x52) {
+                        const len = C.u16(pay, 4), p = new Uint8Array(4 + len);
+                        C.put32(p, 0, off + 0x80000000);
+                        p.set(appArea.subarray(off, off + len), 4);
+                        reply(0x72, p);
+                    } else {
+                        appArea.set(pay.subarray(4), off);
+                        const p = new Uint8Array(6);
+                        C.put32(p, 0, off + 0x80000000);
+                        C.put16(p, 4, pay.length - 4);
+                        reply(0x77, p);
+                    }
                 } else if (cmd === 0x52) {
                     const off = C.u32(pay, 0), len = C.u16(pay, 4);
                     const p = new Uint8Array(4 + len);
@@ -249,6 +268,41 @@ function fakeRadio(part) {
     const cp4 = new C.Codeplug(radio);
     ok(cp4.channel(0).name === "VIA OCPL", "write 64 KiB then commit");
     ok(io.sent.includes("C"), "commit sent");
+
+    // Apps: a made-up image, installed, listed, removed
+    const img = new Uint8Array(512);
+    C.put32(img, 0, C.APP_MAGIC); C.put16(img, 4, C.APP_ABI);
+    C.put16(img, 6, 84); C.put32(img, 8, img.length);
+    C.put32(img, 16, 0x303A0000); C.put32(img, 20, 0x303A0000 + 512);
+    C.put32(img, 24, 0x303A0000 + 2048); C.put32(img, 28, 5);
+    C.put32(img, 36, 0x303A0000 + 100);
+    img.set(Buffer.from("POCSAG"), 40); img.set(Buffer.from("1.0"), 56);
+    C.put32(img, 12, C.appCrc(img));
+    const ai = C.appInfo(img, true);
+    ok(ai && !ai.bad.length && ai.name === "POCSAG" && ai.ram === 2048,
+       "app header parsed");
+    const broken = img.slice(); broken[300] ^= 1;
+    ok(C.appInfo(broken, true).bad.includes("CRC faux"), "app CRC checked");
+    const area = new Uint8Array(8 * 0x8000).fill(0xFF);
+    const before = radio.slice();
+    const io2 = fakeRadio(radio, area);
+    const link2 = new C.Ocpl(io2);
+    const hi2 = await link2.open();
+    ok(hi2.apps && hi2.apps.slotSize === 0x8000, "hello gives the app slots");
+    let list = await C.readApps(link2);
+    ok(list.length === 8 && list.every((x) => x === null), "8 free slots");
+    await C.writeApp(link2, 2, img);
+    list = await C.readApps(link2);
+    ok(list[2] && list[2].name === "POCSAG" && !list[2].bad.length &&
+       list.filter(Boolean).length === 1, "app installed in slot 3");
+    await C.eraseApp(link2, 2);
+    list = await C.readApps(link2);
+    ok(list.every((x) => x === null), "app removed");
+    ok(Buffer.compare(Buffer.from(before), Buffer.from(radio)) === 0,
+       "codeplug untouched by the apps");
+    let refused = false;
+    try { await C.readApps(link); } catch (e) { refused = true; }
+    ok(refused, "old firmware: no app slots");
     console.log(fails ? fails + " FAILED" : "all passed");
     process.exit(fails ? 1 : 0);
 })();
