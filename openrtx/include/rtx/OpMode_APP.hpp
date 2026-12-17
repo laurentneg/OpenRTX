@@ -4,16 +4,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-#ifndef OPMODE_KISS_H
-#define OPMODE_KISS_H
+#ifndef OPMODE_APP_H
+#define OPMODE_APP_H
 
 #include "rtx/OpMode.hpp"
 
 /**
- * KISS TNC: AFSK 1200 on the air, KISS on the serial link of the radio
- * (rtx/kiss_tnc.h). No audio; it keys the transmitter itself.
+ * The receiver given to a loadable app (Menu > Apps, core/app_host.h):
+ * the flat discriminator at 48 kHz goes to the app, which may also send
+ * bursts. Only an app's screen selects it (state.app_opmode).
  */
-class OpMode_KISS : public OpMode
+class OpMode_APP : public OpMode
 {
 public:
     void enable();
@@ -23,4 +24,4 @@ public:
     bool rxSquelchOpen();
 };
 
-#endif /* OPMODE_KISS_H */
+#endif /* OPMODE_APP_H */

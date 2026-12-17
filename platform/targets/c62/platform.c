@@ -464,7 +464,7 @@ const hwInfo_t *platform_getHwInfo()
 
 /*
  * The console UART is the programming cable. An app that sends data on
- * it (sonde frames, KISS) must own it alone: APRSdroid and the sonde
+ * it (loadable apps: sonde frames, KISS) must own it alone: APRSdroid and the sonde
  * Android app treat every byte as protocol. Deactivating the UART log
  * backend is not enough (IMMEDIATE logs and stdout still escape), so
  * the printk/stdout hooks are replaced with a sink while muted.
@@ -514,7 +514,7 @@ void c62_consoleMute(bool mute)
 }
 
 /*
- * The cable's rate while an app owns it (sonde, KISS); 0 gives the
+ * The cable's rate while an app owns it (core/app_host.h); 0 gives the
  * console its own rate back.
  */
 void c62_consoleBaud(uint32_t baud)
@@ -534,40 +534,3 @@ void c62_consoleBaud(uint32_t baud)
     uart_configure(uart, &cfg);
 }
 
-#ifdef CONFIG_SONDE
-/*
- * Sonde position frames go out on the programming cable, alone on it
- * while the serial output is on. The UV-K1 map app opens the cable at
- * 38400 baud (K5ViewerProtocol.BAUD: on the UV-K5's USB CDC the rate
- * did not matter, on the C62's CH340 it does), so the UART runs at that
- * rate meanwhile and goes back to the console's 115200 for cskburn.
- */
-#define SONDE_SERIAL_BAUD 38400u
-
-void sonde_serial_open(bool open)
-{
-    if (open) {
-        c62_pcWakeAllow(false);
-        c62_consoleMute(true);
-        c62_consoleBaud(SONDE_SERIAL_BAUD);
-    } else {
-        c62_consoleBaud(0);
-        c62_consoleMute(false);
-        c62_pcWakeAllow(true);
-    }
-}
-
-/* The scheduler is held for the 2.5 ms of a frame so no other write
- * lands inside it. */
-void sonde_serial_write(const uint8_t *buf, size_t len)
-{
-    const struct device *uart = DEVICE_DT_GET(DT_CHOSEN(zephyr_console));
-
-    if (!device_is_ready(uart))
-        return;
-    k_sched_lock();
-    for (size_t i = 0; i < len; i++)
-        uart_poll_out(uart, buf[i]);
-    k_sched_unlock();
-}
-#endif

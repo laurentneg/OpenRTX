@@ -379,28 +379,16 @@ if(C62_DMR)
     target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER)
   endif()
 endif()
-# Radiosonde receive (Menu > Apps > Sonde M20): the M20 decoder of the
-#   UV-K1/K5 v3 sonde overlay on the flat 48 kHz discriminator.
-option(C62_SONDE "M20 radiosonde receive app" ON)
-if(C62_SONDE)
+# Loadable apps (Menu > Apps): Sonde M20, KISS TNC, POCSAG... are built
+#   apart (apps/, scripts/c62/build_apps.sh) and installed in the 8 app
+#   slots from C62 Studio; the firmware only hosts them.
+option(C62_APPS "Loadable apps (Menu > Apps)" ON)
+if(C62_APPS)
   target_sources(app PRIVATE
-    ${OPENRTX_ROOT}/openrtx/src/protocols/sonde/decm20.c
-    ${OPENRTX_ROOT}/openrtx/src/protocols/sonde/sonde_frame.c
-    ${OPENRTX_ROOT}/openrtx/src/rtx/sonde_rx.c
-    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_SONDE.cpp)
-  target_compile_definitions(app PRIVATE CONFIG_SONDE)
-endif()
-# KISS TNC (Menu > Apps > KISS TNC): AFSK 1200 on the air, KISS on the
-#   programming cable, after the KISS TNC app of the UV-K1/K5 v3 firmware.
-option(C62_KISS_TNC "KISS TNC app" ON)
-if(C62_KISS_TNC)
-  target_sources(app PRIVATE
-    ${OPENRTX_ROOT}/openrtx/src/protocols/aprs/afsk1200.c
-    ${OPENRTX_ROOT}/openrtx/src/protocols/aprs/kiss.c
-    ${OPENRTX_ROOT}/openrtx/src/rtx/kiss_tnc.c
-    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_KISS.cpp
-    ${OPENRTX_ROOT}/platform/targets/c62/kiss_serial_c62.c)
-  target_compile_definitions(app PRIVATE CONFIG_KISS_TNC)
+    ${OPENRTX_ROOT}/openrtx/src/core/app_host.c
+    ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_APP.cpp
+    ${OPENRTX_ROOT}/platform/targets/c62/app_port_c62.c)
+  target_compile_definitions(app PRIVATE CONFIG_APPS)
 endif()
 # Auto: FM and the 8 kHz digital receivers listened to at once.
 if(C62_DSTAR AND C62_NXDN AND C62_YSF AND C62_DMR)
@@ -744,6 +732,11 @@ else()
 endif()
 
 file(SIZE "${C62_DSP_FIRMWARE_OUT}" C62_DSP_IMAGE_BYTES)
+# The app slots follow the DSP image at 0x1C0000 (c62.dts).
+if(C62_DSP_IMAGE_BYTES GREATER 786432)
+  message(FATAL_ERROR "C62 DSP firmware is ${C62_DSP_IMAGE_BYTES} bytes: "
+                      "more than the 768 KiB before the app slots.")
+endif()
 target_compile_definitions(app PRIVATE
   C62_DSP_IMAGE_BYTES=${C62_DSP_IMAGE_BYTES})
 message(STATUS "C62 DSP firmware: ${C62_DSP_FIRMWARE_OUT} "

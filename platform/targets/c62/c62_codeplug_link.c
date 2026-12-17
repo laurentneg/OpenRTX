@@ -15,6 +15,10 @@
  * Host → radio: H hello, R read, W write, C commit (reboot), Q quit
  * Radio → host: h/r/w/c/q or e (error)
  *
+ * Offsets from C62_CPL_APPS_BASE (bit 31) address the app slots
+ * (apps/openrtx_app.h) instead of the storage partition; the hello
+ * reply then gives their place and size (21 bytes instead of 11).
+ *
  * Two ways in: Menu > Apps > PC link (for tests), or the host's wake
  * burst on the cable (platform.c, c62_pcWake): the link then starts by
  * itself, and ends on Q, on C (reboot) or after 10 s without a frame.
@@ -31,6 +35,7 @@
 #include <zephyr/storage/flash_map.h>
 #include <zephyr/sys/sys_io.h>
 
+#include "apps/openrtx_app.h"
 #include "core/crc.h"
 #include "drivers/NVM/c62_storage.h"
 #include <interfaces/platform.h>
@@ -155,28 +160,57 @@ static void send_err(uint8_t code)
     status = C62_CPL_ERROR;
 }
 
-static int flash_read(off_t off, void *dst, size_t n)
+/*
+ * The area an OCPL offset falls in: the storage partition, or the app
+ * slots from C62_CPL_APPS_BASE. *size is the area's size.
+ */
+static int area_of(uint32_t *off, size_t *size)
+{
+    if (*off & C62_CPL_APPS_BASE) {
+        *off &= ~C62_CPL_APPS_BASE;
+        *size = OAPP_AREA_SIZE;
+        return FIXED_PARTITION_ID(apps_partition);
+    }
+    *size = C62_CPL_PART_SIZE;
+    return FIXED_PARTITION_ID(storage_partition);
+}
+
+/* off + n inside its area. */
+static bool in_area(uint32_t off, uint32_t n)
+{
+    size_t size;
+
+    (void)area_of(&off, &size);
+    return n <= size && off <= size - n;
+}
+
+static int flash_read(uint32_t off, void *dst, size_t n)
 {
     const struct flash_area *fa = NULL;
+    size_t size;
+    int id = area_of(&off, &size);
     int ret;
 
-    if (flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa) != 0)
+    if (flash_area_open(id, &fa) != 0)
         return -1;
     if ((size_t)off + n > fa->fa_size) {
         flash_area_close(fa);
         return -1;
     }
-    ret = flash_area_read(fa, off, dst, n);
+    ret = flash_area_read(fa, (off_t)off, dst, n);
     flash_area_close(fa);
     return ret;
 }
 
-static int flash_write_bytes(off_t offset, const uint8_t *data, size_t len)
+static int flash_write_bytes(uint32_t off, const uint8_t *data, size_t len)
 {
     const struct flash_area *fa = NULL;
+    size_t size;
+    int id = area_of(&off, &size);
+    off_t offset = (off_t)off;
     int ret = 0;
 
-    if (flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa) != 0)
+    if (flash_area_open(id, &fa) != 0)
         return -1;
     if ((size_t)offset + len > fa->fa_size) {
         flash_area_close(fa);
@@ -209,9 +243,17 @@ static int flash_write_bytes(off_t offset, const uint8_t *data, size_t len)
     return ret;
 }
 
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
 static void handle_hello(void)
 {
-    uint8_t pay[11];
+    uint8_t pay[21];
 
     pay[0] = C62_CPL_VERSION;
     pay[1] = (uint8_t)(C62_CPL_PART_SIZE);
@@ -224,6 +266,11 @@ static void handle_hello(void)
     pay[8] = (uint8_t)(C62_CPL_CODEPLUG_SPAN >> 8);
     pay[9] = (uint8_t)(MAX_READ);
     pay[10] = (uint8_t)(MAX_READ >> 8);
+    /* The app slots: OCPL offset, size, slot size, ABI. */
+    put_u32(pay + 11, C62_CPL_APPS_BASE);
+    put_u32(pay + 15, OAPP_AREA_SIZE);
+    pay[19] = (uint8_t)(OAPP_SLOT_SIZE >> 12); /* in 4 KiB pages */
+    pay[20] = (uint8_t)OAPP_ABI;
     c62_storage_save();
     c62_storage_hold(true);
     progress = 0;
@@ -243,18 +290,17 @@ static void handle_read(const uint8_t *pay, uint16_t len)
     off = (uint32_t)pay[0] | ((uint32_t)pay[1] << 8) |
           ((uint32_t)pay[2] << 16) | ((uint32_t)pay[3] << 24);
     want = (uint16_t)pay[4] | ((uint16_t)pay[5] << 8);
-    if (want == 0 || want > MAX_READ ||
-        off + want > C62_CPL_PART_SIZE) {
+    if (want == 0 || want > MAX_READ || !in_area(off, want)) {
         send_err(ERR_RANGE);
         return;
     }
     status = C62_CPL_READING;
     memcpy(rd_pay, pay, 4);
-    if (flash_read((off_t)off, rd_pay + 4, want) != 0) {
+    if (flash_read(off, rd_pay + 4, want) != 0) {
         send_err(ERR_FLASH);
         return;
     }
-    progress = off + want;
+    progress = (off & ~C62_CPL_APPS_BASE) + want;
     send_frame(REP_READ, rd_pay, (uint16_t)(4u + want));
     status = C62_CPL_ACTIVE;
 }
@@ -272,12 +318,12 @@ static void handle_write(const uint8_t *pay, uint16_t len)
     off = (uint32_t)pay[0] | ((uint32_t)pay[1] << 8) |
           ((uint32_t)pay[2] << 16) | ((uint32_t)pay[3] << 24);
     n = (uint16_t)(len - 4u);
-    if (n == 0 || n > MAX_WRITE || off + n > C62_CPL_PART_SIZE) {
+    if (n == 0 || n > MAX_WRITE || !in_area(off, n)) {
         send_err(ERR_RANGE);
         return;
     }
     status = C62_CPL_WRITING;
-    if (flash_write_bytes((off_t)off, pay + 4, n) != 0) {
+    if (flash_write_bytes(off, pay + 4, n) != 0) {
         send_err(ERR_FLASH);
         return;
     }

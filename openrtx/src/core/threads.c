@@ -28,6 +28,9 @@
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
 #include "core/identity.h"
+#ifdef CONFIG_APPS
+#include "core/app_host.h"
+#endif
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
@@ -472,12 +475,14 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.rxToneEn    = 0;
                 rtx_cfg.txToneEn    = 0;
                 rtx_cfg.toneEn      = false;
-#ifdef CONFIG_KISS_TNC
+#ifdef CONFIG_APPS
                 /*
-                 * KISS keys the PA itself. The UI forces txDisable on
-                 * every screen outside VFO/MEM, including this app.
+                 * An app that sends (KISS TNC) keys the PA itself. The UI
+                 * forces txDisable on every screen outside VFO/MEM,
+                 * including the app's.
                  */
-                if (app_mode == OPMODE_KISS)
+                if (app_mode == OPMODE_APP
+                    && (app_host_flags() & OAPP_F_TX))
                     rtx_cfg.txDisable = ch_snap.rx_only ||
                         !freq_tx_permitted(rtx_cfg.txFrequency, false);
 #endif

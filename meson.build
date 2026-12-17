@@ -427,19 +427,10 @@ linux_mod17_def = linux_def + {'CONFIG_SCREEN_WIDTH': '128', 'CONFIG_SCREEN_HEIG
 linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_status_stub.c',
                                      'platform/drivers/NVM/contacts_linux.c',
                                      'platform/drivers/NVM/identities_linux.c',
-                                     'platform/drivers/NVM/scan_ranges_linux.c',
-                                     'openrtx/src/protocols/sonde/decm20.c',
-                                     'openrtx/src/protocols/sonde/sonde_frame.c',
-                                     'openrtx/src/rtx/sonde_rx.c',
-                                     'openrtx/src/rtx/OpMode_SONDE.cpp',
-                                     'openrtx/src/protocols/aprs/afsk1200.c',
-                                     'openrtx/src/protocols/aprs/kiss.c',
-                                     'openrtx/src/rtx/kiss_tnc.c',
-                                     'openrtx/src/rtx/OpMode_KISS.cpp']
+                                     'platform/drivers/NVM/scan_ranges_linux.c']
 linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
                              'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': '',
-                             'CONFIG_CONTACTS_DB': '', 'CONFIG_IDENTITIES': '',
-                             'CONFIG_SONDE': '', 'CONFIG_KISS_TNC': ''}
+                             'CONFIG_CONTACTS_DB': '', 'CONFIG_IDENTITIES': ''}
 
 linux_c_args   = ['-ffunction-sections', '-fdata-sections', '-std=gnu17']
 linux_cpp_args = ['-ffunction-sections', '-fdata-sections', '-std=c++14']
