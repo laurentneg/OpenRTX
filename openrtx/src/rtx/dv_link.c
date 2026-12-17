@@ -1498,6 +1498,11 @@ static int      dmr_have_lc;
  * apart) when the link control does not decode, as on a weak signal.
  */
 static int      dmr_vsync_run;
+/*
+ * Auto mode: the slot followed carried a burst that is no call (idle,
+ * CSBK, data): the next burst followed is the other slot's.
+ */
+static int      dmr_hop;
 static uint8_t  dmr_pend[12][9];
 static int      dmr_pend_n;
 static int      dmr_pend_r;
@@ -1701,6 +1706,7 @@ static void dmr_lose(void)
     dmr_miss = 0;
     dmr_have_lc = 0;
     dmr_vsync_run = 0;
+    dmr_hop = 0;
     dmr_rej = 0;
     dmr_elc.state = 0;
     dmr_rxm.gate_period = 0;
@@ -2029,6 +2035,17 @@ static void pull_dmr(rtxStatus_t *status)
                 locked = 1;
                 dmr_rxm.onset_reacquire = false;
             }
+            /*
+             * Auto follows whichever slot it found first, mostly the
+             * one without a call: a repeater sends idle bursts there,
+             * a sync in each, where the call has one in six bursts.
+             * That slot was followed for ever and the call was never
+             * heard. A burst with a data sync that is no call moves
+             * Auto to the other slot.
+             */
+            if (auto_on && r == 0 && sync != DMR_SYNC_NONE &&
+                !dmr_sync_is_voice(sync))
+                dmr_hop = 1;
             dmr_seen = 1;
             dmr_gate_hold_update();
             if (r == 2) {
@@ -2046,6 +2063,23 @@ static void pull_dmr(rtxStatus_t *status)
                 dmr_drop(DMR_LEAD + DMR_BURST_DIBITS);
                 continue;
             }
+        }
+        if (dmr_hop) {
+            if (dmr_dn < DMR_SLOT_DIBITS + DMR_LEAD + DMR_BURST_DIBITS)
+                return;
+            dmr_drop(DMR_SLOT_DIBITS);
+            dmr_hop = 0;
+            dmr_seen = 0;
+            dmr_sf = -1;
+            dmr_miss = 0;
+            dmr_vsync_run = 0;
+            dmr_elc.state = 0;
+            if (dmr_heard_ts >= 0)
+                dmr_heard_ts ^= 1;
+            /* The levels of the new slot, from the start */
+            dmr_rxm.gate_period = 0;
+            dmr_gate();
+            continue;
         }
         if (dmr_dn < DMR_FRAME_DIBITS + DMR_LEAD + DMR_BURST_DIBITS)
             return;
