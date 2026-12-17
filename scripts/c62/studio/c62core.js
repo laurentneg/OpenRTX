@@ -1397,7 +1397,12 @@ class Ocpl {
                     this.shrunk = this.maxRead;
                     continue;
                 }
-                if (++fails < this.retries) continue;
+                if (++fails < this.retries) {
+                    // The DSP writes a log line on the cable every
+                    // 280 ms: a random wait keeps the tries off it.
+                    await sleep(Math.random() * 140);
+                    continue;
+                }
                 throw new LinkError("lecture à 0x" + off.toString(16) +
                     " : pas de réponse, même par blocs de " + this.maxRead +
                     " octets" + this.stats());

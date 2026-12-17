@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import struct
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -39,6 +41,18 @@ def _link_class():
         """OCPL with the app slots the hello reply announces."""
 
         apps = None
+        # The DSP writes its own log lines on the cable (the firmware
+        # cannot mute them): small read replies and more tries get
+        # through, as C62 Studio does.
+        RETRIES = 8
+        READ_MAX = 256
+
+        def _send(self, cmd: int, payload: bytes = b""):
+            # The DSP lines come every 280 ms; a random wait keeps the
+            # tries from all landing on one.
+            if cmd == ord("R"):
+                time.sleep(random.uniform(0, 0.14))
+            super()._send(cmd, payload)
 
         def _hello(self, pay: bytes):
             res = super()._hello(pay)
@@ -61,7 +75,7 @@ def _link_class():
             self._area(off, n)
             out = bytearray()
             while len(out) < n:
-                k = min(self.max_read, n - len(out))
+                k = min(self.max_read, self.READ_MAX, n - len(out))
                 o = off + len(out)
                 tmo = 0.5 + (k + 16) * 10.0 / self.baud * 2
                 pay = self._ask(
