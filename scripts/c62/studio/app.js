@@ -1600,10 +1600,173 @@ async function fwWrite() {
     });
 }
 
+/* Loadable apps (Sonde M20, KISS TNC, POCSAG...): .capp files built in
+ * apps/ and installed in the radio's 8 slots over the PC link. */
+const apps = {
+    slots: null,        // from the radio: info or null, one a slot
+    files: [],          // chosen .capp files: {name, data, info, slot}
+};
+
+async function appsPick(list) {
+    for (const f of list) {
+        const data = new Uint8Array(await f.arrayBuffer());
+        const info = C.appInfo(data, true);
+        if (!info) {
+            await tell("Fichier ignoré", h("p", {}, f.name + " n'est pas " +
+                "une app OpenRTX (.capp)."));
+            continue;
+        }
+        apps.files = apps.files.filter((x) => x.info.name !== info.name);
+        apps.files.push({name: f.name, data, info, slot: -1});
+        log(f.name + " : " + info.name + " " + info.version + ", " +
+            info.size + " octets");
+    }
+    appsPlace();
+    render();
+}
+
+/* A slot for each file: the one holding the same app, else a free one. */
+function appsPlace() {
+    const used = new Set();
+    const slots = apps.slots || [];
+    for (const f of apps.files) {
+        let s = slots.findIndex((x, i) => x && !used.has(i) &&
+                                x.name === f.info.name);
+        if (s < 0)
+            s = [...Array(C.APP_SLOTS).keys()].findIndex((i) =>
+                !used.has(i) && (apps.slots ? !slots[i] || slots[i].bad.length
+                                            : true));
+        f.slot = s;
+        if (s >= 0) used.add(s);
+    }
+}
+
+async function appsRead() {
+    await withLink("Lecture des apps", async (link) => {
+        apps.slots = await C.readApps(link, (cur, tot) =>
+            status("Lecture des apps…", cur, tot));
+        log("apps : " + apps.slots.filter((x) => x && !x.bad.length).length +
+            " installée(s) sur " + apps.slots.length + " cases");
+        await link.quit();
+        appsPlace();
+        render();
+    });
+}
+
+async function appsInstall() {
+    const todo = apps.files.filter((f) => f.slot >= 0);
+    if (!todo.length) return;
+    await withLink("Installation", async (link) => {
+        for (const f of todo) {
+            await C.writeApp(link, f.slot, f.data, (cur, tot) =>
+                status("Installation de " + f.info.name + "…", cur, tot));
+            log(f.info.name + " " + f.info.version + " installée en case " +
+                (f.slot + 1));
+        }
+        apps.slots = await C.readApps(link);
+        apps.files = [];
+        await link.quit();
+        render();
+    });
+}
+
+async function appsErase(slot) {
+    const a = apps.slots[slot];
+    if (!await ask("Supprimer une app", h("p", {}, "Retirer " +
+        (a ? a.name : "l'app") + " de la case " + (slot + 1) + " du poste ? " +
+        "Le fichier .capp permet de la réinstaller."), "Supprimer")) return;
+    await withLink("Suppression", async (link) => {
+        await C.eraseApp(link, slot);
+        log("case " + (slot + 1) + " libérée");
+        apps.slots = await C.readApps(link);
+        await link.quit();
+        appsPlace();
+        render();
+    });
+}
+
 function appsPage() {
-    return h("div", {class: "card"}, h("h2", {}, "Apps"),
-        h("p", {}, "À venir : carte de suivi de sonde M20, terminal KISS " +
-          "TNC."));
+    const out = h("div", {});
+    const busy = !!fw.io || !!fw.running;
+    const pick = h("input", {type: "file", multiple: true, hidden: true,
+        accept: ".capp",
+        onchange: (e) => { appsPick([...e.target.files]); e.target.value = ""; }});
+
+    let table;
+    if (!apps.slots) {
+        table = h("p", {class: "hint"}, "Pas encore lu : poste allumé, câble " +
+                  "branché, puis Lire les apps.");
+    } else {
+        table = h("table", {class: "grid"},
+            h("tr", {}, ["Case", "App", "Version", "Taille", "RAM", "Utilise",
+                         "État", ""].map((t) => h("th", {}, t))),
+            apps.slots.map((a, i) => h("tr", {},
+                h("td", {}, String(i + 1)),
+                h("td", {}, a ? a.name : "—"),
+                h("td", {}, a ? a.version : ""),
+                h("td", {}, a ? kib(a.size) : ""),
+                h("td", {}, a ? kib(a.ram) : ""),
+                h("td", {}, a ? C.appFlags(a.flags) : ""),
+                h("td", {class: a && a.bad.length ? "bad" : ""},
+                  !a ? "libre" : a.bad.length ? a.bad.join(", ") : "✓"),
+                h("td", {}, a && !busy ? h("button", {onclick: () =>
+                    appsErase(i)}, "Supprimer") : ""))));
+    }
+    out.append(h("div", {class: "card"}, h("h2", {}, "Apps du poste"),
+        h("p", {}, "Menu > Apps du poste liste les apps installées (" +
+          C.APP_SLOTS + " au plus, 32 Kio chacune), puis PC link. Chaque " +
+          "app se met à jour seule, sans toucher au firmware ni au " +
+          "codeplug, et apparaît dans le menu dès l'installation."),
+        h("div", {class: "row"},
+          h("button", {class: "primary", disabled: busy, onclick: appsRead},
+            "Lire les apps")),
+        table));
+
+    const rows = apps.files.map((f) => {
+        const sel = h("select", {onchange: (e) => {
+                f.slot = Number(e.target.value); render(); }},
+            h("option", {value: -1}, "—"),
+            [...Array(C.APP_SLOTS).keys()].map((i) => {
+                const a = apps.slots && apps.slots[i];
+                return h("option", {value: i}, "case " + (i + 1) +
+                    (a ? " (remplace " + a.name + ")" : apps.slots
+                         ? " (libre)" : ""));
+            }));
+        sel.value = f.slot;
+        return h("tr", {},
+            h("td", {}, f.name),
+            h("td", {}, f.info.name + " " + f.info.version),
+            h("td", {}, kib(f.info.size)),
+            h("td", {}, C.appFlags(f.info.flags)),
+            h("td", {class: f.info.bad.length ? "bad" : ""},
+              f.info.bad.length ? f.info.bad.join(", ") : "✓"),
+            h("td", {}, sel),
+            h("td", {}, h("button", {onclick: () => {
+                apps.files = apps.files.filter((x) => x !== f); render(); }},
+                "Retirer")));
+    });
+    const slotsTaken = apps.files.map((f) => f.slot).filter((s) => s >= 0);
+    const clash = new Set(slotsTaken).size !== slotsTaken.length;
+    const bad = apps.files.some((f) => f.info.bad.length);
+    out.append(h("div", {class: "card"}, h("h2", {}, "Installer des apps"),
+        h("p", {}, "Choisissez des fichiers .capp (dossier apps/build après " +
+          "scripts/c62/build_apps.sh). Une app déjà présente est remplacée " +
+          "dans sa case ; quittez l'app sur le poste avant de l'installer."),
+        pick,
+        h("button", {disabled: busy, onclick: () => pick.click()},
+          "Choisir des .capp…"),
+        rows.length ? h("table", {class: "grid"},
+            h("tr", {}, ["Fichier", "App", "Taille", "Utilise", "Contrôle",
+                         "Case", ""].map((t) => h("th", {}, t))), rows) : null,
+        clash ? h("p", {class: "bad"}, "Deux apps dans la même case.") : null,
+        rows.length && !apps.slots ? h("p", {class: "hint"}, "Lisez d'abord " +
+          "les apps du poste pour voir les cases libres.") : null,
+        h("div", {class: "row"},
+          h("button", {class: "primary",
+                       disabled: busy || !rows.length || clash || bad ||
+                                 !slotsTaken.length,
+                       onclick: appsInstall}, "Installer dans le poste"))));
+    return out;
 }
 
 // ------------------------------------------------------------ wiring

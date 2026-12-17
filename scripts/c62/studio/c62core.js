@@ -1348,12 +1348,28 @@ class Ocpl {
         if (pay.length >= 11) this.maxRead = u16(pay, 9) || 1024;
         if (this.shrunk) this.maxRead = Math.min(this.maxRead, this.shrunk);
         this.maxWrite = ver >= 2 ? 4096 : 256;
-        return {version: ver, size: size, page: page, span: span};
+        // Firmware with loadable apps: where the slots are
+        this.apps = null;
+        if (pay.length >= 21 && u32(pay, 15))
+            this.apps = {base: u32(pay, 11), size: u32(pay, 15),
+                         slotSize: pay[19] * 4096, abi: pay[20]};
+        return {version: ver, size: size, page: page, span: span,
+                apps: this.apps};
+    }
+
+    /* Offset and length inside the storage partition or the app slots. */
+    checkArea(offset, length) {
+        const a = this.apps;
+        if (a && offset >= a.base) {
+            if (length < 0 || offset + length > a.base + a.size)
+                throw new RangeError("plage hors de la zone des apps");
+        } else if (offset < 0 || length < 0 || offset + length > PART_SIZE) {
+            throw new RangeError("plage hors de la partition");
+        }
     }
 
     async readRange(offset, length, progress) {
-        if (offset < 0 || length < 0 || offset + length > PART_SIZE)
-            throw new RangeError("plage hors de la partition");
+        this.checkArea(offset, length);
         const out = new Uint8Array(length);
         let done = 0, fails = 0;
         while (done < length) {
@@ -1406,8 +1422,7 @@ class Ocpl {
 
     async writeRange(offset, data, progress) {
         const length = data.length;
-        if (offset < 0 || offset + length > PART_SIZE)
-            throw new RangeError("plage hors de la partition");
+        this.checkArea(offset, length);
         let done = 0;
         while (done < length) {
             const n = Math.min(this.maxWrite, length - done);
@@ -1436,6 +1451,109 @@ class Ocpl {
         await this.send(ch("Q"));
         try { await this.waitFor(ch("q"), 500); } catch (e) { /* gone */ }
     }
+}
+
+// ------------------------------------------------------------ apps
+// Loadable apps (openrtx/include/apps/openrtx_app.h): .capp images in
+// 8 slots of 32 KiB, reached over OCPL from link.apps.base.
+
+const APP_MAGIC = 0x50504143;       // "CAPP"
+const APP_ABI = 1;
+const APP_HDR = 84;
+const APP_RAM_BASE = 0x303A0000;
+const APP_RAM_SIZE = 0x20000;
+const APP_SLOT_SIZE = 0x8000;
+const APP_SLOTS = 8;
+const APP_FLAGS = [[1, "RX"], [2, "TX"], [4, "câble"]];
+
+/*
+ * The header of an app image, checked; bad lists what is wrong (empty
+ * for a good image). With full, the CRC is checked too.
+ */
+function appInfo(img, full) {
+    const bad = [];
+    if (img.length < APP_HDR || u32(img, 0) !== APP_MAGIC)
+        return null;
+    const info = {
+        abi: u16(img, 4), size: u32(img, 8), crc: u32(img, 12),
+        load: u32(img, 16), bssStart: u32(img, 20), bssEnd: u32(img, 24),
+        flags: u32(img, 28), minor: u16(img, 32), ops: u32(img, 36),
+        name: cstr(img, 40, 16), version: cstr(img, 56, 12), bad,
+    };
+    info.ram = info.bssEnd - info.load;
+    if (info.abi !== APP_ABI) bad.push("ABI " + info.abi + " (attendu " +
+                                       APP_ABI + ")");
+    if (info.size < APP_HDR || info.size > APP_SLOT_SIZE)
+        bad.push("taille " + info.size + " hors d'une case de 32 Kio");
+    if (info.load !== APP_RAM_BASE || info.bssStart < info.load + info.size ||
+            info.bssEnd < info.bssStart ||
+            info.bssEnd > APP_RAM_BASE + APP_RAM_SIZE)
+        bad.push("plan mémoire incorrect");
+    if (info.ops <= APP_RAM_BASE || info.ops >= APP_RAM_BASE + info.size)
+        bad.push("table des fonctions hors de l'image");
+    if (full) {
+        if (img.length < info.size) {
+            bad.push("image tronquée");
+        } else if (appCrc(img.subarray(0, info.size)) !== info.crc) {
+            bad.push("CRC faux");
+        }
+    }
+    return info;
+}
+
+function appCrc(img) {
+    const b = new Uint8Array(img);
+    b[12] = b[13] = b[14] = b[15] = 0;
+    return crc32(b);
+}
+
+function appFlags(flags) {
+    return APP_FLAGS.filter(([bit]) => flags & bit).map(([, t]) => t)
+        .join(", ") || "—";
+}
+
+/* The apps installed: one entry a slot, null when empty or damaged. */
+async function readApps(link, progress) {
+    if (!link.apps) throw new LinkError("ce firmware n'a pas d'apps " +
+                                        "installables");
+    const a = link.apps, out = [];
+    const n = Math.min(APP_SLOTS, Math.floor(a.size / a.slotSize));
+    for (let s = 0; s < n; s++) {
+        const off = a.base + s * a.slotSize;
+        const head = await link.readRange(off, APP_HDR);
+        let info = appInfo(head, false);
+        if (info && !info.bad.length) {
+            const img = await link.readRange(off, info.size);
+            info = appInfo(img, true);
+        }
+        out.push(info);
+        if (progress) progress(s + 1, n);
+    }
+    return out;
+}
+
+/* Install an image in a slot; the radio lists it at once. */
+async function writeApp(link, slot, img, progress) {
+    const info = appInfo(img, true);
+    if (!info) throw new LinkError("ce fichier n'est pas une app OpenRTX");
+    if (info.bad.length) throw new LinkError(info.bad.join(", "));
+    const a = link.apps;
+    if (!a) throw new LinkError("ce firmware n'a pas d'apps installables");
+    if (slot < 0 || slot >= Math.floor(a.size / a.slotSize))
+        throw new RangeError("case " + slot);
+    const off = a.base + slot * a.slotSize;
+    await link.writeRange(off, img.subarray(0, info.size), progress);
+    const back = await link.readRange(off, info.size);
+    if (appCrc(back) !== info.crc)
+        throw new LinkError("relecture : l'app écrite ne correspond pas");
+}
+
+/* Free a slot: its first page erased, the radio no longer lists it. */
+async function eraseApp(link, slot) {
+    const a = link.apps;
+    if (!a) throw new LinkError("ce firmware n'a pas d'apps installables");
+    await link.writeRange(a.base + slot * a.slotSize,
+                          new Uint8Array(4096).fill(0xFF));
 }
 
 // ------------------------------------------------------------ contacts DB
@@ -1710,6 +1828,8 @@ const api = {
     parseSlot, bestImage, Codeplug, Ocpl, LinkError, parseCsv, u16, u32,
     put16, put32, ContactsDb, crc32, DB_MODES, DB_JOURNAL_OFF,
     DB_JOURNAL_SIZE, DB_IMAGE_OFF, DB_HDR, NAC_DEFAULT,
+    APP_MAGIC, APP_ABI, APP_HDR, APP_SLOT_SIZE, APP_SLOTS, appInfo, appCrc,
+    appFlags, readApps, writeApp, eraseApp,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 else root.C62 = api;
