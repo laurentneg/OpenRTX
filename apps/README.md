@@ -15,7 +15,8 @@ Shipped apps:
 
 POCSAG decodes 512, 1200 and 2400 baud at the same time (BCH 2-bit
 correction), messages up to 240 characters; a codeword beyond repair
-shows as '?' instead of ending the message. Tone-only pages are not kept.
+shows as '?' instead of ending the message. Only text pages are kept
+(no tone-only, numeric or mostly damaged pages).
 
 ## Build
 

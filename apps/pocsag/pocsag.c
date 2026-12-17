@@ -252,7 +252,8 @@ static void codeword(pocsag_rx_t *rx, uint32_t cw, uint8_t index)
          */
         if (!rx->in_msg)
             return;
-        if (++rx->bad_run >= 2) {
+        /* A message starts with a good word, else nothing is kept. */
+        if (rx->nmbits == 0 || ++rx->bad_run >= 2) {
             emit(rx);
             return;
         }
