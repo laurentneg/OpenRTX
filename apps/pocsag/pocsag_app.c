@@ -11,8 +11,12 @@
  * to the programming cable as a multimon-ng line ("POCSAG1200: Address:
  * ... Function: ... Alpha: ..."), at 115200 baud.
  *
- * Keys: Up/Down go through the messages, 5 the text (auto from the
- * function bits, numeric, alphanumeric), 6 the serial output, 0 clears.
+ * Tone-only pages (no message) are not kept on the screen; they still go
+ * to the serial output.
+ *
+ * Keys: Up/Down go through the messages, 0 deletes the shown message
+ * (held: deletes them all), 5 the text (auto from the function bits,
+ * numeric, alphanumeric), 6 the serial output.
  */
 
 #include "oapp.h"
@@ -35,16 +39,15 @@ typedef struct {
 
 static const oapp_host_t *H;
 static pocsag_rx_t rx[3];
-static entry_t log_[LOG_MAX];
-static uint8_t log_head;  /* next free entry */
+static entry_t log_[LOG_MAX]; /* newest first */
 static uint8_t log_count;
-static uint32_t total;    /* messages since launch */
-static uint32_t last_rx;  /* ticks of the last message */
-static uint8_t sel;       /* 0 newest */
-static uint8_t text_mode; /* POCSAG_TEXT_* */
+static uint32_t total;        /* messages since launch */
+static uint32_t last_rx;      /* ticks of the last message */
+static uint8_t sel;           /* 0 newest */
+static uint8_t text_mode;     /* POCSAG_TEXT_* */
 static volatile bool serial_on;
-static bool link_open;    /* RTX thread */
-static int32_t half;      /* first sample of a pair */
+static bool link_open;        /* RTX thread */
+static int32_t half;          /* first sample of a pair */
 static bool have_half;
 static char line[POCSAG_TEXT_MAX + 64];
 
@@ -66,17 +69,19 @@ static void heard(const pocsag_msg_t *m, void *ctx)
     entry_t *e;
 
     (void)ctx;
-    H->lock();
-    e = &log_[log_head];
-    e->msg = *m;
-    e->when = H->ticks_ms();
-    log_head = (uint8_t)((log_head + 1u) % LOG_MAX);
-    if (log_count < LOG_MAX)
-        log_count++;
-    total++;
-    last_rx = e->when | 1u;
-    sel = 0;
-    H->unlock();
+    if (m->nbits != 0) {
+        H->lock();
+        if (log_count < LOG_MAX)
+            log_count++;
+        memmove(&log_[1], &log_[0], (log_count - 1u) * sizeof(entry_t));
+        e = &log_[0];
+        e->msg = *m;
+        e->when = H->ticks_ms();
+        total++;
+        last_rx = e->when | 1u;
+        sel = 0;
+        H->unlock();
+    }
 
     if (serial_on) {
         int n;
@@ -191,14 +196,15 @@ static void draw(void)
     count = log_count;
     if (sel >= count && count > 0)
         sel = (uint8_t)(count - 1u);
-    idx = (uint8_t)((log_head + LOG_MAX - 1u - sel) % LOG_MAX);
+    idx = sel;
     e = log_[idx];
     n = total;
     H->unlock();
 
     H->clear();
-    y = H->title("POCSAG", serial_on ? "SER" : NULL,
-                 oapp_theme(OAPP_THEME_GOOD));
+    snprintf(b, sizeof(b), "%s%s", mode_name[text_mode],
+             serial_on ? " SER" : "");
+    y = H->title("POCSAG", b, oapp_theme(OAPP_THEME_GOOD));
     y = (int16_t)(y + 1 + H->font_ascent(big));
     bottom = ui_footerTop();
 
@@ -206,9 +212,6 @@ static void draw(void)
         ui_left(y, big, grey, "Waiting for a page");
         y = (int16_t)(y + H->font_height(big));
         ui_left(y, sm, dim, "512, 1200 and 2400 baud");
-        y = (int16_t)(y + H->font_height(sm) + 1);
-        snprintf(a, sizeof(a), "Text: %s", mode_name[text_mode]);
-        ui_left(y, sm, dim, a);
     } else {
         const pocsag_msg_t *m = &e.msg;
         bool alpha = m->alpha;
@@ -226,36 +229,51 @@ static void draw(void)
         ui_right(y, big, grey, b);
         y = (int16_t)(y + H->font_height(big));
 
-        if (m->nbits == 0)
-            snprintf(txt, sizeof(txt), "(tone only)");
         p = txt;
         while (*p != '\0') {
             if (y + H->font_height(sm) > bottom)
                 break;
             p = wrap(p, a, LINE_CHARS);
-            ui_left(y, sm, m->nbits == 0 ? dim : white, a);
+            ui_left(y, sm, white, a);
             y = (int16_t)(y + H->font_height(sm));
         }
     }
 
+    /* Short enough to leave room for the keys at the right. */
     if (count == 0) {
-        snprintf(a, sizeof(a), "Pages 0");
+        snprintf(a, sizeof(a), "0/0");
     } else {
         uint32_t age = (H->ticks_ms() - e.when) / 1000u;
+        char unit = 's';
 
-        if (age > 9999)
-            age = 9999;
-        snprintf(a, sizeof(a), "%u/%u %lus  %s", (unsigned)sel + 1u,
-                 (unsigned)count, (unsigned long)age, mode_name[text_mode]);
+        if (age >= 3600u) {
+            age /= 3600u;
+            unit = 'h';
+        } else if (age >= 60u) {
+            age /= 60u;
+            unit = 'm';
+        }
+        if (age > 99u)
+            age = 99u;
+        snprintf(a, sizeof(a), "%u/%u %lu%c", (unsigned)sel + 1u,
+                 (unsigned)count, (unsigned long)age, unit);
     }
     (void)n;
-    ui_footer(a, "5:txt 6:ser 0:clr");
+    ui_footer(a, "0:del 5:txt 6:ser");
 }
 
 static void key(uint32_t keys, bool long_press)
 {
-    if (long_press)
+    if (long_press) {
+        if (keys & OAPP_KEY_0) {
+            H->lock();
+            log_count = 0;
+            sel = 0;
+            H->unlock();
+            H->redraw();
+        }
         return;
+    }
     H->lock();
     if (keys & (OAPP_KEY_DOWN | OAPP_KNOB_RIGHT)) {
         if (sel + 1u < log_count)
@@ -264,9 +282,13 @@ static void key(uint32_t keys, bool long_press)
         if (sel > 0)
             sel--;
     } else if (keys & OAPP_KEY_0) {
-        log_count = 0;
-        log_head = 0;
-        sel = 0;
+        if (sel < log_count) {
+            memmove(&log_[sel], &log_[sel + 1u],
+                    (log_count - 1u - sel) * sizeof(entry_t));
+            log_count--;
+            if (sel >= log_count && sel > 0)
+                sel--;
+        }
     } else if (keys & OAPP_KEY_5) {
         text_mode = (uint8_t)((text_mode + 1u) % 3u);
     } else if (keys & OAPP_KEY_6) {
@@ -279,7 +301,6 @@ static void key(uint32_t keys, bool long_press)
 int app_init(const oapp_host_t *host)
 {
     H = host;
-    log_head = 0;
     log_count = 0;
     total = 0;
     last_rx = 0;
@@ -302,4 +323,4 @@ static const oapp_ops_t ops = {
     .key = key,
 };
 
-OAPP_DECLARE("POCSAG", "1.0", OAPP_F_RX | OAPP_F_SERIAL, &ops);
+OAPP_DECLARE("POCSAG", "1.1", OAPP_F_RX | OAPP_F_SERIAL, &ops);
