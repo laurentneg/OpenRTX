@@ -7,8 +7,8 @@
 /*
  * POCSAG (loadable app): pager messages on the channel frequency, at 512,
  * 1200 and 2400 baud at once (pocsag.h). Receive only. The last messages
- * are kept on the screen, as text: numeric for function 0, alphanumeric
- * otherwise. Tone-only pages (no message) are not kept.
+ * are kept on the screen. Only text pages are kept (function 1-3, mostly
+ * readable): tone-only, numeric and damaged pages are dropped.
  *
  * Keys: Up/Down scroll the message, then go to the next or the previous
  * one; 0 deletes the shown message (held: deletes them all).
@@ -47,13 +47,32 @@ static bool have_half;
 
 /* ------------------------------------------------------------ RTX */
 
+/*
+ * Only text pages are kept: not tone-only or numeric pages, nor a text
+ * that is mostly damaged characters ('?') or empty.
+ */
+static bool worth_showing(const pocsag_msg_t *m)
+{
+    unsigned n = 0, bad = 0, letters = 0;
+
+    if (m->nbits == 0 || !m->alpha)
+        return false;
+    for (const char *p = m->text; *p != '\0'; p++, n++) {
+        if (*p == '?')
+            bad++;
+        else if (*p != ' ')
+            letters++;
+    }
+    return letters >= 2 && bad * 4u <= n;
+}
+
 static void heard(const pocsag_msg_t *m, void *ctx)
 {
     entry_t *e;
 
     (void)ctx;
-    if (m->nbits == 0)
-        return; /* tone only */
+    if (!worth_showing(m))
+        return;
     H->lock();
     if (log_count < LOG_MAX)
         log_count++;
@@ -270,4 +289,4 @@ static const oapp_ops_t ops = {
     .key = key,
 };
 
-OAPP_DECLARE("POCSAG", "1.2", OAPP_F_RX, &ops);
+OAPP_DECLARE("POCSAG", "1.3", OAPP_F_RX, &ops);
