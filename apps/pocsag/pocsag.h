@@ -26,8 +26,9 @@
 
 #define POCSAG_SYNC 0x7CD215D8u
 #define POCSAG_IDLE 0x7A89C197u
-#define POCSAG_TEXT_MAX 80 /* characters kept of a message */
+#define POCSAG_TEXT_MAX 240 /* characters kept of a message */
 #define POCSAG_BITS_MAX (POCSAG_TEXT_MAX * 7)
+#define POCSAG_CW_MAX ((POCSAG_BITS_MAX + 19) / 20) /* message codewords */
 
 /** A decoded message. */
 typedef struct {
@@ -38,6 +39,7 @@ typedef struct {
     bool alpha;     /* text decoded as alphanumeric            */
     uint16_t nbits; /* message bits received                   */
     uint8_t bits[POCSAG_BITS_MAX / 8 + 3]; /* first bit is the MSB */
+    uint8_t bad[(POCSAG_CW_MAX + 7) / 8];  /* codewords not corrected */
     char text[POCSAG_TEXT_MAX + 1];        /* "" for a tone-only page    */
 } pocsag_msg_t;
 
@@ -76,6 +78,8 @@ typedef struct {
     uint8_t fixed;
     uint16_t nmbits;
     uint8_t mbits[POCSAG_BITS_MAX / 8 + 3];
+    uint8_t mbad[(POCSAG_CW_MAX + 7) / 8];
+    uint8_t bad_run; /* uncorrectable codewords in a row */
     uint32_t syncs;  /* batches synced, for the screen          */
     uint32_t errors; /* codewords that could not be corrected   */
     pocsag_cb_t cb;
@@ -95,7 +99,8 @@ void pocsag_push(pocsag_rx_t *rx, int16_t x);
  * (7-bit ASCII), least significant bit first; out holds
  * POCSAG_TEXT_MAX + 1 characters.
  */
-void pocsag_text(const uint8_t *bits, unsigned nbits, bool alpha, char *out);
+void pocsag_text(const uint8_t *bits, const uint8_t *bad, unsigned nbits,
+                 bool alpha, char *out);
 
 /** \brief Codeword check: corrects up to 2 bits in *cw.
  *

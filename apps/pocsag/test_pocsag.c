@@ -216,6 +216,11 @@ int main(void)
         { 1234560, 0, "0612345678", false },
         { 8, 2, NULL, true },
         { 2097151, 3, "Fire alarm building B, level 2 - test", true },
+        { 1500000, 3,
+          "Long page over several batches: the quick brown fox jumps over "
+          "the lazy dog, 0123456789, the quick brown fox jumps over the "
+          "lazy dog again, and a last sentence to pass 200 characters.",
+          true },
     };
     const int np = sizeof(pages) / sizeof(pages[0]);
     static const uint16_t bauds[] = { 512, 1200, 2400 };
@@ -256,6 +261,46 @@ int main(void)
                 fails += check(pages, np, what);
             }
         }
+    }
+
+    /* One message codeword beyond repair: '?' there, the rest kept. */
+    {
+        int k = 0, hit = 0;
+
+        build(pages, np);
+        for (int i = 0, seen = 0; i < nwords; i++) {
+            if (words[i] & 0x80000000u) {
+                if (++seen == 3) { /* the third message word */
+                    k = i;
+                    break;
+                }
+            }
+        }
+        words[k] ^= 0x80000000u >> 3 | 0x00100000u | 0x00000400u;
+        words[k] ^= 0x00002000u;
+        memset(rx, 0, sizeof(rx));
+        for (int r = 0; r < 3; r++)
+            pocsag_init(&rx[r], bauds[r], 24000, heard, NULL);
+        ngot = 0;
+        send(rx, 3, 1200, false, 0.05, 0);
+        if (ngot == np) {
+            const char *w = pages[0].text, *g = got[0].text;
+
+            hit = strlen(g) == strlen(w);
+            for (size_t i = 0; hit && w[i]; i++)
+                if (g[i] != w[i] && g[i] != '?')
+                    hit = 0;
+            hit = hit && strchr(g, '?') != NULL;
+            hit = hit && strcmp(got[1].text, pages[1].text) == 0;
+        }
+        if (!hit) {
+            printf("FAIL damaged word: %d messages, '%s'\n", ngot,
+                   ngot ? got[0].text : "");
+            fails++;
+        } else {
+            printf("ok   damaged word shows as '?': %s\n", got[0].text);
+        }
+        build(pages, np);
     }
 
     /* Noise alone: no message. */

@@ -146,7 +146,16 @@ static int bit_at(const uint8_t *bits, unsigned i)
     return (bits[i >> 3] >> (7 - (i & 7))) & 1;
 }
 
-void pocsag_text(const uint8_t *bits, unsigned nbits, bool alpha, char *out)
+/* Message bit i comes from a codeword that could not be corrected. */
+static bool bad_at(const uint8_t *bad, unsigned i)
+{
+    unsigned cw = i / 20u;
+
+    return bad != NULL && ((bad[cw >> 3] >> (cw & 7)) & 1);
+}
+
+void pocsag_text(const uint8_t *bits, const uint8_t *bad, unsigned nbits,
+                 bool alpha, char *out)
 {
     unsigned n = 0;
 
@@ -156,6 +165,10 @@ void pocsag_text(const uint8_t *bits, unsigned nbits, bool alpha, char *out)
 
             for (unsigned k = 0; k < 7; k++)
                 c |= (unsigned)bit_at(bits, i + k) << k;
+            if (bad_at(bad, i) || bad_at(bad, i + 6)) {
+                out[n++] = '?'; /* a damaged character, not the end */
+                continue;
+            }
             if (c == 0 || c == 0x03 || c == 0x04 || c == 0x17)
                 break; /* NUL, ETX, EOT, ETB: end of the text */
             if (c == '\n' || c == '\r' || c == '\t')
@@ -170,7 +183,7 @@ void pocsag_text(const uint8_t *bits, unsigned nbits, bool alpha, char *out)
 
             for (unsigned k = 0; k < 4; k++)
                 d |= (unsigned)bit_at(bits, i + k) << k;
-            out[n++] = numeric[d];
+            out[n++] = bad_at(bad, i) ? '?' : numeric[d];
         }
     }
     while (n > 0 && out[n - 1] == ' ')
@@ -199,10 +212,27 @@ static void emit(pocsag_rx_t *rx)
         m.alpha = rx->func != 0;
     m.nbits = rx->nmbits;
     memcpy(m.bits, rx->mbits, sizeof(m.bits));
-    pocsag_text(m.bits, m.nbits, m.alpha, m.text);
+    memcpy(m.bad, rx->mbad, sizeof(m.bad));
+    pocsag_text(m.bits, m.bad, m.nbits, m.alpha, m.text);
 
     if (rx->cb != NULL)
         rx->cb(&m, rx->ctx);
+}
+
+/* The 20 message bits of a codeword, at the end of the message. */
+static void add_bits(pocsag_rx_t *rx, uint32_t cw, bool bad)
+{
+    unsigned k = rx->nmbits / 20u;
+
+    if (rx->nmbits + 20u > POCSAG_BITS_MAX)
+        return;
+    if (bad)
+        rx->mbad[k >> 3] |= (uint8_t)(1u << (k & 7));
+    for (int b = 30; b >= 11; b--) {
+        if (cw & (1u << b))
+            rx->mbits[rx->nmbits >> 3] |= (uint8_t)(0x80u >> (rx->nmbits & 7));
+        rx->nmbits++;
+    }
 }
 
 static void codeword(pocsag_rx_t *rx, uint32_t cw, uint8_t index)
@@ -216,10 +246,20 @@ static void codeword(pocsag_rx_t *rx, uint32_t cw, uint8_t index)
     fixed = pocsag_correct(&cw);
     if (fixed < 0) {
         rx->errors++;
-        /* A lost word ends the message: what came before is kept. */
-        emit(rx);
+        /*
+         * One damaged word inside a message: its characters show as '?'
+         * and the message goes on. Two in a row end it (signal lost).
+         */
+        if (!rx->in_msg)
+            return;
+        if (++rx->bad_run >= 2) {
+            emit(rx);
+            return;
+        }
+        add_bits(rx, cw | 0x80000000u, true);
         return;
     }
+    rx->bad_run = 0;
     if (cw == POCSAG_IDLE) {
         emit(rx);
         return;
@@ -232,19 +272,15 @@ static void codeword(pocsag_rx_t *rx, uint32_t cw, uint8_t index)
         rx->func = (uint8_t)((cw >> 11) & 3u);
         rx->fixed = (uint8_t)fixed;
         rx->nmbits = 0;
+        rx->bad_run = 0;
         memset(rx->mbits, 0, sizeof(rx->mbits));
+        memset(rx->mbad, 0, sizeof(rx->mbad));
         return;
     }
     if (!rx->in_msg)
         return;
     rx->fixed = (uint8_t)(rx->fixed + fixed);
-    for (int b = 30; b >= 11; b--) {
-        if (rx->nmbits >= POCSAG_BITS_MAX)
-            break;
-        if (cw & (1u << b))
-            rx->mbits[rx->nmbits >> 3] |= (uint8_t)(0x80u >> (rx->nmbits & 7));
-        rx->nmbits++;
-    }
+    add_bits(rx, cw, false);
 }
 
 /* ------------------------------------------------------------ bits */
