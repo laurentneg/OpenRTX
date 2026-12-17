@@ -11,10 +11,11 @@ Shipped apps:
 |------------|----------------|--------------------------------------------------------|
 | Sonde M20  | RX, serial     | Up/Down offset ±5 kHz, 4 offset 0, 6 serial 38400      |
 | KISS TNC   | RX, TX, serial | 2 test frame, 3 RX only, 4 baud rate                   |
-| POCSAG     | RX, serial     | Up/Down browse, 0 clear, 5 text mode, 6 serial 115200  |
+| POCSAG     | RX             | Up/Down scroll and browse, 0 delete (held: all)        |
 
 POCSAG decodes 512, 1200 and 2400 baud at the same time (BCH 2-bit
-correction). The serial output uses multimon-ng lines.
+correction), messages up to 240 characters; a codeword beyond repair
+shows as '?' instead of ending the message. Tone-only pages are not kept.
 
 ## Build
 
