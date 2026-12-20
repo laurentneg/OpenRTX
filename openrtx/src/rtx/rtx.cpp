@@ -124,6 +124,49 @@ static void autoDmrLeave()
 }
 #endif
 
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_M17)
+#include "rtx/dv_auto.h"
+#include "interfaces/delays.h"
+/*
+ * As for DMR: the 8 kHz C4FM receiver of the Auto mode only finds M17
+ * (its stream sync, three frames in a row); the M17 mode's receiver
+ * then takes the call, any destination and CAN, until it has been gone
+ * AUTO_M17_QUIET_MS.
+ */
+#define AUTO_M17_QUIET_MS 1500
+static volatile bool autoM17;
+static long long autoM17Heard;
+
+static void autoM17Enter()
+{
+    autoMode.disable();
+    rtxStatus.opStatus = OFF;
+    currMode = &m17Mode;
+    m17Mode.enable();
+    autoM17 = true;
+    autoM17Heard = getTick();
+}
+
+static void autoM17Leave()
+{
+    autoM17 = false;
+    m17Mode.disable();
+    rtxStatus.opStatus = OFF;
+    rtxStatus.lsfOk = false;
+    currMode = &autoMode;
+    autoMode.enable();
+}
+#endif
+
+bool rtx_autoM17()
+{
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_M17)
+    return autoM17;
+#else
+    return false;
+#endif
+}
+
 bool rtx_autoDmr()
 {
 #if defined(CONFIG_DVAUTO) && defined(CONFIG_DMR_RX)
@@ -260,6 +303,17 @@ void rtx_task()
             autoDmrLeave();
         else
             autoDmr = false;
+    }
+#endif
+
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_M17)
+    /* As for DMR, a new configuration ends the hand-over. */
+    if(reconfigure && autoM17)
+    {
+        if(rtxStatus.opMode == OPMODE_AUTO)
+            autoM17Leave();
+        else
+            autoM17 = false;
     }
 #endif
 
@@ -445,6 +499,22 @@ void rtx_task()
         /* Every colour code, talkgroup and slot: Auto is a monitor */
         if(autoDmr)
             rtxStatus.dmr_moni = 3;
+    }
+#endif
+
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_M17)
+    if(!spectrum_is_active() && rtxStatus.opMode == OPMODE_AUTO)
+    {
+        if(!autoM17 && currMode == &autoMode && rtxStatus.opStatus == RX &&
+           dv_link_auto_heard() == DV_HEARD_M17)
+            autoM17Enter();
+        else if(autoM17)
+        {
+            if(rtxStatus.lsfOk || m17Mode.isLocked())
+                autoM17Heard = getTick();
+            else if(getTick() - autoM17Heard > AUTO_M17_QUIET_MS)
+                autoM17Leave();
+        }
     }
 #endif
 

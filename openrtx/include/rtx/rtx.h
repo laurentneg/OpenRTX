@@ -203,6 +203,14 @@ bool rtx_rxSquelchOpen();
  */
 bool rtx_autoDmr();
 
+/**
+ * Auto mode handed an M17 call to the M17 receiver (the one of the M17
+ * mode): the call, its card and its voice are M17's until it ends.
+ *
+ * @return true while Auto listens with the M17 receiver.
+ */
+bool rtx_autoM17();
+
 #ifdef __cplusplus
 }
 #endif

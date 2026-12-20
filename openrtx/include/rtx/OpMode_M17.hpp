@@ -89,12 +89,16 @@ public:
     }
 
     /**
-     * Submit a packet reception request.
+     * Check if the demodulator follows an M17 stream.
      *
-     * @param packet: pointer to packet descriptor.
-     * @return zero on success, a negative error code otherwise.
+     * @return true while locked on a stream.
      */
-    virtual int addPacketRx(struct pktDesc *packet) override;
+    bool isLocked() const
+    {
+        return locked;
+    }
+
+private:
 
     /**
      * Submit a packet transmission request.
@@ -149,32 +153,23 @@ private:
     // (~240 ms), so 25 superframes ≈ 6 seconds.
     static constexpr uint16_t GPS_UPDATE_TICKS = 25;
 
-    bool startRx;                    ///< Flag for RX management.
-    bool startTx;                    ///< Flag for TX management.
-    bool locked;                     ///< Demodulator locked on data stream.
-    bool dataValid;                  ///< Demodulated data is valid
-    bool extendedCall;               ///< Extended callsign data received
-    bool invertTxPhase;              ///< TX signal phase inversion setting.
-    bool invertRxPhase;              ///< RX signal phase inversion setting.
-    pathId rxAudioPath;              ///< Audio path ID for RX
-    pathId txAudioPath;              ///< Audio path ID for TX
-    M17::Modulator modulator;        ///< M17 modulator.
-    M17::Demodulator demodulator;    ///< M17 demodulator.
-    M17::FrameDecoder decoder;       ///< M17 frame decoder
-    M17::FrameEncoder encoder;       ///< M17 frame encoder
-    uint16_t gpsTimer;               ///< GPS data transmission interval timer
-    M17::MetaText metaText;          ///< M17 metatext accumulator
-    M17::PacketDeframer pktDeframer; ///< Data Link Layer packet deframer
-    M17::PacketFramer pktFramer;     ///< Data Link Layer packet framer
-
-    NbRingBuffer<struct pktDesc *, 1>
-        rxPktQueue;            ///< Pending RX descriptor (single-slot)
-    struct pktDesc *currRxPkt; ///< Descriptor being filled
-
-    std::atomic<struct pktDesc *>
-        currTxPkt;      ///< Pending TX descriptor (single-slot)
-    bool pktTxStarted;  ///< Phase flag: preamble+LSF sent
-    bool pktTxLastSent; ///< Phase flag: last packet frame sent
+    bool startRx;                      ///< Flag for RX management.
+    bool startTx;                      ///< Flag for TX management.
+    bool locked;                       ///< Demodulator locked on data stream.
+    bool dataValid;                    ///< Demodulated data is valid
+    bool extendedCall;                 ///< Extended callsign data received
+    char extCaller[10];                ///< Originator from extended data
+    char extLink[10];                  ///< LSF source with extended data
+    bool invertTxPhase;                ///< TX signal phase inversion setting.
+    bool invertRxPhase;                ///< RX signal phase inversion setting.
+    pathId rxAudioPath;                ///< Audio path ID for RX
+    pathId txAudioPath;                ///< Audio path ID for TX
+    M17::Modulator    modulator;    ///< M17 modulator.
+    M17::Demodulator  demodulator;  ///< M17 demodulator.
+    M17::FrameDecoder decoder;      ///< M17 frame decoder
+    M17::FrameEncoder encoder;      ///< M17 frame encoder
+    uint16_t gpsTimer;                 ///< GPS data transmission interval timer
+    M17::MetaText metaText;            ///< M17 metatext accumulator
 };
 
 #endif /* OPMODE_M17_H */
