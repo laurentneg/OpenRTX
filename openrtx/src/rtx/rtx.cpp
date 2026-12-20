@@ -147,6 +147,32 @@ static void autoM17Enter()
     autoM17Heard = getTick();
 }
 
+/*
+ * Module letter of an M17 reflector name ("M17-XXX C", "XLX123 C") or
+ * of a lone letter, as the UI reads it; 0 when there is none.
+ */
+static char autoM17Module(const char *text)
+{
+    size_t n;
+    char c;
+
+    while(*text == ' ')
+        text++;
+    n = strnlen(text, 10);
+    while(n > 0 && text[n - 1] == ' ')
+        n--;
+    if(n == 0 || strncmp(text, "ALL", n) == 0)
+        return 0;
+    c = text[n - 1];
+    if(c >= 'a' && c <= 'z')
+        c = (char)(c - 'a' + 'A');
+    if(c < 'A' || c > 'Z')
+        return 0;
+    if(n == 1 || text[n - 2] == ' ' || text[n - 2] == '-')
+        return c;
+    return 0;
+}
+
 static void autoM17Leave()
 {
     autoM17 = false;
@@ -512,6 +538,14 @@ void rtx_task()
         {
             if(rtxStatus.lsfOk || m17Mode.isLocked())
                 autoM17Heard = getTick();
+            if(rtxStatus.lsfOk)
+            {
+                char mod = autoM17Module(rtxStatus.M17_dst);
+
+                if(mod == 0)
+                    mod = autoM17Module(rtxStatus.M17_refl);
+                dv_link_auto_m17_module(mod);
+            }
             else if(getTick() - autoM17Heard > AUTO_M17_QUIET_MS)
                 autoM17Leave();
         }

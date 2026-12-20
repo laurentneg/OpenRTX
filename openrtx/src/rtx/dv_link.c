@@ -4704,8 +4704,10 @@ int dv_link_auto_apply(channel_t *ch)
         ch->ysf_tx_dgid = d.ysf_dgid;
         break;
     case DV_HEARD_M17:
-        /* CAN and destination: the channel's own. */
+        /* The module heard, else the channel's own; CAN the channel's. */
         ch->mode = OPMODE_M17;
+        if (d.m17_module != 0)
+            channel_m17_set_module(ch, d.m17_module);
         break;
     case DV_HEARD_DMR:
         ch->mode = OPMODE_DMR;
@@ -4719,6 +4721,21 @@ int dv_link_auto_apply(channel_t *ch)
         return 0;
     }
     return 1;
+}
+
+void dv_link_auto_m17_module(char module)
+{
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_YSF)
+    if (module != 0 && auto_last == AUTO_LAST_M17 &&
+        auto_det.heard == DV_HEARD_M17 && auto_det.m17_module != module) {
+        auto_det.m17_module = module;
+#if defined(PLATFORM_C62)
+        printf("dv auto: M17 module %c\n", module);
+#endif
+    }
+#else
+    (void) module;
+#endif
 }
 
 int dv_link_take_pcm(int16_t *dst)
