@@ -148,6 +148,13 @@ typedef struct
      * offset is the channel's. Appended: older saves read 0, no change.
      */
     int8_t   txFreqCorr;
+    /*
+     * VFO B on a memory channel, kept across power off (side A has
+     * nvm_writeUiChannelState()). Bit 7 set once written, bit 0 on a
+     * channel; dwMemIndex its index. Appended: older saves read 0.
+     */
+    uint8_t  dwMem;
+    uint16_t dwMemIndex;
 }
 __attribute__((packed)) settings_t;
 
