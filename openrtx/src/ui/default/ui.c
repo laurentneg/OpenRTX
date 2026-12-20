@@ -6786,6 +6786,21 @@ static void _ui_numGoto(bool *sync_rtx)
  */
 static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
 {
+    static bool esc_held; /* Esc that closed the bubble, until let go */
+    static long long esc_tick;
+
+    if (esc_held && getTick() - esc_tick > NUM_ENTRY_MS)
+        esc_held = false;
+    if (esc_held)
+    {
+        /*
+         * The same Esc, held (long press, repeat): it closed the bubble
+         * and nothing more. It switched channel/frequency mode before.
+         */
+        if (msg.keys & KEY_ESC)
+            return true;
+        esc_held = false;
+    }
     if (ui_state.edit_mode || (!_ui_focusIsMem() && !_ui_focusPlanVfo()))
         return false;
     if (num_in.pending && num_in.screen == state.ui_screen)
@@ -6795,11 +6810,14 @@ static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
             _ui_numGoto(sync_rtx);
             return true;
         }
-        if (msg.keys & KEY_ESC)
-        {
-            _ui_numCancel();
-            return true;
-        }
+    }
+    /* Esc with the bubble up (typing, or "No CH n"): only the bubble goes */
+    if ((msg.keys & KEY_ESC) && _ui_numShown())
+    {
+        _ui_numCancel();
+        esc_held = true;
+        esc_tick = getTick();
+        return true;
     }
     if (msg.long_press || !input_isNumberPressed(msg) ||
         (msg.keys & ~KBD_NUM_MASK) != 0)
