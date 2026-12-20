@@ -122,7 +122,7 @@ focused side.
 
 | Key | FM | NXDN | C4FM | DMR | dPMR | Others |
 |---|---|---|---|---|---|---|
-| 1 | CTCSS: off → RX → TX → both | RAN +1 | Data type V/D1 → Data → DN → VW | Group / Private | | |
+| 1 | CTCSS: off → RX → TX → both | RAN +1 | Data type V/D1 → DN → VW | Group / Private | | |
 | 2 | CTCSS tone − | Destination +1 | DG-ID − (RX and TX) | Colour code − | Called ID +1 | |
 | 3 | CTCSS tone + | | DG-ID + | Colour code + | | |
 | 4 | Wide / narrow | 6.25 / 12.5 kHz | Wide / narrow (TX deviation) | Timeslot 1 / 2 | | |
@@ -268,10 +268,10 @@ Fields: DG RX, DG TX, Dest, Dev (W/N, TX deviation only), DT (data type).
 
 | Data type | TX | RX |
 |---|---|---|
-| V/D1 (DN-like half rate, AMBE+2) | yes | yes |
+| V/D1 (DN-like half rate, AMBE+2) | yes (OpenWebRX does not play V/D1: digiham bug) | yes |
 | DN | yes | yes |
 | VW (voice full rate, IMBE) | yes (new, to be checked) | yes |
-| Data FR | keys up, no voice (normal) | no voice |
+| Data FR | no longer offered (no voice); a channel that holds it sends DN | no voice |
 
 Validated simplex with a Yaesu FT5D, narrow and wide. Repeater RX works
 when the signal is strong enough; the callsign is also read from the

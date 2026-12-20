@@ -24,6 +24,7 @@
 #include "core/spectrum.h"
 #include "hwconfig.h"
 #include "core/identity.h"
+#include "protocols/YSF/ysf.h"
 
 #ifdef PLATFORM_TTWRPLUS
 #include "drivers/baseband/SA8x8.h"
@@ -1537,9 +1538,9 @@ static void _ui_macroRowsOther(const channel_t *ch, point_t row2)
             break;
         case OPMODE_YSF:
         {
-            static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+            static const char *dt[] = { "V/D1", "DN", "DN", "VW" };
 
-            _ui_macroCell(row1, 0, '1', dt[ch->ysf_dt & 3]);
+            _ui_macroCell(row1, 0, '1', dt[ysf_dt_usable(ch->ysf_dt)]);
             _ui_macroCell(row1, 1, '2', "DG-");
             _ui_macroCell(row1, 2, '3', "DG+");
             _ui_macroCell(row2, 0, '4', ch->ysf_narrow ? "Narr" : "Wide");
@@ -1663,12 +1664,12 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     /* C4FM: 1 data type, 2 / 3 DG-ID down / up (RX and TX together). */
     if (ch->mode == OPMODE_YSF)
     {
-        static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+        static const char *dt[] = { "V/D1", "DN", "DN", "VW" };
 
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
                   yellow_fab413, "1");
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                  color_white, "  %s", dt[ch->ysf_dt & 3]);
+                  color_white, "  %s", dt[ysf_dt_usable(ch->ysf_dt)]);
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
                   yellow_fab413, "2");
         gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_CENTER,
@@ -2981,8 +2982,8 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case CE_YSF_DT:
         {
-            static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
-            sniprintf(buf, max_len, "%s", dt[ch->ysf_dt & 3]);
+            static const char *dt[] = { "V/D1", "DN", "DN", "VW" };
+            sniprintf(buf, max_len, "%s", dt[ysf_dt_usable(ch->ysf_dt)]);
             break;
         }
         case CE_DPMR_OWN:
@@ -3374,7 +3375,7 @@ int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
 
 int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
 {
-    static const char *dt[] = { "V/D1", "Data", "DN", "VW" };
+    static const char *dt[] = { "V/D1", "DN", "DN", "VW" };
 
     if (index >= dv_page_rows(dv_shown_page))
         return -1;
@@ -3415,7 +3416,7 @@ int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
     else if (index == 3)
         sniprintf(buf, max_len, "%s", ch->ysf_narrow ? "N" : "W");
     else
-        sniprintf(buf, max_len, "%s", dt[ch->ysf_dt & 3]);
+        sniprintf(buf, max_len, "%s", dt[ysf_dt_usable(ch->ysf_dt)]);
     return 0;
 }
 

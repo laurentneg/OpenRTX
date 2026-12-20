@@ -113,3 +113,23 @@ TEST_CASE("YSF DN voice block reads back through digiham", "[ysf]")
         REQUIRE(std::memcmp(back, parms, 7) == 0);
     }
 }
+
+TEST_CASE("YSF data type: Data FR no longer offered", "[ysf]")
+{
+    REQUIRE(ysf_dt_usable(YSF_DT_VD_MODE1) == YSF_DT_VD_MODE1);
+    REQUIRE(ysf_dt_usable(YSF_DT_DATA_FR) == YSF_DT_VD_MODE2);
+    REQUIRE(ysf_dt_usable(YSF_DT_VD_MODE2) == YSF_DT_VD_MODE2);
+    REQUIRE(ysf_dt_usable(YSF_DT_VOICE_FR) == YSF_DT_VOICE_FR);
+    REQUIRE(ysf_dt_usable(0x81) == YSF_DT_VD_MODE2);
+
+    /* forward V/D1 -> DN -> VW -> V/D1, backward the other way */
+    REQUIRE(ysf_dt_step(YSF_DT_VD_MODE1, 1) == YSF_DT_VD_MODE2);
+    REQUIRE(ysf_dt_step(YSF_DT_VD_MODE2, 1) == YSF_DT_VOICE_FR);
+    REQUIRE(ysf_dt_step(YSF_DT_VOICE_FR, 1) == YSF_DT_VD_MODE1);
+    REQUIRE(ysf_dt_step(YSF_DT_VD_MODE1, -1) == YSF_DT_VOICE_FR);
+    REQUIRE(ysf_dt_step(YSF_DT_VOICE_FR, -1) == YSF_DT_VD_MODE2);
+    REQUIRE(ysf_dt_step(YSF_DT_VD_MODE2, -1) == YSF_DT_VD_MODE1);
+    /* a stored Data FR steps as DN */
+    REQUIRE(ysf_dt_step(YSF_DT_DATA_FR, 1) == YSF_DT_VOICE_FR);
+    REQUIRE(ysf_dt_step(YSF_DT_DATA_FR, -1) == YSF_DT_VD_MODE1);
+}

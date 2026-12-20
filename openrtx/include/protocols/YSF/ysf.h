@@ -66,6 +66,35 @@ enum {
     YSF_MR_DIRECT = 0, YSF_MR_DOWNLINK_FREE = 1, YSF_MR_DOWNLINK_BUSY = 2
 };
 
+/**
+ * \brief Data type a channel transmits with. Data FR carries no voice
+ * and is no longer offered: a channel that still holds it sends DN.
+ *
+ * @param dt: stored data type.
+ * @return V/D1, DN or VW.
+ */
+static inline uint8_t ysf_dt_usable(uint8_t dt)
+{
+    dt &= 3;
+    return (dt == YSF_DT_DATA_FR) ? (uint8_t) YSF_DT_VD_MODE2 : dt;
+}
+
+/**
+ * \brief Next data type in the operator's choice: V/D1, DN, VW.
+ *
+ * @param dt: current data type.
+ * @param dir: > 0 forward, otherwise backward.
+ * @return the next usable data type.
+ */
+static inline uint8_t ysf_dt_step(uint8_t dt, int dir)
+{
+    uint8_t n = (uint8_t) ((ysf_dt_usable(dt) + (dir > 0 ? 1 : 3)) & 3);
+
+    if (n == YSF_DT_DATA_FR)
+        n = (dir > 0) ? (uint8_t) YSF_DT_VD_MODE2 : (uint8_t) YSF_DT_VD_MODE1;
+    return n;
+}
+
 /* The 32 info bits of the FICH, MSB->LSB:
  * FI(2) CS(2) CM(2) BN(2) BT(2) FN(3) FT(3) rsv(1) Dev(1) MR(3) VoIP(1) DT(2) SQL(1) SC(7).
  * MMDVM reads MR as 2 bits and exposes neither CS nor SQL; this layer follows
