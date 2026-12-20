@@ -1916,3 +1916,12 @@ la moitié haute et en échelle racine carrée. Single watch : `*` échange
 les deux VFO mais l'écran (fréquence / canal) restait celui de l'ancien
 VFO ; l'écran et le mode de saisie suivent maintenant le VFO affiché.
 Vérifié dans l'émulateur. Non flashé.
+
+**20/12, mode canal : label en gros, fréquence en petit.** Demande de
+Laurent (19/12) : inverser label et fréquence. Avec Ch Display
+Label+Freq(+Num), le label est la grande ligne et la fréquence une petite
+ligne dessous, en single watch et dans les deux panneaux du dual watch
+(compact ou non). Un label trop large rétrécit jusqu'à 8 pt puis défile.
+En panneau compact le numéro du canal reste sur la première ligne
+(ba2ee841). Vérifié dans l'émulateur (capture
+`c62/canal_label_gros_20261220.png`). Non flashé.
