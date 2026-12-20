@@ -540,6 +540,7 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
         unsigned frames = 0;
         unsigned good = 0;
         size_t k = 0;
+        std::vector<int> fis;
 
         while (k + YSF_FRAME_DIBITS <= rx.dibits.size()) {
             uint8_t by[YSF_FRAME_BYTES];
@@ -555,12 +556,19 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
             unsigned dl;
 
             frames++;
-            if (ysf_frame_decode(by, &f, d, d2, &dl))
+            if (ysf_frame_decode(by, &f, d, d2, &dl)) {
                 good++;
+                fis.push_back(f.fi);
+            }
             k += YSF_FRAME_DIBITS;
         }
         INFO("frames " << frames << " FICH and DCH good " << good);
         REQUIRE(frames >= 30);
         REQUIRE(good == frames);
+        /* The call ends with two terminator frames (OpenWebRX) */
+        REQUIRE(fis.size() >= 3);
+        REQUIRE(fis[fis.size() - 1] == YSF_FI_TERMINATOR);
+        REQUIRE(fis[fis.size() - 2] == YSF_FI_TERMINATOR);
+        REQUIRE(fis[fis.size() - 3] == YSF_FI_COMMUNICATION);
     }
 }

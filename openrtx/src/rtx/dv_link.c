@@ -333,7 +333,15 @@ static int ysf_slot_r;
 static int16_t ysf_mic[5][160];
 static int ysf_mic_n;
 static int ysf_closing;
-static int ysf_done;
+static int ysf_done;    /* terminator frames sent */
+/*
+ * Two terminator frames. digiham (OpenWebRX) keeps playing the frames
+ * that follow as voice of the last decoded FICH for up to 12 frames
+ * (1.2 s) after the carrier is gone, unless it decoded a terminator
+ * FICH: the last frame on the air, the one most exposed to the
+ * transmitter switching off. A second one makes that much less likely.
+ */
+#define YSF_TC_FRAMES 2
 static uint8_t ysf_fn;
 static int ysf_narrow_applied;
 /* Five voice blocks: DN 13 bytes, V/D-1 9, VW 18 (IMBE 144 bits). */
@@ -3223,7 +3231,7 @@ int dv_link_finished(void)
         return !header_sent || dpmr_done;
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF)
-        return !header_sent || ysf_done;
+        return !header_sent || ysf_done >= YSF_TC_FRAMES;
 #endif
 #ifdef CONFIG_DMR
     if (kind == DV_KIND_DMR)
@@ -4561,11 +4569,11 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         fich.bn = 0;
         fich.bt = 0;
         if (ysf_closing) {
-            if (ysf_done)
+            if (ysf_done >= YSF_TC_FRAMES)
                 return 0;
             fich.fi = YSF_FI_TERMINATOR;
             ysf_frame_build(&fich, dch, csd2, packed);
-            ysf_done = 1;
+            ysf_done++;
             return ysf_send(packed, out, cap);
         }
         if (!header_sent) {
