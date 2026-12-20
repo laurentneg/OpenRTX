@@ -6784,6 +6784,37 @@ static bool _ui_numMainKeys(kbd_msg_t msg, bool *sync_rtx)
     return true;
 }
 
+/*
+ * Esc on a main screen: the focused side goes from its VFO to its memory
+ * channel, or back. The other side stays. The screen follows the focused
+ * side, not the side the receiver is on: in dual watch side A may be on
+ * a channel (MAIN_MEM) while side B, focused, is on its VFO.
+ */
+static void _ui_escToggleFocus(bool *sync_rtx, enum vpQueueFlags queueFlags)
+{
+    if (_ui_focusIsMem())
+    {
+        _ui_restoreFocusVfo(sync_rtx);
+        state.ui_screen = MAIN_VFO;
+        state.tuner_mode = VFO;
+        return;
+    }
+
+    uint16_t idx = _ui_focusMemIndex();
+    int result = _ui_fsm_loadChannel(idx, sync_rtx);
+
+    /* Its channel gone: the next one there is. */
+    if (result == -1)
+        result = _ui_loadNearestChannel(idx, sync_rtx);
+    if (result != -1)
+    {
+        state.ui_screen = MAIN_MEM;
+        state.tuner_mode = CH;
+        vp_announceChannelName(dual_watch_focus_channel(),
+                               _ui_focusMemIndex(), queueFlags);
+    }
+}
+
 /* Centred box with one line, as the channel number being typed. */
 static void _ui_drawBubble(const char *txt)
 {
@@ -7084,35 +7115,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         // item is first selected.
                     }
                     else if(msg.keys & KEY_ESC)
-                    {
-                        /*
-                         * Esc toggles the focused side between its VFO and
-                         * a memory channel. The other side stays.
-                         */
-                        if (_ui_focusIsMem())
-                        {
-                            _ui_restoreFocusVfo(sync_rtx);
-                            state.ui_screen = MAIN_VFO;
-                            state.tuner_mode = VFO;
-                        }
-                        else
-                        {
-                            uint16_t idx = _ui_focusMemIndex();
-                            int result = _ui_fsm_loadChannel(idx, sync_rtx);
-                            /* Its channel gone: the next one there is. */
-                            if (result == -1)
-                                result = _ui_loadNearestChannel(idx,
-                                                                sync_rtx);
-                            if(result != -1)
-                            {
-                                state.ui_screen = MAIN_MEM;
-                                state.tuner_mode = CH;
-                                vp_announceChannelName(
-                                    dual_watch_focus_channel(),
-                                    _ui_focusMemIndex(), queueFlags);
-                            }
-                        }
-                    }
+                        _ui_escToggleFocus(sync_rtx, queueFlags);
                     else if(msg.keys & KEY_HASH)
                     {
                         #ifdef CONFIG_M17
@@ -7390,25 +7393,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         state.ui_screen = MENU_TOP;
                     }
                     else if(msg.keys & KEY_ESC)
-                    {
-                        if (state.settings.dual_watch)
-                        {
-                            _ui_restoreFocusVfo(sync_rtx);
-                            state.ui_screen = MAIN_VFO;
-                            state.tuner_mode = state.channel_is_mem ? CH : VFO;
-                        }
-                        else
-                        {
-                            // Restore VFO channel
-                            state.channel = state.vfo_channel;
-                            state.channel_is_mem = false;
-                            // Update RTX configuration
-                            *sync_rtx = true;
-                            // Switch to VFO screen
-                            state.ui_screen = MAIN_VFO;
-                            state.tuner_mode = VFO;
-                        }
-                    }
+                        _ui_escToggleFocus(sync_rtx, queueFlags);
                     else if(msg.keys & KEY_HASH)
                     {
                         // Only enter edit mode when using M17
