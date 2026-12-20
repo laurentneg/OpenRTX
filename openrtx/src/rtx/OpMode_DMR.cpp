@@ -424,17 +424,15 @@ void OpMode_DMR::applyFilter(const rtxStatus_t *rtx)
     uint8_t cc = 0;
 
     /*
-     * Slot heard: Settings > Digital > DMR > RX slot TS1 or TS2 pins
-     * it. "Both" hears both slots with Moni TG on; with Moni TG off,
-     * only the channel's own slot (a VFO's too), the one it transmits
-     * on. Colour: Moni CC → any; else channel CC.
+     * Slot heard: the channel's own timeslot (a VFO's too), the one it
+     * transmits on; Settings > Digital > DMR > Moni TS on hears both.
+     * Colour: Moni CC → any; else channel CC.
      */
     if (rtx->opMode == OPMODE_AUTO)
         slots = DMR_SLOTS_BOTH; /* Auto's hand-over: a monitor */
-    else if (state.settings.dmrSlotFilter == 1 ||
-             state.settings.dmrSlotFilter == 2)
-        slots = state.settings.dmrSlotFilter;
-    else if (!(rtx->dmr_moni & 2u))
+    else if (state.settings.dmrSlotFilter != 0)
+        slots = DMR_SLOTS_BOTH; /* Moni TS */
+    else
         slots = dmrChannelSlot(f);
     if (!(rtx->dmr_moni & 1u))
         cc = (uint8_t)(((f & 0x80u) ? (f & 15u) : 1u) + 1u);

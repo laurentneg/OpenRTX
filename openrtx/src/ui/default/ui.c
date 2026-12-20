@@ -9166,9 +9166,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             nvm_writeDmrConfig(&state.dmr);
                             *sync_rtx = true;
                             break;
-                        case DMR_S_RX_SLOT:
-                            state.settings.dmrSlotFilter = (uint8_t)
-                                ((state.settings.dmrSlotFilter + 1u) % 3u);
+                        case DMR_S_MONI_TS:
+                            state.settings.dmrSlotFilter =
+                                state.settings.dmrSlotFilter ? 0u : 1u;
                             *sync_rtx = true;
                             break;
                         case DMR_S_TS:
