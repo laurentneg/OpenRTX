@@ -22,6 +22,7 @@
 #include "ui/ui_strings.h"
 #include "core/voicePromptUtils.h"
 #include "core/spectrum.h"
+#include "core/mic_gain.h"
 #include "hwconfig.h"
 #include "core/identity.h"
 #include "protocols/YSF/ysf.h"
@@ -480,6 +481,10 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         sniprintf(buf, max_len, "%s", currentLanguage->txFreqCorr);
         return 0;
     }
+    if (index == R_MIC_GAIN) {
+        sniprintf(buf, max_len, "%s", currentLanguage->micGain);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -587,6 +592,18 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%+ld Hz",
                       (long) tx_freq_corr_hz(last_state.settings.txFreqCorr));
             return 0;
+        case R_MIC_GAIN:
+        {
+            int g = last_state.settings.micGain;
+
+            if (g < MIC_GAIN_MIN_DB || g > MIC_GAIN_MAX_DB)
+                g = 0;
+            if (g == 0)
+                sniprintf(buf, max_len, "0 dB");
+            else
+                sniprintf(buf, max_len, "%+d dB", g);
+            return 0;
+        }
     }
 
     uint32_t div    = 1;

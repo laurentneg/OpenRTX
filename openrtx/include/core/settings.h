@@ -155,6 +155,12 @@ typedef struct
      */
     uint8_t  dwMem;
     uint16_t dwMemIndex;
+    /*
+     * Microphone gain of the transmitter, dB (Settings > Radio > Mic
+     * Gain, core/mic_gain.h), every mode. Appended: older saves read 0,
+     * the level the radio always had.
+     */
+    int8_t   micGain;
 }
 __attribute__((packed)) settings_t;
 
@@ -228,6 +234,9 @@ static const settings_t default_settings =
     SPEC_VIEW_SPECTRUM,           // Spectrum bars only
     0,                            // not used
     0,                            // No TX frequency correction
+    0,                            // VFO B not on a channel
+    0,                            // VFO B channel index
+    0,                            // Mic gain 0 dB, the radio's own level
 };
 
 /* TX frequency correction limits, in 10 Hz steps: +-1250 Hz. */

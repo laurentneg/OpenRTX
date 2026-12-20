@@ -305,6 +305,7 @@ enum settingsRadioItems
     R_SPECTRUM_JUMP,
     R_SPECTRUM_VIEW,
     R_TX_CORR,
+    R_MIC_GAIN,
 };
 
 enum dvMenuKind

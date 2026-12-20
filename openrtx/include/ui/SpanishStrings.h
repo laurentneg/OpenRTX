@@ -160,5 +160,6 @@ const stringsTable_t spanishStrings =
     .specViewWaterfall = "Cascada",
     .specViewBoth      = "Ambos",
     .txFreqCorr        = "Corr. TX",
+    .micGain           = "Gan. mic",
 };
 #endif  // SPANISHSTRINGS_H
