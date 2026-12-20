@@ -134,6 +134,9 @@ tests/unit/mic_agc.cpp
 tests/unit/ysf_audio.cpp
 openrtx/src/core/mic_agc.c
 openrtx/include/core/mic_agc.h
+tests/unit/mic_gain.cpp
+openrtx/src/core/mic_gain.c
+openrtx/include/core/mic_gain.h
 openrtx/src/rtx/rtx.cpp
 openrtx/src/ui/default/ui.c
 openrtx/src/ui/default/ui_main.c

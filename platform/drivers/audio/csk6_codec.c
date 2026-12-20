@@ -14,6 +14,7 @@
 #include <zephyr/sys/sys_io.h>
 #include <hwconfig.h>
 #include "core/mic_decim.h"
+#include "core/mic_gain.h"
 #include "csk6_codec.h"
 #include "AudioSystem.h"
 #include "AudioTrack.h"
@@ -402,6 +403,13 @@ static void capture_frame(void)
     if (ret != IC_OK)
         goto fail;
     const int16_t *samples = frame;
+    /*
+     * FM transmit: the microphone straight to the BK4819, times the
+     * microphone gain of the settings (core/mic_gain.h). Untouched at
+     * 0 dB. The digital modes take theirs elsewhere (M17 in
+     * audio_codec.c, the others through the AGC in dv_io.c).
+     */
+    int32_t fm_mic_gain = mic_gain_q12(mic_gain_db());
 #ifdef C62_BASEBAND_DUMP
     /* Raw 48 kHz radio samples, before any rate selection */
     int16_t dump[64];
@@ -454,7 +462,11 @@ static void capture_frame(void)
                     queue_pop(q);
                 if (sink == SINK_SPK && source == SOURCE_RTX)
                     sample = shape_voice(sample);
-                queue_push(q, sample);
+                if (sink == SINK_RTX && source == SOURCE_MIC
+                    && fm_mic_gain != MIC_GAIN_UNITY)
+                    queue_push(q, mic_gain_sample(sample, fm_mic_gain));
+                else
+                    queue_push(q, sample);
             }
         }
     }
