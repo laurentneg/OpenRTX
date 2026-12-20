@@ -22,6 +22,7 @@
 extern "C" {
 #include "core/dsp.h"
 #include "protocols/DMR/dmr.h"
+#include "protocols/YSF/ysf.h"
 #include "protocols/YSF/ysf_modem.h"
 #include "rtx/dv_auto.h"
 #include "rtx/dv_link.h"
@@ -308,4 +309,123 @@ TEST_CASE("Auto takes no DMR on idle slots alone", "[dv][auto][dmr]")
         v = (int16_t) (sum / 4);
     }
     REQUIRE(auto_finds_dmr(x, 0) < 0);
+}
+
+namespace {
+
+/* What Auto hears in x, fed 20 ms at a time: the first mode it reports */
+int auto_heard_first(const std::vector<int16_t> &x)
+{
+    static uint32_t freq = 439000000;
+    rtxStatus_t st;
+
+    memset(&st, 0, sizeof(st));
+    st.opMode = OPMODE_AUTO;
+    st.opStatus = RX;
+    freq += 12500;
+    st.rxFrequency = freq;
+    st.sqlLevel = 3;
+    fake_ms = 1000;
+    dv_link_reset(DV_KIND_AUTO, 4800);
+
+    for (size_t k = 0; k + 160 <= x.size(); k += 160) {
+        int h;
+
+        fake_ms += 20;
+        dv_link_rx(&x[k], 160, &st);
+        h = dv_link_auto_heard();
+        if (h != DV_HEARD_NONE && h != DV_HEARD_FM)
+            return h;
+    }
+    return DV_HEARD_NONE;
+}
+
+/* A C4FM call as a hotspot sends it: header, DN frames, terminator */
+std::vector<int16_t> c4fm_stream(unsigned frames, uint8_t dt)
+{
+    ysf_mod m;
+    std::vector<int16_t> out;
+    uint8_t dch[20];
+    uint8_t dch2[20];
+
+    ysf_mod_init(&m, 23000 * 256 / 2700);
+    ysf_mod_set_pulse(&m, YSF_PULSE_RRC);
+    memset(dch, ' ', sizeof(dch));
+    memcpy(dch, "F4ALT     F1ABC     ", 20);
+    memcpy(dch2, dch, sizeof(dch2));
+    for (unsigned i = 0; i < frames + 2; i++) {
+        ysf_fich f;
+        uint8_t frame[YSF_FRAME_BYTES];
+        uint8_t d[YSF_FRAME_BYTES * 4];
+
+        memset(&f, 0, sizeof(f));
+        f.fi = (i == 0) ? YSF_FI_HEADER
+             : (i == frames + 1) ? YSF_FI_TERMINATOR : YSF_FI_COMMUNICATION;
+        f.dt = dt;
+        f.ft = 7;
+        f.fn = (uint8_t) ((i == 0 || i == frames + 1) ? 0 : (i - 1) % 8);
+        ysf_frame_build(&f, dch, dch2, frame);
+        ysf_bytes_to_dibits(frame, YSF_FRAME_BYTES, d);
+        for (size_t j = 0; j < YSF_FRAME_BYTES * 4; j++) {
+            int16_t o[4];
+            size_t k = ysf_mod_dibit(&m, d[j], o);
+
+            out.insert(out.end(), o, o + k);
+        }
+    }
+    return out;
+}
+
+/* An M17 stream (sync + random payload), 40 ms frames */
+std::vector<int16_t> m17_stream(unsigned frames, bool inverted)
+{
+    ysf_mod m;
+    std::vector<int16_t> out;
+    unsigned seed = 4242;
+    auto put = [&](uint8_t dibit) {
+        int16_t o[4];
+        size_t k = ysf_mod_dibit(&m, inverted ? (dibit ^ 2u) : dibit, o);
+
+        out.insert(out.end(), o, o + k);
+    };
+    auto word = [&](uint16_t w) {
+        for (int i = 7; i >= 0; i--)
+            put((uint8_t) ((w >> (2 * i)) & 3u));
+    };
+
+    /* M17's outer symbol at 2400 Hz */
+    ysf_mod_init(&m, 23000 * 256 / 2400 * 2400 / 2700);
+    for (unsigned i = 0; i < 96; i++)
+        put((i & 1) ? 3 : 1);             /* preamble */
+    for (unsigned f = 0; f <= frames; f++) {
+        word(f == 0 ? 0x55F7u : 0xFF5Du); /* LSF, then stream frames */
+        for (unsigned i = 0; i < 184; i++) {
+            seed = seed * 1103515245u + 12345u;
+            put((uint8_t) ((seed >> 16) & 3u));
+        }
+    }
+    word(0x555Du);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("Auto hears a hotspot's C4FM as C4FM, never as M17",
+          "[dv][auto][ysf][m17]")
+{
+    for (uint8_t dt : { (uint8_t) YSF_DT_VD_MODE2, (uint8_t) YSF_DT_VD_MODE1,
+                        (uint8_t) YSF_DT_VOICE_FR }) {
+        std::vector<int16_t> x = c4fm_stream(40, dt);
+
+        INFO("C4FM DT " << (unsigned) dt);
+        REQUIRE(auto_heard_first(x) == DV_HEARD_YSF);
+    }
+}
+
+TEST_CASE("Auto hears M17 in either FM sense", "[dv][auto][m17]")
+{
+    for (bool inv : { false, true }) {
+        INFO("inverted " << inv);
+        REQUIRE(auto_heard_first(m17_stream(20, inv)) == DV_HEARD_M17);
+    }
 }
