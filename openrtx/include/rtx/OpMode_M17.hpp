@@ -141,6 +141,8 @@ private:
     bool dataValid;                    ///< Demodulated data is valid
     bool extendedCall;                 ///< Extended callsign data received
     char extCaller[10];                ///< Originator from extended data
+    bool audioNoted = false;           ///< Audio state of the call logged
+    bool codecNoted = false;           ///< Codec start failure logged
     char extLink[10];                  ///< LSF source with extended data
     bool invertTxPhase;                ///< TX signal phase inversion setting.
     bool invertRxPhase;                ///< RX signal phase inversion setting.

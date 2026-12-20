@@ -306,12 +306,36 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
                     pthSts = audioPath_getStatus(rxAudioPath);
                 }
 
+#if defined(PLATFORM_C62)
+                /* Why a call shown stays silent, once per call. */
+                if((type == FrameType::STREAM) && !audioNoted)
+                {
+                    audioNoted = true;
+                    printf("m17 rx: audio %s (path %d, CAN %u/%u, dst %s,"
+                           " auto %u, enc %u)\n",
+                           (pthSts == PATH_OPEN) ? "open" : "CLOSED",
+                           (int) pthSts, (unsigned) streamType.fields.CAN,
+                           (unsigned) status->can, (const char *) dst,
+                           (unsigned) monitor,
+                           (unsigned) streamType.fields.encType);
+                }
+#endif
+
                 // Extract audio data and sent it to codec
                 if((type == FrameType::STREAM) && (pthSts == PATH_OPEN))
                 {
                     // (re)start codec2 module if not already up
                     if(codec_running() == false)
-                        codec_startDecode(rxAudioPath);
+                    {
+                        bool ok = codec_startDecode(rxAudioPath);
+#if defined(PLATFORM_C62)
+                        if(!ok && !codecNoted)
+                            printf("m17 rx: codec2 decoder did not start\n");
+                        codecNoted = !ok;
+#else
+                        (void) ok;
+#endif
+                    }
 
                     StreamFrame sf = decoder.getStreamFrame();
                     codec_pushFrame(sf.data(),     false);
@@ -336,6 +360,8 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
         status->lsfOk = false;
         dataValid     = false;
         extendedCall  = false;
+        audioNoted    = false;
+        codecNoted    = false;
         status->M17_meta_text[0] = '\0';
         status->M17_link[0] = '\0';
         status->M17_refl[0] = '\0';
