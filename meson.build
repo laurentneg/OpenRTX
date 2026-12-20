@@ -65,6 +65,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/datetime.c',
                'openrtx/src/core/openrtx.c',
                'openrtx/src/core/audio_codec.c',
+               'openrtx/src/core/mic_gain.c',
                'openrtx/src/core/audio_stream.c',
                'openrtx/src/core/audio_path.cpp',
                'openrtx/src/core/data_conversion.c',
@@ -1457,6 +1458,13 @@ mic_agc_test = executable('mic_agc_test',
                                      'tests/unit/mic_agc.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Microphone gain of the settings (tests/unit/mic_gain.cpp)
+mic_gain_test = executable('mic_gain_test',
+                           sources : ['openrtx/src/core/mic_gain.c',
+                                      'openrtx/src/core/mic_agc.c',
+                                      'tests/unit/mic_gain.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # D-STAR voice after PTT release, with a marking codec
 # (tests/unit/dstar_tail.cpp)
 dstar_tail_test = executable('dstar_tail_test',
@@ -1502,6 +1510,7 @@ dv_io_tx_test = executable('dv_io_tx_test',
                                       'openrtx/src/protocols/YSF/ysf_modem.c',
                                       'openrtx/src/rtx/dv_link.c',
                                       'openrtx/src/core/mic_agc.c',
+                                      'openrtx/src/core/mic_gain.c',
                                       'tests/unit/dv_io_shim.c',
                                       'tests/unit/dv_io_tx.cpp'],
                            kwargs  : unit_test_opts +
@@ -1675,6 +1684,7 @@ test('P25 Receive Test',     p25_rx_test, timeout : 120)
 test('DV Transmit Test',     dv_tx_test, timeout : 120)
 test('D-STAR Tail Test',     dstar_tail_test)
 test('Mic AGC Test',         mic_agc_test)
+test('Mic Gain Test',        mic_gain_test)
 test('DV Transmit End Test', dv_io_tx_test, timeout : 120)
 test('DV Auto DMR Test',     dv_auto_test, timeout : 120)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

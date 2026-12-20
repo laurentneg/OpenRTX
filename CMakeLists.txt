@@ -103,6 +103,7 @@ target_sources(app
     openrtx/src/core/chan_dst.c
     openrtx/src/core/spectrum.c
     openrtx/src/core/mic_decim.c
+    openrtx/src/core/mic_gain.c
     openrtx/src/core/mem_list.c
     openrtx/src/core/scan_fsm.c
     openrtx/src/core/roam_fsm.c

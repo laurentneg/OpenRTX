@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <errno.h>
 #include "core/dsp.h"
+#include "core/mic_gain.h"
 #include "hwconfig.h"
 
 #define BUF_SIZE 4
@@ -207,6 +208,9 @@ static void *encodeFunc(void *arg)
         // (one half of the double-buffered DMA transfer).  Decimate
         // by averaging each group of CONFIG_MIC_OVERSAMPLE samples.
         size_t outIdx = 0;
+        // Microphone gain of the settings (core/mic_gain.h), read once a
+        // frame; at 0 dB the samples are exactly as before.
+        int32_t micGain = mic_gain_q12(mic_gain_db());
         for (size_t i = 0; i < audio.len; i++) {
             int16_t sample = audio.data[i];
 
@@ -216,7 +220,16 @@ static void *encodeFunc(void *arg)
 #endif
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
-            audio.data[outIdx++] = sample * CONFIG_MIC_GAIN;
+            if (micGain == MIC_GAIN_UNITY) {
+                audio.data[outIdx++] = sample * CONFIG_MIC_GAIN;
+            } else {
+                int32_t v = (int32_t)sample * CONFIG_MIC_GAIN;
+                if (v > 32767)
+                    v = 32767;
+                if (v < -32768)
+                    v = -32768;
+                audio.data[outIdx++] = mic_gain_sample((int16_t)v, micGain);
+            }
         }
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we

@@ -6,6 +6,7 @@
 
 #include "rtx/dv_io.h"
 #include "core/mic_agc.h"
+#include "core/mic_gain.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
 #include "core/freq_limits.h"
@@ -650,9 +651,12 @@ static void pump_tx(rtxStatus_t *status)
              * Every digital mode encodes the microphone at the same
              * level, speech peaks near -3 dBFS (core/mic_agc.c): it
              * went in raw and sounded weak at the far end (D-STAR had
-             * its own +6 dB, the others nothing).
+             * its own +6 dB, the others nothing). The microphone gain
+             * of the settings moves that level (0 dB: -3 dBFS); a gain
+             * before the AGC would be undone by it.
              */
-            mic_agc_process(&mic_agc, mic_acc, MIC_FRAME);
+            mic_agc_process_target(&mic_agc, mic_acc, MIC_FRAME,
+                                   mic_gain_agc_target(mic_gain_db()));
             dv_link_push_mic(mic_acc);
         }
     }
