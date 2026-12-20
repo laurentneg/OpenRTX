@@ -663,6 +663,18 @@ static bool hop_one(rtxStatus_t *st)
     if (!full && radio_tuneRxFast())
     {
         delayUs(SPECTRUM_FAST_SETTLE_US);
+        /*
+         * The new RSSI measurement may not be out yet: the register then
+         * reads under the noise floor, whatever the antenna gets (every
+         * other pair of bins came out empty at 12.5 kHz). Wait for it a
+         * little longer instead of drawing a hole.
+         */
+        for (int t = 0; t < SPECTRUM_FAST_WAIT_STEPS; t++)
+        {
+            if (radio_getRssi() >= SPECTRUM_FLOOR_DBM)
+                break;
+            delayUs(SPECTRUM_FAST_WAIT_US);
+        }
     }
     else
     {

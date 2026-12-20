@@ -38,6 +38,14 @@ extern "C" {
 #define SPECTRUM_FAST_SETTLE_US 3000
 
 /**
+ * After a fast retune, an RSSI under SPECTRUM_FLOOR_DBM is a measurement
+ * not out yet: it is read again every SPECTRUM_FAST_WAIT_US, at most
+ * SPECTRUM_FAST_WAIT_STEPS times (6 ms more at worst).
+ */
+#define SPECTRUM_FAST_WAIT_US    500
+#define SPECTRUM_FAST_WAIT_STEPS 12
+
+/**
  * Bins measured per spectrum_hop() call at most. The keys stay served:
  * the sweep stops at once on hold, stop or a new centre.
  */
