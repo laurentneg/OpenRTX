@@ -26,6 +26,7 @@
 #include "core/voicePrompts.h"
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
+#include "core/mic_gain.h"
 #include "core/freq_limits.h"
 #include "core/identity.h"
 #ifdef CONFIG_APPS
@@ -486,6 +487,12 @@ void *ui_threadFunc(void *arg)
              * (dPMR channel code, DMR keys by frequency).
              */
             rtx_cfg.txFreqCorr = (int16_t) tx_freq_corr_hz(set_snap.txFreqCorr);
+
+            /*
+             * Microphone gain (Settings > Radio), read by the audio
+             * paths of every mode as they transmit (core/mic_gain.h).
+             */
+            mic_gain_set_db(set_snap.micGain);
 
 
             /*

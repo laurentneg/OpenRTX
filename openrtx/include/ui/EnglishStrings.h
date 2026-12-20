@@ -160,5 +160,6 @@ const stringsTable_t englishStrings =
     .specViewWaterfall = "Waterfall",
     .specViewBoth      = "Both",
     .txFreqCorr        = "TX Freq Corr",
+    .micGain           = "Mic Gain",
 };
 #endif  // ENGLISHSTRINGS_H

@@ -68,6 +68,7 @@
 #include "core/beeps.h"
 #include "core/dual_watch.h"
 #include "core/spectrum.h"
+#include "core/mic_gain.h"
 #include "core/freq_limits.h"
 #include "core/chan_plans.h"
 #include "core/chan_dst.h"
@@ -257,6 +258,7 @@ const char *settings_radio_items[] =
     "Spectrum Jump",
     "Spec. View",
     "TX Freq Corr",
+    "Mic Gain",
 };
 
 const char * settings_m17_items[] =
@@ -8257,6 +8259,31 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             if (c != state.settings.txFreqCorr)
                             {
                                 state.settings.txFreqCorr = (int8_t) c;
+                                *sync_rtx = true;
+                            }
+                            break;
+                        }
+                        case R_MIC_GAIN:
+                        {
+                            /* 1 dB a press (held: repeated) */
+                            int g = state.settings.micGain;
+
+                            if (g < MIC_GAIN_MIN_DB || g > MIC_GAIN_MAX_DB)
+                                g = 0;
+                            if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
+                                msg.keys & KNOB_RIGHT)
+                                g++;
+                            else if (msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT ||
+                                     msg.keys & KNOB_LEFT)
+                                g--;
+                            if (g > MIC_GAIN_MAX_DB)
+                                g = MIC_GAIN_MAX_DB;
+                            if (g < MIC_GAIN_MIN_DB)
+                                g = MIC_GAIN_MIN_DB;
+                            if (g != state.settings.micGain)
+                            {
+                                state.settings.micGain = (int8_t) g;
                                 *sync_rtx = true;
                             }
                             break;
