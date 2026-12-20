@@ -3827,21 +3827,23 @@ void dv_link_after_tx(int drained)
 }
 
 #ifdef CONFIG_YSF
-/* DN silence from a real AMBE encode of zeros, not empty parms. */
+/*
+ * DN silence: the 49 parameter bits of the AMBE+2 silence frame
+ * (nxdn_silence, the DMR one, after FEC and descrambling). It was made
+ * by encoding zeros on the first silent frame, from the transmit side
+ * while the encoder thread could be running the same encoder.
+ */
+static const uint8_t ysf_dn_sil_parms[7] = {
+    0xf8, 0x01, 0xa9, 0x9f, 0x8c, 0xe0, 0x80
+};
 static uint8_t ysf_dn_sil[13];
 static int     ysf_dn_sil_ok;
 
 static void ysf_ensure_dn_silence(void)
 {
-    int16_t z[MBE_PCM];
-    uint8_t parms[7];
-
     if (ysf_dn_sil_ok)
         return;
-    memset(z, 0, sizeof(z));
-    if (mbe_encode_ambe49(z, parms) != 0)
-        return;
-    ysf_vd2_pack(parms, ysf_dn_sil);
+    ysf_vd2_pack(ysf_dn_sil_parms, ysf_dn_sil);
     ysf_dn_sil_ok = 1;
 }
 
