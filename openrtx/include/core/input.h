@@ -47,6 +47,18 @@ typedef union {
 bool input_scanKeyboard(kbd_msg_t *msg);
 
 /**
+ * A long-press event carries every key held, but it is sent when the
+ * timer of one of them is over, perhaps another key held longer (MONI
+ * held for the quick menu, then 5 pressed). This tells whether the
+ * given key has itself been held for the long-press timeout.
+ *
+ * @param msg: the keyboard queue message.
+ * @param key: the key to check.
+ * @return true if msg is a long press and key has been held long enough.
+ */
+bool input_isLongPressOf(kbd_msg_t msg, keyboard_t key);
+
+/**
  * This function returns true if at least one number is pressed on the
  * keyboard.
  *

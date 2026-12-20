@@ -61,6 +61,19 @@ bool input_scanKeyboard(kbd_msg_t *msg)
     return kbd_event;
 }
 
+bool input_isLongPressOf(kbd_msg_t msg, keyboard_t key)
+{
+    if (!msg.long_press || ((msg.keys & key) == 0))
+        return false;
+
+    /* Alone, it is its own (also a long press sent by the PC link) */
+    if ((msg.keys & ~key) == 0)
+        return true;
+
+    /* The long-press flag of a key is set once its own timer is over */
+    return (longPressSent & key) == key;
+}
+
 bool input_isNumberPressed(kbd_msg_t msg)
 {
     return msg.keys & KBD_NUM_MASK;

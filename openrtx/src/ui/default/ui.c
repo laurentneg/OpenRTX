@@ -2878,11 +2878,13 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
     ui_state.input_number = input_getPressedNumber(msg);
     /*
      * 5: armed on the press, the next mode once let go; held, the list
-     * of channel plans (and nothing more when let go).
+     * of channel plans (and nothing more when let go). Only the long
+     * press of 5 itself: the one of MONI, pressed just before, comes
+     * with 5 held too.
      */
     if (msg.long_press && (msg.keys & KEY_5))
     {
-        if (quick5_armed)
+        if (quick5_armed && input_isLongPressOf(msg, KEY_5))
         {
             quick5_armed = false;
             _ui_planList();
