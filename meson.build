@@ -1408,6 +1408,12 @@ mem_step_test = executable('mem_step_test',
                                       'tests/unit/mem_step.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Long press of one key among several held (tests/unit/input_longpress.cpp)
+input_longpress_test = executable('input_longpress_test',
+                           sources : ['openrtx/src/core/input.c',
+                                      'tests/unit/input_longpress.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # P25 receiver and transmitter frames: coding, C4FM, link layer,
 # trunking, Phase 2, with a simulated transmitter (tests/unit/p25_rx.cpp)
 p25_rx_test = executable('p25_rx_test',
@@ -1680,6 +1686,7 @@ test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)
 test('DMR Repeater Test',    dmr_repeater_test)
 test('Channel Step Test',    mem_step_test)
+test('Input Long Press Test', input_longpress_test)
 test('P25 Receive Test',     p25_rx_test, timeout : 120)
 test('DV Transmit Test',     dv_tx_test, timeout : 120)
 test('D-STAR Tail Test',     dstar_tail_test)
