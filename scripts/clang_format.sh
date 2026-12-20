@@ -129,6 +129,7 @@ openrtx/src/rtx/dv_io.c
 openrtx/include/protocols/DSTAR/dstar.h
 tests/unit/ysf_frame.cpp
 tests/unit/dv_tx.cpp
+tests/unit/dstar_tail.cpp
 openrtx/src/rtx/rtx.cpp
 openrtx/src/ui/default/ui.c
 openrtx/src/ui/default/ui_main.c
