@@ -3421,8 +3421,15 @@ static int dstar_prime_one(void)
     unsigned gen;
     unsigned i;
 
+    /*
+     * Once PTT is released nothing more is encoded, as in the other
+     * modes: the call still runs to the end of its superframe (up to
+     * 400 ms), and the microphone of that time (the PTT click, handling
+     * noise) was sent as voice, heard as artefacts at every end. The
+     * frames already queued go out, then the D-STAR silence frame.
+     */
     pthread_mutex_lock(&enc_lock);
-    if (dstar_mic_n == 0 || dstar_txq_n >= DS_TXQ) {
+    if (dstar_closing || dstar_mic_n == 0 || dstar_txq_n >= DS_TXQ) {
         pthread_mutex_unlock(&enc_lock);
         return 0;
     }
