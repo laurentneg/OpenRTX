@@ -92,6 +92,7 @@
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
 #endif
+#include "protocols/YSF/ysf.h"
 
 /* UI main screen functions, their implementation is in "ui_main.c" */
 extern void _ui_drawMainBackground();
@@ -2256,7 +2257,7 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
     else if (ui->dv_page == 4 && ui->menu_selected == 3)
         ch->ysf_narrow = ch->ysf_narrow ? 0 : 1;
     else if (ui->dv_page == 4 && ui->menu_selected == 4)
-        ch->ysf_dt = (uint8_t) ((ch->ysf_dt + (dir > 0 ? 1 : 3)) & 3);
+        ch->ysf_dt = ysf_dt_step(ch->ysf_dt, dir);
     _ui_focusChannelChanged(ch, sync_rtx);
     if (_ui_focusIsMem())
         cps_writeChannel(*ch, _ui_focusMemSlot());
@@ -2653,10 +2654,11 @@ static void _ui_quickValue(const channel_t *ch, uint8_t key)
 #ifdef CONFIG_YSF
         case OPMODE_YSF:
         {
-            static const char *dt[] = { "V/D1", "Data FR", "DN", "VW" };
+            static const char *dt[] = { "V/D1", "DN", "DN", "VW" };
 
             if (key == 1)
-                sniprintf(t, sizeof(t), "%s", dt[ch->ysf_dt & 3]);
+                sniprintf(t, sizeof(t), "%s",
+                          dt[ysf_dt_usable(ch->ysf_dt)]);
             else if (key == 2 || key == 3)
                 sniprintf(t, sizeof(t), "DG-ID %u", ch->ysf_tx_dgid);
             else if (key == 4)
@@ -2895,10 +2897,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             }
 #endif
 #ifdef CONFIG_YSF
-            /* C4FM: next data type (V/D1, Data, DN, VW). */
+            /* C4FM: next data type (V/D1, DN, VW). */
             if (mch->mode == OPMODE_YSF)
             {
-                mch->ysf_dt = (uint8_t) ((mch->ysf_dt + 1) & 3);
+                mch->ysf_dt = ysf_dt_step(mch->ysf_dt, 1);
                 _ui_focusChannelChanged(mch, sync_rtx);
                 break;
             }
@@ -3564,8 +3566,7 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             ch->ysf_narrow = ch->ysf_narrow ? 0 : 1;
             break;
         case CE_YSF_DT:
-            ch->ysf_dt = (uint8_t) ((ch->ysf_dt +
-                                     (dir > 0 ? 1 : 3)) & 3);
+            ch->ysf_dt = ysf_dt_step(ch->ysf_dt, dir);
             break;
         case CE_DMR_CC:
         {
@@ -3731,7 +3732,8 @@ static void _ui_ceLoadText(channel_t *ch, uint8_t field)
                       ch->ysf_narrow ? "N" : "W");
             break;
         case CE_YSF_DT:
-            sniprintf(ui_state.new_callsign, 4, "%u", ch->ysf_dt & 3);
+            sniprintf(ui_state.new_callsign, 4, "%u",
+                      ysf_dt_usable(ch->ysf_dt));
             break;
         case CE_DPMR_OWN:
             sniprintf(ui_state.new_callsign, 12, "%lu",
@@ -3805,7 +3807,7 @@ static void _ui_ceApplyText(channel_t *ch, uint8_t field)
             ch->ysf_narrow = (s[0] == 'N' || s[0] == 'n') ? 1 : 0;
             break;
         case CE_YSF_DT:
-            ch->ysf_dt = (uint8_t) _ui_parseU(s, 3);
+            ch->ysf_dt = ysf_dt_usable((uint8_t) _ui_parseU(s, 3));
             break;
         case CE_DPMR_OWN:
             ch->dpmr_own = (uint32_t) _ui_parseU(s, 16777215ul);

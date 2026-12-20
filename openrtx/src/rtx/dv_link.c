@@ -3332,7 +3332,7 @@ static int ysf_prime_one(rtxStatus_t *status)
         pthread_mutex_unlock(&enc_lock);
         return 0;
     }
-    dt = (uint8_t) (status->dv.ysf_dt & 3);
+    dt = ysf_dt_usable(status->dv.ysf_dt);
     if (dt != YSF_DT_VD_MODE1 && dt != YSF_DT_VD_MODE2 &&
         dt != YSF_DT_VOICE_FR) {
         pthread_mutex_unlock(&enc_lock);
@@ -4556,7 +4556,7 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         memcpy(dch, status->dv.ysf_dest, 10);
         memcpy(dch + 10, status->dv.ysf_src, 10);
         fich.cm = YSF_CM_GROUP;
-        fich.dt = (uint8_t) (status->dv.ysf_dt & 3);
+        fich.dt = ysf_dt_usable(status->dv.ysf_dt);
         fich.dev = narrow ? 1 : 0;
         fich.sc = (uint8_t) (status->dv.ysf_tx_dgid & 0x7f);
         /*
