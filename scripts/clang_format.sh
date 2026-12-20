@@ -135,6 +135,7 @@ tests/unit/ysf_frame.cpp
 tests/unit/dv_tx.cpp
 tests/unit/dstar_tail.cpp
 tests/unit/mic_agc.cpp
+tests/unit/ysf_audio.cpp
 openrtx/src/core/mic_agc.c
 openrtx/include/core/mic_agc.h
 openrtx/src/rtx/rtx.cpp
