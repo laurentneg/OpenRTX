@@ -229,6 +229,22 @@ void *ui_threadFunc(void *arg)
         }
 #endif
 
+        /*
+         * Dual watch with the focus on the side not received: on a PTT
+         * press or release the configuration switches between the two
+         * sides at once, in this loop, whatever the dual watch task or a
+         * scan does after.
+         */
+        {
+            static bool dw_ptt_was;
+            bool ptt = platform_getPttStatus();
+
+            if (ptt != dw_ptt_was && state.settings.dual_watch &&
+                state.dw_focus_b != state.dw_side_b)
+                sync_rtx = true;
+            dw_ptt_was = ptt;
+        }
+
         // If synchronization needed take mutex and update RTX configuration
         if(sync_rtx)
         {
@@ -246,18 +262,27 @@ void *ui_threadFunc(void *arg)
             bool tx_disable;
             char src_snap[9];
             bool snap_mem;
+            bool rx_only_side;
             uint8_t snap_identity;
             uint8_t app_mode;
             int32_t app_offset;
             pthread_mutex_lock(&state_mutex);
             app_mode   = state.app_opmode;
             app_offset = state.app_rx_offset;
+            bool dw_other = state.settings.dual_watch &&
+                            (state.dw_focus_b != state.dw_side_b);
+            bool ptt_snap = platform_getPttStatus();
             /*
              * RX uses the current DW RX side (state.channel). TX uses the
              * edit-focus VFO when dual watch is on and focus differs.
+             * Without PTT that configuration is the other side's, for RX
+             * only: the RTX thread reads PTT on its own and would key up
+             * with it before the focus side's configuration arrives, on
+             * the wrong frequency, or not at all when that frequency is
+             * out of the TX bands (PA refused, the mode left in TX).
              */
-            if (state.settings.dual_watch && platform_getPttStatus() &&
-                (state.dw_focus_b != state.dw_side_b))
+            rx_only_side = dw_other && !ptt_snap;
+            if (dw_other && ptt_snap)
             {
                 ch_snap = state.dw_channel;
                 snap_mem = state.dw_is_mem;
@@ -377,6 +402,7 @@ void *ui_threadFunc(void *arg)
 #endif
             tone_en  = state.tone_enabled;
             tx_disable = ch_snap.rx_only || state.txDisable ||
+                         rx_only_side ||
                          !freq_mode_tx_allowed(ch_snap.mode);
 #ifdef CONFIG_DVAUTO
             if (ch_snap.mode == OPMODE_AUTO)
