@@ -49,6 +49,7 @@ typedef struct
     uint32_t dmr_tg;     /* talkgroup, or the caller of a private call */
     char     dstar_rpt1[8];
     char     dstar_rpt2[8];
+    char     m17_module;  /* M17 reflector module heard, 0 = none */
 }
 dvAutoDet_t;
 
@@ -68,6 +69,15 @@ int dv_link_auto_detected(dvAutoDet_t *det);
  * @return 1 when the channel was changed, 0 otherwise.
  */
 int dv_link_auto_apply(channel_t *ch);
+
+/**
+ * \brief The M17 receiver, holding a call Auto handed to it, heard this
+ * reflector module (from the LSF destination, or the extended callsign
+ * data): PTT and saving the channel use it.
+ *
+ * @param module: module letter, 0 for none (#All).
+ */
+void dv_link_auto_m17_module(char module);
 
 #ifdef __cplusplus
 }
