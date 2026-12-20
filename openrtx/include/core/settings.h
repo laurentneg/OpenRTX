@@ -131,7 +131,7 @@ typedef struct
             scan_resume     : 2,  // scan_resume_t
             scan_range      : 2;  // scan_range_t
     /* DMR Super62 RX/TX (appended; 0 = defaults) */
-    uint8_t  dmrSlotFilter;       // 0 both, 1 TS1, 2 TS2
+    uint8_t  dmrSlotFilter;       // DMR Moni TS: 0 channel TS only, else both
     uint8_t  dmrTxCc;             // colour code + 1, 0 = CC1
     uint32_t dmrTxTg;             // talkgroup, 0 = built-in default
     uint32_t dmrTxId;             // radio ID, 0 = state.dmr.my_id / default

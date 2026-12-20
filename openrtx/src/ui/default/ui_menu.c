@@ -2179,7 +2179,7 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     static const char *const names[DMR_S_NUM] =
     {
-        "Moni CC", "Moni TG", "RX slot", "Colour code", "Timeslot",
+        "Moni CC", "Moni TG", "Moni TS", "Colour code", "Timeslot",
         "Talkgroup", "RX list", "Contacts", "RX lists"
     };
 
@@ -2205,15 +2205,13 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
                       last_state.dmr.moni_tg ? currentLanguage->on
                                              : currentLanguage->off);
             break;
-        case DMR_S_RX_SLOT:
-        {
-            /* Both: with Moni TG off, the channel's slot only */
-            static const char *const slot[3] = { "Both", "TS1", "TS2" };
-            uint8_t v = last_state.settings.dmrSlotFilter;
-
-            sniprintf(buf, max_len, "%s", slot[v < 3 ? v : 0]);
+        case DMR_S_MONI_TS:
+            /* Off: the channel's timeslot only; on: both */
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.dmrSlotFilter
+                          ? currentLanguage->on
+                          : currentLanguage->off);
             break;
-        }
         case DMR_S_CC:
         case DMR_S_TS:
         case DMR_S_TG:
