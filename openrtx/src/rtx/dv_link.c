@@ -4392,18 +4392,26 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
              * them out. Without them the far end missed the end sync
              * and played half a second of noise (until its next frame
              * sync was due) after PTT was released.
+             *
+             * Three times, as MMDVM's modem sends it: digiham
+             * (OpenWebRX) looks for the end only where the slow data of
+             * a frame would be, 72 bits into the slot after the last
+             * frame. A single end pattern lies before that place, so it
+             * went on playing noise as voice for up to four superframes
+             * after every over. With three, the second one's last half
+             * is there. MMDVM and dsd-fme find the first one.
              */
             static const uint8_t eot[6] = {
                 0x55, 0x55, 0x55, 0x55, 0xc8, 0x7a
             };
-            uint8_t b[48 + DSTAR_EOT_FLUSH_BITS];
+            uint8_t b[3 * 48 + DSTAR_EOT_FLUSH_BITS];
             unsigned i;
 
             if (dstar_done)
                 return 0;
-            for (i = 0; i < 48; i++)
-                b[i] = (uint8_t) ((eot[i >> 3] >> (i & 7)) & 1u);
-            for (i = 48; i < sizeof(b); i++)
+            for (i = 0; i < 3 * 48; i++)
+                b[i] = (uint8_t) ((eot[(i % 48) >> 3] >> (i & 7)) & 1u);
+            for (i = 3 * 48; i < sizeof(b); i++)
                 b[i] = (uint8_t) (1u - (i & 1u));
             dstar_done = 1;
             return ds_gmsk_tx(b, sizeof(b), out, cap);

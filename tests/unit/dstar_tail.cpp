@@ -260,3 +260,128 @@ TEST_CASE("D-STAR sends no microphone after PTT release", "[dstar][tx]")
         REQUIRE(silence < 21);
     }
 }
+
+/*
+ * digiham (OpenWebRX's D-STAR decoder, dstar_phase.cpp) looks for the
+ * end pattern only where a frame's 24 slow data bits are: 48 bits from
+ * there (the whole end pattern), or 24 bits ("1010..." then the end
+ * sync, its second half). Until then it plays every 72 bits as voice,
+ * and it drops the call only after missing data syncs for up to four
+ * superframes: an end it does not see is heard as noise played as
+ * voice for over a second. MMDVM's modem sends the end pattern three
+ * times back to back, which puts its second half on that place.
+ */
+static unsigned digiham_voice_frames(const uint8_t *bits, size_t nb,
+                                     long first, bool *ended)
+{
+    static const uint8_t term[48] = {
+        1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0,
+        1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0,
+        0, 0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0
+    };
+    int sync_count = 1;
+    int frame_count = 20;       /* the first frame carries a data sync */
+    unsigned out = 0;
+    size_t at = (size_t) first;
+
+    *ended = false;
+    while (at + 72 + 48 <= nb) {
+        if (sync_count >= 1)
+            out++;
+        at += 72;
+        const uint8_t *d = bits + at;
+        unsigned e48 = 0;
+        unsigned e24 = 0;
+
+        for (int i = 0; i < 48; i++)
+            e48 += d[i] != term[i];
+        for (int i = 0; i < 24; i++)
+            e24 += d[i] != term[24 + i];
+        at += 24;
+        if (e48 <= 1 || e24 <= 1) {
+            *ended = true;
+            return out;
+        }
+        if (frame_count >= 20) {
+            unsigned e = 0;
+
+            for (int i = 0; i < 24; i++)
+                e += d[i] != ds_dsync[i];
+            if (e > 1) {
+                if (--sync_count < 0)
+                    return out;
+            } else if (++sync_count > 3) {
+                sync_count = 3;
+            }
+            frame_count = 0;
+        } else {
+            frame_count++;
+        }
+    }
+    return out;
+}
+
+TEST_CASE("D-STAR end is seen by OpenWebRX's decoder", "[dstar][tx]")
+{
+    static int16_t wave[1 << 20];
+    static uint8_t bits[1 << 17];
+    uint32_t noise = 12345;
+
+    for (int speech = 60; speech < 102; speech += 7) {
+        rtxStatus_t st;
+        size_t n = 0;
+        int h;
+
+        memset(&st, 0, sizeof(st));
+        dv_config_defaults(&st.dv, "F4ABC");
+        dv_link_reset(DV_KIND_DSTAR, 4800);
+        chunk_len = 0;
+        chunk_pos = 0;
+        for (h = 0; h < speech; h++)
+            n += half(&st, wave + n, (int16_t) (h + 1));
+        dv_link_end();
+        for (h = 0; h < 60 && !(dv_link_finished() && chunk_pos >= chunk_len);
+             h++)
+            n += half(&st, wave + n, AFTER_RELEASE);
+        REQUIRE(dv_link_finished());
+        n += dv_link_tx_flush(wave + n, 4096);
+        /* dv_io: two silent halves, then the carrier drops */
+        memset(wave + n, 0, 2 * HALF * sizeof(int16_t));
+        n += 2 * HALF;
+
+        size_t nb = gmsk_demod(wave, n, bits, sizeof(bits));
+        long first = -1;
+
+        for (size_t i = 0; i + 24 <= nb && first < 0; i++)
+            if (memcmp(bits + i, ds_dsync, 24) == 0)
+                first = (long) i - 72;
+        REQUIRE(first >= 0);
+        /* Frames on the air: up to the end pattern (one at most 1 bit off) */
+        long eot = -1;
+
+        for (size_t i = (size_t) first; i + 48 <= nb && eot < 0; i++) {
+            unsigned e = 0;
+
+            for (unsigned k = 0; k < 48; k++)
+                e += bits[i + k] != ((ds_eot[k >> 3] >> (k & 7)) & 1u);
+            if (e <= 1)
+                eot = (long) i;
+        }
+        REQUIRE(eot > first);
+        unsigned sent = (unsigned) ((eot - first) / 96);
+
+        /* After the carrier: noise for two seconds */
+        for (unsigned i = 0; i < 9600 && nb < sizeof(bits); i++) {
+            noise = noise * 1103515245u + 12345u;
+            bits[nb++] = (uint8_t) ((noise >> 16) & 1u);
+        }
+        bool ended;
+        unsigned played = digiham_voice_frames(bits, nb, first, &ended);
+
+        INFO("speech halves " << speech << ", frames sent " << sent
+                              << ", frames played " << played);
+        REQUIRE(ended);
+        /* At most the end pattern's own slot played: 20 ms, not noise */
+        REQUIRE(played <= sent + 1);
+    }
+}
