@@ -12,6 +12,8 @@
 #include "rtx/OpMode_M17.hpp"
 #include "core/audio_codec.h"
 #include <errno.h>
+#include <stdio.h>
+#include <string.h>
 #include "core/gps.h"
 #include "core/state.h"
 #include "core/utils.h"
@@ -199,12 +201,47 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
                 Callsign dst = lsf.getDestination();
                 Callsign src = lsf.getSource();
                 strncpy(status->M17_dst, dst, 10);
-                
-                // Copy source callsign (may be overridden for extended callsigns)
-                strncpy(status->M17_src, src, 10);
+
+                /*
+                 * Copy source callsign (may be overridden for extended
+                 * callsigns). A gateway or hotspot sends the caller in
+                 * the extended callsign data of some superframes only,
+                 * its own callsign as source in all of them: once the
+                 * caller is known, it stays shown for the whole call,
+                 * the gateway going to M17_link ("via").
+                 */
+                if(extendedCall && (strncmp(extLink, src, 10) == 0))
+                    strncpy(status->M17_src, extCaller, 10);
+                else
+                {
+                    extendedCall = false;
+                    strncpy(status->M17_src, src, 10);
+                    status->M17_link[0] = '\0';
+                    status->M17_refl[0] = '\0';
+                }
 
                 // Retrieve extended callsign data
                 streamType_t streamType = lsf.getType();
+
+#if defined(PLATFORM_C62)
+                /* What each new LSF carries, for the console. */
+                {
+                    static char lastSrc[10];
+                    static uint16_t lastType;
+                    uint16_t t = (uint16_t)((streamType.fields.encType << 2)
+                               | streamType.fields.encSubType);
+
+                    if((strncmp(lastSrc, src, 10) != 0) || (t != lastType))
+                    {
+                        strncpy(lastSrc, src, sizeof(lastSrc) - 1);
+                        lastType = t;
+                        printf("m17 rx: src %s dst %s enc %u meta %u\n",
+                               (const char *) src, (const char *) dst,
+                               (unsigned) streamType.fields.encType,
+                               (unsigned) streamType.fields.encSubType);
+                    }
+                }
+#endif
                 status->M17_can_rx = streamType.fields.CAN;
 
                 if(streamType.fields.encType == ENCRYPTION_NONE)
@@ -225,6 +262,10 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
                             strncpy(status->M17_src,  exCall1, 10);
                             strncpy(status->M17_refl, exCall2, 10);
                             strncpy(status->M17_link, src, 10);
+                            strncpy(extCaller, exCall1, sizeof(extCaller));
+                            strncpy(extLink, src, sizeof(extLink));
+                            extCaller[sizeof(extCaller) - 1] = '\0';
+                            extLink[sizeof(extLink) - 1] = '\0';
                             break;
                         }
                         case META_TEXT:
@@ -244,13 +285,15 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
                 // Check CAN on RX, if enabled.
                 // If check is disabled, force match to true.
+                // Auto mode is a monitor: every CAN and destination.
+                bool monitor  = (status->opMode == OPMODE_AUTO);
                 bool canMatch =  (streamType.fields.CAN == status->can)
-                              || (status->canRxEn == false);
+                              || (status->canRxEn == false) || monitor;
 
                 // Check if the destination callsign of the incoming transmission
                 // matches with ours
                 bool callMatch = (Callsign(status->source_address) == dst)
-                               || dst.isSpecial();
+                               || dst.isSpecial() || monitor;
 
                 // Open audio path only if CAN and callsign match
                 uint8_t pthSts = audioPath_getStatus(rxAudioPath);
