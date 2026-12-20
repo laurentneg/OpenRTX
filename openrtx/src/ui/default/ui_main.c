@@ -4306,17 +4306,22 @@ static int16_t _ui_spectrumNoise(const int16_t *live, uint8_t n)
 
 /*
  * Colour of a column by its level above the noise, in the waterfall
- * colours: noise blue, then cyan, yellow, red at 25 dB and more.
+ * colours. Up to SPEC_COLD_DB above the noise it stays plain blue, so
+ * the noise is quiet; then cyan, yellow, red at SPEC_RED_DB and more.
  */
+#define SPEC_COLD_DB 6
+#define SPEC_RED_DB  30
+
 static color_t _ui_spectrumBarColour(int16_t dbm, int16_t noise)
 {
-    int d = dbm - noise;
+    int d = dbm - noise - SPEC_COLD_DB;
 
     if (d < 0)
         d = 0;
-    if (d > 25)
-        d = 25;
-    return _ui_wfColour((uint8_t)(64 + d * 191 / 25));
+    if (d > SPEC_RED_DB - SPEC_COLD_DB)
+        d = SPEC_RED_DB - SPEC_COLD_DB;
+    return _ui_wfColour((uint8_t)(64 + d * 191 /
+                                  (SPEC_RED_DB - SPEC_COLD_DB)));
 }
 
 /* Spectrum bars of the columns, bottom at top + h. */

@@ -38,12 +38,13 @@ extern "C" {
 #define SPECTRUM_FAST_SETTLE_US 3000
 
 /**
- * After a fast retune, an RSSI under SPECTRUM_FLOOR_DBM is a measurement
- * not out yet: it is read again every SPECTRUM_FAST_WAIT_US, at most
- * SPECTRUM_FAST_WAIT_STEPS times (6 ms more at worst).
+ * After a fast retune the RSSI is read every SPECTRUM_FAST_WAIT_US until
+ * two readings in a row agree within SPECTRUM_FAST_AGREE_DB, at most
+ * SPECTRUM_FAST_WAIT_STEPS times (6 ms more at worst, 0.5 ms usually).
  */
 #define SPECTRUM_FAST_WAIT_US    500
 #define SPECTRUM_FAST_WAIT_STEPS 12
+#define SPECTRUM_FAST_AGREE_DB   2
 
 /**
  * Bins measured per spectrum_hop() call at most. The keys stay served:

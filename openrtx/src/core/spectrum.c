@@ -603,6 +603,38 @@ __attribute__((weak)) bool radio_tuneRxFast(void)
     return false;
 }
 
+#ifndef PLATFORM_LINUX
+/*
+ * RSSI after a fast retune. The BK4819 measurement is not settled at
+ * once: it may read under the noise floor (not out yet) or above the
+ * level (gain still moving), and a sweep then showed holes or regular
+ * false peaks drifting across the waterfall. Two readings in a row,
+ * SPECTRUM_FAST_WAIT_US apart, must agree within SPECTRUM_FAST_AGREE_DB;
+ * at worst the lower of the last two is taken.
+ */
+static rssi_t fast_rssi(void)
+{
+    rssi_t prev = radio_getRssi();
+    rssi_t cur = prev;
+
+    for (int t = 0; t < SPECTRUM_FAST_WAIT_STEPS; t++)
+    {
+        delayUs(SPECTRUM_FAST_WAIT_US);
+        cur = radio_getRssi();
+        if (prev >= SPECTRUM_FLOOR_DBM && prev <= 0 &&
+            cur >= prev - SPECTRUM_FAST_AGREE_DB &&
+            cur <= prev + SPECTRUM_FAST_AGREE_DB)
+            return (rssi_t)((prev + cur) / 2);
+        if (t + 1 < SPECTRUM_FAST_WAIT_STEPS)
+            prev = cur;
+    }
+    /* Never settled: the lower one, a false peak is worse than a dip. */
+    if (prev >= SPECTRUM_FLOOR_DBM && prev < cur)
+        return prev;
+    return cur;
+}
+#endif
+
 /*
  * One bin measured. Returns false when the sweep must give the RTX
  * thread back: stopped, held, nothing to probe.
@@ -663,18 +695,7 @@ static bool hop_one(rtxStatus_t *st)
     if (!full && radio_tuneRxFast())
     {
         delayUs(SPECTRUM_FAST_SETTLE_US);
-        /*
-         * The new RSSI measurement may not be out yet: the register then
-         * reads under the noise floor, whatever the antenna gets (every
-         * other pair of bins came out empty at 12.5 kHz). Wait for it a
-         * little longer instead of drawing a hole.
-         */
-        for (int t = 0; t < SPECTRUM_FAST_WAIT_STEPS; t++)
-        {
-            if (radio_getRssi() >= SPECTRUM_FLOOR_DBM)
-                break;
-            delayUs(SPECTRUM_FAST_WAIT_US);
-        }
+        sample = fast_rssi();
     }
     else
     {
@@ -684,7 +705,8 @@ static bool hop_one(rtxStatus_t *st)
         tuned_valid = true;
         delayMs(SPECTRUM_SETTLE_MS);
     }
-    sample = radio_getRssi();
+    if (full)
+        sample = radio_getRssi();
     if (sample > 0)
     {
         delayMs(2);
