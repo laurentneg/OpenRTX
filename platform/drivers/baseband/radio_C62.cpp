@@ -567,7 +567,7 @@ bool radio_tuneRxFast(void)
         tune -= 3000;
     if (tune < 0)
         tune = 0;
-    bk4819_set_freq(&c62_bk4819, (uint32_t) tune);
+    bk4819_retune_rx(&c62_bk4819, (uint32_t) tune);
     return true;
 }
 

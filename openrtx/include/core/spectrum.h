@@ -44,7 +44,7 @@ extern "C" {
  */
 #define SPECTRUM_FAST_WAIT_US    500
 #define SPECTRUM_FAST_WAIT_STEPS 12
-#define SPECTRUM_FAST_AGREE_DB   2
+#define SPECTRUM_FAST_AGREE_DB   1
 
 /**
  * Bins measured per spectrum_hop() call at most. The keys stay served:
