@@ -26,6 +26,8 @@ typedef struct
     const channel_t *vfo_b;  /**< VFO B, likewise                         */
     uint16_t index_a;        /**< memory channel index of side A          */
     bool mem_a;              /**< side A on a memory channel              */
+    uint16_t index_b;        /**< memory channel index of side B          */
+    bool mem_b;              /**< side B on a memory channel              */
 } vfoStore_t;
 
 /**

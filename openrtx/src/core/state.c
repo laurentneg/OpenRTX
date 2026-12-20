@@ -41,6 +41,13 @@ static uint8_t _state_screenA(const vfoStore_t *st)
     return (state.ui_screen == 2) ? 0 : state.ui_screen;
 }
 
+/* VFO B's memory channel, saved with the settings (settings.dwMem). */
+static void _state_keepDwMem(const vfoStore_t *st)
+{
+    state.settings.dwMem = (uint8_t) (0x80u | (st->mem_b ? 1u : 0u));
+    state.settings.dwMemIndex = st->index_b;
+}
+
 // Commonly used frequency steps, expressed in Hz
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
                                 15000, 20000, 25000, 50000, 100000 };
@@ -185,6 +192,20 @@ void state_init()
         }
     }
 
+    /*
+     * VFO B was on a memory channel: load it again, its VFO snapshot is
+     * what was read into dw_channel. It came back as a frequency before.
+     */
+    if ((state.settings.dwMem & 0x81u) == 0x81u) {
+        channel_t ch;
+        if (cps_readChannel(&ch, state.settings.dwMemIndex) == 0) {
+            state.dw_vfo_channel   = state.dw_channel;
+            state.dw_channel       = ch;
+            state.dw_channel_index = state.settings.dwMemIndex;
+            state.dw_is_mem        = true;
+        }
+    }
+
     // Force brightness field to be in range 0 - 100
     if (state.settings.brightness > 100) {
         state.settings.brightness = 100;
@@ -205,6 +226,7 @@ void state_terminate()
     vfoStore_t st;
 
     vfo_store_get(&state, NULL, false, 0, true, &st);
+    _state_keepDwMem(&st);
     nvm_writeSettingsAndVfo(&state.settings, st.vfo_a);
     nvm_writeDwChannelData(st.vfo_b);
     nvm_writeTetraGroups(state.tetra_groups);
@@ -331,6 +353,7 @@ void state_task()
             scan_ch = NULL;
         vfo_store_get(&state, scan_ch, scan_mem, scan_idx,
                       scan_on_scan_side(), &st);
+        _state_keepDwMem(&st);
 
         nvm_writeSettingsAndVfo(&state.settings, st.vfo_a);
         nvm_writeDwChannelData(st.vfo_b);

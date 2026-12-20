@@ -88,6 +88,26 @@ TEST_CASE("Side A on a memory channel, receiver on B", "[vfo_store]")
     REQUIRE(st.vfo_b->rx_frequency == 433500000);
 }
 
+TEST_CASE("Side B on a memory channel, either receiver side", "[vfo_store]")
+{
+    vfoStore_t st;
+
+    setup();
+    s.dw_is_mem = true;
+    s.dw_channel_index = 12;
+    s.dw_channel.rx_frequency = 446093750;  /* the memory channel */
+    vfo_store_get(&s, NULL, false, 0, true, &st);
+    REQUIRE(st.mem_b);
+    REQUIRE(st.index_b == 12);
+    REQUIRE_FALSE(st.mem_a);
+    REQUIRE(st.vfo_b->rx_frequency == 433500000);  /* B's VFO snapshot */
+    swap();
+    vfo_store_get(&s, NULL, false, 0, true, &st);
+    REQUIRE(st.mem_b);
+    REQUIRE(st.index_b == 12);
+    REQUIRE_FALSE(st.mem_a);
+}
+
 TEST_CASE("Scan of side A while the receiver is on B", "[vfo_store]")
 {
     vfoStore_t st;
