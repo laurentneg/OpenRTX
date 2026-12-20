@@ -118,6 +118,19 @@ if (cp.hasDv()) {
     ok(nac.get(cp.img) === "293", "NAC 293 is 293 only");
     nac.set(cp.img, C.NAC_DEFAULT);
     ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0, "default = 0");
+    // C4FM data type: Data FR (1) no longer offered, read as DN
+    cp.setMode(62, "YSF");
+    const dt = C.channelFields(62).find(([f]) => f.key === "ysf_dt")[0];
+    const dtAt = C.CH_DV + 62 * C.CH_DV_SIZE + 9;
+    ok(dt.options.join(",") === "V/D-1,DN,VW", "C4FM types: no Data FR");
+    cp.img[dtAt] = 1;
+    ok(dt.get(cp.img) === 1, "stored Data FR shown as DN");
+    dt.set(cp.img, 2);
+    ok(cp.img[dtAt] === 3, "VW written as 3");
+    dt.set(cp.img, 0);
+    ok(cp.img[dtAt] === 0 && dt.get(cp.img) === 0, "V/D-1 written as 0");
+    dt.set(cp.img, 1);
+    ok(cp.img[dtAt] === 2, "DN written as 2");
     cp.setMode(62, "NXDN");
     C.put16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2, 1234);  // source ID
     cp.setMode(62, "P25");

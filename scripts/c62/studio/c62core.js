@@ -165,6 +165,7 @@ class Field {
         this.lo = o.lo || 0;
         this.options = o.options || null;
         this.values = o.values || null;
+        this.alias = o.alias || null;   // raw value read as another
         this.size = o.size || 0;
         this.padSpace = !!o.padSpace;
         this.def = o.def;
@@ -235,6 +236,8 @@ class Field {
         switch (this.kind) {
         case "bool": return raw !== 0;
         case "list":
+            if (this.alias && this.alias[raw] !== undefined)
+                raw = this.alias[raw];
             if (this.values) {
                 const i = this.values.indexOf(raw);
                 return i < 0 ? 0 : i;
@@ -503,8 +506,10 @@ function channelFields(index) {
            {size: 10, padSpace: true}), ["YSF"]],
         [F("ysf_dev", "Déviation", d + 8, "list",
            {options: ["Large", "Étroite"]}), ["YSF"]],
+        // Data FR (1) carries no voice: no longer offered, read as DN
         [F("ysf_dt", "Type de données", d + 9, "list",
-           {options: ["V/D-1", "Data FR", "DN", "VW"]}), ["YSF"]],
+           {options: ["V/D-1", "DN", "VW"], values: [0, 2, 3],
+            alias: {1: 2}}), ["YSF"]],
         [F("dstar_ur", "UR", d + 20, "str", {size: 8, padSpace: true}),
          ["DSTAR"]],
         [F("dstar_rpt1", "RPT1", d + 28, "str", {size: 8, padSpace: true}),
