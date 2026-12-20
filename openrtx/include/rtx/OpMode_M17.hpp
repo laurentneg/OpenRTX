@@ -82,6 +82,16 @@ public:
         return dataValid;
     }
 
+    /**
+     * Check if the demodulator follows an M17 stream.
+     *
+     * @return true while locked on a stream.
+     */
+    bool isLocked() const
+    {
+        return locked;
+    }
+
 private:
 
     /**
@@ -130,6 +140,8 @@ private:
     bool locked;                       ///< Demodulator locked on data stream.
     bool dataValid;                    ///< Demodulated data is valid
     bool extendedCall;                 ///< Extended callsign data received
+    char extCaller[10];                ///< Originator from extended data
+    char extLink[10];                  ///< LSF source with extended data
     bool invertTxPhase;                ///< TX signal phase inversion setting.
     bool invertRxPhase;                ///< RX signal phase inversion setting.
     pathId rxAudioPath;                ///< Audio path ID for RX

@@ -148,6 +148,22 @@ static int      auto_on;
 static int      auto_lock = -1;
 static int      auto_fm;
 static int      auto_hint;    /* a sync was found, frame or not */
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_YSF)
+/*
+ * M17 seen by the C4FM receiver (same 4800 symbols/s and levels): its
+ * stream sync (0xFF5D, or 0x55F7 with the other FM sense) found three
+ * times one frame (192 symbols) apart. The M17 mode's receiver then
+ * takes the call (rtx.cpp).
+ */
+#define M17_FRAME_SYMBOLS 192
+#define M17_SYNC_RUN      3
+static uint16_t auto_m17_sr;     /* last 8 dibits */
+static uint32_t auto_m17_n;      /* dibits seen */
+static uint32_t auto_m17_at;     /* where the last sync ended */
+static uint16_t auto_m17_word;
+static int      auto_m17_run;
+static int      auto_m17;        /* M17 heard */
+#endif
 /*
  * Encoded transmit slots, oldest first. The encoder keeps adding while
  * a superframe goes out, so it has the whole call to keep up, not 80
@@ -1293,6 +1309,60 @@ static int ysf_keep_who(const uint8_t *src)
     return 1;
 }
 
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_YSF)
+/* Dibits that differ between two words of 8 dibits. */
+static int auto_m17_dist(uint16_t a, uint16_t b)
+{
+    uint16_t x = (uint16_t) (a ^ b);
+    int d = 0;
+
+    while (x != 0) {
+        if (x & 3u)
+            d++;
+        x >>= 2;
+    }
+    return d;
+}
+
+/* One received dibit (polarity as received) into the M17 sync search. */
+static void auto_m17_dibit(uint8_t dibit)
+{
+    static const uint16_t words[2] = { 0xFF5Du, 0x55F7u };
+    uint32_t gap;
+    int w;
+
+    auto_m17_sr = (uint16_t) ((auto_m17_sr << 2) | (dibit & 3u));
+    auto_m17_n++;
+    if (auto_m17_n < 8)
+        return;
+    for (w = 0; w < 2; w++)
+        if (auto_m17_dist(auto_m17_sr, words[w]) <= 1)
+            break;
+    if (w == 2)
+        return;
+    gap = auto_m17_n - auto_m17_at;
+    if (auto_m17_run > 0 && words[w] == auto_m17_word &&
+        gap >= M17_FRAME_SYMBOLS - 1 && gap <= M17_FRAME_SYMBOLS + 1) {
+        auto_m17_run++;
+    } else if (auto_m17_run > 0 && gap < M17_FRAME_SYMBOLS - 1) {
+        /* Inside a frame: a false match, or the same sync again. */
+        return;
+    } else {
+        auto_m17_run = 1;
+        auto_m17_word = words[w];
+    }
+    auto_m17_at = auto_m17_n;
+    if (auto_m17_run >= M17_SYNC_RUN && !auto_m17) {
+        auto_m17 = 1;
+        auto_hint = 1;
+#if defined(PLATFORM_C62)
+        printf("dv auto: M17 stream sync %04x x%d\n",
+               (unsigned) auto_m17_word, auto_m17_run);
+#endif
+    }
+}
+#endif
+
 /*
  * Receive polarity. A transmitter (or a receive path) with the other
  * FM sense sends the same frames with every symbol negated: dibit
@@ -2239,6 +2309,14 @@ void dv_link_reset(int new_kind, int rate)
     auto_on = (new_kind == DV_KIND_AUTO);
     auto_lock = -1;
     auto_fm = 0;
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_YSF)
+    auto_m17_sr = 0;
+    auto_m17_n = 0;
+    auto_m17_at = 0;
+    auto_m17_word = 0;
+    auto_m17_run = 0;
+    auto_m17 = 0;
+#endif
 #ifdef CONFIG_YSF
     ysf_mod_init(&ysf_txm, YSF_TX_GAIN);
     /*
@@ -2482,6 +2560,10 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
                 ysf_dn -= 240;
             }
             ysf_db[ysf_dn++] = (uint8_t) (got[i] ^ ysf_inv);
+#ifdef CONFIG_DVAUTO
+            if (auto_on)
+                auto_m17_dibit(got[i]);
+#endif
         }
         ysf_quiet += (uint32_t) produced;
         while (pull_ysf(status))
@@ -2746,6 +2828,7 @@ static int auto_confirmed(const rtxStatus_t *status)
  * RAN, DG-ID, repeaters) lets the radio answer and save the channel.
  */
 #define AUTO_LAST_FM    99
+#define AUTO_LAST_M17   98
 #define AUTO_DIG_MS     500   /* FM waits this long without a sync */
 #define AUTO_FM_FAST_MS 100   /* carrier needed when FM was heard last */
 #define AUTO_FM_SURE_MS 1000  /* FM this long becomes the mode heard */
@@ -2807,6 +2890,9 @@ static void auto_capture(int k, const rtxStatus_t *status)
         break;
     case AUTO_LAST_FM:
         d.heard = DV_HEARD_FM;
+        break;
+    case AUTO_LAST_M17:
+        d.heard = DV_HEARD_M17;
         break;
     default:
         return;
@@ -2898,6 +2984,12 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
             dstar_clear_fields(status);
         }
     }
+
+#ifdef CONFIG_YSF
+    /* M17 goes to the M17 receiver: note it, to answer it. */
+    if (auto_m17)
+        auto_capture(AUTO_LAST_M17, status);
+#endif
 
     if (auto_lock < 0) {
         if (carrier) {
@@ -4543,6 +4635,10 @@ int dv_link_auto_heard(void)
 {
     if (!auto_on)
         return DV_HEARD_NONE;
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_YSF)
+    if (auto_m17)
+        return DV_HEARD_M17;
+#endif
     switch (auto_lock) {
     case DV_KIND_DSTAR:
         return DV_HEARD_DSTAR;
@@ -4606,6 +4702,10 @@ int dv_link_auto_apply(channel_t *ch)
         ch->mode = OPMODE_YSF;
         ch->ysf_rx_dgid = d.ysf_dgid;
         ch->ysf_tx_dgid = d.ysf_dgid;
+        break;
+    case DV_HEARD_M17:
+        /* CAN and destination: the channel's own. */
+        ch->mode = OPMODE_M17;
         break;
     case DV_HEARD_DMR:
         ch->mode = OPMODE_DMR;

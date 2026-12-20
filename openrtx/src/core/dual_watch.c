@@ -127,6 +127,14 @@ bool dual_watch_rx_active(void)
     /* Auto: a digital call or FM audio holds the side. */
     if (state.channel.mode == OPMODE_AUTO)
     {
+#ifdef CONFIG_M17
+        /*
+         * An M17 call handed to the M17 receiver: held until the
+         * hand-over ends (its link setup comes up to 240 ms late).
+         */
+        if (rtx_autoM17())
+            return true;
+#endif
 #ifdef CONFIG_DMR_RX
         /* A DMR call handed to the DMR receiver */
         if (rtx_autoDmr())

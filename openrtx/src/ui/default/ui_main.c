@@ -44,6 +44,9 @@ static const char *_ui_autoHeard(void)
     /* A DMR call handed to the DMR receiver */
     if (rtx_autoDmr())
         return "DMR";
+    /* ... an M17 call to the M17 receiver */
+    if (rtx_autoM17())
+        return "M17";
     switch (dv_link_auto_heard())
     {
         case DV_HEARD_DSTAR:
@@ -286,7 +289,7 @@ static bool _ui_callShown(void)
 #endif
 #ifdef CONFIG_M17
     rtxStatus_t status = rtx_getCurrentStatus();
-    if ((status.opMode == OPMODE_M17) && status.lsfOk)
+    if (((status.opMode == OPMODE_M17) || rtx_autoM17()) && status.lsfOk)
         return true;
 #endif
 #ifdef CONFIG_TETRA
@@ -851,6 +854,16 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
             rtxStatus_t st = rtx_getCurrentStatus();
             const char *heard = _ui_autoHeard();
 
+#ifdef CONFIG_M17
+            /* An M17 call: its caller, as in the M17 mode. */
+            if (rtx_autoM17() && st.lsfOk) {
+                gfx_print(layout.line1_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "Auto M17");
+                gfx_print(layout.line2_pos, layout.line2_font,
+                          TEXT_ALIGN_CENTER, color_white, "%s",
+                          (st.M17_src[0] != '\0') ? st.M17_src : "-");
+            } else
+#endif
             if (heard != NULL && st.dv_synced && st.dv_rx[0] != '\0') {
                 gfx_print(layout.line1_pos, layout.line2_font,
                           TEXT_ALIGN_CENTER, color_white, "Auto %s", heard);
@@ -2166,12 +2179,13 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
         return true;
 #endif
 #ifdef CONFIG_M17
-    /* M17: the LSF heard, "SRC > DST" */
-    if (last_state.channel.mode == OPMODE_M17)
+    /* M17: the LSF heard, "SRC > DST" (Auto: once handed to M17) */
+    if (last_state.channel.mode == OPMODE_M17 ||
+        (last_state.channel.mode == OPMODE_AUTO && rtx_autoM17()))
     {
         rtxStatus_t st = rtx_getCurrentStatus();
 
-        if (st.opMode != OPMODE_M17 || !st.lsfOk)
+        if ((st.opMode != OPMODE_M17 && !rtx_autoM17()) || !st.lsfOk)
             return false;
         *mode = OPMODE_M17;
         sniprintf(text, len, "%.9s > %.9s",
@@ -2842,7 +2856,7 @@ static bool _ui_callCard(callCard_t *c)
                 sniprintf(c->dest, sizeof(c->dest), "ALL");
             else
                 sniprintf(c->dest, sizeof(c->dest), "%s", dst);
-            if (st.opMode == OPMODE_M17 && st.lsfOk)
+            if ((st.opMode == OPMODE_M17 || rtx_autoM17()) && st.lsfOk)
             {
                 _ui_addChip(c, "CAN %u", (unsigned)st.M17_can_rx);
                 if (mod == 0)

@@ -2046,7 +2046,7 @@ static bool _ui_rxWake(void)
     rtxStatus_t st = rtx_getCurrentStatus();
 
 #ifdef CONFIG_M17
-    if (st.opMode == OPMODE_M17)
+    if (st.opMode == OPMODE_M17 || rtx_autoM17())
         return st.lsfOk && (st.opStatus == RX) && st.M17_clear;
 #endif
 #ifdef CONFIG_TETRA

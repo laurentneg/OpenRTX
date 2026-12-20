@@ -22,7 +22,8 @@ enum dv_auto_heard
     DV_HEARD_DSTAR,
     DV_HEARD_NXDN,
     DV_HEARD_YSF,
-    DV_HEARD_DMR
+    DV_HEARD_DMR,
+    DV_HEARD_M17     /* handed to the M17 receiver (rtx_autoM17()) */
 };
 
 /**
