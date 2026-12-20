@@ -4488,6 +4488,38 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     x0 = (uint16_t)((CONFIG_SCREEN_WIDTH - bar_w * n) / 2);
 
     /*
+     * First and last frequency swept, in small print at the two ends,
+     * above the plot. Not for a list of memory channels: its columns are
+     * not evenly spaced.
+     */
+    if (!mem)
+    {
+        freq_t lo = spectrum_bin_freq(center, step, n, 0);
+        freq_t hi = spectrum_bin_freq(center, step, n, (uint8_t)(n - 1));
+        uint16_t fh = gfx_getFontHeight(FONT_SIZE_6PT);
+        int16_t base = (int16_t)(plot_top + gfx_getFontAscent(FONT_SIZE_6PT));
+        char edge[16];
+
+        if (plot_bot > plot_top + fh + 8)
+        {
+            sniprintf(edge, sizeof(edge), "%lu.%04lu",
+                      (unsigned long)(lo / 1000000u),
+                      (unsigned long)((lo % 1000000u) / 100u));
+            gfx_print((point_t){ 2, base }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      color_grey, "%s", edge);
+            sniprintf(edge, sizeof(edge), "%lu.%04lu",
+                      (unsigned long)(hi / 1000000u),
+                      (unsigned long)((hi % 1000000u) / 100u));
+            gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 2 -
+                                 gfx_getTextWidth(FONT_SIZE_6PT, edge)),
+                                 base },
+                      FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_grey, "%s",
+                      edge);
+            plot_top = (uint16_t)(plot_top + fh + 1);
+        }
+    }
+
+    /*
      * Marker strip above the plot: memory channels (VFO analyser) and,
      * without bars to colour, the centre and the scan head.
      */
