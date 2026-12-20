@@ -276,6 +276,19 @@ void bk4819_init(const struct BK4819 *dev);
 void bk4819_set_freq(const struct BK4819 *dev, uint32_t frq);
 
 /**
+ * \brief Retune in receive without restarting the receiver.
+ *
+ * Writes the frequency and pulses the VCO calibration bit of REG_30 only,
+ * the RX DSP stays on: the RSSI keeps measuring instead of restarting
+ * from -160 dBm, as it does after bk4819_set_freq() (about 10 ms to
+ * settle). Measured on the C62 with a carrier, 20/12/2026.
+ *
+ * @param dev: BK4819 device.
+ * @param frq: frequency in Hz.
+ */
+void bk4819_retune_rx(const struct BK4819 *dev, uint32_t frq);
+
+/**
  * @brief Turn on RX
  *
  * @param dev: pointer to device data.

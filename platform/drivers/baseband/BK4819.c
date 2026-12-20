@@ -233,6 +233,26 @@ void bk4819_set_freq(const struct BK4819 *dev, uint32_t freq)
     bk4819_rx_on(dev);
 }
 
+void bk4819_retune_rx(const struct BK4819 *dev, uint32_t freq)
+{
+    uint16_t reg30;
+
+    bk4819_tuned_hz = freq;
+    bk4819_set_high_vco(dev, freq >= 840000000u);
+    freq = freq / 10; /* Convert to 10 Hz units */
+    BK4819_writeReg(dev, BK4819_REG_39, (freq >> 16) & 0xFFFF);
+    BK4819_writeReg(dev, BK4819_REG_38, freq & 0xFFFF);
+    /*
+     * The new frequency is taken on the VCO calibration edge alone. The
+     * PLL/VCO bits or no REG_30 write at all leave the old frequency.
+     */
+    reg30 = BK4819_readReg(dev, BK4819_REG_30);
+    BK4819_writeReg(dev, BK4819_REG_30,
+                    (uint16_t)(reg30 & ~BK4819_REG30_VCO_CALIBRATION));
+    BK4819_writeReg(dev, BK4819_REG_30,
+                    (uint16_t)(reg30 | BK4819_REG30_VCO_CALIBRATION));
+}
+
 void bk4819_rx_on(const struct BK4819 *dev)
 {
     BK4819_writeReg(dev, BK4819_REG_37, bk4819_reg37_for_hz(bk4819_tuned_hz));
