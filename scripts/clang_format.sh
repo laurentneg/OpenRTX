@@ -134,6 +134,9 @@ openrtx/include/protocols/DSTAR/dstar.h
 tests/unit/ysf_frame.cpp
 tests/unit/dv_tx.cpp
 tests/unit/dstar_tail.cpp
+tests/unit/mic_agc.cpp
+openrtx/src/core/mic_agc.c
+openrtx/include/core/mic_agc.h
 openrtx/src/rtx/rtx.cpp
 openrtx/src/ui/default/ui.c
 openrtx/src/ui/default/ui_main.c

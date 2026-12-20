@@ -3396,14 +3396,12 @@ static const uint8_t dstar_data_sync[3] = { 0x55, 0x2d, 0x16 };
 static const uint8_t dstar_slow_scramble[3] = { 0x70, 0x4f, 0x93 };
 
 /*
- * D-STAR microphone gain, in eighths: +6 dB. At the level NXDN uses
- * (validated on the AnyTone) D-STAR was heard weak on the hotspot
- * (10/12/2026). The encoder is linear (PC loopback: same output level
- * as AMBE+2 for the same input), so the level the far end hears is
- * the microphone level. Above DS_MIC_KNEE the peaks are compressed
- * instead of clipped.
+ * D-STAR microphone gain, in eighths. It was +6 dB (D-STAR heard weak
+ * on the hotspot, 10/12/2026); dv_io now brings every digital mode's
+ * microphone to the same level (core/mic_agc.c), so it is 0 dB here.
+ * Above DS_MIC_KNEE the peaks are still compressed, not clipped.
  */
-#define DS_MIC_GAIN8 16
+#define DS_MIC_GAIN8 8
 #define DS_MIC_KNEE  24000
 
 static int16_t dstar_mic_gain(int16_t x)

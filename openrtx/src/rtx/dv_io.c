@@ -5,6 +5,7 @@
  */
 
 #include "rtx/dv_io.h"
+#include "core/mic_agc.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
 #include "core/freq_limits.h"
@@ -259,6 +260,8 @@ static pathId mic_path = -1;
 static streamId mic_id = -1;
 static DV_RAM int16_t mic_buf[2 * MIC_FRAME];
 static DV_RAM int16_t mic_acc[MIC_FRAME];
+/* Kept from one over to the next */
+static micAgc_t mic_agc = { MIC_AGC_START_Q8 };
 
 static pathId spk_path = -1;
 static streamId spk_id = -1;
@@ -536,7 +539,9 @@ static void tx_timing(long long enc, long long mic, int late)
             while ((unsigned long long) (rms + 1) * (rms + 1) <= ms)
                 rms++;
             printf("dv tx: mic peak %d rms %u (full scale 32767),"
-                   " clipped %u\n", tm_mic_peak, rms, tm_mic_clip);
+                   " clipped %u, gain x%d.%02d\n", tm_mic_peak, rms,
+                   tm_mic_clip, (int) (mic_agc.gain_q8 >> 8),
+                   (int) (((mic_agc.gain_q8 & 255) * 100) >> 8));
         }
         tm_mic_peak = 0;
         tm_mic_clip = 0;
@@ -641,6 +646,13 @@ static void pump_tx(rtxStatus_t *status)
 #if defined(DV_TX_TIMING)
             mic_level(mic_acc);
 #endif
+            /*
+             * Every digital mode encodes the microphone at the same
+             * level, speech peaks near -3 dBFS (core/mic_agc.c): it
+             * went in raw and sounded weak at the far end (D-STAR had
+             * its own +6 dB, the others nothing).
+             */
+            mic_agc_process(&mic_agc, mic_acc, MIC_FRAME);
             dv_link_push_mic(mic_acc);
         }
     }

@@ -227,7 +227,8 @@ if(C62_DSTAR OR C62_NXDN OR C62_DPMR OR C62_YSF)
     ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/dpmr.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/mbe_codec.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/dv_link.c
-    ${OPENRTX_ROOT}/openrtx/src/rtx/dv_io.c)
+    ${OPENRTX_ROOT}/openrtx/src/rtx/dv_io.c
+    ${OPENRTX_ROOT}/openrtx/src/core/mic_agc.c)
 endif()
 if(C62_DSTAR)
   target_sources(app PRIVATE
