@@ -73,6 +73,17 @@ void radio_disableAfOutput();
 void radio_enableRx();
 
 /**
+ * Retune an RX stage already enabled by radio_enableRx() to another
+ * frequency, as fast as the radio allows: only the synthesizer, for the
+ * spectrum sweep. The frequency must already be in the rtxStatus_t
+ * configuration (rxFrequency). Radios without a fast path return false
+ * and the caller uses radio_enableRx().
+ *
+ * @return true if retuned; false if radio_enableRx() is needed.
+ */
+bool radio_tuneRxFast(void);
+
+/**
  * Enable the TX stage.
  */
 void radio_enableTx();

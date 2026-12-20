@@ -35,6 +35,14 @@ static uint32_t starts;   /* spectrum_start*() calls, see spectrum_starts() */
 static freq_t list_freq[SPECTRUM_BINS_MAX];
 
 /*
+ * Epoch of the last full radio_enableRx() of the sweep. The first bin of
+ * each sweep, and the first after a start, a hold or a new centre, is
+ * tuned in full (switches, filter, mode); the others only retune.
+ */
+static uint32_t tuned_epoch;
+static bool tuned_valid;
+
+/*
  * Waterfall: one row per complete sweep, newest at wf_head. A cell is the
  * level above SPECTRUM_FLOOR_DBM in dB, 0 for nothing heard. 18 KB, so
  * in PSRAM where the platform has it.
@@ -436,6 +444,7 @@ void spectrum_set_hold(bool hold)
     if (holding != hold)
     {
         holding = hold;
+        tuned_valid = false;
         if (hold)
             park_due = true;
         else
@@ -586,32 +595,39 @@ static void write_sample(uint32_t seen, uint8_t index, rssi_t sample)
     pthread_mutex_unlock(&lock);
 }
 
-void spectrum_hop(rtxStatus_t *st)
+/*
+ * Radios without a fast retune: every bin goes through radio_enableRx().
+ */
+__attribute__((weak)) bool radio_tuneRxFast(void)
+{
+    return false;
+}
+
+/*
+ * One bin measured. Returns false when the sweep must give the RTX
+ * thread back: stopped, held, nothing to probe.
+ */
+static bool hop_one(rtxStatus_t *st)
 {
     freq_t freq;
-    freq_t center;
-    freq_t step;
-    uint8_t n;
     uint8_t index;
     uint32_t seen;
     bool mute;
+    bool full;
     rssi_t sample = SPECTRUM_FLOOR_DBM;
 
-    ensure_lock();
     pthread_mutex_lock(&lock);
     if (!active || holding || count == 0)
     {
         pthread_mutex_unlock(&lock);
-        return;
+        return false;
     }
-    center = center_freq;
-    step = step_hz;
-    n = count;
     index = scan_index;
     seen = epoch;
     mute = !af_muted;
     freq = list_mode ? list_freq[index]
-                     : spectrum_bin_freq(center, step, n, index);
+                     : spectrum_bin_freq(center_freq, step_hz, count, index);
+    full = index == 0 || !tuned_valid || tuned_epoch != seen;
     pthread_mutex_unlock(&lock);
 
     if (freq == 0 || !freq_in_band(freq))
@@ -622,7 +638,7 @@ void spectrum_hop(rtxStatus_t *st)
          * excluded) would else spin the RTX thread and hang the radio.
          */
         delayMs(1);
-        return;
+        return false;
     }
 
     st->rxFrequency = freq;
@@ -644,9 +660,18 @@ void spectrum_hop(rtxStatus_t *st)
         af_muted = true;
         pthread_mutex_unlock(&lock);
     }
-    radio_enableRx();
-    st->opStatus = RX;
-    delayMs(SPECTRUM_SETTLE_MS);
+    if (!full && radio_tuneRxFast())
+    {
+        delayUs(SPECTRUM_FAST_SETTLE_US);
+    }
+    else
+    {
+        radio_enableRx();
+        st->opStatus = RX;
+        tuned_epoch = seen;
+        tuned_valid = true;
+        delayMs(SPECTRUM_SETTLE_MS);
+    }
     sample = radio_getRssi();
     if (sample > 0)
     {
@@ -657,12 +682,24 @@ void spectrum_hop(rtxStatus_t *st)
         sample = SPECTRUM_FLOOR_DBM;
 #else
     (void)mute;
+    (void)full;
     delayMs(SPECTRUM_SETTLE_MS);
     sample = radio_getRssi();
     sample += demo_offset(freq);
 #endif
 
     write_sample(seen, index, sample);
+    return true;
+}
+
+void spectrum_hop(rtxStatus_t *st)
+{
+    ensure_lock();
+    for (uint8_t i = 0; i < SPECTRUM_HOPS_PER_CALL; i++)
+    {
+        if (!hop_one(st))
+            break;
+    }
 }
 
 uint8_t spectrum_wf_rows(void)
@@ -743,4 +780,5 @@ void spectrum_park(rtxStatus_t *st)
     st->opMode = spectrum_rx_mode();
     radio_enableRx();
     st->opStatus = RX;
+    tuned_valid = false;
 }

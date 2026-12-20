@@ -73,6 +73,8 @@ static enum opstatus radioStatus; // Current operating status
 static volatile int32_t rxOffset;
 static enum opmode radioMode; // Current operating mode
 static bool toneBurstOn;          // FM tone burst being sent
+static enum opmode rxTunedMode;   // radioMode at the last radio_enableRx()
+static bool rxTunedUhf;           // UHF LNA chosen by that enableRx()
 static freq_t lastTxFrequency;    // TX frequency set up last
 
 /* Manual AM gain index, kept for AM. Index 0 is the most sensitive step. */
@@ -543,6 +545,30 @@ void radio_enableRx()
 
     bk4819_rx_on(&c62_bk4819);
     radioStatus = RX;
+    rxTunedMode = radioMode;
+    rxTunedUhf = config->rxFrequency >= C62_LNA_SPLIT_HZ;
+}
+
+/*
+ * Spectrum sweep: only the synthesizer is rewritten (REG_38/39, then the
+ * VCO supply and the REG_30 RX enable through bk4819_set_freq()). The
+ * switches, filter and mode set by the last radio_enableRx() stay, so
+ * this needs RX in the same mode on the same LNA; else enableRx in full.
+ */
+bool radio_tuneRxFast(void)
+{
+    bool uhf = config->rxFrequency >= C62_LNA_SPLIT_HZ;
+    int64_t tune = (int64_t) config->rxFrequency + rxOffset;
+
+    if (radioStatus != RX || toneBurstOn || rxTunedMode != radioMode ||
+        uhf != rxTunedUhf)
+        return false;
+    if (radioMode == OPMODE_LSB)
+        tune -= 3000;
+    if (tune < 0)
+        tune = 0;
+    bk4819_set_freq(&c62_bk4819, (uint32_t) tune);
+    return true;
 }
 
 /*

@@ -30,6 +30,19 @@ extern "C" {
  */
 #define SPECTRUM_SETTLE_MS 5
 
+/**
+ * Settling time after a fast retune (radio_tuneRxFast()), in
+ * microseconds: the synthesizer alone is rewritten. The UV-K5 spectrum
+ * firmwares read the BK4819 RSSI about 3 ms after a hop.
+ */
+#define SPECTRUM_FAST_SETTLE_US 3000
+
+/**
+ * Bins measured per spectrum_hop() call at most. The keys stay served:
+ * the sweep stops at once on hold, stop or a new centre.
+ */
+#define SPECTRUM_HOPS_PER_CALL 8
+
 /** Waterfall history, in sweeps: enough for the whole screen height. */
 #define SPECTRUM_WF_ROWS 112
 
