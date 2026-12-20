@@ -4232,6 +4232,93 @@ static void _ui_spectrumNamedTop(const char *name, freq_t center)
               TEXT_ALIGN_LEFT, color_white, "%s", mhz);
 }
 
+/*
+ * Fade of the bars: a column follows a stronger level at once and sinks
+ * back slowly, SPEC_FADE_DB_PER_S, so a channel with traffic keeps
+ * glowing between its words while the noise stays down. Display only:
+ * the sweep, the peaks and the waterfall are not changed.
+ */
+#define SPEC_FADE_DB_PER_S 12
+
+static int16_t spec_fade[SPECTRUM_BINS_MAX];
+static long long spec_fade_tick;
+static freq_t spec_fade_center;
+static freq_t spec_fade_step;
+static uint8_t spec_fade_n;
+static uint32_t spec_fade_starts;
+
+static void _ui_spectrumFade(const int16_t *live, uint8_t n)
+{
+    long long now = getTick();
+    freq_t center = spectrum_get_center();
+    freq_t step = spectrum_get_step();
+    uint32_t starts = spectrum_starts();
+    bool reset = n != spec_fade_n || center != spec_fade_center ||
+                 step != spec_fade_step || starts != spec_fade_starts;
+    long long dt = now - spec_fade_tick;
+    int16_t drop;
+
+    if (dt < 0 || dt > 2000)
+        dt = 0;
+    /* Whole dB only: the rest waits for the next frame. */
+    drop = (int16_t)(dt * SPEC_FADE_DB_PER_S / 1000);
+    if (drop > 0 || reset)
+        spec_fade_tick = now;
+    for (uint8_t i = 0; i < n; i++)
+    {
+        if (reset || live[i] >= spec_fade[i] - drop)
+            spec_fade[i] = live[i];
+        else
+            spec_fade[i] = (int16_t)(spec_fade[i] - drop);
+    }
+    spec_fade_n = n;
+    spec_fade_center = center;
+    spec_fade_step = step;
+    spec_fade_starts = starts;
+}
+
+/* Noise level of the sweep: the median of the columns, 1 dB buckets. */
+static int16_t _ui_spectrumNoise(const int16_t *live, uint8_t n)
+{
+    static uint8_t hist[SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM + 1];
+    uint16_t seen = 0;
+
+    memset(hist, 0, sizeof(hist));
+    for (uint8_t i = 0; i < n; i++)
+    {
+        int v = live[i];
+
+        if (v < SPECTRUM_FLOOR_DBM)
+            v = SPECTRUM_FLOOR_DBM;
+        if (v > SPECTRUM_CEIL_DBM)
+            v = SPECTRUM_CEIL_DBM;
+        if (hist[v - SPECTRUM_FLOOR_DBM] < 255)
+            hist[v - SPECTRUM_FLOOR_DBM]++;
+    }
+    for (uint16_t b = 0; b < sizeof(hist); b++)
+    {
+        seen += hist[b];
+        if (seen * 2 >= n)
+            return (int16_t)(SPECTRUM_FLOOR_DBM + b);
+    }
+    return SPECTRUM_FLOOR_DBM;
+}
+
+/*
+ * Colour of a column by its level above the noise, in the waterfall
+ * colours: noise blue, then cyan, yellow, red at 25 dB and more.
+ */
+static color_t _ui_spectrumBarColour(int16_t dbm, int16_t noise)
+{
+    int d = dbm - noise;
+
+    if (d < 0)
+        d = 0;
+    if (d > 25)
+        d = 25;
+    return _ui_wfColour((uint8_t)(64 + d * 191 / 25));
+}
+
 /* Spectrum bars of the columns, bottom at top + h. */
 static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
                              uint8_t n, uint16_t x0, uint16_t bar_w,
@@ -4240,7 +4327,9 @@ static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
                              bool sqrt_scale)
 {
     uint8_t mid = (uint8_t)(n / 2);
+    int16_t noise = _ui_spectrumNoise(live, n);
 
+    _ui_spectrumFade(live, n);
     for (uint8_t i = 0; i < n; i++)
     {
         uint16_t ph = sqrt_scale
@@ -4249,8 +4338,11 @@ static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
         uint16_t lh = sqrt_scale
                           ? _ui_rssi_px_sqrt(live[i], h, floor, range)
                           : _ui_rssi_px(live[i], h, floor, range);
+        uint16_t fh = sqrt_scale
+                          ? _ui_rssi_px_sqrt(spec_fade[i], h, floor, range)
+                          : _ui_rssi_px(spec_fade[i], h, floor, range);
         point_t origin;
-        color_t live_col = color_white;
+        color_t live_col = _ui_spectrumBarColour(live[i], noise);
 
         /*
          * Colour the bar itself: yellow = tuned centre, green = scan
@@ -4266,6 +4358,17 @@ static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
         {
             origin.y = (int16_t)(top + h - ph);
             gfx_drawRect(origin, bar_w, ph, color_grey, true);
+        }
+        if (fh > lh)
+        {
+            /* The fading level, in its colour at half brightness. */
+            color_t fc = _ui_spectrumBarColour(spec_fade[i], noise);
+
+            fc.r = (uint8_t)(fc.r / 2);
+            fc.g = (uint8_t)(fc.g / 2);
+            fc.b = (uint8_t)(fc.b / 2);
+            origin.y = (int16_t)(top + h - fh);
+            gfx_drawRect(origin, bar_w, (uint16_t)(fh - lh), fc, true);
         }
         if (lh > 0)
         {
