@@ -5,7 +5,7 @@
  */
 
 /*
- * Transmit side of dv_link (D-STAR, dPMR, C4FM) checked the way the far
+ * Transmit side of dv_link (D-STAR, dPMR, C4FM, DMR) checked the way the far
  * end sees it: the samples dv_link_tx() makes, through a model of the
  * radio (a 40 Hz high-pass, as the C62 audio path has), into receivers
  * written here after the references the hotspot and dsd-fme use:
@@ -33,6 +33,7 @@
 extern "C" {
 #include "core/dsp.h"
 #include "core/dv_config.h"
+#include "protocols/DMR/dmr.h"
 #include "protocols/DPMR/dpmr.h"
 #include "protocols/YSF/ysf.h"
 #include "protocols/dv/gmsk.h"
@@ -570,5 +571,75 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
         REQUIRE(fis[fis.size() - 1] == YSF_FI_TERMINATOR);
         REQUIRE(fis[fis.size() - 2] == YSF_FI_TERMINATOR);
         REQUIRE(fis[fis.size() - 3] == YSF_FI_COMMUNICATION);
+    }
+}
+
+/* --- DMR ------------------------------------------------------------ */
+
+/* A call on the channel's timeslot: 0 TS1, 1 TS2; -1 a channel never set */
+static std::vector<int16_t> dmr_call(int slot)
+{
+    std::vector<int16_t> x;
+    int16_t out[1024];
+    rtxStatus_t st;
+
+    memset(&st, 0, sizeof(st));
+    dv_config_defaults(&st.dv, "F4ABC");
+    st.dv.nxdn_96 = (slot < 0) ? 0 : (uint8_t) (0x80 | (slot ? 0 : 0x20));
+    dv_link_reset(DV_KIND_DMR, 4800);
+    for (int c = 0; c < 40; c++) {
+        size_t n = dv_link_tx(NULL, out, 1024, &st);
+        x.insert(x.end(), out, out + n);
+    }
+    dv_link_end();
+    for (int c = 0; c < 12 && !dv_link_finished(); c++) {
+        size_t n = dv_link_tx(NULL, out, 1024, &st);
+        x.insert(x.end(), out, out + n);
+    }
+    size_t n = dv_link_tx_flush(out, 64);
+    x.insert(x.end(), out, out + n);
+    x.resize(x.size() + silent_tail, 0);
+    return x;
+}
+
+/* Where a sync word stands in the dibits, with at most 3 dibits wrong */
+static unsigned dmr_syncs(const std::vector<uint8_t> &d, int type)
+{
+    uint8_t burst[DMR_BURST_BITS] = { 0 };
+    unsigned hits = 0;
+
+    dmr_sync_put(burst, type);
+    for (size_t k = 0; k + 24 <= d.size(); k++) {
+        unsigned bad = 0;
+
+        for (int i = 0; i < 24; i++)
+            bad += d[k + i] != (burst[108 + 2 * i] << 1 | burst[109 + 2 * i]);
+        hits += bad <= 3;
+    }
+    return hits;
+}
+
+/*
+ * digiham (OpenWebRX) knows the base station and mobile syncs only: with
+ * the direct-mode TS2 syncs it stayed silent. MMDVM hotspots take the
+ * mobile ones. TS1 can only be said by its direct-mode syncs.
+ */
+TEST_CASE("DMR transmit uses the mobile syncs on TS2", "[dmr][tx]")
+{
+    for (int slot = -1; slot <= 1; slot++) {
+        Rx4fsk rx = receive(radio_path(dmr_call(slot)), 4800);
+        const bool ts1 = slot == 0;
+        const int data = ts1 ? DMR_SYNC_TS1_DATA : DMR_SYNC_MS_DATA;
+        const int voice = ts1 ? DMR_SYNC_TS1_VOICE : DMR_SYNC_MS_VOICE;
+
+        INFO("slot " << slot << " eye rms " << rx.eye_rms);
+        REQUIRE(rx.eye_rms < 0.2);
+        /* Three headers and two terminators, one voice sync in six */
+        REQUIRE(dmr_syncs(rx.dibits, data) == 5);
+        REQUIRE(dmr_syncs(rx.dibits, voice) >= 6);
+        REQUIRE(dmr_syncs(rx.dibits, DMR_SYNC_TS2_DATA) == 0);
+        REQUIRE(dmr_syncs(rx.dibits, DMR_SYNC_TS2_VOICE) == 0);
+        REQUIRE(dmr_syncs(rx.dibits, ts1 ? DMR_SYNC_MS_DATA
+                                         : DMR_SYNC_TS1_DATA) == 0);
     }
 }
