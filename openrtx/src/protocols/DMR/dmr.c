@@ -89,6 +89,18 @@ int dmr_cach_slot(const uint8_t *d)
     return (int) tc;
 }
 
+void dmr_cach_put(uint8_t *d, int slot)
+{
+    /* AT busy, TC, LCSS 0, Hamming(7,4) parity: high bits all */
+    static const uint8_t pos[7] = { 0, 2, 4, 6, 7, 9, 11 };
+    const unsigned tc = slot ? 1u : 0u;
+    const unsigned tact[7] = { 1u, tc, 0u, 0u, 1u ^ tc, tc, 1u ^ tc };
+    unsigned i;
+
+    for (i = 0; i < 7; i++)
+        d[pos[i]] = (uint8_t) ((d[pos[i]] & 1u) | (tact[i] << 1));
+}
+
 void dmr_dibits_to_bits(const uint8_t *d, size_t ndibits, uint8_t *bits)
 {
     size_t i;

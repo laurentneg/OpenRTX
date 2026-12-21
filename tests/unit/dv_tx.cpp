@@ -542,6 +542,7 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
         unsigned good = 0;
         size_t k = 0;
         std::vector<int> fis;
+        unsigned comm = 0;
 
         while (k + YSF_FRAME_DIBITS <= rx.dibits.size()) {
             uint8_t by[YSF_FRAME_BYTES];
@@ -560,6 +561,8 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
             if (ysf_frame_decode(by, &f, d, d2, &dl)) {
                 good++;
                 fis.push_back(f.fi);
+                if (f.fi == YSF_FI_COMMUNICATION)
+                    comm++;
             }
             k += YSF_FRAME_DIBITS;
         }
@@ -571,6 +574,8 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
         REQUIRE(fis[fis.size() - 1] == YSF_FI_TERMINATOR);
         REQUIRE(fis[fis.size() - 2] == YSF_FI_TERMINATOR);
         REQUIRE(fis[fis.size() - 3] == YSF_FI_COMMUNICATION);
+        /* 30 calls: 2 headers, 28 frames, then one of silence */
+        REQUIRE(comm == 29);
     }
 }
 
@@ -621,25 +626,71 @@ static unsigned dmr_syncs(const std::vector<uint8_t> &d, int type)
 
 /*
  * digiham (OpenWebRX) knows the base station and mobile syncs only: with
- * the direct-mode TS2 syncs it stayed silent. MMDVM hotspots take the
- * mobile ones. TS1 can only be said by its direct-mode syncs.
+ * the direct-mode syncs it stayed silent. MMDVM hotspots take the mobile
+ * and the direct-mode TS2 ones: none may go out on TS1.
  */
 TEST_CASE("DMR transmit uses the mobile syncs on TS2", "[dmr][tx]")
 {
-    for (int slot = -1; slot <= 1; slot++) {
+    for (int slot : { -1, 1 }) {
         Rx4fsk rx = receive(radio_path(dmr_call(slot)), 4800);
-        const bool ts1 = slot == 0;
-        const int data = ts1 ? DMR_SYNC_TS1_DATA : DMR_SYNC_MS_DATA;
-        const int voice = ts1 ? DMR_SYNC_TS1_VOICE : DMR_SYNC_MS_VOICE;
 
         INFO("slot " << slot << " eye rms " << rx.eye_rms);
         REQUIRE(rx.eye_rms < 0.2);
         /* Three headers and two terminators, one voice sync in six */
-        REQUIRE(dmr_syncs(rx.dibits, data) == 5);
-        REQUIRE(dmr_syncs(rx.dibits, voice) >= 6);
-        REQUIRE(dmr_syncs(rx.dibits, DMR_SYNC_TS2_DATA) == 0);
-        REQUIRE(dmr_syncs(rx.dibits, DMR_SYNC_TS2_VOICE) == 0);
-        REQUIRE(dmr_syncs(rx.dibits, ts1 ? DMR_SYNC_MS_DATA
-                                         : DMR_SYNC_TS1_DATA) == 0);
+        REQUIRE(dmr_syncs(rx.dibits, DMR_SYNC_MS_DATA) == 5);
+        REQUIRE(dmr_syncs(rx.dibits, DMR_SYNC_MS_VOICE) == 7);
+        for (int t : { DMR_SYNC_TS1_DATA, DMR_SYNC_TS1_VOICE,
+                       DMR_SYNC_TS2_DATA, DMR_SYNC_TS2_VOICE,
+                       DMR_SYNC_BS_DATA, DMR_SYNC_BS_VOICE })
+            REQUIRE(dmr_syncs(rx.dibits, t) == 0);
     }
+}
+
+TEST_CASE("DMR transmit on TS1 can be followed by digiham", "[dmr][tx]")
+{
+    Rx4fsk rx = receive(radio_path(dmr_call(0)), 4800);
+    const std::vector<uint8_t> &d = rx.dibits;
+
+    INFO("eye rms " << rx.eye_rms);
+    REQUIRE(rx.eye_rms < 0.2);
+    REQUIRE(dmr_syncs(d, DMR_SYNC_TS1_DATA) == 5);
+    /* Superframes 0 and 4 of 0..5 carry the repeater's voice sync */
+    REQUIRE(dmr_syncs(d, DMR_SYNC_TS1_VOICE) == 4);
+    REQUIRE(dmr_syncs(d, DMR_SYNC_BS_VOICE) == 2);
+    /* TS2: an idle burst every frame, the last one cut by the tail */
+    REQUIRE(dmr_syncs(d, DMR_SYNC_BS_DATA) >= 45);
+    for (int t : { DMR_SYNC_MS_DATA, DMR_SYNC_MS_VOICE, DMR_SYNC_TS2_DATA,
+                   DMR_SYNC_TS2_VOICE })
+        REQUIRE(dmr_syncs(d, t) == 0);
+
+    /* Slot numbers before the bursts: TS1 for voice, TS2 for idle */
+    uint8_t voice[DMR_BURST_BITS] = { 0 };
+    uint8_t idle[DMR_BURST_BITS] = { 0 };
+    unsigned seen[2] = { 0, 0 };
+    unsigned named = 0;
+
+    dmr_sync_put(voice, DMR_SYNC_BS_VOICE);
+    dmr_sync_put(idle, DMR_SYNC_BS_DATA);
+    for (size_t k = 66; k + 24 <= d.size(); k++) {
+        unsigned bad_v = 0;
+        unsigned bad_i = 0;
+
+        for (int i = 0; i < 24; i++) {
+            bad_v += d[k + i] != (voice[108 + 2 * i] << 1
+                                  | voice[109 + 2 * i]);
+            bad_i += d[k + i] != (idle[108 + 2 * i] << 1 | idle[109 + 2 * i]);
+        }
+        if (bad_v == 0) {
+            seen[0]++;
+            REQUIRE(dmr_cach_slot(&d[k - 66]) == 0);
+        }
+        if (bad_i == 0) {
+            seen[1]++;
+            named += dmr_cach_slot(&d[k - 66]) == 0;
+        }
+    }
+    /* The first terminator; the first header has no symbols before it */
+    REQUIRE(named == 1);
+    REQUIRE(seen[0] == 2);
+    REQUIRE(seen[1] == dmr_syncs(d, DMR_SYNC_BS_DATA) - 1);
 }

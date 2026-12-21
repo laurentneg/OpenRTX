@@ -334,6 +334,7 @@ static int16_t ysf_mic[5][160];
 static int ysf_mic_n;
 static int ysf_closing;
 static int ysf_done;    /* terminator frames sent */
+static int ysf_quieted; /* the silent frame before them is sent */
 /*
  * Two terminator frames. digiham (OpenWebRX) keeps playing the frames
  * that follow as voice of the last decoded FICH for up to 12 frames
@@ -1600,6 +1601,9 @@ static int      dmr_term_left;
 static int      dmr_closing;
 static int      dmr_done;
 static int      dmr_tx_n;     /* voice burst A..F of the next frame */
+static unsigned dmr_tx_sf;    /* voice superframes sent */
+/* What goes out on TS2 during a call on TS1, see dmr_tx() */
+static uint8_t  dmr_tx_idle[DMR_BURST_DIBITS];
 static uint8_t  dmr_frag[4][32];
 static int dmr_prime_one(void);
 
@@ -2350,6 +2354,7 @@ void dv_link_reset(int new_kind, int rate)
     ysf_mic_n = 0;
     ysf_closing = 0;
     ysf_done = 0;
+    ysf_quieted = 0;
     ysf_fn = 0;
     ysf_narrow_applied = -1;
     ysf_hold_n = 0;
@@ -3949,7 +3954,21 @@ static const uint8_t dmr_fill[39] = {
     0xA4, 0xA5, 0xAD, 0xA2, 0xF1, 0x35, 0xB5, 0x3C, 0x1E
 };
 
-static size_t dmr_send(const uint8_t *burst, int16_t *out, size_t cap)
+/* A repeater's idle burst (ETSI TS 102 361-1, the idle message) */
+static void dmr_idle_build(uint8_t cc)
+{
+    static const uint8_t info[12] = { 0xFF, 0x83, 0xDF, 0x17, 0x32, 0x09,
+                                      0x4E, 0xD1, 0xE7, 0xCD, 0x8A, 0x91 };
+    uint8_t burst[DMR_BURST_BITS] = { 0 };
+
+    dmr_bptc_put(burst, info);
+    dmr_slot_type_put(burst, cc, DMR_DT_IDLE);
+    dmr_sync_put(burst, DMR_SYNC_BS_DATA);
+    dmr_bits_to_dibits(burst, DMR_BURST_DIBITS, dmr_tx_idle);
+}
+
+static size_t dmr_send(const uint8_t *burst, int slot, int16_t *out,
+                       size_t cap)
 {
     uint8_t d[DMR_FRAME_DIBITS];
     size_t w = 0;
@@ -3959,6 +3978,13 @@ static size_t dmr_send(const uint8_t *burst, int16_t *out, size_t cap)
     for (i = 0; i < 156; i++)
         d[DMR_BURST_DIBITS + i] =
             (uint8_t) ((dmr_fill[i >> 2] >> (6 - 2 * (i & 3))) & 3u);
+    if (slot == 0) {
+        /* TS2 as a repeater with no call there: see dmr_tx() */
+        memcpy(d + DMR_BURST_DIBITS + DMR_CACH_DIBITS, dmr_tx_idle,
+               sizeof(dmr_tx_idle));
+        dmr_cach_put(d + DMR_BURST_DIBITS, 1);
+        dmr_cach_put(d + DMR_FRAME_DIBITS - DMR_CACH_DIBITS, 0);
+    }
     for (i = 0; i < DMR_FRAME_DIBITS && w + 4 <= cap; i++)
         w += ysf_mod_dibit(&dmr_txm, d[i], out + w);
     return w;
@@ -3968,10 +3994,15 @@ static size_t dmr_send(const uint8_t *burst, int16_t *out, size_t cap)
  * A call as a radio in direct mode sends it. On TS2 (the default), the
  * mobile syncs: MMDVM hotspots take them, other radios show them as TS2,
  * and digiham (OpenWebRX) knows no direct-mode sync at all. On TS1, the
- * direct-mode TS1 syncs, the only ones that say TS1. Then three
- * voice LC headers, voice superframes (sync in
- * burst A, EMB and the embedded LC in B to E, null in F), and two
- * terminators.
+ * direct-mode TS1 syncs, the only ones that say TS1, but for one voice
+ * sync in four, a repeater's, with slot numbers before the bursts and
+ * idle bursts on TS2: digiham needs one voice sync it knows to open, then
+ * follows the EMB as long as TS2 has a sync too. Receivers ride over a
+ * missed sync, and simplex hotspots, which leave TS1 alone, do not take
+ * the repeater's either.
+ * Three voice LC headers, voice superframes (sync in burst A, EMB and the
+ * embedded LC in B to E, null in F), and two terminators; on TS1 one more
+ * header and terminator, first, with the repeater's sync.
  */
 static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
 {
@@ -3987,9 +4018,11 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
     memset(burst, 0, sizeof(burst));
     if (!header_sent) {
         header_sent = 1;
-        dmr_hdr_left = 3;
-        dmr_term_left = 2;
+        dmr_hdr_left = (slot == 0) ? 4 : 3;
+        dmr_term_left = (slot == 0) ? 3 : 2;
         dmr_tx_n = 0;
+        dmr_tx_sf = 0;
+        dmr_idle_build(cc);
         dmr_emb_lc_build(&lc, dmr_frag);
     }
     if (dmr_hdr_left > 0 || (dmr_closing && dmr_tx_n == 0)) {
@@ -4014,8 +4047,15 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_bptc_put(burst, info);
         dmr_slot_type_put(burst, cc, term ? DMR_DT_TERMINATOR
                                           : DMR_DT_LC_HEADER);
-        dmr_sync_put(burst, slot == 0 ? DMR_SYNC_TS1_DATA : DMR_SYNC_MS_DATA);
-        return dmr_send(burst, out, cap);
+        int sync = DMR_SYNC_MS_DATA;
+
+        /* On TS1 one more of each, first, with the repeater's sync */
+        if (slot == 0)
+            sync = (term ? dmr_term_left == 2 : dmr_hdr_left == 3)
+                       ? DMR_SYNC_BS_DATA
+                       : DMR_SYNC_TS1_DATA;
+        dmr_sync_put(burst, sync);
+        return dmr_send(burst, slot, out, cap);
     }
     /*
      * Voice. A superframe is finished before the terminator, so the
@@ -4040,8 +4080,13 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_voice_put(burst, ambe);
     }
     if (dmr_tx_n == 0) {
-        dmr_sync_put(burst,
-                     slot == 0 ? DMR_SYNC_TS1_VOICE : DMR_SYNC_MS_VOICE);
+        int sync = DMR_SYNC_MS_VOICE;
+
+        if (slot == 0)
+            sync = (dmr_tx_sf % 4 == 0) ? DMR_SYNC_BS_VOICE
+                                        : DMR_SYNC_TS1_VOICE;
+        dmr_sync_put(burst, sync);
+        dmr_tx_sf++;
     } else if (dmr_tx_n <= 4) {
         static const uint8_t lcss[4] = { 1, 3, 3, 2 };
 
@@ -4052,7 +4097,7 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_emb_frag_put(burst, NULL);
     }
     dmr_tx_n = (dmr_tx_n + 1) % 6;
-    return dmr_send(burst, out, cap);
+    return dmr_send(burst, slot, out, cap);
 }
 #endif
 
@@ -4569,7 +4614,14 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         fich.ft = 6;
         fich.bn = 0;
         fich.bt = 0;
-        if (ysf_closing) {
+        /*
+         * After the voice, one frame of silence before the terminators:
+         * a terminator plays nothing, so the receiver's voice stopped
+         * dead in the middle of a sound, heard as a click at each end.
+         * The other modes run on in silence to the end of their
+         * superframe.
+         */
+        if (ysf_closing && (ysf_quieted || !ysf_hdr_done)) {
             if (ysf_done >= YSF_TC_FRAMES)
                 return 0;
             fich.fi = YSF_FI_TERMINATOR;
@@ -4625,7 +4677,11 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         pthread_mutex_lock(&enc_lock);
         /* Console stats: one C4FM frame counts as a superframe. */
         st_tx_sf++;
-        if (ysf_voice_ready) {
+        if (ysf_closing) {
+            pthread_mutex_unlock(&enc_lock);
+            ysf_put_silence(packed, fich.dt);
+            ysf_quieted = 1;
+        } else if (ysf_voice_ready) {
             ysf_apply(packed, fich.dt);
             ysf_voice_ready = 0;
             pthread_mutex_unlock(&enc_lock);
