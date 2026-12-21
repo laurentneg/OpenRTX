@@ -152,6 +152,30 @@ static void announceMenuItemIfNeeded(char* name, char* value, bool editMode)
     vp_play();
 }
 
+/* Whether a text takes one line from w pixels before the right edge. */
+static bool _ui_textFits(const char *buf, fontSize_t fs, uint16_t w)
+{
+    /* gfx_getTextWidth stops counting at the screen width: measure lines. */
+    uint16_t x0 = (w < CONFIG_SCREEN_WIDTH)
+                ? (uint16_t)(CONFIG_SCREEN_WIDTH - w) : 0;
+
+    return gfx_measureText(fs, buf, x0, CONFIG_SCREEN_WIDTH, SIZE_MAX)
+           <= gfx_measureText(fs, "", x0, CONFIG_SCREEN_WIDTH, SIZE_MAX);
+}
+
+void ui_fitText(char *buf, fontSize_t fs, uint16_t w)
+{
+    size_t n = strlen(buf);
+
+    if (_ui_textFits(buf, fs, w))
+        return;
+    while (n > 0 && !_ui_textFits(buf, fs, w))
+        buf[--n] = '\0';
+    // No dangling blank at the cut
+    while (n > 0 && buf[n - 1] == ' ')
+        buf[--n] = '\0';
+}
+
 void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index))
 {
     point_t pos = layout.line1_pos;
@@ -177,8 +201,10 @@ void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_
                                               layout.menu_h, false);
                 announceMenuItemIfNeeded(entry_buf, NULL, false);
             }
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, "%s",
-                      entry_buf);
+            // A long channel label would wrap over the next row
+            ui_fitText(entry_buf, layout.menu_font,
+                       (uint16_t)(CONFIG_SCREEN_WIDTH - 1 - pos.x));
+            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
             pos.y += layout.menu_h;
         }
     }
@@ -227,10 +253,30 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
                                              ui_state->edit_mode);
                 }
             }
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, "%s",
-                      entry_buf);
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_RIGHT, text_color, "%s",
-                      value_buf);
+            // The value gets the room the name leaves, nothing overlaps
+            {
+                uint16_t room = (uint16_t)(CONFIG_SCREEN_WIDTH - 1 - pos.x);
+                uint16_t ew;
+
+                ui_fitText(entry_buf, layout.menu_font, room);
+                ew = (uint16_t)(gfx_getTextWidth(layout.menu_font, entry_buf)
+                                + 6);
+                room = (room > ew) ? (uint16_t)(room - ew) : 0;
+                // Typing: keep the end, where the next letter goes
+                if ((item + scroll == selected) && ui_state->edit_mode)
+                {
+                    size_t n = strlen(value_buf);
+
+                    // Drop letters at the front until the rest fits
+                    while (n > 1 &&
+                           !_ui_textFits(value_buf, layout.menu_font, room))
+                        memmove(value_buf, value_buf + 1, n--);
+                }
+                else
+                    ui_fitText(value_buf, layout.menu_font, room);
+            }
+            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
+            gfx_print(pos, layout.menu_font, TEXT_ALIGN_RIGHT, text_color, value_buf);
             pos.y += layout.menu_h;
         }
     }
