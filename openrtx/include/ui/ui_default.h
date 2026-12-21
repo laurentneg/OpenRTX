@@ -448,6 +448,7 @@ typedef struct ui_state_t
     uint16_t spec_mem_count;
     uint16_t spec_mem_pos;
     char spec_mem_name[CPS_STR_SIZE];
+    bool spec_sql_edit;                /* * : squelch bar being set */
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;
 #endif // UI_NO_KEYBOARD

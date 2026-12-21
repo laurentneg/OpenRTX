@@ -140,7 +140,8 @@ typedef struct
              p25HideEnc    : 1,   // encrypted calls not shown/played
              p25Listed     : 1,   // trunked: only listed talkgroups
              spectrum_view : 2,   // spec_view_t: spectrum, waterfall, both
-             _p25Reserved  : 3;
+             specSqlOn     : 1,   // spectrum squelch bar shown, stops the sweep
+             _p25Reserved  : 2;
     /*
      * Transmit frequency correction, every mode, in 10 Hz steps
      * (Settings > Radio > TX Freq Corr). It moves the transmitter only,
@@ -163,6 +164,11 @@ typedef struct
      */
     int8_t   micGain;
     int8_t   micGainDig;
+    /*
+     * Spectrum squelch bar, dBm (specSqlOn: in use). Appended: older
+     * saves read 0, sanitised to SPECTRUM_SQL_DEFAULT_DBM at boot.
+     */
+    int8_t   specSql;
 }
 __attribute__((packed)) settings_t;
 

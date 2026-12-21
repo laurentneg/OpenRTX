@@ -423,6 +423,14 @@ static bool enter_armed = false;
 static uint32_t  spec_fkey = 0;        /* KEY_4, KEY_6 or 0 */
 static bool      spec_fkey_long = false;
 static long long spec_fkey_tick = 0;
+/*
+ * Squelch bar of the spectrum: * short sets it (Up/Down 1 dB, 2/8
+ * 5 dB, # removes it, *, OK or Esc done), * long shows or hides it.
+ * The setting closes by itself SPEC_SQL_EDIT_MS after the last key.
+ */
+#define SPEC_SQL_EDIT_MS 6000
+static bool spec_star_armed = false;
+static long long spec_sql_tick = 0;
 static bool layout_ready = false;
 static bool redraw_needed = true;
 /*
@@ -4855,6 +4863,61 @@ static void _ui_specMemName(void)
                   "%s", ch.name);
 }
 
+/* Squelch bar level kept in the settings, in dBm. */
+static int16_t _ui_specSqlLevel(void)
+{
+    int16_t v = state.settings.specSql;
+
+    if (v < SPECTRUM_FLOOR_DBM || v > SPECTRUM_CEIL_DBM)
+        v = SPECTRUM_SQL_DEFAULT_DBM;
+    return v;
+}
+
+/* Give the sweep the squelch bar of the settings, after every start. */
+static void _ui_specSqlApply(void)
+{
+    spectrum_set_sql(state.settings.specSqlOn ? _ui_specSqlLevel() : 0);
+}
+
+/* Move the squelch bar by some dB, within the bar scale. */
+static void _ui_specSqlMove(int db)
+{
+    int v = _ui_specSqlLevel() + db;
+
+    if (v < SPECTRUM_FLOOR_DBM)
+        v = SPECTRUM_FLOOR_DBM;
+    if (v > SPECTRUM_CEIL_DBM)
+        v = SPECTRUM_CEIL_DBM;
+    state.settings.specSql = (int8_t)v;
+    state.settings.specSqlOn = 1;
+    _ui_specSqlApply();
+}
+
+/*
+ * Mode of each column of the memory spectrum, as _ui_specMemColumns
+ * lays them out: the squelch bar listens to each channel in its mode.
+ */
+static void _ui_specMemModes(const freq_t *cols, uint8_t n)
+{
+    static uint8_t modes[SPECTRUM_BINS_MAX];
+    uint16_t total = ui_state.spec_mem_count;
+    int mid = n / 2;
+
+    for (int i = 0; i < n; i++)
+    {
+        int at;
+
+        modes[i] = OPMODE_FM;
+        if (cols[i] == 0 || total == 0)
+            continue;
+        at = ((int)ui_state.spec_mem_pos + i - mid) % (int)total;
+        if (at < 0)
+            at += total;
+        modes[i] = mem_list.mode[at];
+    }
+    spectrum_set_list_modes(modes, n);
+}
+
 /* Show the list from scratch (shift 0x7fff) or moved by a few columns. */
 static void _ui_specMemShow(bool start, int shift)
 {
@@ -4862,9 +4925,13 @@ static void _ui_specMemShow(bool start, int shift)
     uint8_t n = _ui_specMemColumns(cols);
 
     if (start)
+    {
         spectrum_start_list(cols, n);
+        _ui_specSqlApply();
+    }
     else
         spectrum_set_list(cols, n, shift);
+    _ui_specMemModes(cols, n);
     _ui_specMemName();
 }
 
@@ -4898,6 +4965,8 @@ static void _ui_enterSpectrum(void)
     key5_armed = false;
     spec_fkey = 0;
     spec_fkey_long = false;
+    spec_star_armed = false;
+    ui_state.spec_sql_edit = false;
     ui_state.spec_range_db = spec_ranges[0];
     ui_state.spec_mem = false;
     spec_orig_rx = dst->rx_frequency;
@@ -4932,6 +5001,7 @@ static void _ui_enterSpectrum(void)
         mem_list_all(&mem_list);
     _ui_spectrumNamesReset();
     spectrum_start(ch->rx_frequency, step, state.settings.spectrum_bins);
+    _ui_specSqlApply();
     state.ui_screen = MAIN_SPECTRUM;
 }
 
@@ -5081,6 +5151,7 @@ static void _ui_leaveSpectrum(bool *sync_rtx, bool keep)
 
     if (back != MAIN_VFO && back != MAIN_MEM)
         back = MAIN_VFO;
+    ui_state.spec_sql_edit = false;
     spectrum_stop();
     if (ui_state.spec_mem)
     {
@@ -5114,6 +5185,7 @@ static void _ui_resetSpectrum(void)
     }
     _ui_spectrum_setVfo(spec_orig_rx, spec_orig_tx);
     spectrum_start(spec_orig_rx, spec_orig_step, spec_orig_bins);
+    _ui_specSqlApply();
 }
 
 /* P1/P2: fewer or more columns, kept in the settings. */
@@ -9930,12 +10002,92 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                  */
                 if (msg.keys & KEY_F1)
                     f1Handled = true;
+                /*
+                 * * short: set the squelch bar, * long: show or hide it.
+                 * Short acts on release, so a long press does only its
+                 * own action.
+                 */
+                if (msg.long_press && msg.keys == KEY_STAR)
+                {
+                    spec_star_armed = false;
+                    ui_state.spec_sql_edit = false;
+                    state.settings.specSqlOn = !state.settings.specSqlOn;
+                    _ui_specSqlApply();
+                    break;
+                }
+                if (msg.keys == KEY_STAR)
+                {
+                    spec_star_armed = true;
+                    break;
+                }
+                if (spec_star_armed && !(msg.keys & KEY_STAR))
+                {
+                    spec_star_armed = false;
+                    if (msg.keys == 0)
+                    {
+                        ui_state.spec_sql_edit = !ui_state.spec_sql_edit;
+                        if (ui_state.spec_sql_edit &&
+                            !state.settings.specSqlOn)
+                            _ui_specSqlMove(0);
+                        spec_sql_tick = now;
+                        break;
+                    }
+                }
+                if (ui_state.spec_sql_edit && msg.keys != 0 &&
+                    !msg.long_press)
+                {
+                    int db = 0;
+
+                    spec_sql_tick = now;
+                    if (msg.keys & (KEY_3 | KEY_UP | KEY_RIGHT |
+                                    KNOB_RIGHT))
+                        db = 1;
+                    else if (msg.keys & (KEY_1 | KEY_DOWN | KEY_LEFT |
+                                         KNOB_LEFT))
+                        db = -1;
+                    else if (msg.keys & KEY_2)
+                        db = 5;
+                    else if (msg.keys & KEY_8)
+                        db = -5;
+                    if (db != 0)
+                    {
+                        _ui_specSqlMove(db);
+                        break;
+                    }
+                    if (msg.keys & KEY_HASH)
+                    {
+                        /* # removes the bar: back to the plain sweep. */
+                        state.settings.specSqlOn = 0;
+                        _ui_specSqlApply();
+                        ui_state.spec_sql_edit = false;
+                        break;
+                    }
+                    if (msg.keys & (KEY_ESC | KEY_ENTER))
+                    {
+                        ui_state.spec_sql_edit = false;
+                        break;
+                    }
+                    /* Any other key: done, and the key does its job. */
+                    ui_state.spec_sql_edit = false;
+                }
                 if (msg.keys & KEY_ESC)
                 {
                     _ui_leaveSpectrum(sync_rtx, false);
                 }
                 else if (msg.keys & KEY_ENTER)
                 {
+                    /*
+                     * Held by the squelch bar on another column: OK
+                     * keeps the frequency (or the channel) heard.
+                     */
+                    if (spectrum_is_auto_hold())
+                    {
+                        int k = (int)spectrum_hold_index() -
+                                (int)(spectrum_bin_count() / 2);
+
+                        if (k != 0)
+                            _ui_spectrumMove(k);
+                    }
                     _ui_leaveSpectrum(sync_rtx, true);
                 }
                 else if (msg.long_press)
@@ -10137,6 +10289,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             _ui_numCancel();
         else if (num_in.pending && (now - num_in.tick) >= NUM_ENTRY_MS)
             _ui_numGoto(sync_rtx);
+
+        /* Squelch bar setting closes by itself. */
+        if (state.ui_screen == MAIN_SPECTRUM && ui_state.spec_sql_edit &&
+            (now - spec_sql_tick) >= SPEC_SQL_EDIT_MS)
+            ui_state.spec_sql_edit = false;
 
         /* 4/6 held in the spectrum: repeat the jump. */
         if (state.ui_screen == MAIN_SPECTRUM && spec_fkey != 0 &&
