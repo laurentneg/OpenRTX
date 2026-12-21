@@ -485,6 +485,10 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
         sniprintf(buf, max_len, "%s", currentLanguage->micGain);
         return 0;
     }
+    if (index == R_MIC_GAIN_DIG) {
+        sniprintf(buf, max_len, "%s", currentLanguage->micGainDig);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -593,10 +597,14 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                       (long) tx_freq_corr_hz(last_state.settings.txFreqCorr));
             return 0;
         case R_MIC_GAIN:
+        case R_MIC_GAIN_DIG:
         {
-            int g = last_state.settings.micGain;
+            bool dig = (index == R_MIC_GAIN_DIG);
+            int g    = dig ? last_state.settings.micGainDig
+                           : last_state.settings.micGain;
 
-            if (g < MIC_GAIN_MIN_DB || g > MIC_GAIN_MAX_DB)
+            if (g < (dig ? MIC_GAIN_DIG_MIN_DB : MIC_GAIN_MIN_DB) ||
+                g > (dig ? MIC_GAIN_DIG_MAX_DB : MIC_GAIN_MAX_DB))
                 g = 0;
             if (g == 0)
                 sniprintf(buf, max_len, "0 dB");

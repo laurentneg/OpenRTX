@@ -52,19 +52,6 @@ void mic_agc_init(micAgc_t *agc);
  */
 void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n);
 
-/**
- * \brief As mic_agc_process(), aiming the speech peaks at another level
- * than MIC_AGC_TARGET (the microphone gain of the settings, see
- * core/mic_gain.h). A target above full scale is bent by the limiter.
- *
- * @param agc: state.
- * @param pcm: samples.
- * @param n: number of samples.
- * @param target: speech peak aimed at.
- */
-void mic_agc_process_target(micAgc_t *agc, int16_t *pcm, size_t n,
-                            int32_t target);
-
 #ifdef __cplusplus
 }
 #endif

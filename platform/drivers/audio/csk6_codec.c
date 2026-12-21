@@ -404,10 +404,10 @@ static void capture_frame(void)
         goto fail;
     const int16_t *samples = frame;
     /*
-     * FM transmit: the microphone straight to the BK4819, times the
-     * microphone gain of the settings (core/mic_gain.h). Untouched at
-     * 0 dB. The digital modes take theirs elsewhere (M17 in
-     * audio_codec.c, the others through the AGC in dv_io.c).
+     * FM transmit: the microphone straight to the BK4819, times Mic
+     * Gain FM of the settings (core/mic_gain.h). Untouched at 0 dB. The
+     * digital modes take Mic Gain Dig elsewhere (M17 in audio_codec.c,
+     * the others after the AGC in dv_io.c).
      */
     int32_t fm_mic_gain = mic_gain_q12(mic_gain_db());
 #ifdef C62_BASEBAND_DUMP

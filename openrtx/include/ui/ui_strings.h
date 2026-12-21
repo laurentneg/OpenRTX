@@ -166,6 +166,7 @@ typedef struct
     const char *specViewBoth;
     const char *txFreqCorr;
     const char *micGain;
+    const char *micGainDig;
 }
 stringsTable_t;
 

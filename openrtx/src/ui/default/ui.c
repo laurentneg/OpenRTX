@@ -245,7 +245,8 @@ const char *settings_radio_items[] =
     "Spectrum Jump",
     "Spec. View",
     "TX Freq Corr",
-    "Mic Gain",
+    "Mic Gain FM",
+    "Mic Gain Dig",
 };
 
 const char * settings_m17_items[] =
@@ -8216,11 +8217,20 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             break;
                         }
                         case R_MIC_GAIN:
+                        case R_MIC_GAIN_DIG:
                         {
                             /* 1 dB a press (held: repeated) */
-                            int g = state.settings.micGain;
+                            bool dig = (ui_state.menu_selected ==
+                                        R_MIC_GAIN_DIG);
+                            int8_t *set = dig ? &state.settings.micGainDig
+                                              : &state.settings.micGain;
+                            int lo = dig ? MIC_GAIN_DIG_MIN_DB
+                                         : MIC_GAIN_MIN_DB;
+                            int hi = dig ? MIC_GAIN_DIG_MAX_DB
+                                         : MIC_GAIN_MAX_DB;
+                            int g = *set;
 
-                            if (g < MIC_GAIN_MIN_DB || g > MIC_GAIN_MAX_DB)
+                            if (g < lo || g > hi)
                                 g = 0;
                             if (msg.keys & KEY_UP || msg.keys & KEY_RIGHT ||
                                 msg.keys & KNOB_RIGHT)
@@ -8229,13 +8239,13 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                      msg.keys & KEY_LEFT ||
                                      msg.keys & KNOB_LEFT)
                                 g--;
-                            if (g > MIC_GAIN_MAX_DB)
-                                g = MIC_GAIN_MAX_DB;
-                            if (g < MIC_GAIN_MIN_DB)
-                                g = MIC_GAIN_MIN_DB;
-                            if (g != state.settings.micGain)
+                            if (g > hi)
+                                g = hi;
+                            if (g < lo)
+                                g = lo;
+                            if (g != *set)
                             {
-                                state.settings.micGain = (int8_t) g;
+                                *set = (int8_t) g;
                                 *sync_rtx = true;
                             }
                             break;

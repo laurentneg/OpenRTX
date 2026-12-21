@@ -101,60 +101,94 @@ TEST_CASE("Mic gain saturates at full scale, never wraps", "[mic][gain]")
 
 TEST_CASE("Mic gain out of range counts as 0 dB", "[mic][gain]")
 {
-    REQUIRE(mic_gain_q12(MIC_GAIN_MAX_DB + 1) == MIC_GAIN_UNITY);
-    REQUIRE(mic_gain_q12(MIC_GAIN_MIN_DB - 1) == MIC_GAIN_UNITY);
+    REQUIRE(mic_gain_q12(13) == MIC_GAIN_UNITY);
+    REQUIRE(mic_gain_q12(-13) == MIC_GAIN_UNITY);
     REQUIRE(mic_gain_q12(-128) == MIC_GAIN_UNITY);
-    REQUIRE(mic_gain_agc_target(99) == MIC_AGC_TARGET);
 
     mic_gain_set_db(3);
     REQUIRE(mic_gain_db() == 3);
-    mic_gain_set_db(40);
+    mic_gain_set_db(MIC_GAIN_MAX_DB + 1);
     REQUIRE(mic_gain_db() == 0);
     mic_gain_set_db(MIC_GAIN_MIN_DB);
     REQUIRE(mic_gain_db() == MIC_GAIN_MIN_DB);
     mic_gain_set_db(0);
+
+    mic_gain_dig_set_db(MIC_GAIN_DIG_MAX_DB);
+    REQUIRE(mic_gain_dig_db() == MIC_GAIN_DIG_MAX_DB);
+    mic_gain_dig_set_db(MIC_GAIN_DIG_MAX_DB + 1);
+    REQUIRE(mic_gain_dig_db() == 0);
+    mic_gain_dig_set_db(MIC_GAIN_DIG_MIN_DB);
+    REQUIRE(mic_gain_dig_db() == MIC_GAIN_DIG_MIN_DB);
+    mic_gain_dig_set_db(0);
+    /* Independent of each other */
+    mic_gain_set_db(-4);
+    REQUIRE(mic_gain_dig_db() == 0);
+    mic_gain_set_db(0);
 }
 
-TEST_CASE("Mic gain 0 dB leaves the digital voice AGC bit for bit",
-          "[mic][gain][agc]")
+TEST_CASE("Mic Gain Dig 0 dB leaves the samples bit for bit", "[mic][gain]")
 {
-    REQUIRE(mic_gain_agc_target(0) == MIC_AGC_TARGET);
+    std::vector<int16_t> x(4000);
 
-    std::vector<int16_t> a = speech(8000 * 6, 3000, 3);
-    std::vector<int16_t> b = a;
-    micAgc_t s1, s2;
-
-    mic_agc_init(&s1);
-    mic_agc_init(&s2);
-    for (size_t i = 0; i + 160 <= a.size(); i += 160) {
-        mic_agc_process(&s1, &a[i], 160);
-        mic_agc_process_target(&s2, &b[i], 160, mic_gain_agc_target(0));
-        REQUIRE(s1.gain_q8 == s2.gain_q8);
-    }
-    REQUIRE(a == b);
+    srand(11);
+    for (auto &v : x)
+        v = (int16_t) ((rand() & 0xffff) - 32768);
+    x[0] = -32768;
+    x[1] = 32767;
+    std::vector<int16_t> y = x;
+    mic_gain_apply_soft(y.data(), y.size(), 0);
+    REQUIRE(y == x);
 }
 
-TEST_CASE("Digital voice AGC follows the mic gain", "[mic][gain][agc]")
+TEST_CASE("Mic Gain Dig soft limiter never clips nor wraps", "[mic][gain]")
+{
+    for (int db = 1; db <= MIC_GAIN_DIG_MAX_DB; db++) {
+        int32_t q = mic_gain_q12((int8_t) db);
+        int prev = -32768;
+
+        for (int s = -32768; s <= 32767; s++) {
+            int y = mic_gain_sample_soft((int16_t) s, q);
+
+            REQUIRE(y >= prev); /* monotonic */
+            REQUIRE((s >= 0) == (y >= 0));
+            REQUIRE(y <= 32767);
+            REQUIRE(y >= -32767);
+            prev = y;
+        }
+        /* Full scale in: bent below full scale out */
+        REQUIRE(mic_gain_sample_soft(32767, q) < 32767);
+    }
+    /* Linear below the knee: 1000 at +12 dB is ~3981 */
+    REQUIRE(mic_gain_sample_soft(1000, mic_gain_q12(12)) == 3980);
+    REQUIRE(mic_gain_sample_soft(-1000, mic_gain_q12(-12)) == -252);
+}
+
+/* Speech RMS after the AGC and Mic Gain Dig, settled, dB */
+static double dig_rms(int8_t db)
 {
     const size_t n = 8000 * 8;
-    int peaks[3];
-    const int8_t gains[3] = { MIC_GAIN_MIN_DB, 0, MIC_GAIN_MAX_DB };
+    std::vector<int16_t> x = speech(n, 3000, 5);
+    micAgc_t s;
+    double sum = 0;
 
-    for (int k = 0; k < 3; k++) {
-        std::vector<int16_t> x = speech(n, 3000, 5);
-        micAgc_t s;
-
-        mic_agc_init(&s);
-        for (size_t i = 0; i + 160 <= n; i += 160)
-            mic_agc_process_target(&s, &x[i], 160,
-                                   mic_gain_agc_target(gains[k]));
-        /* Settled: the last 4 s */
-        peaks[k] = peak_of(x, n / 2);
+    mic_agc_init(&s);
+    for (size_t i = 0; i + 160 <= n; i += 160) {
+        mic_agc_process(&s, &x[i], 160);
+        mic_gain_apply_soft(&x[i], 160, db);
     }
-    /* 0 dB: about -3 dBFS; -6 dB: 6 dB lower */
-    REQUIRE(std::fabs(20 * std::log10(peaks[0] / (double) peaks[1]) + 6)
-            < 1.0);
-    /* +6 dB: louder, bent below full scale by the limiter */
-    REQUIRE(peaks[2] > peaks[1]);
-    REQUIRE(peaks[2] < 32767);
+    for (size_t i = n / 2; i < n; i++)
+        sum += (double) x[i] * x[i];
+    return 10 * std::log10(sum / (n / 2));
+}
+
+TEST_CASE("Mic Gain Dig moves the level after the AGC", "[mic][gain][agc]")
+{
+    double ref = dig_rms(0);
+
+    /* The AGC does not undo it: about the dB asked, less above 0 dB
+     * where the limiter bends the peaks */
+    REQUIRE(std::fabs(dig_rms(-6) - ref + 6) < 0.5);
+    REQUIRE(std::fabs(dig_rms(-12) - ref + 12) < 0.5);
+    REQUIRE(dig_rms(6) - ref > 4.0);
+    REQUIRE(dig_rms(12) - ref > 6.0);
 }

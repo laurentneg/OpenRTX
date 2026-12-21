@@ -476,10 +476,11 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.txFreqCorr = (int16_t) tx_freq_corr_hz(set_snap.txFreqCorr);
 
             /*
-             * Microphone gain (Settings > Radio), read by the audio
-             * paths of every mode as they transmit (core/mic_gain.h).
+             * Microphone gains (Settings > Radio), FM and digital, read
+             * by the audio paths as they transmit (core/mic_gain.h).
              */
             mic_gain_set_db(set_snap.micGain);
+            mic_gain_dig_set_db(set_snap.micGainDig);
 
 
             /*
