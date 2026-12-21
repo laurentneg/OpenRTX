@@ -508,4 +508,14 @@ bool ui_modeHasSquelch(uint8_t mode);
  */
 bool ui_planLabel(const channel_t *ch, char *buf, size_t len);
 
+/**
+ * \brief Cut a text at its end until it fits a width, so that gfx_print
+ * does not wrap it onto the line below.
+ *
+ * @param buf: the text, shortened in place.
+ * @param fs: font it is printed with.
+ * @param w: room in pixels.
+ */
+void ui_fitText(char *buf, fontSize_t fs, uint16_t w);
+
 #endif /* UI_DEFAULT_H */

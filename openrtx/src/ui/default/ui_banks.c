@@ -212,6 +212,7 @@ void ui_drawBankChannels(void)
             snprintf(buf, sizeof(buf), "%03u %.16s", ch + 1, c.name);
         else
             snprintf(buf, sizeof(buf), "%03u", ch + 1);
+        ui_fitText(buf, FONT_SIZE_8PT, CONFIG_SCREEN_WIDTH - 16 - 1);
         textAt(16, (uint16_t)(y + 1 + asc), FONT_SIZE_8PT, fg, buf);
     }
     notice();
@@ -244,6 +245,7 @@ void ui_drawChannelBanks(void)
             fg = ui_drawSelection((int16_t)y, ROW_H, false);
         box(4, (uint16_t)(y + 2), (ui_bnk.ce_mask & (1u << slot)) != 0, fg);
         scan_bank_label(&t->b[slot], buf, sizeof(buf));
+        ui_fitText(buf, FONT_SIZE_8PT, CONFIG_SCREEN_WIDTH - 16 - 1);
         textAt(16, (uint16_t)(y + 1 + asc), FONT_SIZE_8PT, fg, buf);
     }
     notice();
