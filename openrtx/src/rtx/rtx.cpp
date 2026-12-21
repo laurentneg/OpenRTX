@@ -9,6 +9,7 @@
 #include "hwconfig.h"
 #include <string.h>
 #include "core/spectrum.h"
+#include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
@@ -306,8 +307,13 @@ void rtx_task()
     if(spectrum_is_active())
     {
         uint8_t want = spectrum_rx_mode();
+        uint8_t have = currMode->getID();
 
-        if(rtxStatus.opMode != want || currMode->getID() != want ||
+        /* Auto hands a DMR or M17 call to that mode: still Auto. */
+        if(want == OPMODE_AUTO && (rtx_autoDmr() || rtx_autoM17()))
+            have = OPMODE_AUTO;
+
+        if(rtxStatus.opMode != want || have != want ||
            rtxStatus.txDisable == 0 ||
            rtxStatus.rxToneEn || rtxStatus.txToneEn || rtxStatus.toneEn)
         {
@@ -464,6 +470,14 @@ void rtx_task()
             spectrumScanning = false;
         }
         spectrum_park(&rtxStatus);
+
+        /*
+         * Held by the squelch bar: the end of the call (the level gone
+         * under the bar for a while) gives the receiver back to the
+         * sweep, on the next tick.
+         */
+        if(spectrum_hold_check(radio_getRssi(), getTick()))
+            return;
     }
     else
     {
@@ -519,7 +533,8 @@ void rtx_task()
      * version of the RSSI level.
      */
 #if defined(CONFIG_DVAUTO) && defined(CONFIG_DMR_RX)
-    if(!spectrum_is_active() && rtxStatus.opMode == OPMODE_AUTO)
+    if((!spectrum_is_active() || spectrum_is_hold()) &&
+       rtxStatus.opMode == OPMODE_AUTO)
     {
         if(!autoDmr && currMode == &autoMode && rtxStatus.opStatus == RX &&
            dv_link_auto_heard() == DV_HEARD_DMR)
@@ -542,7 +557,8 @@ void rtx_task()
 #endif
 
 #if defined(CONFIG_DVAUTO) && defined(CONFIG_M17)
-    if(!spectrum_is_active() && rtxStatus.opMode == OPMODE_AUTO)
+    if((!spectrum_is_active() || spectrum_is_hold()) &&
+       rtxStatus.opMode == OPMODE_AUTO)
     {
         if(!autoM17 && currMode == &autoMode && rtxStatus.opStatus == RX &&
            dv_link_auto_heard() == DV_HEARD_M17)
