@@ -4201,6 +4201,13 @@ static color_t _ui_wfColour(uint8_t t)
     return c;
 }
 
+/* A frequency as the spectrum prints it. */
+static void _ui_spectrumFreqText(char *buf, size_t len, freq_t f)
+{
+    sniprintf(buf, len, "%lu.%04lu", (unsigned long)(f / 1000000u),
+              (unsigned long)((f % 1000000u) / 100u));
+}
+
 /* Name in yellow on the left, the MHz in small print on the right. */
 static void _ui_spectrumNamedTop(const char *name, freq_t center)
 {
@@ -4210,9 +4217,7 @@ static void _ui_spectrumNamedTop(const char *name, freq_t center)
     uint16_t mw;
     uint16_t room;
 
-    sniprintf(mhz, sizeof(mhz), "%lu.%04lu",
-              (unsigned long)(center / 1000000u),
-              (unsigned long)((center % 1000000u) / 100u));
+    _ui_spectrumFreqText(mhz, sizeof(mhz), center);
     mw = gfx_getTextWidth(FONT_SIZE_6PT, mhz);
     room = (CONFIG_SCREEN_WIDTH > mw + 10)
                ? (uint16_t)(CONFIG_SCREEN_WIDTH - mw - 10)
@@ -4317,6 +4322,75 @@ static color_t _ui_spectrumBarColour(int16_t dbm, int16_t noise)
                                   (SPEC_RED_DB - SPEC_COLD_DB)));
 }
 
+/* Column the squelch bar holds, and the bar itself. */
+static const color_t spec_held_col = { 230, 0, 230, 255 };
+static const color_t spec_sql_col = { 255, 120, 0, 255 };
+
+/*
+ * Squelch bar across the bars: dotted, on the scale of the bars (a
+ * level off the scale sits on its edge). While it is being set: solid
+ * dashes and its level in dBm at the right end.
+ */
+static void _ui_spectrumSqlLine(int16_t sql, uint16_t x0, uint16_t w,
+                                uint16_t top, uint16_t h, int16_t floor,
+                                int16_t range, bool sqrt_scale, bool edit)
+{
+    uint16_t px;
+    int16_t y;
+    uint16_t dash = edit ? 4 : 2;
+
+    if (h < 2)
+        return;
+    px = sqrt_scale ? _ui_rssi_px_sqrt(sql, h, floor, range)
+                    : _ui_rssi_px(sql, h, floor, range);
+    if (px < 1)
+        px = 1;
+    if (px > h)
+        px = h;
+    y = (int16_t)(top + h - px);
+    for (uint16_t x = 0; x < w; x = (uint16_t)(x + 2 * dash))
+    {
+        uint16_t len = (uint16_t)((x + dash <= w) ? dash : w - x);
+
+        gfx_drawRect((point_t){ (int16_t)(x0 + x), y }, len, 1,
+                     spec_sql_col, true);
+    }
+    if (edit)
+    {
+        char lvl[8];
+        uint16_t tw;
+        int16_t ty;
+
+        sniprintf(lvl, sizeof(lvl), "%d", (int)sql);
+        tw = gfx_getTextWidth(FONT_SIZE_6PT, lvl);
+        ty = (int16_t)(y - 2);
+        if (ty < (int16_t)(top + gfx_getFontAscent(FONT_SIZE_6PT)))
+            ty = (int16_t)(y + 2 + gfx_getFontAscent(FONT_SIZE_6PT));
+        gfx_print((point_t){ (int16_t)(x0 + w - tw - 1), ty },
+                  FONT_SIZE_6PT, TEXT_ALIGN_LEFT, spec_sql_col, "%s", lvl);
+    }
+}
+
+/* Short name of the mode heard while holding, for the status line. */
+static const char *_ui_spectrumModeName(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_AM:    return "AM";
+        case OPMODE_USB:   return "USB";
+        case OPMODE_LSB:   return "LSB";
+        case OPMODE_DMR:   return "DMR";
+        case OPMODE_M17:   return "M17";
+        case OPMODE_DSTAR: return "D-STAR";
+        case OPMODE_NXDN:  return "NXDN";
+        case OPMODE_DPMR:  return "dPMR";
+        case OPMODE_YSF:   return "C4FM";
+        case OPMODE_P25:   return "P25";
+        case OPMODE_AUTO:  return "Auto";
+        default:           return "FM";
+    }
+}
+
 /* Spectrum bars of the columns, bottom at top + h. */
 static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
                              uint8_t n, uint16_t x0, uint16_t bar_w,
@@ -4344,10 +4418,13 @@ static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
 
         /*
          * Colour the bar itself: yellow = tuned centre, green = scan
-         * head. No full-height vertical markers.
+         * head, magenta = column held by the squelch bar. No
+         * full-height vertical markers.
          */
         if (!hold && i == head)
             live_col = color_green;
+        else if (hold && i == head && i != mid)
+            live_col = spec_held_col;
         else if (i == mid)
             live_col = yellow_fab413;
 
@@ -4373,7 +4450,7 @@ static void _ui_spectrumBars(const int16_t *live, const int16_t *peak,
             origin.y = (int16_t)(top + h - lh);
             gfx_drawRect(origin, bar_w, lh, live_col, true);
         }
-        else if ((!hold && i == head) || i == mid)
+        else if (i == head || i == mid)
         {
             /* Quiet bin: still show a 1 px tip so the marker moves. */
             origin.y = (int16_t)(top + h - 1);
@@ -4411,6 +4488,52 @@ static void _ui_spectrumWaterfall(uint8_t n, uint16_t x0, uint16_t bar_w,
     }
 }
 
+/*
+ * Top line while the squelch bar holds a column other than the centre:
+ * that channel's name (memory spectrum) or that frequency, in magenta.
+ */
+static void _ui_spectrumHeldTop(const ui_state_t *ui_state, freq_t center,
+                                freq_t step, uint8_t n)
+{
+    static uint16_t name_at = 0xffff;
+    static char name[CPS_STR_SIZE];
+    uint8_t idx = spectrum_hold_index();
+    char txt[16];
+
+    if (ui_state->spec_mem && ui_state->spec_mem_count > 0)
+    {
+        int total = ui_state->spec_mem_count;
+        int at = ((int)ui_state->spec_mem_pos + (int)idx - (int)(n / 2)) %
+                 total;
+        channel_t ch;
+
+        if (at < 0)
+            at += total;
+        /* Read once per channel held, not on every frame. */
+        if (name_at != (uint16_t)at)
+        {
+            name[0] = '\0';
+            if (mem_list_read(&mem_list, (uint16_t)at, &ch) == 0)
+                sniprintf(name, sizeof(name), "%s", ch.name);
+            name_at = (uint16_t)at;
+        }
+        _ui_spectrumFreqText(txt, sizeof(txt), mem_list.freq[at]);
+        if (name[0] != '\0')
+        {
+            _ui_spectrumNamedTop(name, mem_list.freq[at]);
+            return;
+        }
+    }
+    else
+    {
+        name_at = 0xffff;
+        _ui_spectrumFreqText(txt, sizeof(txt),
+                             spectrum_bin_freq(center, step, n, idx));
+    }
+    gfx_print((point_t){ 0, layout.line1_pos.y }, layout.line1_font,
+              TEXT_ALIGN_CENTER, spec_held_col, "%s", txt);
+}
+
 void _ui_drawSpectrum(ui_state_t *ui_state)
 {
     static int16_t live[SPECTRUM_BINS_MAX];
@@ -4435,6 +4558,9 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     bool mem = ui_state->spec_mem;
     int16_t range = ui_state->spec_range_db;
     int16_t floor;
+    int16_t sql = spectrum_get_sql();
+    bool auto_hold = hold && spectrum_is_auto_hold();
+    bool sql_edit = ui_state->spec_sql_edit;
 
     if (range <= 0 || range > SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
         range = SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM;
@@ -4445,7 +4571,10 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
     gfx_clearScreen();
     _ui_drawMainTop(ui_state);
-    if (mem)
+    if (auto_hold && n > 0 && spectrum_hold_index() != n / 2)
+        /* Held by the squelch bar: what is heard, not the centre. */
+        _ui_spectrumHeldTop(ui_state, center, step, n);
+    else if (mem)
         /* Memory channels: the name of the centre one and its MHz. */
         _ui_spectrumNamedTop(ui_state->spec_mem_name, center);
     else if (spec_names.name[0] != '\0')
@@ -4459,14 +4588,20 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
     spectrum_copy(live, peak, n);
     /*
-     * HOLD: the sweep is stopped and the radio listens to the centre;
-     * its column follows the received level instead of the last sweep.
+     * HOLD: the sweep is stopped and the radio listens to the centre, or
+     * to the column over the squelch bar; that column follows the
+     * received level instead of the last sweep.
      */
     if (hold)
     {
-        live[n / 2] = (int16_t)last_state.rssi;
-        if (live[n / 2] > peak[n / 2])
-            peak[n / 2] = live[n / 2];
+        uint8_t h = spectrum_hold_index();
+
+        if (h >= n)
+            h = (uint8_t)(n / 2);
+        live[h] = (int16_t)last_state.rssi;
+        if (live[h] > peak[h])
+            peak[h] = live[h];
+        head = h;
     }
     else
         head = (uint8_t)((spectrum_scan_pos() + n - 1) % n);
@@ -4495,14 +4630,10 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
         if (plot_bot > plot_top + fh + 8)
         {
-            sniprintf(edge, sizeof(edge), "%lu.%04lu",
-                      (unsigned long)(lo / 1000000u),
-                      (unsigned long)((lo % 1000000u) / 100u));
+            _ui_spectrumFreqText(edge, sizeof(edge), lo);
             gfx_print((point_t){ 2, base }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                       color_grey, "%s", edge);
-            sniprintf(edge, sizeof(edge), "%lu.%04lu",
-                      (unsigned long)(hi / 1000000u),
-                      (unsigned long)((hi % 1000000u) / 100u));
+            _ui_spectrumFreqText(edge, sizeof(edge), hi);
             gfx_print((point_t){ (int16_t)(CONFIG_SCREEN_WIDTH - 2 -
                                  gfx_getTextWidth(FONT_SIZE_6PT, edge)),
                                  base },
@@ -4525,6 +4656,8 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
             if (view == SPEC_VIEW_WATERFALL && !hold && i == head)
                 c = color_green;
+            else if (view == SPEC_VIEW_WATERFALL && auto_hold && i == head)
+                c = spec_held_col;
             else if (view == SPEC_VIEW_WATERFALL && i == n / 2)
                 c = yellow_fab413;
             else if (!mem && _ui_spectrumMarked(i))
@@ -4555,7 +4688,12 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
             uint16_t wf_top = (uint16_t)(plot_top + bars_h + 1);
 
             _ui_spectrumBars(live, peak, n, x0, bar_w, plot_top, bars_h,
-                             floor, range, head, hold, true);
+                             floor, range, auto_hold || !hold ? head : n,
+                             hold, true);
+            if (sql != 0)
+                _ui_spectrumSqlLine(sql, x0, (uint16_t)(bar_w * n),
+                                    plot_top, bars_h, floor, range, true,
+                                    sql_edit);
             if (plot_bot > wf_top)
                 _ui_spectrumWaterfall(n, x0, bar_w, wf_top,
                                       (uint16_t)(plot_bot - wf_top));
@@ -4563,7 +4701,12 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         }
         default:
             _ui_spectrumBars(live, peak, n, x0, bar_w, plot_top, plot_h,
-                             floor, range, head, hold, false);
+                             floor, range, auto_hold || !hold ? head : n,
+                             hold, false);
+            if (sql != 0)
+                _ui_spectrumSqlLine(sql, x0, (uint16_t)(bar_w * n),
+                                    plot_top, plot_h, floor, range, false,
+                                    sql_edit);
             break;
     }
 
@@ -4578,21 +4721,17 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     tag = "SCAN";
     if (hold)
     {
-        switch (spectrum_rx_mode())
-        {
-            case OPMODE_AM:
-                tag = "HOLD AM";
-                break;
-            case OPMODE_USB:
-                tag = "HOLD USB";
-                break;
-            case OPMODE_LSB:
-                tag = "HOLD LSB";
-                break;
-            default:
-                tag = "HOLD";
-                break;
-        }
+        static char hold_tag[16];
+        uint8_t m = spectrum_rx_mode();
+
+        /* SQL: held by the squelch bar, HOLD: by #. FM shows no mode. */
+        if (m == OPMODE_FM)
+            sniprintf(hold_tag, sizeof(hold_tag), "%s",
+                      auto_hold ? "SQL" : "HOLD");
+        else
+            sniprintf(hold_tag, sizeof(hold_tag), "%s %s",
+                      auto_hold ? "SQL" : "HOLD", _ui_spectrumModeName(m));
+        tag = hold_tag;
     }
     {
         uint16_t tw = gfx_getTextWidth(FONT_SIZE_6PT, tag);
@@ -4600,18 +4739,29 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
         uint16_t x = (CONFIG_SCREEN_WIDTH > tw + 2)
                          ? (uint16_t)(CONFIG_SCREEN_WIDTH - tw - 2)
                          : 0;
-        char cols[16];
+        char cols[24];
         uint16_t cw;
 
         gfx_print((point_t){ x, text_y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   color_white, "%s", tag);
 
-        /* Column count and a reduced range, between step and SCAN. */
-        if (range < SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
+        /*
+         * Column count and a reduced range, between step and SCAN; the
+         * squelch bar level after them (only that while it is set).
+         */
+        if (sql_edit)
+            sniprintf(cols, sizeof(cols), "Sql %ddBm", (int)sql);
+        else if (range < SPECTRUM_CEIL_DBM - SPECTRUM_FLOOR_DBM)
             sniprintf(cols, sizeof(cols), "x%u %ddB", (unsigned)n,
                       (int)range);
         else
             sniprintf(cols, sizeof(cols), "x%u", (unsigned)n);
+        if (!sql_edit && sql != 0)
+        {
+            size_t l = strlen(cols);
+
+            sniprintf(cols + l, sizeof(cols) - l, " S%d", (int)sql);
+        }
         cw = gfx_getTextWidth(FONT_SIZE_6PT, cols);
         if (x > sw + cw + 8)
         {
@@ -4619,7 +4769,9 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
             uint16_t cx = (uint16_t)(left + (x - left - cw) / 2);
 
             gfx_print((point_t){ cx, text_y }, FONT_SIZE_6PT,
-                      TEXT_ALIGN_LEFT, color_white, "%s", cols);
+                      TEXT_ALIGN_LEFT,
+                      (sql_edit || sql != 0) ? spec_sql_col : color_white,
+                      "%s", cols);
         }
     }
 }
