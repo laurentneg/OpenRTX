@@ -109,6 +109,15 @@ void dmr_sync_put(uint8_t *burst, int type);
  */
 int dmr_cach_slot(const uint8_t *d);
 
+/**
+ * \brief Write the slot number dmr_cach_slot() reads into 12 dibits;
+ * their other bits stay.
+ *
+ * @param d: the 12 dibits before a burst.
+ * @param slot: 0 for TS1, 1 for TS2.
+ */
+void dmr_cach_put(uint8_t *d, int slot);
+
 void dmr_dibits_to_bits(const uint8_t *d, size_t ndibits, uint8_t *bits);
 void dmr_bits_to_dibits(const uint8_t *bits, size_t ndibits, uint8_t *d);
 
