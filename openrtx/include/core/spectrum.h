@@ -52,6 +52,18 @@ extern "C" {
  */
 #define SPECTRUM_HOPS_PER_CALL 8
 
+/**
+ * Squelch bar. A column at or above the bar stops the sweep: the radio
+ * listens to it until it has stayed SPECTRUM_SQL_HYST_DB under the bar
+ * for SPECTRUM_SQL_HANG_MS (end of the call), then the sweep goes on.
+ * A column not seen again within SPECTRUM_SQL_CONFIRM_MS of being tuned
+ * was a false peak: the sweep goes on at once.
+ */
+#define SPECTRUM_SQL_HYST_DB     3
+#define SPECTRUM_SQL_HANG_MS     2000
+#define SPECTRUM_SQL_CONFIRM_MS  600
+#define SPECTRUM_SQL_DEFAULT_DBM (-100)
+
 /** Waterfall history, in sweeps: enough for the whole screen height. */
 #define SPECTRUM_WF_ROWS 112
 
@@ -259,8 +271,8 @@ void spectrum_hop(rtxStatus_t *st);
 void spectrum_park(rtxStatus_t *st);
 
 /**
- * Mode heard while listening (HOLD): AM, USB or LSB as given, FM for
- * any other mode. The sweep itself always runs in FM.
+ * Mode heard while listening (HOLD), see spectrum_listen_of(). The
+ * sweep itself always runs in FM.
  *
  * @param mode: operating mode of the channel the spectrum came from.
  */
@@ -271,6 +283,59 @@ void spectrum_set_listen_mode(uint8_t mode);
  * while sweeping.
  */
 uint8_t spectrum_rx_mode(void);
+
+/**
+ * Mode a channel is heard in while holding. FM, AM, USB and LSB as
+ * they are; TETRA in FM (its receiver follows a network).
+ * A digital mode as it is when the receiver has the channel's settings
+ * (VFO spectrum), else through the Auto monitor where the radio has it.
+ *
+ * @param mode: operating mode of the channel.
+ * @param any_params: true when the receiver may have another channel's
+ * settings (a list of memory channels).
+ * @return the mode to listen in.
+ */
+uint8_t spectrum_listen_of(uint8_t mode, bool any_params);
+
+/**
+ * Mode of each column of a table scan, for the squelch bar and HOLD.
+ * Cleared by spectrum_start_list(): call it after.
+ *
+ * @param modes: operating mode of each column's channel.
+ * @param n: number of columns.
+ */
+void spectrum_set_list_modes(const uint8_t *modes, uint8_t n);
+
+/**
+ * Set the squelch bar, in dBm, or remove it. Every start and stop
+ * removes it, so only the spectrum screen, which sets it after each
+ * start, stops on a signal.
+ *
+ * @param dbm: level, SPECTRUM_FLOOR_DBM to SPECTRUM_CEIL_DBM, 0 for none.
+ */
+void spectrum_set_sql(int16_t dbm);
+
+/** @return the squelch bar in dBm, 0 when there is none. */
+int16_t spectrum_get_sql(void);
+
+/** @return true while the sweep is held by the squelch bar. */
+bool spectrum_is_auto_hold(void);
+
+/**
+ * @return the column listened to while holding: the one over the bar,
+ * else the centre.
+ */
+uint8_t spectrum_hold_index(void);
+
+/**
+ * End of call on a column held by the squelch bar. Called by the RTX
+ * thread on every tick while holding.
+ *
+ * @param rssi: level on the column now, dBm.
+ * @param now: time, in milliseconds.
+ * @return true when the hold has just ended and the sweep goes on.
+ */
+bool spectrum_hold_check(rssi_t rssi, long long now);
 
 #ifdef __cplusplus
 }
