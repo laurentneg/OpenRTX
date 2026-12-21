@@ -265,9 +265,9 @@ static void *encodeFunc(void *arg)
         // (one half of the double-buffered DMA transfer).  Decimate
         // by CONFIG_MIC_OVERSAMPLE.
         size_t outIdx = 0;
-        // Microphone gain of the settings (core/mic_gain.h), read once a
+        // Mic Gain Dig of the settings (core/mic_gain.h), read once a
         // frame; at 0 dB the samples are exactly as before.
-        int32_t micGain = mic_gain_q12(mic_gain_db());
+        int32_t micGain = mic_gain_q12(mic_gain_dig_db());
         for (size_t i = 0; i < audio.len; i++) {
             int16_t sample = audio.data[i];
 
@@ -285,7 +285,8 @@ static void *encodeFunc(void *arg)
                     v = 32767;
                 if (v < -32768)
                     v = -32768;
-                audio.data[outIdx++] = mic_gain_sample((int16_t)v, micGain);
+                audio.data[outIdx++] =
+                    mic_gain_sample_soft((int16_t)v, micGain);
             }
         }
 

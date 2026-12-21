@@ -28,12 +28,6 @@ static int16_t soft_limit(int32_t v)
 
 void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n)
 {
-    mic_agc_process_target(agc, pcm, n, MIC_AGC_TARGET);
-}
-
-void mic_agc_process_target(micAgc_t *agc, int16_t *pcm, size_t n,
-                            int32_t target)
-{
     int32_t peak = 0;
     int32_t old = agc->gain_q8;
     int32_t gain = old;
@@ -49,9 +43,9 @@ void mic_agc_process_target(micAgc_t *agc, int16_t *pcm, size_t n,
     }
     if (peak > 0) {
         /* The gain that puts this frame's peak on the target */
-        int32_t fit = (int32_t) (((int64_t) target << 8) / peak);
+        int32_t fit = (int32_t) (((int64_t) MIC_AGC_TARGET << 8) / peak);
 
-        if (((int64_t) peak * gain) >> 8 > target) {
+        if (((int64_t) peak * gain) >> 8 > MIC_AGC_TARGET) {
             gain = fit;                         /* louder: at once */
         } else if (peak >= MIC_AGC_GATE) {
             gain += gain / 43 + 1;              /* +0.2 dB a 20 ms frame */
