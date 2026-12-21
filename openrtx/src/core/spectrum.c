@@ -35,6 +35,25 @@ static uint32_t starts;   /* spectrum_start*() calls, see spectrum_starts() */
 static freq_t list_freq[SPECTRUM_BINS_MAX];
 
 /*
+ * Squelch bar: a column at or above sql_dbm stops the sweep and the
+ * radio listens to it (auto hold) until the signal has been gone
+ * SPECTRUM_SQL_HANG_MS, then the sweep goes on. 0: no bar. Set by the
+ * spectrum screen only: every start clears it, so the scan and the
+ * roaming probes, which also sweep, never stop on their own.
+ */
+static int16_t sql_dbm;
+static bool auto_hold;
+static uint8_t listen_index;     /* column listened to while holding */
+static bool hold_armed;          /* hold_last valid: the column is tuned */
+static bool hold_heard;          /* the signal was seen after tuning */
+static long long hold_last;      /* last time the signal was above */
+/* A column released by hand stays quiet until it drops under the bar. */
+static bool sql_skip[SPECTRUM_BINS_MAX];
+/* Table scan: mode to listen in, per column (spectrum_set_list_modes). */
+static uint8_t col_mode[SPECTRUM_BINS_MAX];
+static bool col_modes;
+
+/*
  * Epoch of the last full radio_enableRx() of the sweep. The first bin of
  * each sweep, and the first after a start, a hold or a new centre, is
  * tuned in full (switches, filter, mode); the others only retune.
@@ -134,7 +153,23 @@ static void clear_bins(void)
     }
     scan_index = 0;
     wf_rows = 0;
+    memset(sql_skip, 0, sizeof(sql_skip));
     epoch++;
+}
+
+/*
+ * The columns moved under an auto hold: the column heard is no longer
+ * where it was, so the sweep goes on. A hold by hand stays on the centre.
+ */
+static void end_auto_hold(void)
+{
+    if (!auto_hold)
+        return;
+    auto_hold = false;
+    holding = false;
+    park_due = false;
+    af_muted = false;
+    tuned_valid = false;
 }
 
 /* Store the sweep just finished as the newest waterfall row. */
@@ -227,6 +262,7 @@ static void slide_bins(int bins)
         }
     }
     wf_slide(bins);
+    memset(sql_skip, 0, sizeof(sql_skip));
     epoch++;
 }
 
@@ -310,6 +346,9 @@ void spectrum_start(freq_t center, freq_t step, uint8_t bins)
     holding = false;
     park_due = false;
     af_muted = false;
+    auto_hold = false;
+    sql_dbm = 0;
+    col_modes = false;
     clear_bins();
     pthread_mutex_unlock(&lock);
 }
@@ -337,6 +376,9 @@ void spectrum_start_list(const freq_t *freqs, uint8_t n)
     holding = false;
     park_due = false;
     af_muted = false;
+    auto_hold = false;
+    sql_dbm = 0;
+    col_modes = false;
     clear_bins();
     pthread_mutex_unlock(&lock);
 }
@@ -356,6 +398,7 @@ void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift)
         slide_bins(shift);
     }
     list_mode = true;
+    end_auto_hold();
     if (holding)
         park_due = true;
     pthread_mutex_unlock(&lock);
@@ -399,6 +442,7 @@ void spectrum_set_bins(uint8_t bins)
     ensure_lock();
     pthread_mutex_lock(&lock);
     count = spectrum_bins_sanitize(bins);
+    end_auto_hold();
     clear_bins();
     pthread_mutex_unlock(&lock);
 }
@@ -409,6 +453,8 @@ void spectrum_stop(void)
     pthread_mutex_lock(&lock);
     active = false;
     holding = false;
+    auto_hold = false;
+    sql_dbm = 0;
     park_due = false;
     af_muted = false;
     epoch++;
@@ -443,7 +489,15 @@ void spectrum_set_hold(bool hold)
     pthread_mutex_lock(&lock);
     if (holding != hold)
     {
+        /*
+         * Released by hand while the bar held a column: that column
+         * keeps quiet until its signal drops, the sweep goes on.
+         */
+        if (!hold && auto_hold && listen_index < SPECTRUM_BINS_MAX)
+            sql_skip[listen_index] = true;
         holding = hold;
+        auto_hold = false;
+        listen_index = (uint8_t)(count / 2);
         tuned_valid = false;
         if (hold)
             park_due = true;
@@ -457,6 +511,8 @@ void spectrum_set_center(freq_t center)
 {
     ensure_lock();
     pthread_mutex_lock(&lock);
+    if (center != center_freq)
+        end_auto_hold();
     if (center != center_freq && step_hz != 0)
     {
         int64_t delta = (int64_t)center - (int64_t)center_freq;
@@ -503,6 +559,7 @@ void spectrum_step_up(void)
     idx = index_of_step(step_hz);
     idx = (uint8_t)((idx + 1) % n_freq_steps);
     step_hz = freq_steps[idx];
+    end_auto_hold();
     clear_bins();
     pthread_mutex_unlock(&lock);
 }
@@ -516,6 +573,7 @@ void spectrum_step_down(void)
     idx = index_of_step(step_hz);
     idx = (uint8_t)((idx + n_freq_steps - 1) % n_freq_steps);
     step_hz = freq_steps[idx];
+    end_auto_hold();
     clear_bins();
     pthread_mutex_unlock(&lock);
 }
@@ -590,6 +648,24 @@ static void write_sample(uint32_t seen, uint8_t index, rssi_t sample)
         {
             sweeps++;
             wf_push();
+        }
+        if (sql_dbm != 0)
+        {
+            if (sql_skip[index] &&
+                sample < sql_dbm - SPECTRUM_SQL_HYST_DB)
+                sql_skip[index] = false;
+            if (!sql_skip[index] && sample >= sql_dbm &&
+                sample > SPECTRUM_FLOOR_DBM)
+            {
+                /* Over the bar: listen to it, the sweep stops here. */
+                holding = true;
+                auto_hold = true;
+                listen_index = index;
+                park_due = true;
+                hold_armed = false;
+                hold_heard = false;
+                tuned_valid = false;
+            }
         }
     }
     pthread_mutex_unlock(&lock);
@@ -765,15 +841,80 @@ bool spectrum_wf_row(uint8_t age, uint8_t *dst, uint8_t n)
     return ok;
 }
 
+uint8_t spectrum_listen_of(uint8_t mode, bool any_params)
+{
+#ifndef CONFIG_DVAUTO
+    (void)any_params;
+#endif
+    switch (mode)
+    {
+        case OPMODE_FM:
+        case OPMODE_AM:
+        case OPMODE_USB:
+        case OPMODE_LSB:
+            return mode;
+#ifdef CONFIG_DVAUTO
+        /*
+         * Without the channel's own settings (another channel of the
+         * list), the Auto monitor: every D-STAR, NXDN, C4FM, DMR and
+         * M17 call, whatever its RAN, colour code or talkgroup.
+         */
+        case OPMODE_DSTAR:
+        case OPMODE_NXDN:
+        case OPMODE_YSF:
+        case OPMODE_DMR:
+        case OPMODE_M17:
+        case OPMODE_AUTO:
+            return any_params ? OPMODE_AUTO : mode;
+#else
+        case OPMODE_DSTAR:
+        case OPMODE_NXDN:
+        case OPMODE_YSF:
+        case OPMODE_DMR:
+        case OPMODE_M17:
+        case OPMODE_AUTO:
+#endif
+        case OPMODE_DPMR:
+        case OPMODE_P25:
+            return mode;
+        default:
+            /* TETRA: its receiver follows a network. */
+            return OPMODE_FM;
+    }
+}
+
 void spectrum_set_listen_mode(uint8_t mode)
 {
     ensure_lock();
     pthread_mutex_lock(&lock);
-    if (mode == OPMODE_AM || mode == OPMODE_USB || mode == OPMODE_LSB)
-        listen_mode = mode;
-    else
-        listen_mode = OPMODE_FM;
+    listen_mode = spectrum_listen_of(mode, false);
     pthread_mutex_unlock(&lock);
+}
+
+void spectrum_set_list_modes(const uint8_t *modes, uint8_t n)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (n > SPECTRUM_BINS_MAX)
+        n = SPECTRUM_BINS_MAX;
+    for (uint8_t i = 0; i < SPECTRUM_BINS_MAX; i++)
+        col_mode[i] = (i < n) ? spectrum_listen_of(modes[i], true)
+                              : OPMODE_FM;
+    col_modes = n > 0;
+    pthread_mutex_unlock(&lock);
+}
+
+/* Mode heard on a column, under the lock. */
+static uint8_t mode_of(uint8_t index)
+{
+    /*
+     * A list of memory channels: each column its channel's mode. The
+     * receiver still has the settings of the channel the spectrum came
+     * from, so a digital channel is heard through the Auto monitor.
+     */
+    if (list_mode && col_modes && index < count)
+        return col_mode[index];
+    return listen_mode;
 }
 
 uint8_t spectrum_rx_mode(void)
@@ -782,28 +923,121 @@ uint8_t spectrum_rx_mode(void)
 
     ensure_lock();
     pthread_mutex_lock(&lock);
-    m = holding ? listen_mode : OPMODE_FM;
+    m = holding ? mode_of(listen_index) : OPMODE_FM;
     pthread_mutex_unlock(&lock);
     return m;
+}
+
+void spectrum_set_sql(int16_t dbm)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (dbm < SPECTRUM_FLOOR_DBM || dbm > SPECTRUM_CEIL_DBM)
+        dbm = 0;
+    sql_dbm = dbm;
+    if (dbm == 0)
+        end_auto_hold();
+    pthread_mutex_unlock(&lock);
+}
+
+int16_t spectrum_get_sql(void)
+{
+    int16_t v;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    v = sql_dbm;
+    pthread_mutex_unlock(&lock);
+    return v;
+}
+
+bool spectrum_is_auto_hold(void)
+{
+    bool on;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    on = active && holding && auto_hold;
+    pthread_mutex_unlock(&lock);
+    return on;
+}
+
+uint8_t spectrum_hold_index(void)
+{
+    uint8_t i;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    i = (holding && auto_hold) ? listen_index : (uint8_t)(count / 2);
+    pthread_mutex_unlock(&lock);
+    return i;
+}
+
+bool spectrum_hold_check(rssi_t rssi, long long now)
+{
+    bool released = false;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (active && holding && auto_hold && !park_due)
+    {
+        long long limit;
+
+        if (!hold_armed)
+        {
+            hold_armed = true;
+            hold_heard = false;
+            hold_last = now;
+        }
+        if (rssi <= 0 && sql_dbm != 0 &&
+            rssi >= sql_dbm - SPECTRUM_SQL_HYST_DB)
+        {
+            hold_heard = true;
+            hold_last = now;
+        }
+        /*
+         * Not seen once tuned: a false peak, the sweep goes on at once.
+         * Else the end of the call: gone for the hang time.
+         */
+        limit = hold_heard ? SPECTRUM_SQL_HANG_MS : SPECTRUM_SQL_CONFIRM_MS;
+        if (now - hold_last >= limit)
+        {
+            auto_hold = false;
+            holding = false;
+            af_muted = false;
+            tuned_valid = false;
+            hold_armed = false;
+            released = true;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return released;
 }
 
 void spectrum_park(rtxStatus_t *st)
 {
     freq_t center;
+    uint8_t mode;
     bool due;
 
     ensure_lock();
     pthread_mutex_lock(&lock);
     due = park_due && active && holding;
-    center = center_freq;
+    if (!auto_hold || listen_index >= count)
+        listen_index = (uint8_t)(count / 2);
+    center = list_mode ? list_freq[listen_index]
+                       : spectrum_bin_freq(center_freq, step_hz, count,
+                                           listen_index);
+    mode = mode_of(listen_index);
     if (due)
     {
         park_due = false;
         af_muted = false;
+        hold_armed = false;
     }
     pthread_mutex_unlock(&lock);
 
-    if (!due)
+    if (!due || center == 0)
         return;
 
     st->rxFrequency = center;
@@ -811,7 +1045,7 @@ void spectrum_park(rtxStatus_t *st)
     st->rxToneEn = 0;
     st->txToneEn = 0;
     st->toneEn = false;
-    st->opMode = spectrum_rx_mode();
+    st->opMode = mode;
     radio_enableRx();
     st->opStatus = RX;
     tuned_valid = false;
