@@ -25,7 +25,9 @@
 /* One worker services the DSP's 48 kHz stereo transport:
  *   capture: microphone left, radio right -> application buffers or FM queues
  *   playback: application buffers or FM queues -> speaker left, radio right
- * Application rates use sample selection/repetition without filtering.
+ * Application rates use sample selection/repetition without filtering,
+ * except 8 kHz: the microphone is low-passed before decimation, and both
+ * outputs (speaker and modulation) go through the polyphase FIR.
  * Circular streams run continuously; callers process the idle half between
  * boundary notifications. FM routes have no application buffer and use queues.
  */
@@ -86,6 +88,14 @@ static struct input_state inputs[2] __attribute__((section(".psram_section")));
 static struct micDecim mic_decim;
 /* The 8 kHz transmit stream to 48 kHz through the same low-pass */
 static struct txInterp tx_interp;
+/*
+ * The 8 kHz speaker stream (every digital voice mode, beeps, prompts) to
+ * 48 kHz through it too: each sample played six times left images of the
+ * speech at 8 kHz +- f only 4 to 17 dB down, heard as a metallic edge,
+ * and 2 dB less at 3 kHz. 16 multiply-adds per 48 kHz sample, about 1 ms
+ * of delay (47.5 samples at 48 kHz).
+ */
+static struct txInterp spk_interp;
 static struct output_state outputs[2]
     __attribute__((section(".psram_section")));
 /* Protect routing, endpoint state and worker accesses to application buffers.
@@ -465,7 +475,8 @@ fail:
 
 /**
  * Next 48 kHz sample for an output channel. FM samples pass through
- * unchanged; application samples are repeated to reach 48 kHz. TX levels are
+ * unchanged; 8 kHz application samples are interpolated (FIR), other rates
+ * repeated to reach 48 kHz. TX levels are
  * set by the codec gains in hwconfig.h. Inactive, empty or draining channels
  * play silence.
  *
@@ -593,13 +604,15 @@ static int16_t output_sample(unsigned int channel)
         return 0;
     int16_t sample = ep->ctx->buffer[ep->position];
     /*
-     * Modulation at 8 kHz into the BK4819: interpolated, not each sample
-     * six times (images 7 dB down at 8 kHz - f, droop in the band).
+     * 8 kHz to the speaker or into the BK4819: interpolated, not each
+     * sample six times (images 7 dB down at 8 kHz - f, droop in the band).
      */
-    if (channel == SINK_RTX && ep->divisor == 6) {
+    if (ep->divisor == 6) {
+        struct txInterp *t = (channel == SINK_RTX) ? &tx_interp
+                                                   : &spk_interp;
         if (out->phase == 0)
-            txInterp_put(&tx_interp, sample);
-        sample = txInterp_out(&tx_interp, out->phase);
+            txInterp_put(t, sample);
+        sample = txInterp_out(t, out->phase);
     }
     if (++out->phase == ep->divisor) {
         out->phase = 0;
@@ -852,8 +865,8 @@ static int stream_start(uint8_t channel, const void *config,
             } else {
                 struct output_state *out = &outputs[channel];
                 out->phase = 0;
-                if (channel == SINK_RTX)
-                    txInterp_reset(&tx_interp);
+                txInterp_reset(channel == SINK_RTX ? &tx_interp
+                                                   : &spk_interp);
                 out->draining = false;
                 out->deadline = 0;
             }
