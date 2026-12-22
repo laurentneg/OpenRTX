@@ -9224,8 +9224,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             *sync_rtx = true;
                             break;
                         case DMR_S_MONI_TS:
+                            /* 3 on, 0 off (old 1/2, a slot, read off) */
                             state.settings.dmrSlotFilter =
-                                state.settings.dmrSlotFilter ? 0u : 1u;
+                                (state.settings.dmrSlotFilter == 3) ? 0 : 3;
                             *sync_rtx = true;
                             break;
                         case DMR_S_TS:

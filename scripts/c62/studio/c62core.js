@@ -170,6 +170,7 @@ class Field {
         this.padSpace = !!o.padSpace;
         this.def = o.def;
         this.zero = o.zero;
+        this.on = o.on === undefined ? 1 : o.on; // raw value of a true bool
         const nbits = 8 * FMT[this.fmt][0];
         this.nbits = nbits;
         this.width = o.width === undefined ? nbits : o.width;
@@ -234,7 +235,9 @@ class Field {
         }
         let raw = this.raw(buf);
         switch (this.kind) {
-        case "bool": return raw !== 0;
+        case "bool":
+            // on: the only value read as on, when not 1
+            return this.on === 1 ? raw !== 0 : raw === this.on;
         case "list":
             if (this.alias && this.alias[raw] !== undefined)
                 raw = this.alias[raw];
@@ -275,7 +278,7 @@ class Field {
             return true;
         }
         if (this.kind === "bool") {
-            this.putRaw(buf, value ? 1 : 0);
+            this.putRaw(buf, value ? this.on : 0);
         } else if (this.kind === "list") {
             const i = Number(value);
             this.putRaw(buf, this.values ? this.values[i] : i);
@@ -353,6 +356,16 @@ function radioFields() {
            options: ["VFO ±1 MHz", "VFO ±5 MHz", "Bande"]}),
         F("extended_rx", "RX étendue (18-620, 840-1300 MHz)", "img", S(17),
           "bool", {shift: 6, width: 1}),
+        F("tx_freq_corr", "Correction de fréquence TX (x10 Hz)", "img",
+          S(105), "int", {fmt: "b", lo: -125, hi: 125}),
+        F("mic_gain_fm", "Gain micro FM (dB)", "img", S(109), "int",
+          {fmt: "b", lo: -6, hi: 6}),
+        F("mic_gain_dig", "Gain micro numérique (dB)", "img", S(110), "int",
+          {fmt: "b", lo: -12, hi: 12}),
+        F("spec_sql_on", "Barre de squelch du spectre", "img", S(104),
+          "bool", {shift: 5, width: 1}),
+        F("spec_sql", "Niveau de la barre de squelch (dBm, 0 = -100)", "img",
+          S(111), "int", {fmt: "b", lo: -130, hi: 0}),
     ];
 }
 
@@ -373,7 +386,7 @@ function digitalFields() {
           "bool"),
         F("dmr_moni_tg", "DMR Moni TG (tout groupe)", "img", DMR + 5, "bool"),
         F("dmr_moni_ts", "DMR Moni TS (les deux timeslots)", "img", S(94),
-          "bool"),
+          "bool", {on: 3}),
         F("p25_nofollow", "P25 rester sur le canal de contrôle", "img",
           S(104), "bool", {shift: 0, width: 1}),
         F("p25_hide_enc", "P25 masquer les appels chiffrés", "img", S(104),
@@ -525,6 +538,29 @@ function channelFields(index) {
         [F("p25_tg", "Groupe", d + 48, "int", {fmt: "I", hi: 65535}),
          ["P25"]],
     ];
+}
+
+const CHAN_DST_MAGIC = 0xD5;
+/* Where channel_t.mode_dst keeps the destination of these modes */
+const CHAN_DST_SLOT = {2: 4, 15: 8, 8: 12};
+
+/*
+ * After the mode of a channel changed, as core/chan_dst.c: the talkgroup
+ * of the mode left is kept, the one of the new mode comes back. A channel
+ * the radio has not set up yet (no magic) is left to the radio.
+ */
+function chanDstFollow(img, index) {
+    const p = CHANNELS + index * CH_SIZE;
+    const dst = p + 48;             // the description's first bytes
+    const called = CH_DV + index * CH_DV_SIZE + 48;
+    if (img[dst] !== CHAN_DST_MAGIC || called + 4 > img.length) return;
+    const mode = img[p], holder = img[dst + 1];
+    if (mode === holder) return;
+    if (CHAN_DST_SLOT[holder] !== undefined)
+        put32(img, dst + CHAN_DST_SLOT[holder], u32(img, called));
+    if (CHAN_DST_SLOT[mode] !== undefined)
+        put32(img, called, u32(img, dst + CHAN_DST_SLOT[mode]));
+    img[dst + 1] = mode;
 }
 
 function dmrFlagsGet(img, index) {
@@ -870,6 +906,7 @@ class Codeplug {
         const b = CHANNELS + i * CH_SIZE;
         if (this.img[b] === OPEN_MODES[mode]) return;
         this.img[b] = OPEN_MODES[mode];
+        chanDstFollow(this.img, i);
         // The byte shared by tones and the CAN: no stale tone or CAN
         if (mode === "M17") {
             const can = this.img[b + 89] & 0x0F;
