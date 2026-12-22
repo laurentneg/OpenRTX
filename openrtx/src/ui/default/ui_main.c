@@ -1497,11 +1497,10 @@ enum
 /**
  * Largest font for each line that still fits the band.
  * Line 0 (label) grows first, then frequency, then channel number.
- * Line i never goes above max_fs[i].
  */
 static void _ui_fitInfoFonts(fontSize_t *fs, int n, uint16_t avail,
                              const char *text[], const bool is_freq[],
-                             freq_t freq, const fontSize_t max_fs[])
+                             freq_t freq, fontSize_t max_fs)
 {
     const uint16_t gap = 1;
     const int nfonts = (int)(sizeof(_ui_font_ladder) /
@@ -1524,7 +1523,7 @@ static void _ui_fitInfoFonts(fontSize_t *fs, int n, uint16_t avail,
             uint16_t tw;
             fontSize_t unit_fs;
 
-            if (try_fs > max_fs[pri])
+            if (try_fs > max_fs)
                 continue;
 
             fs[pri] = try_fs;
@@ -1747,7 +1746,7 @@ static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
 #define SCAN_FLASH_MS 500
 
 static bool      info_scan;           /* panel drawn is the scanned one */
-static bool      info_no_num;         /* number already on the panel line */
+static bool      info_label_only;     /* the frequency is on another line */
 static bool      scan_prev_valid;
 static uint16_t  scan_prev_pos;
 static bool      scan_prev_down;
@@ -1918,11 +1917,7 @@ static void _ui_drawScanning(uint16_t y, uint16_t h, const char *txt)
     uint8_t desc;
     uint16_t base;
 
-    {
-        const fontSize_t cap[1] = { FONT_SIZE_12PT };
-
-        _ui_fitInfoFonts(fs, 1, h, text, is_freq, 0, cap);
-    }
+    _ui_fitInfoFonts(fs, 1, h, text, is_freq, 0, FONT_SIZE_12PT);
     w = gfx_getTextWidth(fs[0], full);
     x = (CONFIG_SCREEN_WIDTH > w) ? (uint16_t)((CONFIG_SCREEN_WIDTH - w) / 2)
                                   : 0;
@@ -1953,6 +1948,8 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     freq_t freq = ptt ? ch->tx_frequency : ch->rx_frequency;
     const uint16_t gap = 1;
 
+    if (mem && info_label_only && ch->name[0] != '\0')
+        disp = CH_DISPLAY_LABEL;
     if (mem)
     {
         want_title = (disp == CH_DISPLAY_LABEL ||
@@ -1966,9 +1963,6 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
         want_num = disp == CH_DISPLAY_NUM ||
                    disp == CH_DISPLAY_LABEL_NUM ||
                    disp == CH_DISPLAY_LABEL_FREQ_NUM;
-        /* Lbl+fre+n in a compact panel: the number is on line 1. */
-        if (info_no_num && (want_title || want_freq))
-            want_num = false;
     }
     else
         want_freq = true;
@@ -2049,22 +2043,25 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     /*
      * Two lines in a dual-watch panel stay at 8 pt so the frequency
      * remains readable. A single line, or the tall main screen, may grow.
-     *
-     * A memory channel with its label: the label is the big line, the
-     * frequency and the number stay small under it. A label too wide
-     * shrinks, then scrolls (_ui_drawTitleLine).
      */
     {
-        fontSize_t max_fs[3];
-        bool small_freq = mem && n >= 2 && kind[0] == INFO_TITLE;
-        fontSize_t big = (n >= 2 && h <= 36 && !small_freq)
-                             ? FONT_SIZE_8PT
-                             : FONT_SIZE_16PT;
-        fontSize_t small = (h <= 36) ? FONT_SIZE_6PT : FONT_SIZE_8PT;
+        fontSize_t max_fs = FONT_SIZE_16PT;
 
-        for (int i = 0; i < n; i++)
-            max_fs[i] = (small_freq && i > 0) ? small : big;
+        if (n >= 2 && h <= 36)
+            max_fs = FONT_SIZE_8PT;
         _ui_fitInfoFonts(fs, n, h, text, is_freq, freq, max_fs);
+        /*
+         * A memory channel's label is the large line, its frequency a
+         * small one under it (the label shrinks, then scrolls, when long).
+         */
+        if (mem && label[0] != '\0' && plab[0] == '\0')
+        {
+            for (int i = 0; i < n; i++)
+            {
+                if (kind[i] != INFO_TITLE && fs[i] > FONT_SIZE_8PT)
+                    fs[i] = FONT_SIZE_8PT;
+            }
+        }
     }
 
     uint16_t sum = 0;
@@ -3462,6 +3459,7 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     bool with_info;
     ch_display_t disp;
     bool label_big;
+    bool label_only = false;
 
     bool quiet = _ui_scanQuiet(_ui_scanSide(is_a));
 
@@ -3469,27 +3467,39 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     _ui_splitModeTag(mode_tag, mode, sizeof(mode), &rest);
     _ui_secondaryInfo(info, sizeof(info), ch, rest);
     /*
-     * Ch Display: the name is the big line of the band with Lbl+fre(+n),
+     * Ch Display: the name sits next to the number with Lbl+fre(+n),
      * replaces the frequency with Label / Lbl+num / Number, and is
      * left out with Freq. While sweeping, only Scanning is shown.
      */
     disp = last_state.settings.ch_display;
     /*
-     * Label / Number / Lbl+num fill the info band. Lbl+fre(+n): the
-     * label is the big line of the band and the frequency the small one
-     * under it; the number stays on this line.
+     * Label / Number / Lbl+num fill the info band. Lbl+fre(+n) keep
+     * number and label on this line; the info band is the frequency.
      */
     label_big = mem && !quiet &&
                 (disp == CH_DISPLAY_LABEL || disp == CH_DISPLAY_NUM ||
-                 disp == CH_DISPLAY_LABEL_NUM ||
-                 ((disp == CH_DISPLAY_LABEL_FREQ ||
-                   disp == CH_DISPLAY_LABEL_FREQ_NUM) &&
-                  ch->name[0] != '\0'));
+                 disp == CH_DISPLAY_LABEL_NUM);
     if (quiet)
         name[0] = '\0';
-    else if (mem && (disp == CH_DISPLAY_FREQ ||
-                     disp == CH_DISPLAY_LABEL_FREQ ||
-                     disp == CH_DISPLAY_LABEL_FREQ_NUM))
+    else if (mem && ch->name[0] != '\0' &&
+             (disp == CH_DISPLAY_LABEL_FREQ ||
+              disp == CH_DISPLAY_LABEL_FREQ_NUM))
+    {
+        /*
+         * Lbl+fre(+n): number and a small frequency on this line, the
+         * label large in the band (it shrinks, then scrolls).
+         */
+        char body[16];
+        char extra[4];
+
+        _ui_mhzParts(ptt && focused ? ch->tx_frequency : ch->rx_frequency,
+                     body, sizeof(body), extra, sizeof(extra));
+        sniprintf(name, sizeof(name), "%u  %s%s", (unsigned)(index + 1),
+                  body, extra);
+        label_big = true;
+        label_only = true;
+    }
+    else if (mem && disp == CH_DISPLAY_FREQ)
         sniprintf(name, sizeof(name), "%u", (unsigned)(index + 1));
     else if (mem)
         name[0] = '\0';
@@ -3548,9 +3558,9 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
         uint16_t fh = (fb > fy) ? (uint16_t)(fb - fy) : 0;
 
         info_scan = _ui_scanSide(is_a);
-        info_no_num = disp == CH_DISPLAY_LABEL_FREQ_NUM;
+        info_label_only = label_only;
         _ui_drawChannelInfo(fy, fh, ch, label_big, index, ptt && focused);
-        info_no_num = false;
+        info_label_only = false;
         info_scan = false;
     }
 }
@@ -3605,20 +3615,29 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
     /* Side, mode, and RX/TX. Hidden while the scan is sweeping. */
     if (!_ui_scanQuiet(_ui_scanSide(is_a)))
     {
-        char mode_tag[20];
+        char mode_tag[36];
         char mark[8];
         uint16_t by = (uint16_t)(y + gfx_getFontAscent(FONT_SIZE_6PT));
         uint16_t side_w;
+        uint16_t tag_x;
 
         _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
         _ui_sideMark(mark, sizeof(mark), mem, index, is_a ? 0 : 1);
         gfx_print((point_t){ pad, by }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   side_col, "%s", mark);
         side_w = gfx_getTextWidth(FONT_SIZE_6PT, mark);
-        gfx_print((point_t){ (uint16_t)(pad + side_w + 4), by },
-                  FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                  ui_modeColour(ch->mode),
-                  "%s", mode_tag);
+        tag_x = (uint16_t)(pad + side_w + 4);
+        {
+            char fit[36];
+
+            _ui_truncateToWidth(fit, sizeof(fit), FONT_SIZE_6PT, mode_tag,
+                                (CONFIG_SCREEN_WIDTH > tag_x + 2)
+                                    ? (uint16_t)(CONFIG_SCREEN_WIDTH -
+                                                 tag_x - 2)
+                                    : 0);
+            gfx_print((point_t){ tag_x, by }, FONT_SIZE_6PT,
+                      TEXT_ALIGN_LEFT, ui_modeColour(ch->mode), "%s", fit);
+        }
 #ifdef CONFIG_TETRA
         if (ch->mode == OPMODE_TETRA)
         {
