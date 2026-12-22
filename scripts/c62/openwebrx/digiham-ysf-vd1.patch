@@ -1,0 +1,18 @@
+digiham (OpenWebRX): C4FM V/D1 voice is silent, from any transmitter.
+decodeV1VoicePayload() assigns each dibit over the byte instead of adding
+it: three dibits in four are lost. In the digiham source tree:
+patch -p1 < digiham-ysf-vd1.patch
+
+--- a/src/ysf_decoder/ysf_phase.cpp
++++ b/src/ysf_decoder/ysf_phase.cpp
+@@ -172,8 +172,9 @@
+ }
+ 
+ void FramePhase::decodeV1VoicePayload(unsigned char* in, unsigned char *out) {
++    std::memset(out, 0, 9);
+     for (int k = 0; k < 36; k++) {
+-        out[k / 4] = (in[k] & 3) << (6 - 2 * (k % 4));
++        out[k / 4] |= (in[k] & 3) << (6 - 2 * (k % 4));
+     }
+ }
+ 
