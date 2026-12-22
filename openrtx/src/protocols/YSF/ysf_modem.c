@@ -287,10 +287,15 @@ size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dib
             /* Gated, the loop sees half the symbols: an integral term
              * holds the clock offset between the two radios, applied
              * on every symbol */
-            if (d->gate_period != 0) {
+            if (d->gate_period != 0 || d->track_drift) {
                 d->t_on -= d->gate_drift;
-                if (d->symbols >= ACQ_SYMBOLS)
-                    d->gate_drift += corr / GATE_KI;
+                if (d->symbols >= ACQ_SYMBOLS) {
+                    /* corr / GATE_KI, the remainders kept: a slow
+                     * loop's corrections are mostly below GATE_KI */
+                    d->drift_acc += corr;
+                    d->gate_drift += d->drift_acc / GATE_KI;
+                    d->drift_acc %= GATE_KI;
+                }
                 if (d->gate_drift > SPS_Q16 / 256) d->gate_drift = SPS_Q16 / 256;
                 if (d->gate_drift < -SPS_Q16 / 256) d->gate_drift = -SPS_Q16 / 256;
             }

@@ -1582,6 +1582,9 @@ static int      dmr_vsync_run;
  * CSBK, data): the next burst followed is the other slot's.
  */
 static int      dmr_hop;
+/* Auto: where a data sync without a slot type was last seen, 0 none */
+static uint32_t dmr_inv_cand[2];
+static unsigned dmr_d_found;  /* syncs found while searching (console) */
 static uint8_t  dmr_pend[12][9];
 static int      dmr_pend_n;
 static int      dmr_pend_r;
@@ -1789,11 +1792,17 @@ static void dmr_lose(void)
     dmr_have_lc = 0;
     dmr_vsync_run = 0;
     dmr_hop = 0;
+    dmr_inv_cand[0] = dmr_inv_cand[1] = 0;
     dmr_rej = 0;
     dmr_elc.state = 0;
     dmr_rxm.gate_period = 0;
     dmr_rxm.gate_hold = false;
-    dmr_rxm.gate_drift = 0;
+    /*
+     * gate_drift is kept: it is the offset between the two clocks, not
+     * the call's. Restarted from zero at each lock, it never settled
+     * within a superframe, and from 0.1 % apart the sync of the next
+     * one was missed.
+     */
     dmr_rxm.onset_reacquire = true;
 }
 
@@ -1915,6 +1924,25 @@ static int dmr_data_ok(size_t at, int flip, int strict)
 }
 
 /*
+ * Whether the burst at dmr_db[at], every symbol negated, has a slot type
+ * without a single bit error and a data type in use: about one voice
+ * burst in 100 000 passes this by chance.
+ */
+static int dmr_data_clean(size_t at)
+{
+    uint8_t d[DMR_BURST_DIBITS];
+    uint8_t bits[DMR_BURST_BITS];
+    uint8_t cc;
+    uint8_t dt;
+    unsigned i;
+
+    for (i = 0; i < DMR_BURST_DIBITS; i++)
+        d[i] = (uint8_t) (dmr_db[at + i] ^ 2u);
+    dmr_dibits_to_bits(d, DMR_BURST_DIBITS, bits);
+    return dmr_slot_type_get(bits, &cc, &dt) == 0 && dt <= DMR_DT_IDLE;
+}
+
+/*
  * A sync at dmr_db[at] (burst at at - DMR_SYNC_AT) worth locking on,
  * in the current polarity unless *flip is set on return.
  */
@@ -1935,9 +1963,45 @@ static int dmr_lock_sync(size_t at, int *flip)
         return s;
     }
     s = dmr_sync_match(dmr_db + at, 4, NULL);
+    /*
+     * Auto: a voice sync whose burst, negated, has a clean slot type is
+     * an idle (or other data) burst received upside down. Taken as a
+     * voice burst it held Auto on the idle slot, its call never heard,
+     * whenever the polarity was the other one (Auto starts each search
+     * in the normal one). It turns the polarity.
+     */
+    if (auto_on && s != DMR_SYNC_NONE && dmr_sync_is_voice(s) &&
+        dmr_data_clean(burst)) {
+        *flip = 1;
+        return s + 1;
+    }
     if (s != DMR_SYNC_NONE) {
         if (dmr_sync_is_voice(s) || dmr_data_ok(burst, 0, 0))
             return s;
+        /*
+         * Auto: a data sync without a slot type may be a voice sync
+         * received upside down. Found again a superframe (360 ms)
+         * later, it is: a hotspot's call entered late, with nothing
+         * but its fill in the other slot, was otherwise never heard.
+         */
+        if (auto_on) {
+            uint32_t pos = dmr_sym - (uint32_t) dmr_dn + (uint32_t) at;
+            /* One candidate a slot: a hotspot's fill shows such a sync */
+            int slot = (int) (((pos + DMR_SLOT_DIBITS / 2) /
+                               DMR_SLOT_DIBITS) & 1u);
+            uint32_t gap = pos - dmr_inv_cand[slot];
+
+            if (dmr_inv_cand[slot] != 0 &&
+                gap >= 6 * DMR_FRAME_DIBITS - 1 &&
+                gap <= 6 * DMR_FRAME_DIBITS + 1) {
+                dmr_inv_cand[0] = dmr_inv_cand[1] = 0;
+                *flip = 1;
+                return s - 1;
+            }
+            if (gap != 0 && (dmr_inv_cand[slot] == 0 ||
+                             gap > 6 * DMR_FRAME_DIBITS + 1))
+                dmr_inv_cand[slot] = pos ? pos : 1;
+        }
     }
     return DMR_SYNC_NONE;
 }
@@ -1973,7 +2037,6 @@ static void dmr_gate(void)
         /* Until the other slot is measured, take it for noise. */
         dmr_rxm.gate_hold = true;
         dmr_rxm.fit_other = dmr_rxm.outer;
-        dmr_rxm.gate_drift = 0;
     }
     dmr_rxm.gate_start = first + 4u;
     dmr_rxm.gate_len = DMR_BURST_DIBITS - 8;
@@ -2015,6 +2078,7 @@ static void pull_dmr(rtxStatus_t *status)
                  p + DMR_BURST_DIBITS - DMR_SYNC_AT <= dmr_dn; ) {
                 sync = dmr_lock_sync(p, &inv);
                 if (sync != DMR_SYNC_NONE) {
+                    dmr_d_found++;
                     size_t burst = p - DMR_SYNC_AT;
 
                     if (inv)
@@ -2373,6 +2437,7 @@ void dv_link_reset(int new_kind, int rate)
     ysf_demod_init(&dmr_rxm);
     dmr_rxm.onset_reacquire = true;
     dmr_rxm.onset_keep_grid = true;
+    dmr_rxm.track_drift = true;
     dmr_dn = 0;
     dmr_inv = 0;
     dmr_sym = 0;
@@ -2771,6 +2836,15 @@ static void auto_fm_play(const int16_t *samples, size_t n)
         auto_pk_tick = getTick();
         printf("dv auto: FM peak in %ld out %ld\n", (long) auto_pk_in,
                (long) auto_pk_out);
+#ifdef CONFIG_DMR
+        /* What the DMR receiver saw meanwhile, for a call taken as FM */
+        printf("dv auto: DMR syncs %u, onsets %lu, drift %ld, fit %ld/%ld,"
+               " %s\n", dmr_d_found, (unsigned long) dmr_rxm.onsets,
+               (long) dmr_rxm.gate_drift, (long) dmr_rxm.fit,
+               (long) dmr_rxm.outer, dmr_inv ? "inverted" : "normal");
+        dmr_d_found = 0;
+        dmr_rxm.onsets = 0;
+#endif
         auto_pk_in = 0;
         auto_pk_out = 0;
     }

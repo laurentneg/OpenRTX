@@ -125,6 +125,11 @@ typedef struct {
     bool onset_keep_grid;  /* the onset check restarts the levels, not the symbol grid */
     bool gate_hold;
     int32_t fit_other;
+    /* The integral term of the gated timing loop without a gate: the
+     * proportional loop alone follows about 300 ppm between the two
+     * clocks, too little for DMR's 360 ms superframes. */
+    bool track_drift;
+    int32_t drift_acc;     /* what the integral term has not taken yet */
 } ysf_demod;
 
 void ysf_demod_init(ysf_demod *d);

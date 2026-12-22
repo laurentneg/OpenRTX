@@ -288,6 +288,81 @@ TEST_CASE("Auto finds a hotspot's DMR call next to its fill burst",
   }
 }
 
+/*
+ * The same calls received with the other FM sense (every symbol
+ * negated): an idle burst then shows a voice sync. Auto followed the
+ * idle slot as if it were voice and never heard a call it entered late.
+ */
+TEST_CASE("Auto finds DMR received with the other FM sense",
+          "[dv][auto][dmr]")
+{
+    for (Other o : { REPEATER_IDLE, HOTSPOT_FILL }) {
+        for (bool second : { false, true }) {
+            std::vector<int16_t> x = dmr_stream(o, 20, true, 20, second);
+
+            for (auto &v : x)
+                v = (int16_t) -v;
+            for (size_t skip : { (size_t) 0, (size_t) (23u * 480u),
+                                 (size_t) (40u * 480u) }) {
+                long long t = auto_finds_dmr(x, skip);
+
+                INFO((o == REPEATER_IDLE ? "repeater" : "hotspot")
+                     << ", call on slot " << (second ? 2 : 1)
+                     << ", from sample " << skip << ": found after " << t
+                     << " ms");
+                REQUIRE(t >= 0);
+                REQUIRE(t < (skip ? 2000 : 2500));
+            }
+        }
+    }
+}
+
+/* x played at rate times its speed: two clocks that differ */
+std::vector<int16_t> resampled(const std::vector<int16_t> &x, double rate)
+{
+    std::vector<int16_t> y;
+
+    for (double t = 0; t + 1 < x.size(); t += rate) {
+        size_t i = (size_t) t;
+        double f = t - (double) i;
+
+        y.push_back((int16_t) (x[i] * (1 - f) + x[i + 1] * f));
+    }
+    return y;
+}
+
+/*
+ * The radio's clock and the far one's 0.1 % apart. The timing loop's
+ * integral term was cleared at each lock and only ran on the followed
+ * slot: it never settled within a superframe, and the next superframe's
+ * sync was missed. Most of these calls were never found.
+ */
+TEST_CASE("Auto finds DMR with the two clocks 0.1 % apart", "[dv][auto][dmr]")
+{
+    for (double rate : { 0.999, 1.001 }) {
+        for (Other o : { REPEATER_IDLE, HOTSPOT_FILL }) {
+            for (bool second : { false, true }) {
+                std::vector<int16_t> x =
+                    resampled(dmr_stream(o, 20, true, 20, second), rate);
+
+                for (size_t skip : { (size_t) 0, (size_t) (23u * 480u),
+                                     (size_t) (40u * 480u) }) {
+                    long long t = auto_finds_dmr(x, skip);
+
+                    INFO("rate " << rate << ", "
+                         << (o == REPEATER_IDLE ? "repeater" : "hotspot")
+                         << ", call on slot " << (second ? 2 : 1)
+                         << ", from sample " << skip << ": found after "
+                         << t << " ms");
+                    REQUIRE(t >= 0);
+                    /* 0.1 % is far worse than two crystals: found, more slowly */
+                    REQUIRE(t < 6500);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE("Auto takes no DMR on idle slots alone", "[dv][auto][dmr]")
 {
     std::vector<int16_t> x = dmr_stream(REPEATER_IDLE, 200, false, 0);
