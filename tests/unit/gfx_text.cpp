@@ -471,3 +471,36 @@ TEST_CASE("gfx_printBufferClipped lays out the whole string, however long",
 
     REQUIRE((sz_long.y - sz_short.y) == (int16_t)(29 * TT_Y_ADVANCE));
 }
+
+/* ---------------------------------------------------------------------------
+ * Accented letters: drawn as their base letter, Latin-1 or UTF-8
+ * --------------------------------------------------------------------------- */
+
+TEST_CASE("accented letters take the room of their base letter", "[gfx][text]")
+{
+    for (int fs = FONT_SIZE_5PT; fs <= FONT_SIZE_16PT; fs++) {
+        fontSize_t size = (fontSize_t)fs;
+        uint16_t plain = gfx_getTextWidth(size, "Medoc ca");
+
+        REQUIRE(gfx_getTextWidth(size, "M\xE9"
+                                       "doc \xE7"
+                                       "a") == plain);
+        REQUIRE(gfx_getTextWidth(size, "M\xC3\xA9"
+                                       "doc \xC3\xA7"
+                                       "a") == plain);
+        REQUIRE(gfx_getTextWidth(size, "\xC9") == gfx_getTextWidth(size, "E"));
+        REQUIRE(gfx_getTextWidth(size, "\xFF") == gfx_getTextWidth(size, "y"));
+    }
+}
+
+TEST_CASE("bytes without a letter draw nothing", "[gfx][text]")
+{
+    /* A degree sign, a UTF-8 euro sign, a lone UTF-8 continuation byte */
+    REQUIRE(gfx_getTextWidth(FONT_SIZE_8PT, "a\xB0"
+                                            "b") ==
+            gfx_getTextWidth(FONT_SIZE_8PT, "ab"));
+    REQUIRE(gfx_getTextWidth(FONT_SIZE_8PT, "a\xE2\x82\xAC"
+                                            "b") ==
+            gfx_getTextWidth(FONT_SIZE_8PT, "ab"));
+    REQUIRE(gfx_getTextWidth(FONT_SIZE_8PT, "\xA9") == 0);
+}

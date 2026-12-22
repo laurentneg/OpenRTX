@@ -385,6 +385,41 @@ void gfx_drawVLine(int16_t x, uint16_t width, color_t color)
 }
 
 /**
+ * Find the glyph to draw for one byte of a text.
+ * The fonts stop at ASCII: an accented letter is drawn as its base letter.
+ * Both Latin-1 (channel names written by the PC tools) and UTF-8 (messages
+ * received over the air) are read.
+ * @param f: font used as the source of glyphs
+ * @param text: position in the text, which has to be null terminated
+ * @return the glyph, or NULL when there is nothing to draw for this byte
+ */
+static const GFXglyph *get_glyph(const GFXfont *f, const char *text)
+{
+    /* Base letters of 0xC0 - 0xFF */
+    static const char latin1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"
+                                 "aaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    uint8_t c = (uint8_t)text[0];
+
+    if (c > f->last && c >= 0xC0) {
+        uint8_t next = (uint8_t)text[1];
+
+        /* UTF-8: the letter is drawn for the first byte, the bytes after it
+         * are under 0xC0 and draw nothing. */
+        if (next >= 0x80 && next < 0xC0) {
+            if (c != 0xC3)
+                return NULL;
+            c = next + 0x40;
+        }
+        c = (uint8_t)latin1[c - 0xC0];
+    }
+
+    if (c < f->first || c > f->last)
+        return NULL;
+
+    return &f->glyph[c - f->first];
+}
+
+/**
  * Compute the pixel size of the first text line
  * @param f: font used as the source of glyphs
  * @param text: the input text
@@ -397,11 +432,11 @@ static inline uint16_t get_line_size(GFXfont f, const char *text,
     uint16_t line_size = 0;
     for (unsigned i = 0; i < length && text[i] != '\n' && text[i] != '\r';
          i++) {
-        if (text[i] < f.first || text[i] > f.last)
+        const GFXglyph *glyph = get_glyph(&f, &text[i]);
+        if (glyph == NULL)
             continue;
-        GFXglyph glyph = f.glyph[text[i] - f.first];
-        if (line_size + glyph.xAdvance <= max_width)
-            line_size += glyph.xAdvance;
+        if (line_size + glyph->xAdvance <= max_width)
+            line_size += glyph->xAdvance;
         else
             break;
     }
@@ -522,9 +557,10 @@ uint16_t gfx_measureText(fontSize_t size, const char *buf, uint16_t start_x,
             continue;
         }
 
-        if (c < f.first || c > f.last)
+        const GFXglyph *found = get_glyph(&f, &buf[i]);
+        if (found == NULL)
             continue;
-        GFXglyph glyph = f.glyph[c - f.first];
+        GFXglyph glyph = *found;
 
         if (cur_x + glyph.xAdvance > max_x) {
             cur_x = start_x;
@@ -596,9 +632,10 @@ point_t gfx_printBufferClipped(point_t start, fontSize_t size,
             continue;
         }
 
-        if (c < f.first || c > f.last)
+        const GFXglyph *found = get_glyph(&f, &buf[i]);
+        if (found == NULL)
             continue;
-        GFXglyph glyph = f.glyph[c - f.first];
+        GFXglyph glyph = *found;
         uint8_t *bitmap = f.bitmap;
 
         uint16_t bo = glyph.bitmapOffset;

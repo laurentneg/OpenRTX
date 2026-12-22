@@ -1572,7 +1572,7 @@ static void _ui_truncateToWidth(char *dst, size_t dst_len, fontSize_t fs,
                                 const char *src, uint16_t max_w)
 {
     size_t n = 0;
-    uint16_t prev = 0;
+    uint16_t width = 0;
 
     if (dst_len == 0)
         return;
@@ -1581,25 +1581,23 @@ static void _ui_truncateToWidth(char *dst, size_t dst_len, fontSize_t fs,
         return;
 
     /*
-     * gfx_getTextWidth stops at the screen edge and then reports the
-     * width without the glyph that crossed it. A large single-VFO
-     * label would be kept and gfx_print would wrap that glyph.
+     * Glyphs are measured one by one: gfx_getTextWidth stops at the screen
+     * edge, so the width of the whole text would hide the glyph that
+     * crosses it. A character without a glyph takes no room and does not
+     * end the text.
      */
     while (src[n] != '\0' && n + 1 < dst_len)
     {
-        uint16_t w;
+        const char one[2] = { src[n], '\0' };
+        uint16_t w = gfx_getTextWidth(fs, one);
 
-        dst[n] = src[n];
-        dst[n + 1] = '\0';
-        w = gfx_getTextWidth(fs, dst);
-        if (w > max_w || w <= prev)
-        {
-            dst[n] = '\0';
+        if (width + w > max_w)
             break;
-        }
-        prev = w;
+        width += w;
+        dst[n] = src[n];
         n++;
     }
+    dst[n] = '\0';
 }
 
 /**
