@@ -2312,3 +2312,31 @@ da07961e), et les versions qui ajoutent un mode partent d'elle.
   squelch du spectre. CHIRP n'offre plus Data FR en C4FM.
 - Éditeur de canal : la sélection reste sur « Mode » quand le mode change et
   que la liste des lignes change avec lui.
+
+## 2026-12-22 — 512 canaux mémoire
+
+Laurent : 64 canaux, c'est trop peu. La base passe à 512 canaux (branche
+`feat/c62-channels-512`).
+
+- Zone de canaux à la fin de la partition (0x78000, 160 Kio) : 20 groupes de
+  26 canaux, deux pages de 4 Kio par groupe (`OCH1`, séquence et CRC). Une
+  modification réécrit seulement l'autre page de son groupe, une seconde
+  après, jamais en émission ni en réception. Cache des 512 canaux en PSRAM
+  (78 Ko).
+- Migration au premier démarrage : les 64 canaux de l'image et leurs
+  identités sont copiés dans la zone, groupe 0 en dernier (une coupure
+  pendant la copie la refait au démarrage suivant). L'image v8 n'est pas
+  modifiée : un ancien firmware démarre encore avec ses 64 canaux.
+- La base de contacts passe de 560 à 400 Kio : 9 308 contacts (9 751 sans
+  index). Laurent en a 3 895.
+- Banques et Skip sur les 512 canaux : les 128 premiers là où l'ancien
+  firmware les lit, les suivants à la fin de la zone des listes de scan
+  (1 216 octets au lieu de 688).
+- Menus : index de liste sur 16 bits (liste des canaux, banques, choix des
+  canaux d'une banque), saisie au clavier jusqu'à 512.
+- Lien PC : le hello donne la zone de canaux (octets 21 à 28). CHIRP, C62
+  Studio et `c62_chirp.py` lisent et écrivent la zone (ou les 64 canaux d'un
+  ancien vidage) et recopient les canaux 1 à 64 dans l'image. CHIRP montre
+  les emplacements 1 à 512.
+- Tests : zone de canaux (migration, coupure pendant une écriture, page
+  abîmée), banques à 512, CHIRP et Studio (canal 300 et 512, hello).

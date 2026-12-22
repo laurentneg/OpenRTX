@@ -160,20 +160,41 @@ it does not replace the firmware or the calibration.
 | Offset in partition | Flash      | Size    | Content                          |
 |---------------------|------------|---------|----------------------------------|
 | `0x00000`           | `0x2B0000` | 16 KiB  | EEPROM window of the stock firmware |
-| `0x04000`           | `0x2B4000` | 24 KiB  | Settings, VFOs and channels, two copies |
+| `0x04000`           | `0x2B4000` | 24 KiB  | Settings and VFOs (and channels 1-64 for older firmware), two copies |
 | `0x0C000`           | `0x2BC000` | 8 KiB   | Identities and the identity of each channel, two copies |
 | `0x0E000`           | `0x2BE000` | 8 KiB   | Scan lists: VFO scan ranges, banks, Skip scan, two copies |
 | `0x10000`           | `0x2C0000` | 16 KiB  | Contacts edited on the radio     |
-| `0x14000`           | `0x2C4000` | 560 KiB | Imported contacts database       |
+| `0x14000`           | `0x2C4000` | 400 KiB | Imported contacts database       |
+| `0x78000`           | `0x328000` | 160 KiB | 512 memory channels, 20 groups of 26, two pages each |
 
 The C62 has no external flash: the 4 MiB internal flash holds the
 firmware (1 MiB), the DSP firmware (1 MiB), the factory areas and this
 partition. The first 64 KiB hold the settings, the identities and the
-scan lists. The CSV carries the banks and Skip scan of each channel
+scan lists; the memory channels have their own area at the end. The CSV carries the banks and Skip scan of each channel
 (columns Banks, labels separated by `;`, and Skip, `S` as in CHIRP);
 without these columns `import --from` keeps the dump's. The ranges
 are not in the CSV: `import --from` keeps them, an `import` without it
 leaves the preset ranges.
+
+### Memory channels
+
+The radio has 512 memory channels. Each group of 26 channels has two
+4 KiB pages (`OCH1`, `platform/drivers/NVM/c62_chan_area.h`): the page
+with the higher sequence and a good CRC is live, and a change rewrites
+only the other page of its group, a second after the last change and
+never while the radio transmits or receives. Each record is the channel
+(153 bytes: 100-byte channel, 52-byte digital fields, identity).
+
+On the first boot of this firmware, the 64 channels of the storage image
+and their identities are copied to the channel area; the image itself is
+not changed, so an older firmware still boots with its 64 channels. The
+copy writes group 0 last: a power cut during it starts it again at the
+next boot. CHIRP, `c62_chirp.py` and C62 Studio read the channel area
+(or the 64 channels of an older dump), write it, and copy channels 1-64
+back to the image. Banks and Skip scan cover the 512 channels: channels
+1-128 where an older firmware keeps them, 129-512 after, in the scan
+lists area. The PC link hello gives the offset and size of the channel
+area (bytes 21-28).
 
 An `import` without `--from` erases the whole partition, contacts
 included. Read the partition first and pass it with `--from`, or write
@@ -227,8 +248,9 @@ contacts database. Its source is an AnyTone "Digital Contact List" CSV
 An optional `Mode` column (`DMR`, `NXDN`, `dPMR`, `YSF`, `DSTAR`, `M17`,
 `TETRA`) adds contacts of other modes; rows without it are DMR. Names
 lose their accents, callsigns keep 8 characters, names 16 and cities 12.
-The radio holds up to 13,032 contacts (13,652 with `--no-index`, which
-turns off callsign search).
+The radio holds up to 9,308 contacts (9,751 with `--no-index`, which
+turns off callsign search): the memory channels take the end of the
+partition.
 
 ```bash
 # Live (radio ON, Menu > Apps > PC link):
