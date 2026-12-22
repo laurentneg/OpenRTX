@@ -2354,3 +2354,17 @@ fois sur Monter ou Descendre.
 - Identité, Skip, banques et canaux des VFO A et B suivent (sauf les VFO quand
   une banque est active : la radio enregistre alors un rang, pas un numéro).
 - Le tableau reste sur le canal déplacé, créé ou dupliqué.
+
+## 2026-12-22 — Accents dans les labels
+
+Laurent : un label saisi dans Studio avec un accent est coupé à l'accent, la
+suite n'apparaît qu'une fois la partie gauche défilée.
+
+- Cause : les polices s'arrêtent à l'ASCII. Une lettre accentuée avait une
+  largeur nulle, et `_ui_truncateToWidth` y voyait la fin de la place.
+- L'affichage dessine la lettre de base (é → e), en Latin-1 (noms écrits par
+  Studio et CHIRP) comme en UTF-8. Le nom enregistré garde son accent.
+- Un caractère sans dessin ne coupe plus le texte.
+- Studio : un caractère hors Latin-1 (œ, apostrophe courbe, accent décomposé)
+  devient lisible au lieu d'un octet au hasard.
+- Tests : `gfx_text.cpp`, `test_core.js` ; avant/après dans l'émulateur.
