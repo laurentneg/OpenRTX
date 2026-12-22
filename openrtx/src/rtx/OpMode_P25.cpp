@@ -362,6 +362,11 @@ static void controlBlock(const struct p25Event *ev)
  * and voice of another NAC are neither shown nor played
  */
 static uint16_t nacFilter;
+/*
+ * Auto handed the frequency over (rtx.cpp): every NAC, and a trunked
+ * system's grants are not followed away from it.
+ */
+static bool inAuto;
 
 static bool nacTaken(uint16_t nac)
 {
@@ -1147,6 +1152,9 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
         applySettings();
         nacFilter = (nac == 0xF7Eu || nac == 0xF7Fu) ? 0 : nac;
     }
+    inAuto = (rtx->opMode == OPMODE_AUTO);
+    if (inAuto)
+        nacFilter = 0;
 #ifdef CONFIG_P25_TX
     if (dvTx) {
         dv_io_update(rtx);
@@ -1244,7 +1252,8 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
 #endif
     if (!phase2)
         p25Status_setLink(&rx.p1);
-    follow();
+    if (!inAuto)
+        follow();
 
 #ifdef CONFIG_TETRA_LOG
     if (getTick() - lastSignalLog >= LOG_SIGNAL_MS) {

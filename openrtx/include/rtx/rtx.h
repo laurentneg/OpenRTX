@@ -218,6 +218,14 @@ bool rtx_autoDmr();
  */
 bool rtx_autoM17();
 
+/**
+ * Auto mode handed a P25 call to the P25 receiver (the one of the P25
+ * mode): the call, its card and its voice are P25's until it ends.
+ *
+ * @return true while Auto listens with the P25 receiver.
+ */
+bool rtx_autoP25();
+
 #ifdef __cplusplus
 }
 #endif

@@ -23,7 +23,8 @@ enum dv_auto_heard
     DV_HEARD_NXDN,
     DV_HEARD_YSF,
     DV_HEARD_DMR,
-    DV_HEARD_M17     /* handed to the M17 receiver (rtx_autoM17()) */
+    DV_HEARD_M17,    /* handed to the M17 receiver (rtx_autoM17()) */
+    DV_HEARD_P25     /* handed to the P25 receiver (rtx_autoP25()) */
 };
 
 /**
@@ -50,6 +51,7 @@ typedef struct
     char     dstar_rpt1[8];
     char     dstar_rpt2[8];
     char     m17_module;  /* M17 reflector module heard, 0 = none */
+    uint16_t p25_nac;     /* P25 network access code heard */
 }
 dvAutoDet_t;
 

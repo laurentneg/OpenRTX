@@ -1543,7 +1543,7 @@ dv_io_tx_test = executable('dv_io_tx_test',
                                       'dependencies' : [catch2_dep, threads_dep]})
 
 # Auto mode finding DMR next to an idle slot (tests/unit/dv_auto.cpp)
-dv_auto_defs = dv_tx_defs + ['-DCONFIG_DVAUTO']
+dv_auto_defs = dv_tx_defs + ['-DCONFIG_DVAUTO', '-DCONFIG_P25_RX']
 dv_auto_test = executable('dv_auto_test',
                           sources : ['openrtx/src/core/dv_config.c',
                                      'openrtx/src/protocols/DMR/dmr.c',

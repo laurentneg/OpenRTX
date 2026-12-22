@@ -6,6 +6,7 @@
 #include <string.h>
 #include "ysf_modem_tables.inc"
 #include "c4fm_tx_pulses.inc"
+#include "p25_rx_filter.inc"
 
 enum { SPAN = (YSF_TX_TAPS - 1) / 2 };
 _Static_assert(sizeof(p25_tx_pulse[0]) == sizeof(ysf_tx_pulse[0]) &&
@@ -171,7 +172,7 @@ static int32_t mf(const ysf_demod *d, int64_t t)
 {
     int32_t i = (int32_t)(t >> 16);
     unsigned ph = (unsigned)((t & 0xFFFF) * YSF_RX_PHASES >> 16);
-    const int16_t *h = ysf_rx_filter[ph];
+    const int16_t *h = d->rx_p25 ? p25_rx_filter[ph] : ysf_rx_filter[ph];
     int32_t acc = 0;
     for (int m = -YSF_RX_HALF; m <= YSF_RX_HALF; m++) acc += (int32_t)d->ring[(uint32_t)(i + m) & 63u] * h[m + YSF_RX_HALF];
     return acc >> 14;

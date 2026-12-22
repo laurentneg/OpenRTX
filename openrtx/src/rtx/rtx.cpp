@@ -188,6 +188,49 @@ static void autoM17Leave()
 }
 #endif
 
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_P25_RX) && defined(CONFIG_YSF)
+#include "protocols/P25/P25Status.h"
+/*
+ * As for DMR and M17: the Auto mode's C4FM receiver only finds P25 (its
+ * frame sync and network ID, twice); the P25 mode's receiver then takes
+ * the call, any NAC, without following a trunked system away from the
+ * frequency, until it has been gone AUTO_P25_QUIET_MS.
+ */
+#include "rtx/dv_auto.h"
+#define AUTO_P25
+#define AUTO_P25_QUIET_MS 2000
+static volatile bool autoP25;
+static long long autoP25Heard;
+
+static void autoP25Enter()
+{
+    autoMode.disable();
+    rtxStatus.opStatus = OFF;
+    currMode = &p25Mode;
+    p25Mode.enable();
+    autoP25 = true;
+    autoP25Heard = getTick();
+}
+
+static void autoP25Leave()
+{
+    autoP25 = false;
+    p25Mode.disable();
+    rtxStatus.opStatus = OFF;
+    currMode = &autoMode;
+    autoMode.enable();
+}
+#endif
+
+bool rtx_autoP25()
+{
+#ifdef AUTO_P25
+    return autoP25;
+#else
+    return false;
+#endif
+}
+
 bool rtx_autoM17()
 {
 #if defined(CONFIG_DVAUTO) && defined(CONFIG_M17)
@@ -334,7 +377,8 @@ void rtx_task()
         uint8_t have = currMode->getID();
 
         /* Auto hands a DMR or M17 call to that mode: still Auto. */
-        if(want == OPMODE_AUTO && (rtx_autoDmr() || rtx_autoM17()))
+        if(want == OPMODE_AUTO &&
+           (rtx_autoDmr() || rtx_autoM17() || rtx_autoP25()))
             have = OPMODE_AUTO;
 
         if(rtxStatus.opMode != want || have != want ||
@@ -373,6 +417,17 @@ void rtx_task()
             autoM17Leave();
         else
             autoM17 = false;
+    }
+#endif
+
+#ifdef AUTO_P25
+    /* As for DMR, a new configuration ends the hand-over. */
+    if(reconfigure && autoP25)
+    {
+        if(rtxStatus.opMode == OPMODE_AUTO)
+            autoP25Leave();
+        else
+            autoP25 = false;
     }
 #endif
 
@@ -591,6 +646,26 @@ void rtx_task()
             }
             else if(getTick() - autoM17Heard > AUTO_M17_QUIET_MS)
                 autoM17Leave();
+        }
+    }
+#endif
+
+#ifdef AUTO_P25
+    if((!spectrum_is_active() || spectrum_is_hold()) &&
+       rtxStatus.opMode == OPMODE_AUTO)
+    {
+        if(!autoP25 && currMode == &autoMode && rtxStatus.opStatus == RX &&
+           dv_link_auto_heard() == DV_HEARD_P25)
+            autoP25Enter();
+        else if(autoP25)
+        {
+            struct p25Status ps;
+
+            p25_getStatus(&ps);
+            if(ps.locked || ps.current.active)
+                autoP25Heard = getTick();
+            else if(getTick() - autoP25Heard > AUTO_P25_QUIET_MS)
+                autoP25Leave();
         }
     }
 #endif

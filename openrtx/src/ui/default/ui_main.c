@@ -47,6 +47,9 @@ static const char *_ui_autoHeard(void)
     /* ... an M17 call to the M17 receiver */
     if (rtx_autoM17())
         return "M17";
+    /* ... a P25 call to the P25 receiver */
+    if (rtx_autoP25())
+        return "P25";
     switch (dv_link_auto_heard())
     {
         case DV_HEARD_DSTAR:
@@ -304,7 +307,8 @@ static bool _ui_callShown(void)
      * P25 receives with its own receiver (OpMode_P25), which publishes
      * no dv_rx: the call shown comes from its status, as on the card.
      */
-    if (last_state.channel.mode == OPMODE_P25) {
+    if (last_state.channel.mode == OPMODE_P25 ||
+        (last_state.channel.mode == OPMODE_AUTO && rtx_autoP25())) {
         struct p25Status ps;
 
         p25_getStatus(&ps);
@@ -2221,7 +2225,8 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
 #endif
 #ifdef CONFIG_P25_RX
     /* P25: the unit talking and its talkgroup ("TG") or the unit called */
-    if (last_state.channel.mode == OPMODE_P25)
+    if (last_state.channel.mode == OPMODE_P25 ||
+        (last_state.channel.mode == OPMODE_AUTO && rtx_autoP25()))
     {
         struct p25Status ps;
         const struct p25StatusCall *pc;

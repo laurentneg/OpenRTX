@@ -22,6 +22,7 @@
 extern "C" {
 #include "core/dsp.h"
 #include "protocols/DMR/dmr.h"
+#include "protocols/P25/P25Tx.h"
 #include "protocols/YSF/ysf.h"
 #include "protocols/YSF/ysf_modem.h"
 #include "rtx/dv_auto.h"
@@ -528,4 +529,134 @@ TEST_CASE("Auto hears M17 in either FM sense", "[dv][auto][m17]")
         INFO("inverted " << inv);
         REQUIRE(auto_heard_first(m17_stream(20, inv)) == DV_HEARD_M17);
     }
+}
+
+namespace {
+
+/* Dibits on the C4FM modem with P25's pulse and deviation */
+std::vector<int16_t> p25_modulate(const std::vector<uint8_t> &d, bool inv)
+{
+    ysf_mod m;
+    std::vector<int16_t> out;
+
+    ysf_mod_init(&m, (23000 * 256 / 2700) * 1800 / 2700);
+    ysf_mod_set_pulse(&m, YSF_PULSE_P25);
+    for (uint8_t v : d) {
+        int16_t o[4];
+        size_t k = ysf_mod_dibit(&m, inv ? (uint8_t) (v ^ 2u) : v, o);
+
+        out.insert(out.end(), o, o + k);
+    }
+    return out;
+}
+
+/* A P25 voice call: header, superframes of LDU1 + LDU2, terminator */
+std::vector<int16_t> p25_call(unsigned supers, bool inv)
+{
+    std::vector<uint8_t> d;
+    uint8_t buf[P25_LDU_SYMBOLS];
+    uint8_t lc[9];
+    unsigned seed = 99;
+    unsigned n;
+
+    n = p25Tx_hdu(0x293, 10200, 0, NULL, buf);
+    d.insert(d.end(), buf, buf + n);
+    p25Tx_lcGroup(10200, 1234567, 0, lc);
+    for (unsigned s = 0; s < supers; s++) {
+        for (int half = 0; half < 2; half++) {
+            uint8_t v[P25_LDU_VOICE][P25_IMBE_BITS];
+
+            for (auto &f : v)
+                for (auto &b : f) {
+                    seed = seed * 1103515245u + 12345u;
+                    b = (uint8_t) ((seed >> 16) & 1u);
+                }
+            n = half ? p25Tx_ldu2(0x293, NULL, v, buf)
+                     : p25Tx_ldu1(0x293, lc, v, buf);
+            d.insert(d.end(), buf, buf + n);
+        }
+    }
+    n = p25Tx_tdu(0x293, buf);
+    d.insert(d.end(), buf, buf + n);
+    return p25_modulate(d, inv);
+}
+
+/* A control channel: trunking blocks back to back, no voice */
+std::vector<int16_t> p25_control(unsigned n, bool inv)
+{
+    std::vector<uint8_t> d;
+    uint8_t blk[3][P25_TSBK_BYTES];
+    uint8_t buf[400];
+
+    memset(blk, 0, sizeof(blk));
+    for (unsigned i = 0; i < n; i++) {
+        for (unsigned b = 0; b < 3; b++) {
+            blk[b][0] = (uint8_t) (b == 2 ? 0x80 | 0x3A : 0x3B);
+            blk[b][5] = (uint8_t) i;
+        }
+        unsigned len = p25Tx_tsdu(0x3A1, blk, 3, buf);
+
+        d.insert(d.end(), buf, buf + len);
+    }
+    return p25_modulate(d, inv);
+}
+
+/* Noise added to a signal, about 15 dB under the outer level */
+void add_noise(std::vector<int16_t> &x, int amp)
+{
+    unsigned seed = 4242;
+
+    for (auto &v : x) {
+        int sum = 0;
+
+        for (int i = 0; i < 4; i++) {
+            seed = seed * 1103515245u + 12345u;
+            sum += (int) ((seed >> 16) & 0x7fff) - 16384;
+        }
+        int y = v + sum * amp / (4 * 16384);
+
+        v = (int16_t) (y > 32767 ? 32767 : y < -32768 ? -32768 : y);
+    }
+}
+
+}  // namespace
+
+/*
+ * P25 was not in Auto at all (its receiver is the P25 mode's own): a
+ * P25 call played as FM. The C4FM receiver now finds its frame sync
+ * and network ID and hands the call to the P25 receiver.
+ */
+TEST_CASE("Auto hears a P25 call as P25, in either FM sense",
+          "[dv][auto][p25]")
+{
+    for (bool inv : { false, true }) {
+        std::vector<int16_t> x = p25_call(10, inv);
+
+        INFO("inverted " << inv);
+        REQUIRE(auto_heard_first(x) == DV_HEARD_P25);
+        /* Entered late: from the middle of the call */
+        std::vector<int16_t> late(x.begin() + (long) x.size() / 2, x.end());
+        REQUIRE(auto_heard_first(late) == DV_HEARD_P25);
+        /* With noise */
+        add_noise(x, 6000);
+        REQUIRE(auto_heard_first(x) == DV_HEARD_P25);
+    }
+}
+
+TEST_CASE("Auto hears a P25 control channel as P25", "[dv][auto][p25]")
+{
+    for (bool inv : { false, true }) {
+        INFO("inverted " << inv);
+        REQUIRE(auto_heard_first(p25_control(20, inv)) == DV_HEARD_P25);
+    }
+}
+
+TEST_CASE("Auto takes no other mode for P25", "[dv][auto][p25]")
+{
+    /* C4FM, DMR and noise are covered above: none of them is P25 */
+    for (uint8_t dt : { (uint8_t) YSF_DT_VD_MODE2, (uint8_t) YSF_DT_VOICE_FR })
+        REQUIRE(auto_heard_first(c4fm_stream(40, dt)) == DV_HEARD_YSF);
+    REQUIRE(auto_heard_first(dmr_stream(REPEATER_IDLE, 20, true, 20)) ==
+            DV_HEARD_DMR);
+    REQUIRE(auto_heard_first(m17_stream(20, false)) == DV_HEARD_M17);
 }

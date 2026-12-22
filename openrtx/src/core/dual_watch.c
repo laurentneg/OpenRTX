@@ -135,6 +135,16 @@ bool dual_watch_rx_active(void)
         if (rtx_autoM17())
             return true;
 #endif
+#ifdef CONFIG_P25_RX
+        /* A P25 call handed to the P25 receiver, while it lasts */
+        if (rtx_autoP25())
+        {
+            struct p25Status ps;
+
+            p25_getStatus(&ps);
+            return ps.locked || ps.current.active;
+        }
+#endif
 #ifdef CONFIG_DMR_RX
         /* A DMR call handed to the DMR receiver */
         if (rtx_autoDmr())

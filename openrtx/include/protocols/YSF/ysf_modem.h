@@ -123,6 +123,10 @@ typedef struct {
     uint16_t gate_period, gate_len;
     int32_t gate_drift;    /* mean timing correction per symbol, Q16 */
     bool onset_keep_grid;  /* the onset check restarts the levels, not the symbol grid */
+    /* P25's receive filter (sin(x)/x, the one-symbol integration) in
+     * place of C4FM's: P25's transmit pulse is not C4FM's. Set after
+     * ysf_demod_init. */
+    bool rx_p25;
     bool gate_hold;
     int32_t fit_other;
     /* The integral term of the gated timing loop without a gate: the
