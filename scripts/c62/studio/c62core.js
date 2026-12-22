@@ -2009,6 +2009,14 @@ class ContactsDb {
         return out;
     }
 
+    /* Replace the contacts of a partition. The channel area after them
+     * stays. */
+    putInto(part) {
+        const area = this.area();
+        part.fill(0xFF, DB_JOURNAL_OFF, CH_AREA_OFF);
+        part.set(area, DB_JOURNAL_OFF);
+    }
+
     static capacity() { return Math.floor((DB_IMAGE_MAX - DB_HDR) /
                                           (DB_REC + 2)); }
 
