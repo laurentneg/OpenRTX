@@ -14,10 +14,13 @@ then a write gives the same image.
 
 Layout: c62_storage_t (platform/drivers/NVM/c62_storage.h), settings_t,
 dvConfig_t, dmrConfig_t, identityTable_t and scanRangeTable_t, all
-packed, little-endian.
+packed, little-endian. The channels are those of the working image of
+c62_chirp.py (ch_off, dv_off): the 512 of the channel area.
 """
 
 import struct
+
+from c62_chirp import ch_off, dv_off
 
 # c62_storage_t offsets in the storage image (version 8)
 SETTINGS = 8                # settings_t bytes 0..89
@@ -436,8 +439,8 @@ def channel_fields(index):
     so a field is written only for a channel of one of its modes.
     """
     F = Field
-    p = CHANNELS + index * CH_SIZE
-    d = CH_DV + index * CH_DV_SIZE
+    p = ch_off(index)
+    d = dv_off(index)
     return [
         (F("dmr_tg", "DMR TG / ID", "img", d + 48, "int", fmt="I",
            hi=16777215), ("DMR",)),
@@ -491,9 +494,9 @@ def chan_dst_follow(img, index):
     back. A channel the radio has not set up yet (no magic) is left to
     the radio.
     """
-    p = CHANNELS + index * CH_SIZE
+    p = ch_off(index)
     dst = p + 48                        # the description's first bytes
-    called = CH_DV + index * CH_DV_SIZE + 48
+    called = dv_off(index) + 48
     if img[dst] != CHAN_DST_MAGIC or called + 4 > len(img):
         return
     mode, holder = img[p], img[dst + 1]
@@ -510,7 +513,7 @@ def chan_dst_follow(img, index):
 
 def dmr_flags_get(img, index):
     """(colour code, timeslot, private) of a DMR channel."""
-    f = img[CH_DV + index * CH_DV_SIZE + 1]
+    f = img[dv_off(index) + 1]
     cc = (f & 15) if f & 0x80 else 1
     ts = 1 if (f & 0xA0) == 0xA0 else 2
     priv = (f & 0x90) == 0x90
@@ -520,7 +523,7 @@ def dmr_flags_get(img, index):
 def dmr_flags_set(img, index, cc, ts, priv):
     if dmr_flags_get(img, index) == (cc, ts, bool(priv)):
         return False
-    off = CH_DV + index * CH_DV_SIZE + 1
+    off = dv_off(index) + 1
     f = 0x80 | (cc & 15) | (0x20 if ts == 1 else 0) | \
         (0x10 if priv else 0) | (img[off] & 0x40)
     img[off] = f
@@ -529,7 +532,7 @@ def dmr_flags_set(img, index, cc, ts, priv):
 
 def tetra_list_get(img, index):
     """0 = listen to all, else the group list 1..8."""
-    p = CHANNELS + index * CH_SIZE
+    p = ch_off(index)
     if img[p + 98] or img[p + 99] == 0 or img[p + 99] > TETRA_LIST_MAX:
         return 0
     return img[p + 99]
@@ -538,7 +541,7 @@ def tetra_list_get(img, index):
 def tetra_list_set(img, index, value):
     if tetra_list_get(img, index) == value:
         return False
-    p = CHANNELS + index * CH_SIZE
+    p = ch_off(index)
     img[p + 98] = 0 if value else 1
     img[p + 99] = value
     return True

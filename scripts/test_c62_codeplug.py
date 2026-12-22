@@ -137,6 +137,23 @@ class FakeRadio:
 
 
 class OcplTest(unittest.TestCase):
+    def test_hello_channel_area(self):
+        """The channel area at bytes 21..28, after the apps (11..20)."""
+        link = oc.Ocpl(ser=FakeRadio())
+        base = struct.pack("<BIHHH", 3, oc.PART_SIZE, oc.PAGE,
+                           oc.CODEPLUG_SPAN & 0xFFFF, MAX_READ)
+        apps = bytes(range(1, 11))
+        link._hello(base + apps)
+        self.assertIsNone(link.chan_area)
+        self.assertEqual(link.codeplug_ranges(), [(0, oc.CODEPLUG_SPAN)])
+        link._hello(base + apps + struct.pack("<II", 0x78000, 0x28000))
+        self.assertEqual(link.chan_area, (0x78000, 0x28000))
+        self.assertEqual(link.codeplug_ranges(),
+                         [(0, oc.CODEPLUG_SPAN), (0x78000, 0x28000)])
+        # Outside the partition: ignored
+        link._hello(base + apps + struct.pack("<II", 0x90000, 0x28000))
+        self.assertIsNone(link.chan_area)
+
     def test_wakes_the_radio_without_the_app(self):
         radio = FakeRadio(app_open=False)
         link = oc.Ocpl(ser=radio)

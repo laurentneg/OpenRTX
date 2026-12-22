@@ -17,6 +17,12 @@ Storage images of versions 4 to 8 are read, at the current slots
 writes a version 4 image at the first slot; the firmware brings it to its
 own version. With --from, the rest of the dump is kept: identities,
 contacts, the EEPROM window, the scan ranges and banks.
+
+Memory channels: 512, in the channel area at 0x78000 (two 4 KiB pages
+for each group of 26 channels, c62_chan_area.h). A dump made before it
+has its 64 channels in the storage image (and their identities in the
+identity area); they are read from there. An import writes the area and
+copies channels 1-64 back to the image, for an older firmware.
 """
 
 import argparse
@@ -29,7 +35,8 @@ VERSION = 4
 PART_OFF = 0x2B0000
 PART_SIZE = 0xA0000
 PAGE = 4096
-CH_COUNT = 64
+CH_COUNT = 64              # channels of the storage image (legacy)
+CH_MAX = 512               # memory channels, in the channel area
 CH_SIZE = 100
 STORE_SIZE = 7232
 HDR_SIZE = 16
@@ -57,7 +64,31 @@ BANK_LABEL = 10
 BANKS_OFF = RANGES_SIZE
 SKIP_OFF = BANKS_OFF + BANK_REC * BANK_MAX
 BANKS_FLAGS = SKIP_OFF + 16
-SL_AREA = RANGES_SIZE + BANK_REC * BANK_MAX + 20
+SL_AREA_V1 = RANGES_SIZE + BANK_REC * BANK_MAX + 20
+# Banks of channels 129-512 and their Skip, appended (scan_ranges_c62.c)
+BANK_FIRST = 128
+BANK_MORE = (CH_MAX - BANK_FIRST) // 8
+MORE_OFF = SL_AREA_V1
+MORE_SKIP = MORE_OFF + BANK_MORE * BANK_MAX
+SL_AREA = MORE_SKIP + BANK_MORE
+# Channel area (c62_chan_area.h): groups of 26 channels, two pages each
+CH_AREA_OFF = 0x78000
+CH_PER_PAGE = 26
+CH_GROUPS = (CH_MAX + CH_PER_PAGE - 1) // CH_PER_PAGE
+CH_AREA_SIZE = CH_GROUPS * 2 * PAGE
+CH_MAGIC = b"OCH1"
+CH_REC = CH_SIZE + 52 + 1          # prefix, digital fields, identity
+CH_USED_BYTES = 4
+CH_AREA_VERSION = 1
+# Working image: the storage image, then from WORK_EXT the 512 channels
+# (used flags, identities, prefixes, digital fields). Read from the
+# channel area, or from the storage image of an older dump.
+WORK_EXT = 0x4000
+EXT_USED = WORK_EXT
+EXT_ID = EXT_USED + CH_MAX
+EXT_CH = EXT_ID + CH_MAX
+EXT_DV = EXT_CH + CH_MAX * CH_SIZE
+WORK_SIZE = EXT_DV + CH_MAX * 52
 SETTINGS = 8
 VFO_A = 98
 CH_USED = 768
@@ -101,6 +132,26 @@ COLUMNS = [
     "rToneFreq", "cToneFreq", "Mode", "Power", "OpenMode", "Can",
     "Module", "Identity", "Skip", "Banks",
 ]
+
+
+def used_off(index):
+    """Offset of the used flag of a channel in the working image."""
+    return EXT_USED + index
+
+
+def id_off(index):
+    """Offset of the identity of a channel in the working image."""
+    return EXT_ID + index
+
+
+def ch_off(index):
+    """Offset of the 100-byte channel prefix in the working image."""
+    return EXT_CH + index * CH_SIZE
+
+
+def dv_off(index):
+    """Offset of the 52-byte digital fields in the working image."""
+    return EXT_DV + index * CH_DV_SIZE
 
 
 def crc_ccitt(data):
@@ -217,15 +268,17 @@ def read_scan_lists(part):
             continue
         magic = bytes(part[off:off + 4])
         seq, length, crc = struct.unpack_from("<IHH", part, off + 4)
-        if magic != SL_MAGIC or length < RANGES_SIZE or length > SL_AREA:
+        if magic != SL_MAGIC or length < RANGES_SIZE or length > PAGE - HDR_SIZE:
             continue
         if seq in (0, 0xFFFFFFFF):
             continue
         area = bytes(part[off + HDR_SIZE:off + HDR_SIZE + length])
         if crc_ccitt(area) != crc:
             continue
+        # A shorter area (older firmware) reads with the rest empty
+        area = bytearray(area[:SL_AREA]) + bytearray(max(0, SL_AREA - length))
         if best is None or seq > best[0]:
-            best = (seq, bytearray(area) + bytearray(SL_AREA - length))
+            best = (seq, area)
     return best
 
 
@@ -252,10 +305,46 @@ def bank_used(area, slot):
     return area[bank_rec(area, slot) + BANK_LABEL] == 1
 
 
+def bank_bits(slot, ch):
+    """(offset of the byte, channel bit) of channel ch in bank slot."""
+    if ch < BANK_FIRST:
+        return bank_rec(None, slot) + 12 + ch // 8, ch % 8
+    ch -= BANK_FIRST
+    return MORE_OFF + slot * BANK_MORE + ch // 8, ch % 8
+
+
+def skip_bits(ch):
+    """(offset of the byte, channel bit) of the Skip of channel ch."""
+    if ch < BANK_FIRST:
+        return SKIP_OFF + ch // 8, ch % 8
+    ch -= BANK_FIRST
+    return MORE_SKIP + ch // 8, ch % 8
+
+
+def _put(area, where, on):
+    off, bit = where
+    if on:
+        area[off] |= 1 << bit
+    else:
+        area[off] &= ~(1 << bit) & 0xFF
+
+
 def bank_has(area, slot, ch):
-    off = bank_rec(area, slot) + 12
-    return bank_used(area, slot) and bool(area[off + ch // 8] &
-                                          (1 << (ch % 8)))
+    off, bit = bank_bits(slot, ch)
+    return bank_used(area, slot) and bool(area[off] & (1 << bit))
+
+
+def set_bank(area, slot, ch, on):
+    _put(area, bank_bits(slot, ch), on)
+
+
+def set_skip(area, ch, on):
+    _put(area, skip_bits(ch), on)
+
+
+def is_skip(area, ch):
+    off, bit = skip_bits(ch)
+    return bool(area[off] & (1 << bit))
 
 
 def set_bit(area, off, ch, on):
@@ -275,7 +364,150 @@ def channel_banks(area, ch):
 def channel_skip(area, ch):
     if area is None or not area[BANKS_FLAGS] & 1:
         return ""
-    return "S" if area[SKIP_OFF + ch // 8] & (1 << (ch % 8)) else ""
+    return "S" if is_skip(area, ch) else ""
+
+
+# ---------------------------------------------------------- channel area
+
+def group_count(g):
+    """Channels in group g (the last one is shorter)."""
+    first = g * CH_PER_PAGE
+    return max(0, min(CH_PER_PAGE, CH_MAX - first))
+
+
+def _group_page(part, g, page):
+    """(seq, body) of a valid page of group g, or None."""
+    off = CH_AREA_OFF + (g * 2 + page) * PAGE
+    if off + PAGE > len(part):
+        return None
+    magic = bytes(part[off:off + 4])
+    seq, grp, count, rec, ver, length, crc = struct.unpack_from(
+        "<IBBBBHH", part, off + 4)
+    n = group_count(g)
+    if (magic != CH_MAGIC or seq in (0, 0xFFFFFFFF) or grp != g or
+            count != n or rec != CH_REC or ver != CH_AREA_VERSION or
+            length != CH_USED_BYTES + n * CH_REC):
+        return None
+    body = bytes(part[off + HDR_SIZE:off + HDR_SIZE + length])
+    if crc_ccitt(body) != crc:
+        return None
+    return seq, body
+
+
+def read_chan_area(part):
+    """
+    (records, sequences) of the channel area: records[i] is the 153-byte
+    record of channel i or None. None when group 0 was never written (the
+    channels are then still in the storage image).
+    """
+    recs = [None] * CH_MAX
+    seqs = [0] * CH_GROUPS
+    group0 = False
+    for g in range(CH_GROUPS):
+        pages = [p for p in (_group_page(part, g, 0),
+                             _group_page(part, g, 1)) if p is not None]
+        if not pages:
+            continue
+        seq, body = max(pages, key=lambda item: item[0])
+        seqs[g] = seq
+        if g == 0:
+            group0 = True
+        for i in range(group_count(g)):
+            if body[i // 8] & (1 << (i % 8)):
+                o = CH_USED_BYTES + i * CH_REC
+                recs[g * CH_PER_PAGE + i] = body[o:o + CH_REC]
+    if not group0:
+        return None
+    return recs, seqs
+
+
+def write_chan_area(part, work, seqs=None):
+    """Every group in its first page, the second page erased."""
+    for g in range(CH_GROUPS):
+        n = group_count(g)
+        body = bytearray(CH_USED_BYTES + n * CH_REC)
+        for i in range(n):
+            ch = g * CH_PER_PAGE + i
+            if not work[used_off(ch)]:
+                continue
+            body[i // 8] |= 1 << (i % 8)
+            o = CH_USED_BYTES + i * CH_REC
+            body[o:o + CH_SIZE] = work[ch_off(ch):ch_off(ch) + CH_SIZE]
+            body[o + CH_SIZE:o + CH_SIZE + CH_DV_SIZE] = \
+                work[dv_off(ch):dv_off(ch) + CH_DV_SIZE]
+            body[o + CH_REC - 1] = work[id_off(ch)]
+        seq = (seqs[g] + 1) if seqs else 1
+        if seq >= 0xFFFFFFFF:
+            seq = 1
+        hdr = CH_MAGIC + struct.pack("<IBBBBHH", seq, g, n, CH_REC,
+                                     CH_AREA_VERSION, len(body),
+                                     crc_ccitt(body))
+        off = CH_AREA_OFF + g * 2 * PAGE
+        page = bytearray(b"\xff" * (2 * PAGE))
+        page[0:HDR_SIZE] = hdr
+        page[HDR_SIZE:HDR_SIZE + len(body)] = body
+        part[off:off + 2 * PAGE] = page
+
+
+def work_image(img, part=None, ids=None):
+    """
+    Working image of a storage image: the image, then every channel,
+    from the channel area of part when it has one, else from the image
+    (and the identities from the identity area ids).
+    """
+    work = bytearray(WORK_SIZE)
+    work[:len(img)] = img
+    area = read_chan_area(part) if part is not None else None
+    if area is not None:
+        for i, rec in enumerate(area[0]):
+            if rec is None:
+                continue
+            work[used_off(i)] = 1
+            work[ch_off(i):ch_off(i) + CH_SIZE] = rec[:CH_SIZE]
+            work[dv_off(i):dv_off(i) + CH_DV_SIZE] = \
+                rec[CH_SIZE:CH_SIZE + CH_DV_SIZE]
+            work[id_off(i)] = rec[CH_REC - 1]
+        return work
+    has_dv = len(img) >= CH_DV + CH_COUNT * CH_DV_SIZE
+    for i in range(CH_COUNT):
+        if not img[CH_USED + i]:
+            continue
+        work[used_off(i)] = 1
+        b = CHANNELS + i * CH_SIZE
+        work[ch_off(i):ch_off(i) + CH_SIZE] = img[b:b + CH_SIZE]
+        if has_dv:
+            d = CH_DV + i * CH_DV_SIZE
+            work[dv_off(i):dv_off(i) + CH_DV_SIZE] = img[d:d + CH_DV_SIZE]
+        if ids is not None and ids[ID_TABLE + i] <= ID_MAX:
+            work[id_off(i)] = ids[ID_TABLE + i]
+    return work
+
+
+def storage_image(work):
+    """
+    The storage image of a working image, channels 1-64 copied back to
+    it so that an older firmware finds them.
+    """
+    ver = image_version(work)
+    size = VERSION_SIZES.get(ver)
+    if size is None:
+        raise ValueError("unknown storage version %d" % ver)
+    img = bytearray(work[:size])
+    has_dv = size >= CH_DV + CH_COUNT * CH_DV_SIZE
+    for i in range(CH_COUNT):
+        img[CH_USED + i] = work[used_off(i)]
+        b = CHANNELS + i * CH_SIZE
+        img[b:b + CH_SIZE] = work[ch_off(i):ch_off(i) + CH_SIZE]
+        if has_dv:
+            d = CH_DV + i * CH_DV_SIZE
+            img[d:d + CH_DV_SIZE] = work[dv_off(i):dv_off(i) + CH_DV_SIZE]
+    return img
+
+
+def mirror_identities(work, ids):
+    """Identities of channels 1-64 in the identity area, for old firmware."""
+    for i in range(CH_COUNT):
+        ids[ID_TABLE + i] = work[id_off(i)] if work[used_off(i)] else 0
 
 
 def bank_slot(area, label):
@@ -288,6 +520,8 @@ def bank_slot(area, label):
         if not bank_used(area, b):
             off = bank_rec(area, b)
             area[off:off + BANK_REC] = bytes(BANK_REC)
+            more = MORE_OFF + b * BANK_MORE
+            area[more:more + BANK_MORE] = bytes(BANK_MORE)
             put_cstr(area, off, BANK_LABEL, label)
             area[off + BANK_LABEL] = 1
             return b
@@ -324,9 +558,10 @@ def hz_text(value):
 
 
 def channel_row(img, index, ids=None, sl=None):
-    if img[CH_USED + index] == 0:
+    """CSV row of channel index of a working image (ids: unused now)."""
+    if img[used_off(index)] == 0:
         return None
-    base = CHANNELS + index * CH_SIZE
+    base = ch_off(index)
     mode = img[base]
     flags = img[base + 1]
     bw = flags & 0x3
@@ -377,9 +612,8 @@ def channel_row(img, index, ids=None, sl=None):
         "OpenMode": open_mode,
         "Can": can if mode == OP_M17 else "",
         "Module": letter if mode == OP_M17 else "",
-        "Identity": (ids[ID_TABLE + index]
-                     if ids is not None and ids[ID_TABLE + index] <= ID_MAX
-                     else 0),
+        "Identity": (img[id_off(index)]
+                     if img[id_off(index)] <= ID_MAX else 0),
         "Skip": channel_skip(sl, index),
         "Banks": channel_banks(sl, index),
     }
@@ -415,15 +649,15 @@ def row_identity(row):
 
 
 def apply_row(img, row):
+    """Channel of a CSV row into a working image."""
     loc = int(row.get("Location") or "0")
-    if loc < 1 or loc > CH_COUNT:
-        raise ValueError("location out of 1..64: %s" % loc)
+    if loc < 1 or loc > CH_MAX:
+        raise ValueError("location out of 1..%d: %s" % (CH_MAX, loc))
     index = loc - 1
-    base = CHANNELS + index * CH_SIZE
+    base = ch_off(index)
     img[base:base + CH_SIZE] = b"\x00" * CH_SIZE
-    if len(img) >= CH_DV + CH_COUNT * CH_DV_SIZE:
-        dv = CH_DV + index * CH_DV_SIZE
-        img[dv:dv + CH_DV_SIZE] = b"\x00" * CH_DV_SIZE
+    dv = dv_off(index)
+    img[dv:dv + CH_DV_SIZE] = b"\x00" * CH_DV_SIZE
     open_mode = (row.get("OpenMode") or "").strip().upper()
     chirp_mode = (row.get("Mode") or "FM").strip().upper()
     if open_mode == "TETRA":
@@ -471,7 +705,7 @@ def apply_row(img, row):
         can &= 0x0F
         img[base + 89] = can | (can << 4)
     img[base + 98] = 1
-    img[CH_USED + index] = 1
+    img[used_off(index)] = 1
 
 
 def seal(img, sequence):
@@ -486,10 +720,16 @@ def seal(img, sequence):
     return hdr
 
 
-def write_partition(img, sequence, path, part=None):
-    """Image at the first slot, the second slot erased."""
+def write_partition(img, sequence, path, part=None, chan_seqs=None):
+    """
+    Image at the first slot, the second slot erased. A working image also
+    writes the channel area (chan_seqs: the sequences it had).
+    """
     if part is None:
         part = bytearray(b"\xff" * PART_SIZE)
+    if len(img) == WORK_SIZE:
+        write_chan_area(part, img, chan_seqs)
+        img = storage_image(img)
     hdr = seal(img, sequence)
     part[SLOTS_OFF:SLOTS_END] = b"\xff" * (SLOTS_END - SLOTS_OFF)
     part[SLOTS_OFF:SLOTS_OFF + HDR_SIZE] = hdr
@@ -513,6 +753,7 @@ def cmd_export(src, dst):
     ids = found[1] if found is not None else None
     lists = read_scan_lists(part)
     sl = lists[1] if lists is not None else None
+    img = work_image(img, part, ids)
     with open(dst, "w", newline="") as out:
         out.write("# Callsign,%s\n" % read_callsign(img))
         # For reading only: identities are edited on the radio.
@@ -521,7 +762,7 @@ def cmd_export(src, dst):
                 out.write("# Identity %d,%s,%s\n" % (num, label, call))
         writer = csv.DictWriter(out, COLUMNS, lineterminator="\n")
         writer.writeheader()
-        for i in range(CH_COUNT):
+        for i in range(CH_MAX):
             row = channel_row(img, i, ids, sl)
             if row is not None:
                 writer.writerow(row)
@@ -530,6 +771,7 @@ def cmd_export(src, dst):
 def cmd_import(csv_path, dst, base):
     part = None
     found = None
+    chan_seqs = None
     if base:
         with open(base, "rb") as inp:
             part = partition_bytes(inp.read())
@@ -537,17 +779,18 @@ def cmd_import(csv_path, dst, base):
         if img is None:
             img = blank_image()
         found = read_identities(part)
+        area = read_chan_area(part)
+        chan_seqs = area[1] if area is not None else None
         seq = 1
     else:
         img = blank_image()
         seq = 1
     lists = read_scan_lists(part) if part is not None else None
-    chan_ids = [0] * CH_COUNT
+    # Every channel comes from the file: start from none
+    img = work_image(img)
+    img[WORK_EXT:] = bytes(WORK_SIZE - WORK_EXT)
     chan_skip = {}
     chan_banks = {}
-    img[CH_USED:CH_USED + CH_COUNT] = b"\x00" * CH_COUNT
-    img[CHANNELS:CHANNELS + CH_COUNT * CH_SIZE] = (
-        b"\x00" * (CH_COUNT * CH_SIZE))
     with open(csv_path, newline="") as inp:
         text = inp.read()
     lines = []
@@ -565,23 +808,25 @@ def cmd_import(csv_path, dst, base):
             continue
         apply_row(img, row)
         index = int(row["Location"]) - 1
-        chan_ids[index] = row_identity(row)
+        img[id_off(index)] = row_identity(row)
         chan_skip[index] = (row.get("Skip") or "").strip().upper() == "S"
         chan_banks[index] = [b.strip() for b in
                              (row.get("Banks") or "").split(";")
                              if b.strip()]
 
-    # Identity of each channel. The table and the VFOs of the dump stay;
-    # without one, the radio makes identity 1 from its settings and a
-    # channel naming a missing identity uses the default.
+    if part is None:
+        part = bytearray(b"\xff" * PART_SIZE)
+
+    # Identities of channels 1-64 also in the identity area, for an older
+    # firmware. The table and the VFOs of the dump stay; without one, the
+    # radio makes identity 1 from its settings and a channel naming a
+    # missing identity uses the default.
     if found is not None:
         id_seq, area = found[0] + 1, found[1]
     else:
         id_seq, area = 1, bytearray(ID_AREA)
-    area[ID_TABLE:ID_TABLE + CH_COUNT] = bytes(chan_ids)
-    if found is not None or any(chan_ids):
-        if part is None:
-            part = bytearray(b"\xff" * PART_SIZE)
+    mirror_identities(img, area)
+    if found is not None or any(img[id_off(i)] for i in range(CH_COUNT)):
         write_identities(part, area, id_seq)
 
     # Banks and Skip: from the columns there are, else the dump's. A
@@ -592,22 +837,19 @@ def cmd_import(csv_path, dst, base):
         sl_seq = lists[0] + 1 if lists is not None else 1
         area = lists[1] if lists is not None else bytearray(SL_AREA)
         area[BANKS_FLAGS] |= 1
-        for ch in range(CH_COUNT):
+        for ch in range(CH_MAX):
             keep = ch in chan_banks
             for b in range(BANK_MAX):
                 if not keep or has_banks:
-                    set_bit(area, bank_rec(area, b) + 12, ch, False)
+                    set_bank(area, b, ch, False)
             if not keep or has_skip:
-                set_bit(area, SKIP_OFF, ch, keep and chan_skip[ch])
+                set_skip(area, ch, keep and chan_skip[ch])
         if has_banks:
             for ch, labels in chan_banks.items():
                 for label in labels:
-                    set_bit(area, bank_rec(area, bank_slot(area, label)) + 12,
-                            ch, True)
-        if part is None:
-            part = bytearray(b"\xff" * PART_SIZE)
+                    set_bank(area, bank_slot(area, label), ch, True)
         write_scan_lists(part, area, sl_seq)
-    write_partition(img, seq, dst, part)
+    write_partition(img, seq, dst, part, chan_seqs)
 
 
 def main():

@@ -85,6 +85,9 @@ class Ocpl:
         self.timeout = timeout
         self.version = 0
         self.span = CODEPLUG_SPAN
+        # (offset, size) of the memory channel area, from the hello of a
+        # firmware that has one (512 channels), else None
+        self.chan_area = None
         self.max_read = READ_CHUNK
         self.max_write = WRITE_CHUNK
         self._buf = bytearray()
@@ -241,7 +244,24 @@ class Ocpl:
         if len(pay) >= 11:
             self.max_read = struct.unpack_from("<H", pay, 9)[0] or 1024
         self.max_write = 4096 if ver >= 2 else 256
+        self.chan_area = None
+        if len(pay) >= 29:
+            # 11..20: apps, 21..28: the channel area (offset, size)
+            off, n = struct.unpack_from("<II", pay, 21)
+            if n and off + n <= PART_SIZE:
+                self.chan_area = (off, n)
         return ver, size, page
+
+    def codeplug_ranges(self):
+        """
+        [(offset, length)] of the codeplug: the span (settings, identities,
+        scan lists, and the 64 channels of an older firmware), then the
+        channel area when the radio has one.
+        """
+        ranges = [(0, self.span)]
+        if self.chan_area is not None:
+            ranges.append(self.chan_area)
+        return ranges
 
     def read_range(self, offset: int, length: int, progress=None) -> bytes:
         if offset < 0 or length < 0 or offset + length > PART_SIZE:

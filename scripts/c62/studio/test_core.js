@@ -105,52 +105,52 @@ if (cp.hasDv()) {
     cp.create(62, 439000000);
     cp.setMode(62, "DMR");
     const tg = C.channelFields(62).find(([f]) => f.key === "dmr_tg")[0];
-    tg.set(cp.img, 208);
-    C.dmrFlagsSet(cp.img, 62, 3, 1, false);
-    const fl = C.dmrFlagsGet(cp.img, 62);
-    ok(tg.get(cp.img) === 208 && fl.cc === 3 && fl.ts === 1 && !fl.priv,
+    tg.set(cp.ch, 208);
+    C.dmrFlagsSet(cp.ch, 62, 3, 1, false);
+    const fl = C.dmrFlagsGet(cp.ch, 62);
+    ok(tg.get(cp.ch) === 208 && fl.cc === 3 && fl.ts === 1 && !fl.priv,
        "DMR channel");
     const nac = C.channelFields(62).find(([f]) => f.key === "p25_nac")[0];
-    ok(nac.get(cp.img) === C.NAC_DEFAULT, "NAC 0 shown as the default");
-    C.put16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2, 0x1234);
-    ok(nac.get(cp.img) === C.NAC_DEFAULT, "NAC past 12 bits = default");
-    nac.set(cp.img, "293");
-    ok(nac.get(cp.img) === "293", "NAC 293 is 293 only");
-    nac.set(cp.img, C.NAC_DEFAULT);
-    ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0, "default = 0");
+    ok(nac.get(cp.ch) === C.NAC_DEFAULT, "NAC 0 shown as the default");
+    C.put16(cp.ch, C.dvOff(62) + 2, 0x1234);
+    ok(nac.get(cp.ch) === C.NAC_DEFAULT, "NAC past 12 bits = default");
+    nac.set(cp.ch, "293");
+    ok(nac.get(cp.ch) === "293", "NAC 293 is 293 only");
+    nac.set(cp.ch, C.NAC_DEFAULT);
+    ok(C.u16(cp.ch, C.dvOff(62) + 2) === 0, "default = 0");
     // C4FM data type: Data FR (1) no longer offered, read as DN
     cp.setMode(62, "YSF");
     const dt = C.channelFields(62).find(([f]) => f.key === "ysf_dt")[0];
-    const dtAt = C.CH_DV + 62 * C.CH_DV_SIZE + 9;
+    const dtAt = C.dvOff(62) + 9;
     ok(dt.options.join(",") === "V/D-1,DN,VW", "C4FM types: no Data FR");
-    cp.img[dtAt] = 1;
-    ok(dt.get(cp.img) === 1, "stored Data FR shown as DN");
-    dt.set(cp.img, 2);
-    ok(cp.img[dtAt] === 3, "VW written as 3");
-    dt.set(cp.img, 0);
-    ok(cp.img[dtAt] === 0 && dt.get(cp.img) === 0, "V/D-1 written as 0");
-    dt.set(cp.img, 1);
-    ok(cp.img[dtAt] === 2, "DN written as 2");
+    cp.ch[dtAt] = 1;
+    ok(dt.get(cp.ch) === 1, "stored Data FR shown as DN");
+    dt.set(cp.ch, 2);
+    ok(cp.ch[dtAt] === 3, "VW written as 3");
+    dt.set(cp.ch, 0);
+    ok(cp.ch[dtAt] === 0 && dt.get(cp.ch) === 0, "V/D-1 written as 0");
+    dt.set(cp.ch, 1);
+    ok(cp.ch[dtAt] === 2, "DN written as 2");
     cp.setMode(62, "NXDN");
-    C.put16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2, 1234);  // source ID
+    C.put16(cp.ch, C.dvOff(62) + 2, 1234);  // source ID
     cp.setMode(62, "P25");
-    ok(C.u16(cp.img, C.CH_DV + 62 * C.CH_DV_SIZE + 2) === 0,
+    ok(C.u16(cp.ch, C.dvOff(62) + 2) === 0,
        "NXDN -> P25: default NAC, not the NXDN ID");
-    nac.set(cp.img, "2A5");
+    nac.set(cp.ch, "2A5");
     cp.setMode(62, "P25");
-    ok(nac.get(cp.img).toUpperCase() === "2A5", "P25 -> P25 keeps the NAC");
+    ok(nac.get(cp.ch).toUpperCase() === "2A5", "P25 -> P25 keeps the NAC");
     // Each mode keeps its talkgroup (core/chan_dst.c)
-    const at = C.CHANNELS + 62 * C.CH_SIZE + 48;
+    const at = C.chOff(62) + 48;
     const p25 = C.channelFields(62).find(([f]) => f.key === "p25_tg")[0];
     cp.setMode(62, "DMR");
-    tg.set(cp.img, 2080);
-    cp.img[at] = 0xD5; cp.img[at + 1] = 2;
-    C.put32(cp.img, at + 8, 10200);
+    tg.set(cp.ch, 2080);
+    cp.ch[at] = 0xD5; cp.ch[at + 1] = 2;
+    C.put32(cp.ch, at + 8, 10200);
     cp.setMode(62, "P25");
-    ok(p25.get(cp.img) === 10200, "DMR -> P25: the P25 talkgroup");
+    ok(p25.get(cp.ch) === 10200, "DMR -> P25: the P25 talkgroup");
     cp.setMode(62, "FM");
     cp.setMode(62, "DMR");
-    ok(tg.get(cp.img) === 2080, "P25 -> FM -> DMR: the DMR talkgroup");
+    ok(tg.get(cp.ch) === 2080, "P25 -> FM -> DMR: the DMR talkgroup");
 }
 {
     // Settings appended to version 8
@@ -223,13 +223,52 @@ ok(cp2.exportCsv() === csv, "CSV after seal");
 const n = cp2.importCsv(csv);
 ok(cp2.exportCsv() === csv, "CSV import then export (" + n + " rows)");
 
+// 512 channels: past the 64 of the storage image, in the channel area;
+// channels 1-64 also in the image for older firmware; banks and Skip of
+// channels past 128 in the "more" bits of the scan lists area
+{
+    const cp5 = new C.Codeplug(sealed2);
+    cp5.create(299, 446006250);
+    cp5.setName(299, "PMR 1");
+    cp5.setIdentity(299, 3);
+    cp5.setSkip(299, true);
+    cp5.setBanks(299, "PMR");
+    cp5.create(511, 145500000);
+    cp5.setName(511, "LAST");
+    cp5.setName(1, "SECOND");
+    if (!cp5.used(1)) cp5.create(1), cp5.setName(1, "SECOND");
+    const p5 = cp5.seal();
+    const ca = C.readChanArea(p5);
+    ok(ca && ca.recs[299] && ca.recs[511] && ca.recs[299][152] === 3,
+       "channel area written");
+    const cp6 = new C.Codeplug(p5);
+    const c = cp6.channel(299);
+    ok(c && c.name === "PMR 1" && c.identity === 3 && c.skip === "S" &&
+       c.banks === "PMR" && cp6.channel(511).name === "LAST",
+       "channels 300 and 512 read back");
+    ok(cp6.sl.length === C.SL_AREA && C.isSkip(cp6.sl, 299),
+       "skip of channel 300 in the scan lists area");
+    ok(cp6.count() === cp5.count(),
+       "same channel count (" + cp6.count() + ")");
+    // The storage image keeps channels 1-64
+    const img = C.bestImage(p5);
+    ok(img[C.CH_USED + 1] === 1 &&
+       Buffer.from(img.subarray(C.CHANNELS + C.CH_SIZE + 16,
+                                C.CHANNELS + C.CH_SIZE + 22)).toString() ===
+       "SECOND", "channel 2 also in the storage image");
+    // Sequences go up on each seal
+    const p7 = new C.Codeplug(p5).seal();
+    ok(C.readChanArea(p7).seqs.every((q, g) => q === ca.seqs[g] + 1),
+       "area sequences + 1");
+}
+
 if (outdir) {
     fs.writeFileSync(path.join(outdir, "js_edit.bin"), sealed2);
     fs.writeFileSync(path.join(outdir, "js_edit.csv"), csv);
 }
 
 // OCPL against a simulated radio
-function fakeRadio(part, appArea) {
+function fakeRadio(part, appArea, chanArea) {
     let cb = null, buf = new Uint8Array(0), woke = false;
     const sent = [];
     const reply = (cmd, pay) => setTimeout(() => cb(C.frame(cmd, pay)), 1);
@@ -251,12 +290,17 @@ function fakeRadio(part, appArea) {
                 buf = buf.slice(7 + plen);
                 sent.push(String.fromCharCode(cmd));
                 if (cmd === 0x48 && woke) {
-                    const p = new Uint8Array(appArea ? 21 : 11);
+                    const p = new Uint8Array(chanArea ? 29 : appArea ? 21
+                                             : 11);
                     p[0] = 3; C.put32(p, 1, C.PART_SIZE); C.put16(p, 5, 4096);
                     C.put16(p, 7, 0x10000); C.put16(p, 9, 1024);
                     if (appArea) {
                         C.put32(p, 11, 0x80000000); C.put32(p, 15, appArea.length);
                         p[19] = 8; p[20] = 1;
+                    }
+                    if (chanArea) {
+                        C.put32(p, 21, C.CH_AREA_OFF);
+                        C.put32(p, 25, C.CH_AREA_SIZE);
                     }
                     reply(0x68, p);
                 } else if ((cmd === 0x52 || cmd === 0x57) && appArea &&
@@ -297,7 +341,9 @@ function fakeRadio(part, appArea) {
 }
 
 (async () => {
+    // An older firmware first: no channel area, 64 KiB only
     const radio = sealed.slice();
+    radio.fill(0xFF, C.CH_AREA_OFF, C.CH_AREA_OFF + C.CH_AREA_SIZE);
     const io = fakeRadio(radio);
     const link = new C.Ocpl(io);
     const hi = await link.open();
@@ -316,6 +362,29 @@ function fakeRadio(part, appArea) {
     const cp4 = new C.Codeplug(radio);
     ok(cp4.channel(0).name === "VIA OCPL", "write 64 KiB then commit");
     ok(io.sent.includes("C"), "commit sent");
+
+    // 512-channel firmware: the hello gives the channel area, read and
+    // written after the 64 KiB
+    const io3 = fakeRadio(radio, null, true);
+    const link3 = new C.Ocpl(io3);
+    const hi3 = await link3.open();
+    ok(hi3.chanArea && hi3.chanArea.off === C.CH_AREA_OFF &&
+       hi3.chanArea.size === C.CH_AREA_SIZE, "hello gives the channel area");
+    const cp8 = new C.Codeplug(radio.slice());
+    cp8.create(400, 430000000);
+    cp8.setName(400, "AREA");
+    const out8 = cp8.seal();
+    await link3.writeRange(0, out8.subarray(0, hi3.span));
+    await link3.writeRange(C.CH_AREA_OFF, out8.subarray(
+        C.CH_AREA_OFF, C.CH_AREA_OFF + C.CH_AREA_SIZE));
+    await link3.commit();
+    const back = new Uint8Array(C.PART_SIZE).fill(0xFF);
+    back.set(await link3.readRange(0, hi3.span));
+    back.set(await link3.readRange(C.CH_AREA_OFF, C.CH_AREA_SIZE),
+             C.CH_AREA_OFF);
+    const cp9 = new C.Codeplug(back);
+    ok(cp9.channel(400) && cp9.channel(400).name === "AREA" &&
+       cp9.channel(0).name === "VIA OCPL", "channel 401 through the link");
 
     // Apps: a made-up image, installed, listed, removed
     const img = new Uint8Array(512);

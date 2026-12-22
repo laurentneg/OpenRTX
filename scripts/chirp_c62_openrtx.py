@@ -27,7 +27,7 @@ are CHIRP's Banks tab: a channel can be in several. The
 Settings tab has the radio and digital settings, the 32 DMR contacts
 and 8 RX lists (members ticked by name), the TETRA groups (GSSI and
 label) and lists, the identities, the banks and the scan ranges
-(c62_fields.py). The contacts database (13,032 entries, outside the
+(c62_fields.py). The contacts database (9,308 entries, outside the
 codeplug) is edited in C62 Studio (scripts/c62/studio) or with
 scripts/c62_contacts.py. What CHIRP does not change keeps its bytes.
 """
@@ -235,9 +235,6 @@ class C62BankModel(chirp_common.MTOBankModel):
         return [C62Bank(self, i, "Bank %d" % (i + 1))
                 for i in range(c62.BANK_MAX)]
 
-    def _bits(self, bank):
-        return c62.bank_rec(None, bank.get_index()) + 12
-
     def add_memory_to_mapping(self, memory, bank):
         sl = self._radio._bank_area()
         off = c62.bank_rec(sl, bank.get_index())
@@ -246,7 +243,7 @@ class C62BankModel(chirp_common.MTOBankModel):
             c62.put_cstr(sl, off, c62.BANK_LABEL,
                          "Bank %d" % (bank.get_index() + 1))
             sl[off + c62.BANK_LABEL] = 1
-        c62.set_bit(sl, self._bits(bank), memory.number - 1, True)
+        c62.set_bank(sl, bank.get_index(), memory.number - 1, True)
 
     def remove_memory_from_mapping(self, memory, bank):
         sl = self._radio._sl
@@ -254,14 +251,14 @@ class C62BankModel(chirp_common.MTOBankModel):
                                           memory.number - 1):
             raise Exception("Memory %d is not in bank %s" %
                             (memory.number, bank.get_name()))
-        c62.set_bit(sl, self._bits(bank), memory.number - 1, False)
+        c62.set_bank(sl, bank.get_index(), memory.number - 1, False)
 
     def get_mapping_memories(self, bank):
         sl = self._radio._sl
         if sl is None or not sl[c62.BANKS_FLAGS] & 1:
             return []
         return [self._radio.get_memory(ch + 1)
-                for ch in range(c62.CH_COUNT)
+                for ch in range(c62.CH_MAX)
                 if c62.bank_has(sl, bank.get_index(), ch)]
 
     def get_memory_mappings(self, memory):
@@ -285,8 +282,9 @@ def _status(status_fn, msg, cur=0, maxv=1):
 def _live_clone(pipe, write_data=None, status_fn=None):
     """
     OCPL on CHIRP's open serial pipe: wake the radio's PC link (no key
-    to press on the radio), then read or write CODEPLUG_SPAN (64 KiB:
-    channels, settings, identities, scan lists).
+    to press on the radio), then read or write the codeplug: the first
+    64 KiB (settings, identities, scan lists) and the memory channel area
+    (160 KiB, 512 channels) when the radio's firmware has one.
     write_data None: download, then the radio goes back to its screen.
     Otherwise: upload, then commit (the radio reboots).
     """
@@ -301,23 +299,30 @@ def _live_clone(pipe, write_data=None, status_fn=None):
             _("The radio does not answer.\n"
               "Check that it is on and that the programming cable is "
               "plugged in, then retry.\n(%s)") % exc) from exc
-    span = link.span
+    ranges = link.codeplug_ranges()
+    total = sum(n for _off, n in ranges)
+    done = [0]
 
-    def progress(cur, total):
+    def progress(cur, _total):
         _status(status_fn,
                 _("Writing codeplug") if write_data is not None
-                else _("Reading codeplug"), cur, total)
+                else _("Reading codeplug"), done[0] + cur, total)
 
     try:
         if write_data is None:
             out = bytearray(b"\xff" * PART_SIZE)
-            out[:span] = link.read_range(0, span, progress)
+            for off, n in ranges:
+                out[off:off + n] = link.read_range(off, n, progress)
+                done[0] += n
             link.quit()
             return bytes(out)
-        data = bytes(write_data[:span])
-        if len(data) < span:
-            data += b"\xff" * (span - len(data))
-        link.write_range(0, data, progress, commit=True)
+        for i, (off, n) in enumerate(ranges):
+            data = bytes(write_data[off:off + n])
+            if len(data) < n:
+                data += b"\xff" * (n - len(data))
+            link.write_range(off, data, progress,
+                             commit=(i == len(ranges) - 1))
+            done[0] += n
         return None
     except (TimeoutError, OSError) as exc:
         try:
@@ -370,7 +375,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         rf.has_settings = True
         rf.has_mode = True
         rf.can_odd_split = True
-        rf.memory_bounds = (1, c62.CH_COUNT)
+        rf.memory_bounds = (1, c62.CH_MAX)
         rf.valid_bands = VALID_BANDS
         rf.valid_modes = list(CHIRP_MODES)
         rf.valid_tmodes = ["", "Tone", "TSQL", "Cross"]
@@ -400,10 +405,14 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         img = c62.best_image(self._part)
         if img is None:
             raise errors.RadioError("No valid OpenRTX codeplug in image")
-        self._img = img
         found = c62.read_identities(self._part)
         self._ids = found[1] if found is not None else None
         self._id_seq = found[0] if found is not None else 0
+        # Working image: the storage image, then the 512 channels (from
+        # the channel area, else the 64 of the image)
+        self._img = c62.work_image(img, self._part, self._ids)
+        area = c62.read_chan_area(self._part)
+        self._chan_seqs = area[1] if area is not None else None
         lists = c62.read_scan_lists(self._part)
         self._sl = lists[1] if lists is not None else None
         self._sl_seq = lists[0] if lists is not None else 0
@@ -417,6 +426,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             if slot is not None:
                 seq = max(seq, slot[0] + 1)
         if self._ids is not None:
+            # Channels 1-64 keep their identity there for older firmware
+            c62.mirror_identities(self._img, self._ids)
             c62.write_identities(part, self._ids, self._id_seq + 1)
         if self._sl is not None:
             c62.write_scan_lists(part, self._sl, self._sl_seq + 1)
@@ -424,7 +435,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                                           suffix=".bin", delete=False)
         tmp.close()
         try:
-            c62.write_partition(self._img, seq, tmp.name, part)
+            c62.write_partition(self._img, seq, tmp.name, part,
+                                self._chan_seqs)
             with open(tmp.name, "rb") as inp:
                 return bytearray(inp.read())
         finally:
@@ -458,8 +470,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         changed: CHIRP has no field for the others (description,
         location, TETRA and digital data).
         """
-        base = c62.CHANNELS + index * c62.CH_SIZE
-        dvb = c62.CH_DV + index * c62.CH_DV_SIZE
+        base = c62.ch_off(index)
+        dvb = c62.dv_off(index)
         new = bytes(self._img[base:base + c62.CH_SIZE])
         out = bytearray(old)
         out[0] = new[0]
@@ -529,8 +541,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                 if swapped and before.get(field.key) == value:
                     continue
                 _put(field, self._img, value)
-        if open_mode == "DMR" and "dmr_cc" in extras and \
-                len(self._img) >= c62.CH_DV + c62.CH_COUNT * c62.CH_DV_SIZE:
+        if open_mode == "DMR" and "dmr_cc" in extras:
             cf.dmr_flags_set(self._img, index, int(extras["dmr_cc"].value),
                              int(extras["dmr_ts"].value) + 1,
                              int(extras["dmr_call"].value) == 1)
@@ -566,13 +577,19 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         self._sl[c62.BANKS_FLAGS] |= 1
         return self._sl
 
+    def _settings_img(self):
+        """The storage image alone: an older version has fewer settings."""
+        size = c62.VERSION_SIZES.get(c62.image_version(self._img))
+        return self._img[:size] if size else self._img
+
     def _area(self, name):
         return {"img": self._img, "ids": self._ids, "sl": self._sl}[name]
 
     def get_settings(self):
         top = RadioSettings()
         for key, title, fields in cf.settings_groups(
-                self._ids is not None, self._sl is not None, self._img):
+                self._ids is not None, self._sl is not None,
+                self._settings_img()):
             group = RadioSettingGroup(key, title)
             for field in fields:
                 area = self._area(field.area)
@@ -600,7 +617,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
     def set_settings(self, settings):
         fields = {}
         for _key, _title, group in cf.settings_groups(
-                self._ids is not None, self._sl is not None, self._img):
+                self._ids is not None, self._sl is not None,
+                self._settings_img()):
             for field in group:
                 fields[field.key] = field
         masks = {}
@@ -631,9 +649,9 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
 
     def get_raw_memory(self, number):
         index = number - 1
-        if self._img[c62.CH_USED + index] == 0:
+        if self._img[c62.used_off(index)] == 0:
             return "empty"
-        base = c62.CHANNELS + index * c62.CH_SIZE
+        base = c62.ch_off(index)
         return self._img[base:base + c62.CH_SIZE].hex()
 
     def get_memory(self, number):
@@ -706,18 +724,17 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             RadioSettingValueList(MODULES, current_index=(
                 MODULES.index(module[:1]) if module[:1] in MODULES else 0)),
             ("M17",))
-        has_dv = len(self._img) >= c62.CH_DV + c62.CH_COUNT * c62.CH_DV_SIZE
-        if has_dv:
-            cc, ts, priv = cf.dmr_flags_get(self._img, index)
-            add("dmr_call", "DMR call",
-                RadioSettingValueList(["Group", "Private"],
-                                      current_index=1 if priv else 0),
-                ("DMR",))
-            add("dmr_cc", "DMR colour code",
-                RadioSettingValueInteger(0, 15, cc), ("DMR",))
-            add("dmr_ts", "DMR timeslot",
-                RadioSettingValueList(["1", "2"], current_index=ts - 1),
-                ("DMR",))
+        # The working image has every channel's digital data
+        cc, ts, priv = cf.dmr_flags_get(self._img, index)
+        add("dmr_call", "DMR call",
+            RadioSettingValueList(["Group", "Private"],
+                                  current_index=1 if priv else 0),
+            ("DMR",))
+        add("dmr_cc", "DMR colour code",
+            RadioSettingValueInteger(0, 15, cc), ("DMR",))
+        add("dmr_ts", "DMR timeslot",
+            RadioSettingValueList(["1", "2"], current_index=ts - 1),
+            ("DMR",))
         contacts = _names(self._img, self._ids, "dmr_contacts")
         for field, modes in cf.channel_fields(index):
             if not field.fits(self._img):
@@ -756,21 +773,21 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
     def set_memory(self, mem):
         index = mem.number - 1
         if mem.empty:
-            self._img[c62.CH_USED + index] = 0
-            base = c62.CHANNELS + index * c62.CH_SIZE
+            self._img[c62.used_off(index)] = 0
+            base = c62.ch_off(index)
             self._img[base:base + c62.CH_SIZE] = b"\x00" * c62.CH_SIZE
-            if self._ids is not None:
-                self._ids[c62.ID_TABLE + index] = 0
+            dvb = c62.dv_off(index)
+            self._img[dvb:dvb + c62.CH_DV_SIZE] = b"\x00" * c62.CH_DV_SIZE
+            self._img[c62.id_off(index)] = 0
             if self._sl is not None and self._sl[c62.BANKS_FLAGS] & 1:
-                c62.set_bit(self._sl, c62.SKIP_OFF, index, False)
+                c62.set_skip(self._sl, index, False)
                 for b in range(c62.BANK_MAX):
-                    c62.set_bit(self._sl, c62.bank_rec(self._sl, b) + 12,
-                                index, False)
+                    c62.set_bank(self._sl, b, index, False)
             return
 
-        base = c62.CHANNELS + index * c62.CH_SIZE
-        dvb = c62.CH_DV + index * c62.CH_DV_SIZE
-        was_used = self._img[c62.CH_USED + index] != 0
+        base = c62.ch_off(index)
+        dvb = c62.dv_off(index)
+        was_used = self._img[c62.used_off(index)] != 0
         old_open = c62.OPEN_NAME.get(self._img[base]) if was_used else None
         old_prefix = bytes(self._img[base:base + c62.CH_SIZE])
         old_dv = bytes(self._img[dvb:dvb + c62.CH_DV_SIZE])
@@ -854,13 +871,10 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             self._keep_channel(index, old_prefix, old_dv, open_mode)
         self._set_digital(index, open_mode, extras, old_open)
 
-        if self._ids is not None:
-            self._ids[c62.ID_TABLE + index] = identity
-        elif identity:
+        self._img[c62.id_off(index)] = identity
+        if self._ids is None and identity:
             self._ids = bytearray(c62.ID_AREA)
-            self._ids[c62.ID_TABLE + index] = identity
 
         # Banks are CHIRP's bank model's (get_bank_model): left as they are
         if (mem.skip == "S") or self._sl is not None:
-            c62.set_bit(self._bank_area(), c62.SKIP_OFF, index,
-                        mem.skip == "S")
+            c62.set_skip(self._bank_area(), index, mem.skip == "S")
