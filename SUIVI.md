@@ -2340,3 +2340,17 @@ Laurent : 64 canaux, c'est trop peu. La base passe à 512 canaux (branche
   les emplacements 1 à 512.
 - Tests : zone de canaux (migration, coupure pendant une écriture, page
   abîmée), banques à 512, CHIRP et Studio (canal 300 et 512, hello).
+
+## 2026-12-22 — C62 Studio : déplacer un canal
+
+Demande de Laurent (branche `feat/studio-chan-move`) : ne plus cliquer cent
+fois sur Monter ou Descendre.
+
+- Le numéro d'un canal se tape dans la colonne # ; « + Nouveau au n°… » crée
+  un canal au numéro choisi ; glisser-déposer par la poignée ⠿.
+- Numéro pris : rien n'est écrasé. Les canaux gênants se décalent d'un numéro
+  jusqu'au premier emplacement libre. Au clavier, Studio demande d'abord et
+  propose aussi l'échange.
+- Identité, Skip, banques et canaux des VFO A et B suivent (sauf les VFO quand
+  une banque est active : la radio enregistre alors un rang, pas un numéro).
+- Le tableau reste sur le canal déplacé, créé ou dupliqué.

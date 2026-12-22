@@ -33,6 +33,12 @@ then open http://localhost:8000. Any static host over HTTPS works too.
   channels, no channel area) still finds them.
 - **Ouvrir / Enregistrer .bin**: storage partition image (to flash at
   0x2B0000 only), a PC link read, or a full 4 MiB backup.
+- **Canaux** tab: type another number in the # column to move a channel,
+  or drag it by its handle (⠿); "+ Nouveau au n°…" creates one at a
+  chosen number. Nothing is overwritten: when the number is taken, the
+  channels in the way shift by one up to the first free slot (typing
+  a number asks first, and can swap the two instead). Identity, Skip,
+  banks and the channels the VFOs were left on follow.
 - **Exporter / Importer CSV**: the columns of `scripts/c62_chirp.py`.
 - **Firmware** tab: flashes `zephyr.bin` at 0x0 and `dsp_firmware.bin`
   at 0x100000 over the cskburn serial protocol (`csk.js`), radio in burn
