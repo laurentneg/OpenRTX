@@ -527,6 +527,26 @@ function modeSelect(value, onchange) {
     return s;
 }
 
+/* The Duplex choice of a channel, where its frequencies alone do not
+ * tell it: "TX" picked before a TX frequency is typed, or for a narrow
+ * split. slot -> {cp, rx, tx, dup}, void once the frequencies differ. */
+const dupPicked = new Map();
+
+function pickDup(i, rx, tx, dup) {
+    cp.setFreqs(i, rx, tx);
+    dupPicked.set(i, {cp, rx, tx, dup});
+}
+
+/* How to show the TX frequency: "" (simplex), "+", "-" or "split". */
+function dupOf(i, c) {
+    const p = dupPicked.get(i);
+    if (p && p.cp === cp && p.rx === c.rx && p.tx === c.tx) return p.dup;
+    if (c.tx === c.rx) return "";
+    // A wide split reads better as the TX frequency
+    if (Math.abs(c.tx - c.rx) > 20e6) return "split";
+    return c.tx > c.rx ? "+" : "-";
+}
+
 function channelRow(i) {
     const c = cp.channel(i);
     const sel = i === selected;
@@ -559,23 +579,24 @@ function channelRow(i) {
             log("canal " + (i + 1) + " : " + err.message);
         }
     };
-    let dup = "", off = 0;
-    if (c.tx !== c.rx) {
-        dup = c.tx > c.rx ? "+" : "-";
-        off = Math.abs(c.tx - c.rx);
-        // A wide split reads better as the TX frequency
-        if (off > 20e6) dup = "split";
-    }
+    const dup = dupOf(i, c), off = Math.abs(c.tx - c.rx);
     const offText = dup === "split" ? mhzText(c.tx)
         : dup ? mhzText(off) : "";
-    const dupBox = h("select", {onchange: upd((e) => {
+    const dupBox = h("select", {onchange: (e) => {
         const d = e.target.value;
-        let tx = c.rx;
-        if (d === "+") tx = c.rx + (off || 600000);
-        else if (d === "-") tx = Math.max(0, c.rx - (off || 600000));
-        else if (d === "split") tx = c.tx;
-        cp.setFreqs(i, c.rx, tx);
-    })}, h("option", {value: ""}, "simplex"), h("option", {value: "+"}, "+"),
+        upd(() => {
+            let tx = c.rx;
+            if (d === "+") tx = c.rx + (off || 600000);
+            else if (d === "-")
+                tx = c.rx - (off && off < c.rx ? off : 600000);
+            else if (d === "split") tx = c.tx;
+            pickDup(i, c.rx, tx, d);
+        })(e);
+        if (d !== "split") return;
+        // The TX frequency is what comes next
+        const f = document.querySelector('tr[data-i="' + i + '"] .w-tx');
+        if (f) { f.focus(); f.select(); }
+    }}, h("option", {value: ""}, "simplex"), h("option", {value: "+"}, "+"),
         h("option", {value: "-"}, "−"), h("option", {value: "split"}, "TX"));
     dupBox.value = dup;
     const fm = c.mode === "FM";
@@ -598,16 +619,23 @@ function channelRow(i) {
             onchange: upd((e) => {
                 const rx = parseMhz(e.target.value);
                 if (!(rx > 0)) throw new Error("fréquence invalide");
-                cp.setFreqs(i, rx, dup === "split" ? c.tx : rx + c.tx - c.rx);
+                if (dup === "split") pickDup(i, rx, c.tx, dup);
+                else cp.setFreqs(i, rx, rx + c.tx - c.rx);
             })})),
         h("td", {}, dupBox),
-        h("td", {}, dup ? h("input", {class: "w-freq", value: offText,
+        h("td", {}, dup ? h("input", {class: "w-freq w-tx", value: offText,
+            title: dup === "split" ? "Fréquence d'émission (MHz)"
+                : "Décalage (MHz)",
             onchange: upd((e) => {
                 const v = parseMhz(e.target.value);
+                if (dup === "split") {
+                    if (!(v > 0)) throw new Error("fréquence TX invalide");
+                    pickDup(i, c.rx, v, dup);
+                    return;
+                }
                 if (!(v >= 0)) throw new Error("valeur invalide");
-                const tx = dup === "split" ? v : dup === "+" ? c.rx + v
-                    : c.rx - v;
-                cp.setFreqs(i, c.rx, Math.max(0, tx));
+                cp.setFreqs(i, c.rx,
+                            Math.max(0, dup === "+" ? c.rx + v : c.rx - v));
             })}) : ""),
         h("td", {}, modeSelect(c.mode, (v) => {
             cp.setMode(i, v); touch(); refreshRow(i); renderDetail();

@@ -39,6 +39,8 @@ then open http://localhost:8000. Any static host over HTTPS works too.
   channels in the way shift by one up to the first free slot (typing
   a number asks first, and can swap the two instead). Identity, Skip,
   banks and the channels the VFOs were left on follow.
+  **Duplex**: simplex, + or − with an offset, or TX to type the transmit
+  frequency itself. A split wider than 20 MHz is shown as TX.
 - **Exporter / Importer CSV**: the columns of `scripts/c62_chirp.py`.
 - **Firmware** tab: flashes `zephyr.bin` at 0x0 and `dsp_firmware.bin`
   at 0x100000 over the cskburn serial protocol (`csk.js`), radio in burn
