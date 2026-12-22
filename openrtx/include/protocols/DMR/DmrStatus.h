@@ -123,6 +123,15 @@ void dmrStatus_setTalkgroups(bool any, const uint32_t *tgs, uint8_t n,
                              uint32_t own);
 
 /**
+ * Apply the filters just set to the calls in progress: a call they now
+ * exclude is no longer shown, and one they now let through is, without
+ * waiting for its next event.
+ *
+ * @return the timeslots whose call has just become shown, bit 0 to 2.
+ */
+uint8_t dmrStatus_refilter(void);
+
+/**
  * @return true if the filters let a call through.
  */
 bool dmrStatus_wanted(const struct dmrCall *c);

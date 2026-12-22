@@ -43,6 +43,13 @@ const struct dmrStatusCall *dmr_shownCall(const struct dmrStatus *s,
  * hidden and silent until it ends */
 static bool stopped[3];
 
+/*
+ * Every timeslot's call, the filters aside: a call is only told when it
+ * starts or changes, so a filter opened in the middle of it (another channel
+ * of the same repeater, on the other timeslot) finds it here
+ */
+static struct dmrStatusCall heard[3];
+
 void dmrStatus_reset(uint32_t freq)
 {
     pthread_mutex_lock(&statusMutex);
@@ -54,7 +61,10 @@ void dmrStatus_reset(uint32_t freq)
     memcpy(status.recent, recent, sizeof(recent));
     status.nRecent = nRecent;
     status.tunedHz = freq;
+    /* The last one is another signal's: not shown as if it had just ended */
+    status.recentStopped = true;
     memset(stopped, 0, sizeof(stopped));
+    memset(heard, 0, sizeof(heard));
     pthread_mutex_unlock(&statusMutex);
 }
 
@@ -105,6 +115,42 @@ bool dmrStatus_wanted(const struct dmrCall *c)
         if (tgList[i] == c->dst)
             return true;
     return false;
+}
+
+uint8_t dmrStatus_refilter(void)
+{
+    uint8_t shown = 0;
+
+    pthread_mutex_lock(&statusMutex);
+    for (int i = 0; i < 3; i++) {
+        struct dmrStatusCall *s = &status.slot[i];
+        const struct dmrStatusCall *h = &heard[i];
+
+        if (!h->active || stopped[i] || !dmrStatus_wanted(&h->call)) {
+            s->active = false;
+        } else if (!s->active) {
+            *s = *h;
+            shown |= (uint8_t)(1u << i);
+        }
+    }
+    /* Nor is a call just ended shown, if it is not let through any more */
+    if (status.nRecent > 0 && !dmrStatus_wanted(&status.recent[0].call))
+        status.recentStopped = true;
+    pthread_mutex_unlock(&statusMutex);
+
+    return shown;
+}
+
+/** Keep a timeslot's call as it is heard, whether or not it is shown */
+static void hear(const struct dmrCall *c, enum dmrCallWhat what, long long now)
+{
+    struct dmrStatusCall *h = &heard[c->slot <= 2 ? c->slot : 0];
+
+    if (what == DMR_CALL_START || !h->active)
+        h->start = now;
+    h->call = *c;
+    h->last = now;
+    h->active = (what != DMR_CALL_END);
 }
 
 /** Add a call that ended to the recent ones, newest first */
@@ -177,6 +223,7 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             struct dmrStatusCall *s = &status.slot[c->slot <= 2 ? c->slot : 0];
             status.ccKnown = true;
             status.colourCode = c->colourCode;
+            hear(c, ev->u.call.what, now);
             wanted = dmrStatus_wanted(c);
             /* Stopped on the keypad: until it ends, or another starts */
             uint8_t si = (c->slot <= 2) ? c->slot : 0;

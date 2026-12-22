@@ -954,6 +954,27 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         freq = rtx->rxFrequency;
         reset();
         applyFilter(rtx);
+    } else if (newCfg) {
+        /*
+         * The same signal through another filter (a channel on the other
+         * timeslot, Moni TS): the calls in progress are shown or hidden
+         * now, as their voice is, not at their next event
+         */
+        uint8_t shown = dmrStatus_refilter();
+        struct dmrStatus s;
+
+        dmr_getStatus(&s);
+        for (unsigned i = 0; i < 3; i++) {
+            if (!(shown & (1u << i)))
+                continue;
+            struct dmrEvent ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.type = DMR_EV_CALL;
+            ev.u.call.what = DMR_CALL_UPDATE;
+            ev.u.call.call = s.slot[i].call;
+            logCall(&ev);
+            callSeen(&ev);
+        }
     }
     rxHz = freq;
 

@@ -5,6 +5,7 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <string.h>
 
 extern "C" {
@@ -168,4 +169,83 @@ TEST_CASE("DMR filter: one timeslot asked", "[dmr][filter]")
     REQUIRE(wanted(call(0, 1, true, true, 208)));
     REQUIRE_FALSE(voice(1, 1));
     REQUIRE(voice(2, 1));
+}
+
+/* Who is shown now: the source ID, 0 for nobody */
+static uint32_t shownSrc(long long now)
+{
+    dmrStatus s;
+
+    dmr_getStatus(&s);
+    const dmrStatusCall *c = dmr_shownCall(&s, now);
+    return (c != NULL) ? c->call.src : 0;
+}
+
+/* Two channels of a hotspot, one per timeslot, Moni TS off */
+static void slotChannel(uint8_t slots, bool moniTg)
+{
+    static const uint32_t tgs[2] = { 208, 91 };
+
+    dmrStatus_setFilter(slots, 1 + 1);
+    dmrStatus_setTalkgroups(moniTg, tgs, 2, OWN);
+    dmrStatus_refilter();
+}
+
+TEST_CASE("DMR filter: channel changed to the other timeslot in a call",
+          "[dmr][filter]")
+{
+    bool moniTg = GENERATE(true, false);
+    dmrCall a = call(1, 1, true, true, 208);
+    dmrCall b = call(2, 1, true, true, 91);
+    a.src = 1111111;
+    b.src = 2222222;
+
+    /* Both timeslots busy, the TS2 call started last */
+    dmrStatus_reset(439000000);
+    slotChannel(DMR_SLOTS_1, moniTg);
+    REQUIRE(callEvent(a, DMR_CALL_START));
+    REQUIRE_FALSE(callEvent(b, DMR_CALL_START));
+    REQUIRE(shownSrc(1000) == 1111111);
+
+    /* To TS2, no new event: its talker shown and heard, not TS1's */
+    slotChannel(DMR_SLOTS_2, moniTg);
+    REQUIRE(shownSrc(1000) == 2222222);
+    REQUIRE(voice(2, 1));
+    REQUIRE_FALSE(voice(1, 1));
+
+    /* And back */
+    slotChannel(DMR_SLOTS_1, moniTg);
+    REQUIRE(shownSrc(1000) == 1111111);
+    REQUIRE(voice(1, 1));
+    REQUIRE_FALSE(voice(2, 1));
+
+    /* The TS2 call ends meanwhile: nobody there */
+    REQUIRE_FALSE(callEvent(b, DMR_CALL_END));
+    slotChannel(DMR_SLOTS_2, moniTg);
+    REQUIRE(shownSrc(1000) == 0);
+
+    /* A call just ended on TS1 is not shown on TS2 either */
+    slotChannel(DMR_SLOTS_1, moniTg);
+    REQUIRE(callEvent(a, DMR_CALL_END));
+    REQUIRE(shownSrc(1000) == 1111111);
+    slotChannel(DMR_SLOTS_2, moniTg);
+    REQUIRE(shownSrc(1000) == 0);
+}
+
+TEST_CASE("DMR filter: a stopped call stays hidden, a retune forgets",
+          "[dmr][filter]")
+{
+    dmrStatus_reset(439000000);
+    slotChannel(DMR_SLOTS_1, true);
+    REQUIRE(callEvent(call(1, 1, true, true, 208), DMR_CALL_START));
+    REQUIRE(dmrStatus_stopCall(1000));
+    slotChannel(DMR_SLOTS_2, true);
+    slotChannel(DMR_SLOTS_1, true);
+    REQUIRE(shownSrc(1000) == 0);
+
+    /* Another frequency: neither the call nor the one just ended */
+    REQUIRE(callEvent(call(1, 1, true, true, 208), DMR_CALL_START));
+    dmrStatus_reset(438000000);
+    slotChannel(DMR_SLOTS_1, true);
+    REQUIRE(shownSrc(1000) == 0);
 }
