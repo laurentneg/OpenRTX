@@ -10,6 +10,7 @@
 #include "interfaces/nvmem.h"
 #include "interfaces/platform.h"
 #include "core/dual_watch.h"
+#include "rtx/rtx.h"
 #include <string.h>
 
 /*
@@ -329,8 +330,12 @@ void nvm_poll(void)
      * long enough to break D-STAR voice frames. The changes wait in RAM
      * and are written once the channel is quiet. nvm_flush (power off)
      * still writes at once.
+     * A digital call goes on for up to 400 ms after PTT release, where
+     * holes of 150 ms were recorded on the air on 2026-12-22: the receiver
+     * loses the frame timing there.
      */
-    if (platform_getPttStatus() || dual_watch_rx_active())
+    if (platform_getPttStatus() || rtx_transmitting() ||
+        dual_watch_rx_active())
         return;
     c62_storage_poll();
     c62_identities_poll();

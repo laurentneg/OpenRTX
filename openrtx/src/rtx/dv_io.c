@@ -965,6 +965,12 @@ void dv_io_update(rtxStatus_t *status)
     sleepFor(0, 1);
 }
 
+bool dv_io_ending(void)
+{
+    return work_status != NULL && work_status->opStatus == TX &&
+           (tx_closing || !platform_getPttStatus());
+}
+
 bool dv_io_synced(void)
 {
     return dv_link_synced() != 0;

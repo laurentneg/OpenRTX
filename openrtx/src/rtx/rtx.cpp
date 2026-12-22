@@ -13,6 +13,9 @@
 #include "rtx/rtx.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
+#include "rtx/dv_io.h"
+#endif
 #if defined(CONFIG_TETRA) && !defined(PLATFORM_LINUX)
 #include "rtx/OpMode_TETRA.hpp"
 #endif
@@ -278,13 +281,35 @@ rtxStatus_t rtx_getCurrentStatus()
     return rtxStatus;
 }
 
+/*
+ * A digital call goes on after PTT release until its end frames are sent.
+ * On release dual watch (focus on the side not received) and Auto post
+ * the receive configuration at once: a change of mode unkeyed the radio in
+ * the middle of a voice frame, no end frame went out and OpenWebRX played
+ * noise for a second (C4FM, recorded on the air on 2026-12-22). The
+ * configuration waits until the transmitter is off.
+ */
+static bool txEnding()
+{
+#if defined(CONFIG_DSTAR) || defined(CONFIG_NXDN) || defined(CONFIG_DPMR) || defined(CONFIG_YSF) || defined(CONFIG_DMR)
+    return dv_io_ending();
+#else
+    return false;
+#endif
+}
+
+bool rtx_transmitting()
+{
+    return rtxStatus.opStatus == TX;
+}
+
 void rtx_task()
 {
     // Check if there is a pending new configuration and, in case, read it.
     bool reconfigure = false;
     if(pthread_mutex_trylock(cfgMutex) == 0)
     {
-        if(newCnf != NULL)
+        if((newCnf != NULL) && !txEnding())
         {
             // Copy new configuration and override opStatus flags
             uint8_t tmp = rtxStatus.opStatus;

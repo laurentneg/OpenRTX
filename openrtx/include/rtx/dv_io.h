@@ -32,6 +32,14 @@ void dv_io_end(void);
 void dv_io_update(rtxStatus_t *status);
 
 /**
+ * \brief True from PTT release until the end of the call is sent.
+ *
+ * The last voice, the silence and the end frames still go out: neither
+ * the configuration nor the flash may be touched meanwhile.
+ */
+bool dv_io_ending(void);
+
+/**
  * \brief True while a header or a voice frame is locked.
  */
 bool dv_io_synced(void);
