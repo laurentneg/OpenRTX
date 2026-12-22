@@ -442,6 +442,16 @@ void c62_storage_hold(bool hold)
     pthread_mutex_unlock(&store_lock);
 }
 
+bool c62_storage_held(void)
+{
+    bool held;
+
+    pthread_mutex_lock(&store_lock);
+    held = store_hold;
+    pthread_mutex_unlock(&store_lock);
+    return held;
+}
+
 void c62_storage_lock(void)
 {
     pthread_mutex_lock(&store_lock);

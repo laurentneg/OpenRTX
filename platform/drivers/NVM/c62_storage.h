@@ -19,6 +19,15 @@
 extern "C" {
 #endif
 
+/* The unit tests read these headers from C++. */
+#if defined(__cplusplus) && !defined(_Static_assert)
+#define _Static_assert static_assert
+#endif
+
+/*
+ * Channel slots of the image: since the channel area (c62_chan_area.h)
+ * they are only read once, to fill it, and never written again.
+ */
 #define C62_CH_COUNT           64
 #define C62_STORAGE_MAGIC      0x584E504Fu  /* "OPNX" */
 #define C62_STORAGE_V4         4
@@ -166,6 +175,9 @@ void c62_storage_poll(void);
  * While held, c62_storage_poll() does not write flash (PC-link owns it).
  */
 void c62_storage_hold(bool hold);
+
+/** True while the PC link holds the flash (c62_storage_hold()). */
+bool c62_storage_held(void);
 
 /**
  * Mark the RAM cache dirty (needs flash write).
