@@ -497,6 +497,57 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(str(extra(r.get_memory(40), "openmode").value),
                          "DSTAR")
 
+    def test_mode_talkgroups(self):
+        """A mode change brings the talkgroup of the new mode back."""
+        r = radio_from(synthetic_part())
+        n = cf.OPEN_MODES.index("DMR") + 1
+        p = cf.CHANNELS + (n - 1) * cf.CH_SIZE
+        dst = struct.pack("<BBHIII", cf.CHAN_DST_MAGIC, cf.OP["DMR"], 0,
+                          1, 10200, 7)
+        r._img[p + 48:p + 64] = dst
+        mem = r.get_memory(n)
+        extra(mem, "openmode").value.set_value("P25")
+        r.set_memory(mem)
+        mem = r.get_memory(n)
+        self.assertEqual(int(extra(mem, "p25_tg").value), 10200)
+        # Typed in the same edit as the mode: the typed one wins
+        extra(mem, "openmode").value.set_value("DPMR")
+        extra(mem, "dpmr_called").value.set_value(99)
+        r.set_memory(mem)
+        mem = r.get_memory(n)
+        self.assertEqual(int(extra(mem, "dpmr_called").value), 99)
+        extra(mem, "openmode").value.set_value("DMR")
+        r.set_memory(mem)
+        self.assertEqual(int(extra(r.get_memory(n), "dmr_tg").value), 2080)
+        # Not set up by the radio yet: bytes left alone
+        r._img[p + 48:p + 60] = b"description\x00"
+        mem = r.get_memory(n)
+        extra(mem, "openmode").value.set_value("P25")
+        r.set_memory(mem)
+        self.assertEqual(bytes(r._img[p + 48:p + 60]), b"description\x00")
+
+    def test_transmit_settings(self):
+        """Settings appended to version 8, at the firmware's offsets."""
+        r = radio_from(synthetic_part())
+        grp = {g.get_name(): g for g in r.get_settings()}
+        grp["radio"]["tx_freq_corr"].value.set_value(-50)
+        grp["radio"]["mic_gain_fm"].value.set_value(-3)
+        grp["radio"]["mic_gain_dig"].value.set_value(12)
+        grp["radio"]["spec_sql_on"].value.set_value(True)
+        grp["radio"]["spec_sql"].value.set_value(-95)
+        grp["digital"]["dmr_moni_ts"].value.set_value(True)
+        r.set_settings(list(grp.values()))
+        tail = cf.SETTINGS_TAIL - cf.SETTINGS_PREFIX
+        self.assertEqual(struct.unpack_from("<b", r._img, tail + 105)[0], -50)
+        self.assertEqual(struct.unpack_from("<bbb", r._img, tail + 109),
+                         (-3, 12, -95))
+        self.assertEqual(r._img[tail + 104] & 0x20, 0x20)
+        # Moni TS: 3 on; 1 and 2, a slot in older saves, read off
+        self.assertEqual(r._img[tail + 94], 3)
+        r._img[tail + 94] = 1
+        f = [x for x in cf.digital_fields() if x.key == "dmr_moni_ts"][0]
+        self.assertFalse(f.get(r._img))
+
     def test_settings(self):
         r = radio_from(synthetic_part())
         top = r.get_settings()

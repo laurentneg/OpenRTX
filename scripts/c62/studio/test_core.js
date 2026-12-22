@@ -139,6 +139,41 @@ if (cp.hasDv()) {
     nac.set(cp.img, "2A5");
     cp.setMode(62, "P25");
     ok(nac.get(cp.img).toUpperCase() === "2A5", "P25 -> P25 keeps the NAC");
+    // Each mode keeps its talkgroup (core/chan_dst.c)
+    const at = C.CHANNELS + 62 * C.CH_SIZE + 48;
+    const p25 = C.channelFields(62).find(([f]) => f.key === "p25_tg")[0];
+    cp.setMode(62, "DMR");
+    tg.set(cp.img, 2080);
+    cp.img[at] = 0xD5; cp.img[at + 1] = 2;
+    C.put32(cp.img, at + 8, 10200);
+    cp.setMode(62, "P25");
+    ok(p25.get(cp.img) === 10200, "DMR -> P25: the P25 talkgroup");
+    cp.setMode(62, "FM");
+    cp.setMode(62, "DMR");
+    ok(tg.get(cp.img) === 2080, "P25 -> FM -> DMR: the DMR talkgroup");
+}
+{
+    // Settings appended to version 8
+    const by = (l, k) => l.find((f) => f.key === k);
+    const rf = C.radioFields(), df = C.digitalFields();
+    const set = [["tx_freq_corr", 105, -50], ["mic_gain_fm", 109, -3],
+                 ["mic_gain_dig", 110, 12], ["spec_sql", 111, -95]];
+    const t = 11428 - 90;
+    if (by(rf, "spec_sql").fits(cp.img)) {
+        for (const [k, o, v] of set) {
+            const old = by(rf, k).get(cp.img);
+            by(rf, k).set(cp.img, v);
+            ok((cp.img[t + o] << 24 >> 24) === v &&
+               by(rf, k).get(cp.img) === v, k);
+            by(rf, k).set(cp.img, old);
+        }
+        const ts = by(df, "dmr_moni_ts"), was = cp.img[t + 94];
+        cp.img[t + 94] = 1;
+        ok(ts.get(cp.img) === false, "Moni TS: an old slot reads off");
+        ts.set(cp.img, true);
+        ok(cp.img[t + 94] === 3 && ts.get(cp.img), "Moni TS on is 3");
+        cp.img[t + 94] = was;
+    }
 }
 
 // Swap keeps everything
