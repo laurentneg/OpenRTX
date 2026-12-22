@@ -176,12 +176,12 @@ void ui_fitText(char *buf, fontSize_t fs, uint16_t w)
         buf[--n] = '\0';
 }
 
-void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index))
+void _ui_drawMenuList(uint16_t selected, int (*getCurrentEntry)(char *buf, uint8_t max_len, uint16_t index))
 {
     point_t pos = layout.line1_pos;
     // Number of menu entries that fit in the screen height
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
-    uint8_t scroll = 0;
+    uint16_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
+    uint16_t scroll = 0;
     char entry_buf[MAX_ENTRY_LEN] = "";
     color_t text_color = color_white;
     for(int item=0, result=0; (result == 0) && (pos.y < CONFIG_SCREEN_HEIGHT); item++)
@@ -210,14 +210,14 @@ void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_
     }
 }
 
-void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
-                           int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
-                           int (*getCurrentValue)(char *buf, uint8_t max_len, uint8_t index))
+void _ui_drawMenuListValue(ui_state_t* ui_state, uint16_t selected,
+                           int (*getCurrentEntry)(char *buf, uint8_t max_len, uint16_t index),
+                           int (*getCurrentValue)(char *buf, uint8_t max_len, uint16_t index))
 {
     point_t pos = layout.line1_pos;
     // Number of menu entries that fit in the screen height
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
-    uint8_t scroll = 0;
+    uint16_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
+    uint16_t scroll = 0;
     char entry_buf[MAX_ENTRY_LEN] = "";
     char value_buf[MAX_ENTRY_LEN] = "";
     color_t text_color = color_white;
@@ -282,7 +282,7 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
     }
 }
 
-int _ui_getMenuTopEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getMenuTopEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= menu_num) return -1;
     if(index == M_SCAN)
@@ -292,7 +292,7 @@ int _ui_getMenuTopEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getScanEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getScanEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     switch (index)
     {
@@ -317,7 +317,7 @@ static int _ui_getScanEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getScanValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getScanValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     const settings_t *s = &last_state.settings;
 
@@ -369,14 +369,14 @@ void _ui_drawMenuScan(ui_state_t *ui_state)
                           _ui_getScanEntryName, _ui_getScanValueName);
 }
 
-int _ui_getSettingsEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getSettingsEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_num) return -1;
     sniprintf(buf, max_len, "%s", settings_items[index]);
     return 0;
 }
 
-int _ui_getDisplayEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getDisplayEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= display_num) return -1;
     if(index == D_KBD)
@@ -388,7 +388,7 @@ int _ui_getDisplayEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= display_num) return -1;
     uint8_t value = 0;
@@ -456,14 +456,14 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
 }
 
 #ifdef CONFIG_GPS
-int _ui_getSettingsGPSEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getSettingsGPSEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_gps_num) return -1;
     sniprintf(buf, max_len, "%s", settings_gps_items[index]);
     return 0;
 }
 
-int _ui_getSettingsGPSValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getSettingsGPSValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_gps_num) return -1;
     switch(index)
@@ -505,7 +505,7 @@ int _ui_getSettingsGPSValueName(char *buf, uint8_t max_len, uint8_t index)
 }
 #endif
 
-int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_radio_num) return -1;
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
@@ -542,7 +542,7 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getRadioValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_radio_num)
         return -1;
@@ -691,7 +691,7 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 #ifdef CONFIG_M17
 static const channel_t *_ui_focusChannel(void);
 
-int _ui_getM17EntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getM17EntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_m17_num) return -1;
     sniprintf(buf, max_len, "%s", settings_m17_items[index]);
@@ -700,7 +700,7 @@ int _ui_getM17EntryName(char *buf, uint8_t max_len, uint8_t index)
 
 static void _ui_identityText(char *buf, size_t len, const channel_t *ch);
 
-int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getM17ValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_m17_num)
         return -1;
@@ -743,7 +743,7 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
 #endif
 
 #if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
-int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= settings_tetra_num)
         return -1;
@@ -752,7 +752,7 @@ int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getTetraValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= settings_tetra_num)
         return -1;
@@ -769,7 +769,7 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
 }
 #endif
 
-int _ui_getFMEntryName(char* buf, uint8_t max_len, uint8_t index)
+int _ui_getFMEntryName(char* buf, uint8_t max_len, uint16_t index)
 {
     if (index >= settings_fm_num)
         return -1;
@@ -781,7 +781,7 @@ int _ui_getFMEntryName(char* buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
+int _ui_getFMValueName(char* buf, uint8_t max_len, uint16_t index)
 {
     if (index >= settings_fm_num)
         return -1;
@@ -817,14 +817,14 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getAccessibilityEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getAccessibilityEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_accessibility_num) return -1;
     sniprintf(buf, max_len, "%s", settings_accessibility_items[index]);
     return 0;
 }
 
-int _ui_getAccessibilityValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getAccessibilityValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= settings_accessibility_num) return -1;
     uint8_t value = 0;
@@ -857,21 +857,21 @@ int _ui_getAccessibilityValueName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getBackupRestoreEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getBackupRestoreEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= backup_restore_num) return -1;
     sniprintf(buf, max_len, "%s", backup_restore_items[index]);
     return 0;
 }
 
-int _ui_getInfoEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getInfoEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if(index >= info_num) return -1;
     sniprintf(buf, max_len, "%s", info_items[index]);
     return 0;
 }
 
-int _ui_getInfoValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getInfoValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     const hwInfo_t* hwinfo = platform_getHwInfo();
     if(index >= info_num) return -1;
@@ -929,7 +929,7 @@ int _ui_getInfoValueName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getBankName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getBankName(char *buf, uint8_t max_len, uint16_t index)
 {
     int result = 0;
     // First bank "All channels" is not read from flash
@@ -947,7 +947,7 @@ int _ui_getBankName(char *buf, uint8_t max_len, uint8_t index)
     return result;
 }
 
-int _ui_getChannelName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getChannelName(char *buf, uint8_t max_len, uint16_t index)
 {
     channel_t channel;
     int result = cps_readChannel(&channel, index);
@@ -959,7 +959,7 @@ int _ui_getChannelName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%03d", index + 1);
     }
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-    else if (index < 64)
+    else if (index < MEM_CHANNELS)
     {
         sniprintf(buf, max_len, "%03d %s", index + 1,
                   currentLanguage->emptySlot);
@@ -969,7 +969,7 @@ int _ui_getChannelName(char *buf, uint8_t max_len, uint8_t index)
     return result;
 }
 
-int _ui_getContactName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getContactName(char *buf, uint8_t max_len, uint16_t index)
 {
     contact_t contact;
     int result = cps_readContact(&contact, index);
@@ -1993,7 +1993,7 @@ static const channel_t *_ui_tetraFocusCh(void)
     return _ui_focusChannel();
 }
 
-static int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     const char *names[] = {
         currentLanguage->listenAll,
@@ -2015,7 +2015,7 @@ static int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getTetraValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     const channel_t *ch = _ui_tetraFocusCh();
 
@@ -2065,7 +2065,7 @@ static int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getTetraGroupEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getTetraGroupEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= TETRA_GROUP_MAX)
         return -1;
@@ -2083,7 +2083,7 @@ static int _ui_getTetraGroupEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getTetraGroupValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getTetraGroupValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= TETRA_GROUP_MAX)
         return -1;
@@ -2098,7 +2098,7 @@ static int _ui_getTetraGroupValueName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getTetraListEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getTetraListEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= TETRA_LIST_MAX)
         return -1;
@@ -2112,7 +2112,7 @@ static int _ui_getTetraListEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getTetraListValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getTetraListValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= TETRA_LIST_MAX)
         return -1;
@@ -2133,7 +2133,7 @@ static uint16_t _ui_list_edit_mask;
 static uint8_t  _ui_list_edit_slot;
 
 static int _ui_getTetraListEditEntryName2(char *buf, uint8_t max_len,
-                                          uint8_t index)
+                                          uint16_t index)
 {
     if (index == 0)
     {
@@ -2161,7 +2161,7 @@ static int _ui_getTetraListEditEntryName2(char *buf, uint8_t max_len,
 }
 
 static int _ui_getTetraListEditValueName2(char *buf, uint8_t max_len,
-                                          uint8_t index)
+                                          uint16_t index)
 {
     if (index == 0)
     {
@@ -2258,7 +2258,7 @@ void _ui_drawSettingsTetraListEdit(ui_state_t *ui_state)
 #endif
 
 #ifdef CONFIG_DMR
-static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     static const char *const names[DMR_S_NUM] =
     {
@@ -2272,7 +2272,7 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= DMR_S_NUM)
         return -1;
@@ -2350,7 +2350,7 @@ static void _ui_dmrContactText(char *buf, uint8_t max_len,
                   (unsigned long) (c->id & DMR_ID_MAX), c->name);
 }
 
-static int _ui_getDmrContactName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrContactName(char *buf, uint8_t max_len, uint16_t index)
 {
     char text[MAX_ENTRY_LEN];
 
@@ -2364,7 +2364,7 @@ static int _ui_getDmrContactName(char *buf, uint8_t max_len, uint8_t index)
 static uint8_t _ui_dmr_slot;
 
 static int _ui_getDmrContactEditName(char *buf, uint8_t max_len,
-                                     uint8_t index)
+                                     uint16_t index)
 {
     static const char *const names[4] = { "ID", "Type", "Name", "Delete" };
 
@@ -2375,7 +2375,7 @@ static int _ui_getDmrContactEditName(char *buf, uint8_t max_len,
 }
 
 static int _ui_getDmrContactEditValue(char *buf, uint8_t max_len,
-                                      uint8_t index)
+                                      uint16_t index)
 {
     const dmrEntry_t *c = &last_state.dmr.contacts[_ui_dmr_slot];
 
@@ -2398,7 +2398,7 @@ static int _ui_getDmrContactEditValue(char *buf, uint8_t max_len,
     return 0;
 }
 
-static int _ui_getDmrListName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrListName(char *buf, uint8_t max_len, uint16_t index)
 {
     const dmrRxList_t *l;
 
@@ -2413,7 +2413,7 @@ static int _ui_getDmrListName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getDmrListValue(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrListValue(char *buf, uint8_t max_len, uint16_t index)
 {
     uint32_t mask;
     uint8_t n = 0;
@@ -2428,7 +2428,7 @@ static int _ui_getDmrListValue(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getDmrListEditName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrListEditName(char *buf, uint8_t max_len, uint16_t index)
 {
     const dmrRxList_t *l = &last_state.dmr.lists[_ui_dmr_slot];
     char text[MAX_ENTRY_LEN];
@@ -2453,7 +2453,7 @@ static int _ui_getDmrListEditName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getDmrListEditValue(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getDmrListEditValue(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index > DMR_CONTACT_MAX + 1)
         return -1;
@@ -2489,7 +2489,7 @@ static void _ui_dmrNumber(const char *label, uint32_t v)
 }
 
 #ifdef CONFIG_P25_RX
-static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     static const char *const names[P25_S_NUM] =
     {
@@ -2502,7 +2502,7 @@ static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     switch (index)
     {
@@ -2788,7 +2788,7 @@ uint8_t _ui_channelEditFieldRow(const channel_t *ch, uint8_t field)
 /* Set by draw before listing */
 static channel_t _ui_ce_ch;
 
-static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= _ui_channelEditFieldCount(&_ui_ce_ch))
         return -1;
@@ -2923,7 +2923,7 @@ static void _ui_identityText(char *buf, size_t len, const channel_t *ch)
         sniprintf(buf, len, "(default)");
 }
 
-static int _ui_getCeValueName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_getCeValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= _ui_channelEditFieldCount(&_ui_ce_ch))
         return -1;
@@ -3320,7 +3320,7 @@ int _ui_dvMenuIndex(int kind)
     return 0;
 }
 
-int _ui_getDvEntryName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getDvEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= (uint8_t) _ui_dvMenuCount())
         return -1;
@@ -3364,7 +3364,7 @@ int _ui_getDvEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getDvValueName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getDvValueName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= (uint8_t) _ui_dvMenuCount())
         return -1;
@@ -3436,7 +3436,7 @@ static int dv_page_rows(uint8_t page)
     return _ui_dvPageRows(page);
 }
 
-int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getDvPageName(char *buf, uint8_t max_len, uint16_t index)
 {
     static const char *dstar[] = { "UR", "RPT1", "RPT2" };
     /* The own ID is the identity's: the row picks the identity. */
@@ -3458,7 +3458,7 @@ int _ui_getDvPageName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-int _ui_getDvPageValue(char *buf, uint8_t max_len, uint8_t index)
+int _ui_getDvPageValue(char *buf, uint8_t max_len, uint16_t index)
 {
     static const char *dt[] = { "V/D1", "DN", "DN", "VW" };
 

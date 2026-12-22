@@ -131,9 +131,9 @@ extern void _ui_drawSettingsDisplay(ui_state_t* ui_state);
 extern void _ui_drawSettingsM17(ui_state_t* ui_state);
 extern void _ui_drawSettingsFM(ui_state_t* ui_state);
 extern void _ui_drawMenuScan(ui_state_t* ui_state);
-extern void _ui_drawMenuList(uint8_t selected,
+extern void _ui_drawMenuList(uint16_t selected,
                              int (*getCurrentEntry)(char *buf, uint8_t max_len,
-                                                    uint8_t index));
+                                                    uint16_t index));
 extern void _ui_drawSettingsDigital(ui_state_t* ui_state);
 extern void _ui_drawSettingsDvPage(ui_state_t* ui_state);
 #if defined(CONFIG_TETRA_AFC) && !defined(CONFIG_TETRA)
@@ -1291,7 +1291,7 @@ static uint16_t _ui_memCount(void)
         return bank.ch_count;
     }
 #ifdef UI_OWN_BANKS
-    return 64;
+    return MEM_CHANNELS;
 #else
     return 1024;
 #endif
@@ -1410,8 +1410,8 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
                                 bool callsign);
 static void _ui_textInputDel(char *buf);
 static void _ui_numInputDigit(char *buf, uint8_t maxlen, uint8_t digit);
-static void _ui_menuUp(uint8_t menu_entries);
-static void _ui_menuDown(uint8_t menu_entries);
+static void _ui_menuUp(uint16_t menu_entries);
+static void _ui_menuDown(uint16_t menu_entries);
 static void _ui_textInputConfirm(char *buf);
 
 /*
@@ -1688,23 +1688,23 @@ static uint16_t _ui_listCount(uint8_t screen);
 
 /*
  * Row of the channel list after deleting the channel of row idx: the
- * next one, or the one before when it was the last. The C62 keeps its 64
+ * next one, or the one before when it was the last. The C62 keeps its
  * slots in place; elsewhere the list closes up, so the next channel takes
  * row idx.
  */
-static uint8_t _ui_rowAfterDelete(uint16_t idx)
+static uint16_t _ui_rowAfterDelete(uint16_t idx)
 {
     uint16_t n = _ui_listCount(MENU_CHANNEL);
 
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     if (idx + 1 < n)
-        return (uint8_t)(idx + 1);
-    return (uint8_t)((idx > 0) ? idx - 1 : 0);
+        return (uint16_t)(idx + 1);
+    return (uint16_t)((idx > 0) ? idx - 1 : 0);
 #else
     if (idx < n)
-        return (uint8_t)idx;
+        return idx;
 #endif
-    return (uint8_t)((n > 0) ? n - 1 : 0);
+    return (uint16_t)((n > 0) ? n - 1 : 0);
 }
 
 /* Where the delete prompt goes back to (the channel list). */
@@ -2785,7 +2785,7 @@ static void _ui_planSet(uint8_t plan, bool *sync_rtx)
     _ui_focusChannelChanged(ch, sync_rtx);
 }
 
-static int _ui_planEntryName(char *buf, uint8_t max_len, uint8_t index)
+static int _ui_planEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
     if (index >= CHPLAN_NUM)
         return -1;
@@ -3211,7 +3211,7 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
     }
 }
 
-static void _ui_menuUp(uint8_t menu_entries)
+static void _ui_menuUp(uint16_t menu_entries)
 {
     if(ui_state.menu_selected > 0)
         ui_state.menu_selected -= 1;
@@ -3220,7 +3220,7 @@ static void _ui_menuUp(uint8_t menu_entries)
     vp_playMenuBeepIfNeeded(ui_state.menu_selected==0);
 }
 
-static void _ui_menuDown(uint8_t menu_entries)
+static void _ui_menuDown(uint16_t menu_entries)
 {
     if(ui_state.menu_selected < menu_entries - 1)
         ui_state.menu_selected += 1;
@@ -5635,11 +5635,7 @@ static uint16_t _ui_identityUsers(uint8_t slot)
     uint16_t n = 0;
     channel_t ch;
 
-#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-    const uint16_t slots = 64;
-#else
-    const uint16_t slots = 1024;
-#endif
+    const uint16_t slots = MEM_CHANNELS;
 
     for (uint16_t i = 0; i < slots; i++)
     {
@@ -6344,12 +6340,10 @@ static bool _ui_banksMenuKeys(kbd_msg_t msg, bool *f1Handled)
 
 static void _ui_bankChannelsOpen(void)
 {
-    channel_t ch;
-
     ui_bnk.chk_n = 0;
-    for (uint16_t i = 0; i < SCAN_BANK_CHANNELS; i++)
-        if (cps_readChannel(&ch, i) == 0)
-            ui_bnk.chk_ch[ui_bnk.chk_n++] = (uint8_t)i;
+    for (uint16_t i = 0; i < MEM_CHANNELS; i++)
+        if (cps_channelExists(i))
+            ui_bnk.chk_ch[ui_bnk.chk_n++] = i;
     ui_bnk.chk_pos = 0;
     state.ui_screen = MENU_BANK_CHANNELS;
 }
@@ -6450,15 +6444,15 @@ static void _ui_bankEditEvent(kbd_msg_t msg)
     }
 }
 
-static void _ui_checkMove(kbd_msg_t msg, uint8_t n)
+static void _ui_checkMove(kbd_msg_t msg, uint16_t n)
 {
     if (n == 0)
         return;
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
         ui_bnk.chk_pos = (ui_bnk.chk_pos > 0) ? ui_bnk.chk_pos - 1
-                                              : (uint8_t)(n - 1);
+                                              : (uint16_t)(n - 1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_bnk.chk_pos = (uint8_t)((ui_bnk.chk_pos + 1) % n);
+        ui_bnk.chk_pos = (uint16_t)((ui_bnk.chk_pos + 1) % n);
 }
 
 static void _ui_bankChannelsEvent(kbd_msg_t msg)
@@ -6470,7 +6464,7 @@ static void _ui_bankChannelsEvent(kbd_msg_t msg)
         return;
     if ((msg.keys & KEY_ENTER) && ui_bnk.chk_pos < ui_bnk.chk_n)
     {
-        uint8_t ch = ui_bnk.chk_ch[ui_bnk.chk_pos];
+        uint16_t ch = ui_bnk.chk_ch[ui_bnk.chk_pos];
 
         scan_bank_set(&ui_bnk.cur, ch, !scan_bank_has(&ui_bnk.cur, ch));
     }
@@ -6493,7 +6487,7 @@ static void _ui_channelBanksEvent(kbd_msg_t msg)
     if ((msg.keys & KEY_ENTER) && ui_bnk.chk_pos < n)
     {
         uint8_t slot = scan_banks_slot_at(&state.scan_banks,
-                                          ui_bnk.chk_pos);
+                                          (uint8_t)ui_bnk.chk_pos);
 
         if (slot < SCAN_BANK_MAX)
             ui_bnk.ce_mask ^= (uint16_t)(1u << slot);
@@ -6514,7 +6508,7 @@ static void _ui_channelBanksEvent(kbd_msg_t msg)
  */
 #define UI_SCREEN_SLOTS 96
 
-static uint8_t menu_pos[UI_SCREEN_SLOTS];
+static uint16_t menu_pos[UI_SCREEN_SLOTS];
 static bool    menu_pos_ok[UI_SCREEN_SLOTS];
 
 static bool _ui_isMainScreen(uint8_t s)
@@ -6524,7 +6518,7 @@ static bool _ui_isMainScreen(uint8_t s)
            s == LOW_BAT;
 }
 
-static void _ui_menuTransition(uint8_t old, uint8_t old_sel, bool back)
+static void _ui_menuTransition(uint8_t old, uint16_t old_sel, bool back)
 {
     uint8_t now = state.ui_screen;
     bool same = (ui_state.menu_selected == old_sel);
@@ -6578,7 +6572,7 @@ static uint16_t _ui_listCount(uint8_t screen)
         case MENU_CHANNEL:
         {
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-            n = 64;
+            n = MEM_CHANNELS;
 #else
             channel_t c;
 
@@ -6646,7 +6640,7 @@ static void _ui_listJump(int dir)
         v = 0;
     if (v > (int)n - 1)
         v = (int)n - 1;
-    ui_state.menu_selected = (uint8_t)v;
+    ui_state.menu_selected = (uint16_t)v;
 }
 
 /* Long Up/Down in a list: first jump, then repeated from the tick. */
@@ -6739,7 +6733,7 @@ static void _ui_listDigit(uint8_t d)
         row = (uint16_t)(n - 1);
         num_in.missing = true;
     }
-    ui_state.menu_selected = (uint8_t)row;
+    ui_state.menu_selected = row;
 }
 
 /* A memory the radio can load, at a position of the bank or codeplug. */
@@ -6748,7 +6742,7 @@ static bool _ui_memLoadable(int32_t idx)
     channel_t ch;
     int32_t at = idx;
 
-    if (idx < 0 || idx > 1023)
+    if (idx < 0 || idx >= MEM_CHANNELS)
         return false;
     if (state.bank_enabled)
     {
@@ -6941,7 +6935,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx);
 void ui_updateFSM(bool *sync_rtx)
 {
     uint8_t old = state.ui_screen;
-    uint8_t old_sel = ui_state.menu_selected;
+    uint16_t old_sel = ui_state.menu_selected;
     bool back = false;
 
 #ifdef CONFIG_C62_CODEPLUG_LINK
@@ -7660,7 +7654,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     {
                         channel_t channel;
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-                        if (ui_state.menu_selected + 1 < 64)
+                        if (ui_state.menu_selected + 1 < MEM_CHANNELS)
                             ui_state.menu_selected += 1;
 #else
                         if(cps_readChannel(&channel, ui_state.menu_selected + 1) != -1)

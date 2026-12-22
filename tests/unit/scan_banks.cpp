@@ -22,8 +22,9 @@ TEST_CASE("Scan banks: layout and slots", "[scan][banks]")
 {
     scanBankTable_t t;
 
-    REQUIRE(sizeof(scanBank_t) == 28);
-    REQUIRE(sizeof(scanBankTable_t) == 300);
+    /* In RAM: 512 channels. The C62 stores the first 128 as before. */
+    REQUIRE(sizeof(scanBank_t) == 76);
+    REQUIRE(sizeof(scanBankTable_t) == 828);
     std::memset(&t, 0, sizeof(t));
     REQUIRE(scan_banks_count(&t) == 0);
     REQUIRE(scan_banks_free_slot(&t) == 0);
@@ -61,6 +62,19 @@ TEST_CASE("Scan banks: a channel in several banks", "[scan][banks]")
     /* Out of range channels are ignored. */
     scan_bank_set(&t.b[0], SCAN_BANK_CHANNELS, true);
     REQUIRE(scan_bank_size(&t.b[0]) == 1);
+
+    /* Channels past 128 and up to 512. */
+    REQUIRE(SCAN_BANK_CHANNELS == 512);
+    scan_bank_set(&t.b[0], 300, true);
+    scan_bank_set(&t.b[0], 511, true);
+    REQUIRE(scan_bank_has(&t.b[0], 511));
+    REQUIRE(scan_bank_size(&t.b[0]) == 3);
+    REQUIRE(scan_banks_of(&t, 300) == 0x1);
+    scan_set_skip(&t, 400, true);
+    REQUIRE(scan_skip(&t, 400));
+    scan_bank_set(&t.b[0], 300, false);
+    scan_bank_set(&t.b[0], 511, false);
+    scan_set_skip(&t, 400, false);
 
     scan_bank_label(&t.b[1], buf, sizeof(buf));
     REQUIRE(std::strcmp(buf, "Locaux") == 0);

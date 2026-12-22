@@ -58,7 +58,7 @@ int ui_appsSlot(uint8_t index)
     return -1;
 }
 
-int ui_appsEntryName(char *buf, uint8_t max_len, uint8_t index)
+int ui_appsEntryName(char *buf, uint8_t max_len, uint16_t index)
 {
 #ifdef CONFIG_APPS
     if (index < app_count) {

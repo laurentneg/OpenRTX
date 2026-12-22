@@ -34,12 +34,81 @@ typedef struct
 }
 __attribute__((packed)) slHdr_t;
 
+/*
+ * Banks as stored: the first 128 channels where the area always had
+ * them, the channels after (since 512 memory channels) appended at the
+ * end, so that an area written before reads with them out of every bank.
+ */
+#define SL_CH_FIRST 128u
+#define SL_CH_MORE  (SCAN_BANK_CHANNELS - SL_CH_FIRST)
+
+typedef struct
+{
+    char    label[SCAN_BANK_LABEL_LEN];
+    uint8_t used;
+    uint8_t flags;
+    uint8_t ch[SL_CH_FIRST / 8];
+}
+__attribute__((packed)) slBank_t;
+
+typedef struct
+{
+    slBank_t b[SCAN_BANK_MAX];
+    uint8_t  skip[SL_CH_FIRST / 8];
+    uint8_t  flags;
+    uint8_t  _spare[3];
+}
+__attribute__((packed)) slBanks_t;
+
+typedef struct
+{
+    uint8_t ch[SCAN_BANK_MAX][SL_CH_MORE / 8];
+    uint8_t skip[SL_CH_MORE / 8];
+}
+__attribute__((packed)) slBanksMore_t;
+
 typedef struct
 {
     scanRangeTable_t ranges;
-    scanBankTable_t  banks;     /* added after the ranges */
+    slBanks_t        banks;     /* added after the ranges */
+    slBanksMore_t    more;      /* added after the banks */
 }
 __attribute__((packed)) slArea_t;
+
+_Static_assert(sizeof(slBanks_t) == 300, "banks keep their stored layout");
+_Static_assert(SCAN_BANK_CHANNELS % 8 == 0 && SCAN_BANK_CHANNELS > SL_CH_FIRST,
+               "bank bitmaps split in whole bytes");
+
+static void banks_to_ram(const slArea_t *a, scanBankTable_t *t)
+{
+    memset(t, 0, sizeof(*t));
+    for (int i = 0; i < SCAN_BANK_MAX; i++) {
+        memcpy(t->b[i].label, a->banks.b[i].label, SCAN_BANK_LABEL_LEN);
+        t->b[i].used = a->banks.b[i].used;
+        t->b[i].flags = a->banks.b[i].flags;
+        memcpy(t->b[i].ch, a->banks.b[i].ch, SL_CH_FIRST / 8);
+        memcpy(t->b[i].ch + SL_CH_FIRST / 8, a->more.ch[i], SL_CH_MORE / 8);
+    }
+    memcpy(t->skip, a->banks.skip, SL_CH_FIRST / 8);
+    memcpy(t->skip + SL_CH_FIRST / 8, a->more.skip, SL_CH_MORE / 8);
+    t->flags = a->banks.flags;
+}
+
+static void banks_to_flash(const scanBankTable_t *t, slArea_t *a)
+{
+    memset(&a->banks, 0, sizeof(a->banks));
+    memset(&a->more, 0, sizeof(a->more));
+    for (int i = 0; i < SCAN_BANK_MAX; i++) {
+        memcpy(a->banks.b[i].label, t->b[i].label, SCAN_BANK_LABEL_LEN);
+        a->banks.b[i].used = t->b[i].used;
+        a->banks.b[i].flags = t->b[i].flags;
+        memcpy(a->banks.b[i].ch, t->b[i].ch, SL_CH_FIRST / 8);
+        memcpy(a->more.ch[i], t->b[i].ch + SL_CH_FIRST / 8, SL_CH_MORE / 8);
+    }
+    memcpy(a->banks.skip, t->skip, SL_CH_FIRST / 8);
+    memcpy(a->more.skip, t->skip + SL_CH_FIRST / 8, SL_CH_MORE / 8);
+    a->banks.flags = t->flags;
+}
 
 _Static_assert(sizeof(slHdr_t) == 16, "scan lists header is 16 bytes");
 _Static_assert(sizeof(slHdr_t) + sizeof(slArea_t) <= SL_PAGE,
@@ -172,7 +241,7 @@ int nvm_readScanBanks(scanBankTable_t *t)
 
     pthread_mutex_lock(&lock);
     load();
-    *t = area.banks;
+    banks_to_ram(&area, t);
     ret = (found && (area.banks.flags & SCAN_BANKS_VALID)) ? 0 : -1;
     pthread_mutex_unlock(&lock);
     return ret;
@@ -182,8 +251,11 @@ int nvm_writeScanBanks(const scanBankTable_t *t)
 {
     pthread_mutex_lock(&lock);
     load();
-    if (!found || memcmp(&area.banks, t, sizeof(*t)) != 0) {
-        area.banks = *t;
+    banks_to_flash(t, &tmp);
+    if (!found || memcmp(&area.banks, &tmp.banks, sizeof(tmp.banks)) != 0 ||
+        memcmp(&area.more, &tmp.more, sizeof(tmp.more)) != 0) {
+        area.banks = tmp.banks;
+        area.more = tmp.more;
         changed();
     }
     pthread_mutex_unlock(&lock);

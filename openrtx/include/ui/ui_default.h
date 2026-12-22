@@ -400,7 +400,7 @@ typedef struct layout_t
 typedef struct ui_state_t
 {
     // Index of the currently selected menu entry
-    uint8_t menu_selected;
+    uint16_t menu_selected;
     // If true we can change a menu entry value with UP/DOWN
     bool edit_mode;
     bool input_locked;

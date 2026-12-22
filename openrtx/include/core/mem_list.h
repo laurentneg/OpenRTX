@@ -16,8 +16,20 @@
 extern "C" {
 #endif
 
-/** Most memory channels a list holds (the C62 has 64). */
-#define MEM_LIST_MAX 160
+/*
+ * Memory channel slots: the C62 has MEM_CHANNELS fixed slots, used or
+ * not; elsewhere the codeplug ends at the first gap.
+ */
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+#define MEM_CHANNELS       512
+#define MEM_CHANNELS_FIXED 1
+#else
+#define MEM_CHANNELS       1024
+#define MEM_CHANNELS_FIXED 0
+#endif
+
+/** Most memory channels a list holds (every channel of the C62). */
+#define MEM_LIST_MAX 512
 
 /**
  * The memory channels the spectrum or the scan go through: the valid
@@ -56,6 +68,12 @@ int mem_bankHeader(bankHdr_t *hdr, uint16_t pos);
  * @return the channel number, or -1.
  */
 int mem_bankChannel(uint16_t bank, uint16_t pos);
+
+/**
+ * True when channel pos holds a channel. The default reads the channel;
+ * a codeplug driver with a quicker way provides its own.
+ */
+bool cps_channelExists(uint16_t pos);
 
 /**
  * Fill a list. Channels marked "Skip scan" are left out.

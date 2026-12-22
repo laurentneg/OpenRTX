@@ -29,7 +29,7 @@ uint8_t ui_appsCount(void);
 int ui_appsSlot(uint8_t index);
 
 /** Name of an Apps entry, for the menu list. */
-int ui_appsEntryName(char *buf, uint8_t max_len, uint8_t index);
+int ui_appsEntryName(char *buf, uint8_t max_len, uint16_t index);
 
 #ifdef CONFIG_APPS
 /** The screen of the running app. */

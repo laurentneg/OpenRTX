@@ -24,7 +24,7 @@ extern "C" {
 
 #define SCAN_BANK_MAX       10
 #define SCAN_BANK_LABEL_LEN 10
-#define SCAN_BANK_CHANNELS  128
+#define SCAN_BANK_CHANNELS  512
 
 #define SCAN_BANKS_VALID    0x01   /* table written at least once */
 
@@ -48,7 +48,7 @@ typedef struct
     uint8_t flags;                         /**< Roaming, SCAN_BANK_ROAM_*   */
     uint8_t ch[SCAN_BANK_CHANNELS / 8];    /**< Bit n: channel n is in it   */
 }
-__attribute__((packed)) scanBank_t;        /* 28 bytes */
+__attribute__((packed)) scanBank_t;        /* 76 bytes */
 
 typedef struct
 {
@@ -57,7 +57,7 @@ typedef struct
     uint8_t    flags;                         /**< SCAN_BANKS_VALID      */
     uint8_t    _spare[3];
 }
-__attribute__((packed)) scanBankTable_t;      /* 300 bytes */
+__attribute__((packed)) scanBankTable_t;      /* 828 bytes */
 
 /** @return number of banks in use. */
 uint8_t scan_banks_count(const scanBankTable_t *t);

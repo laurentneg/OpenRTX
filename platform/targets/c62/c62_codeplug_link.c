@@ -37,7 +37,9 @@
 
 #include "apps/openrtx_app.h"
 #include "core/crc.h"
+#include "drivers/NVM/c62_chan_area.h"
 #include "drivers/NVM/c62_storage.h"
+#include "drivers/NVM/channels_c62.h"
 #include <interfaces/platform.h>
 
 void c62_consoleMute(bool mute);
@@ -253,7 +255,7 @@ static void put_u32(uint8_t *p, uint32_t v)
 
 static void handle_hello(void)
 {
-    uint8_t pay[21];
+    uint8_t pay[29];
 
     pay[0] = C62_CPL_VERSION;
     pay[1] = (uint8_t)(C62_CPL_PART_SIZE);
@@ -271,7 +273,14 @@ static void handle_hello(void)
     put_u32(pay + 15, OAPP_AREA_SIZE);
     pay[19] = (uint8_t)(OAPP_SLOT_SIZE >> 12); /* in 4 KiB pages */
     pay[20] = (uint8_t)OAPP_ABI;
+    /*
+     * The memory channels, outside the span: offset and size in the
+     * storage partition (hosts that know them read and write them).
+     */
+    put_u32(pay + 21, C62_CHAN_AREA_OFF);
+    put_u32(pay + 25, C62_CHAN_AREA_SIZE);
     c62_storage_save();
+    c62_channels_flush();
     c62_storage_hold(true);
     progress = 0;
     status = C62_CPL_ACTIVE;
