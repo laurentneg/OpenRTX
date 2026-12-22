@@ -2771,6 +2771,20 @@ uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index)
     return _ui_ceFieldAt(ch, index);
 }
 
+/* Row of a field in the list of the channel's mode, the first if absent. */
+uint8_t _ui_channelEditFieldRow(const channel_t *ch, uint8_t field)
+{
+    uint8_t fields[CE_NUM];
+    uint8_t n = _ui_ceFields(ch, fields);
+
+    for (uint8_t i = 0; i < n; i++)
+    {
+        if (fields[i] == field)
+            return i;
+    }
+    return 0;
+}
+
 /* Set by draw before listing */
 static channel_t _ui_ce_ch;
 
