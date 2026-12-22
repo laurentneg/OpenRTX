@@ -27,6 +27,8 @@ target_sources(app
     ${OPENRTX_ROOT}/platform/drivers/baseband/BK1080.c
 
     ${OPENRTX_ROOT}/platform/drivers/NVM/c62_storage.c
+    ${OPENRTX_ROOT}/platform/drivers/NVM/c62_chan_area.c
+    ${OPENRTX_ROOT}/platform/drivers/NVM/channels_c62.c
     ${OPENRTX_ROOT}/platform/drivers/NVM/nvmem_c62.c
     ${OPENRTX_ROOT}/platform/drivers/NVM/contacts_c62.c
     ${OPENRTX_ROOT}/platform/drivers/NVM/identities_c62.c

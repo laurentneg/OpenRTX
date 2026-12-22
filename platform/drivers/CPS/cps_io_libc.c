@@ -5,14 +5,18 @@
  */
 
 #include "interfaces/cps_io.h"
+#include "core/mem_list.h"
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
 
 #define CPS_CHUNK_SIZE 1024
 
-/* Same span as the C62 channel list, so a new slot can be saved. */
-#define CPS_MAX_CHANNELS 64
+/*
+ * Same slots as the channel list (core/mem_list.h), so a new one can be
+ * saved.
+ */
+#define CPS_MAX_CHANNELS MEM_CHANNELS
 
 static FILE *cps_file = NULL;
 const char *default_author = "Codeplug author.";

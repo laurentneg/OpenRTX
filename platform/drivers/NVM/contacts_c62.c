@@ -12,10 +12,13 @@
 
 #include <zephyr/storage/flash_map.h>
 #include "interfaces/contacts_store.h"
+#include "c62_chan_area.h"
 
 #define C62_JOURNAL_OFF 0x10000u
 #define C62_JOURNAL_SIZE 0x4000u
 #define C62_IMAGE_OFF (C62_JOURNAL_OFF + C62_JOURNAL_SIZE)
+/* The memory channels take the end of the partition (c62_chan_area.h). */
+#define C62_IMAGE_END C62_CHAN_AREA_OFF
 
 static int c62_area(enum contactsArea area, const struct flash_area **fa,
                     uint32_t *base, uint32_t *size)
@@ -23,7 +26,7 @@ static int c62_area(enum contactsArea area, const struct flash_area **fa,
     if (flash_area_open(FIXED_PARTITION_ID(storage_partition), fa) != 0)
         return -1;
 
-    if ((*fa)->fa_size < C62_IMAGE_OFF) {
+    if ((*fa)->fa_size < C62_IMAGE_END) {
         flash_area_close(*fa);
         return -1;
     }
@@ -33,7 +36,7 @@ static int c62_area(enum contactsArea area, const struct flash_area **fa,
         *size = C62_JOURNAL_SIZE;
     } else {
         *base = C62_IMAGE_OFF;
-        *size = (*fa)->fa_size - C62_IMAGE_OFF;
+        *size = C62_IMAGE_END - C62_IMAGE_OFF;
     }
 
     return 0;

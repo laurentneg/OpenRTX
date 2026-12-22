@@ -16,7 +16,11 @@
  * the channel image does not store. See scripts/c62_chirp.py.
  */
 
-/** Identity of memory channel pos (0..63), 0 when unset. */
+/**
+ * Identity of memory channel pos (0..63), 0 when unset. Only read once,
+ * to fill the channel area (c62_chan_area.h), which keeps the identity
+ * of each channel since.
+ */
 uint8_t c62_identityChannel(uint16_t pos);
 
 void c62_identitySetChannel(uint16_t pos, uint8_t identity);

@@ -5,6 +5,7 @@
  */
 
 #include "c62_storage.h"
+#include "channels_c62.h"
 #include "identities_c62.h"
 #include "scan_ranges_c62.h"
 #include "interfaces/nvmem.h"
@@ -338,6 +339,7 @@ void nvm_poll(void)
         dual_watch_rx_active())
         return;
     c62_storage_poll();
+    c62_channels_poll();
     c62_identities_poll();
     c62_scan_ranges_poll();
 }
@@ -345,6 +347,7 @@ void nvm_poll(void)
 void nvm_flush(void)
 {
     c62_storage_save();
+    c62_channels_flush();
     c62_identities_flush();
     c62_scan_ranges_flush();
 }

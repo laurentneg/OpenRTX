@@ -168,7 +168,7 @@ void ui_drawBankEdit(const char *typing)
 }
 
 /* Rows that fit under the title, and the first one shown. */
-static uint8_t window(uint8_t n, uint8_t pos, uint8_t *rows)
+static uint16_t window(uint16_t n, uint16_t pos, uint8_t *rows)
 {
     uint16_t top = (uint16_t)(layout.top_h + 3);
     uint8_t r = (uint8_t)((CONFIG_SCREEN_HEIGHT - top - 10) / ROW_H);
@@ -177,7 +177,7 @@ static uint8_t window(uint8_t n, uint8_t pos, uint8_t *rows)
         r = 1;
     *rows = r;
     (void)n;
-    return (pos >= r) ? (uint8_t)(pos - r + 1) : 0;
+    return (pos >= r) ? (uint16_t)(pos - r + 1) : 0;
 }
 
 void ui_drawBankChannels(void)
@@ -185,7 +185,7 @@ void ui_drawBankChannels(void)
     uint16_t top = (uint16_t)(layout.top_h + 3);
     uint16_t asc = gfx_getFontAscent(FONT_SIZE_8PT);
     uint8_t rows;
-    uint8_t first = window(ui_bnk.chk_n, ui_bnk.chk_pos, &rows);
+    uint16_t first = window(ui_bnk.chk_n, ui_bnk.chk_pos, &rows);
     char lbl[12];
     char right[8];
 
@@ -197,9 +197,9 @@ void ui_drawBankChannels(void)
         gfx_print((point_t){ 0, (int16_t)(top + 20) }, FONT_SIZE_8PT,
                   TEXT_ALIGN_CENTER, grey, "No channel");
 
-    for (uint8_t r = first; r < ui_bnk.chk_n && r < first + rows; r++) {
+    for (uint16_t r = first; r < ui_bnk.chk_n && r < first + rows; r++) {
         uint16_t y = (uint16_t)(top + (r - first) * ROW_H);
-        uint8_t ch = ui_bnk.chk_ch[r];
+        uint16_t ch = ui_bnk.chk_ch[r];
         bool sel = (r == ui_bnk.chk_pos);
         color_t fg = sel ? color_black : color_white;
         channel_t c;
@@ -225,7 +225,7 @@ void ui_drawChannelBanks(void)
     uint16_t top = (uint16_t)(layout.top_h + 3);
     uint16_t asc = gfx_getFontAscent(FONT_SIZE_8PT);
     uint8_t rows;
-    uint8_t first = window(n, ui_bnk.chk_pos, &rows);
+    uint8_t first = (uint8_t)window(n, ui_bnk.chk_pos, &rows);
 
     title("Banks", NULL);
     if (n == 0)

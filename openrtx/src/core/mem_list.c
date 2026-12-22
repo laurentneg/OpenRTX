@@ -12,12 +12,19 @@
 memList_t mem_list;
 
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
-#define MEM_SLOTS       64      /* 64 fixed slots, used or not */
-#define MEM_SLOTS_FIXED 1
-#else
-#define MEM_SLOTS       1024    /* the codeplug ends at the first gap */
-#define MEM_SLOTS_FIXED 0
+_Static_assert(SCAN_BANK_CHANNELS >= MEM_CHANNELS,
+               "every channel can be in a bank");
 #endif
+
+#define MEM_SLOTS       MEM_CHANNELS
+#define MEM_SLOTS_FIXED MEM_CHANNELS_FIXED
+
+__attribute__((weak)) bool cps_channelExists(uint16_t pos)
+{
+    channel_t c;
+
+    return cps_readChannel(&c, pos) == 0;
+}
 
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
 /* Banks made on the radio, kept with the scan lists. */
@@ -35,9 +42,7 @@ static const scanBank_t *bank_at(uint16_t pos)
 
 static bool channel_exists(uint16_t ch)
 {
-    channel_t c;
-
-    return cps_readChannel(&c, ch) == 0;
+    return cps_channelExists(ch);
 }
 
 int mem_bankHeader(bankHdr_t *hdr, uint16_t pos)

@@ -30,9 +30,9 @@ typedef struct
     bool       confirm_delete;  /**< Menu > Banks asks to confirm         */
     uint8_t    row;             /**< Card row                             */
     bool       typing;          /**< Label being typed                    */
-    uint8_t    chk_pos;         /**< Cursor of a checkbox list            */
-    uint8_t    chk_n;           /**< Rows of the channel checkbox list    */
-    uint8_t    chk_ch[SCAN_BANK_CHANNELS]; /**< Channel of each row       */
+    uint16_t   chk_pos;         /**< Cursor of a checkbox list            */
+    uint16_t   chk_n;           /**< Rows of the channel checkbox list    */
+    uint16_t   chk_ch[SCAN_BANK_CHANNELS]; /**< Channel of each row      */
     uint16_t   ce_mask;         /**< Channel editor: its banks (bit/slot) */
     uint8_t    ce_row;          /**< Channel editor row to go back to     */
     bool       ce_skip;         /**< Channel editor: Skip scan            */
