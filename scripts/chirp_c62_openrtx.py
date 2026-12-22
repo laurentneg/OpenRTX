@@ -502,6 +502,18 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
 
     def _set_digital(self, index, open_mode, extras, old_open=None):
         """The digital fields of the channel's mode, those changed."""
+        # Another mode: its own talkgroup comes back, and what CHIRP
+        # showed (the one of the mode left) is not written over it
+        before = {f.key: _shown(f, self._img)
+                  for f, _m in cf.channel_fields(index)
+                  if f.key in ("dmr_tg", "p25_tg", "dpmr_called") and
+                  f.fits(self._img)}
+        called = [f.get(self._img) for f, _m in cf.channel_fields(index)
+                  if f.key == "dmr_tg" and f.fits(self._img)]
+        cf.chan_dst_follow(self._img, index)
+        swapped = called != [f.get(self._img)
+                             for f, _m in cf.channel_fields(index)
+                             if f.key == "dmr_tg" and f.fits(self._img)]
         tg_field = None
         for field, _modes in cf.channel_fields(index):
             if field.key == "dmr_tg" and field.fits(self._img):
@@ -513,7 +525,10 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         for field, modes in cf.channel_fields(index):
             if open_mode in modes and field.key in extras and \
                     field.fits(self._img):
-                _put(field, self._img, _rs_get(field, extras[field.key]))
+                value = _rs_get(field, extras[field.key])
+                if swapped and before.get(field.key) == value:
+                    continue
+                _put(field, self._img, value)
         if open_mode == "DMR" and "dmr_cc" in extras and \
                 len(self._img) >= c62.CH_DV + c62.CH_COUNT * c62.CH_DV_SIZE:
             cf.dmr_flags_set(self._img, index, int(extras["dmr_cc"].value),
