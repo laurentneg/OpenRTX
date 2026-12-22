@@ -89,6 +89,19 @@ ok(c.name === "TEST M17" && c.mode === "M17" && c.can === 7 &&
 
 cp.create(61, 145600000);
 cp.setName(61, "RPT FM");
+{
+    // Names: accents stay, one byte each; the rest gets a readable letter
+    const t = C.Codeplug.blank();
+    t.create(0);
+    const named = (n) => { t.setName(0, n); return t.channel(0).name; };
+    ok(named("Médoc Forêt") === "Médoc Forêt", "accents kept in a name");
+    ok(named("Me\u0301doc") === "Médoc", "decomposed accent, one letter");
+    ok(named("C\u0153ur l\u2019\u0160 \u20AC") === "Coeur l'S ?",
+       "letters Latin-1 lacks");
+    ok(named("\u0153".repeat(16)).length === 16, "name cut to 16 characters");
+    ok(t.bankSlot("C\u0153ur") === t.bankSlot("C\u0153ur"),
+       "a bank label found again");
+}
 cp.setFreqs(61, 145600000, 145000000);
 cp.setNarrow(61, true);
 cp.setTone(61, "tx", C.TONES.indexOf(88.5));

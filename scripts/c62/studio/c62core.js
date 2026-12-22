@@ -165,7 +165,24 @@ function cstr(b, o, size) {
     return s;
 }
 
+/*
+ * Text as the radio keeps it, one Latin-1 byte per character. Accented
+ * letters stay; what Latin-1 lacks becomes its base letter or "?".
+ */
+function radioText(text) {
+    const out = String(text === undefined || text === null ? "" : text)
+        .normalize("NFC")
+        .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"')
+        .replace(/[\u2013\u2014]/g, "-").replace(/\u2026/g, "...")
+        .replace(/\u00A0|\u202F/g, " ")
+        .replace(/\u0153/g, "oe").replace(/\u0152/g, "OE");
+    return [...out].map((c) => c <= "\u00FF" ? c
+        : [...c.normalize("NFKD")].find((d) => d >= " " && d <= "~") || "?")
+        .join("");
+}
+
 function putCstr(b, o, size, text) {
+    text = radioText(text);
     const n = Math.min(size, text.length);
     for (let i = 0; i < size; i++)
         b[o + i] = i < n ? (text.charCodeAt(i) & 0xFF) : 0;
@@ -306,7 +323,7 @@ class Field {
         }
         if (this.get(buf) === value) return false;
         if (this.kind === "str") {
-            let t = String(value).slice(0, this.size);
+            let t = radioText(value).slice(0, this.size);
             if (this.padSpace) t = t.padEnd(this.size, " ");
             putCstr(buf, this.off, this.size, t);
             return true;
@@ -1159,6 +1176,7 @@ class Codeplug {
     }
 
     setName(i, name) {
+        name = radioText(name);
         const b = chOff(i);
         if (cstr(this.ch, b + 16, 32).slice(0, 16) === name.slice(0, 16))
             return;
@@ -1261,7 +1279,7 @@ class Codeplug {
 
     bankSlot(label) {
         const sl = this.ensureSl();
-        label = label.slice(0, BANK_LABEL);
+        label = radioText(label).slice(0, BANK_LABEL);
         for (let k = 0; k < BANK_MAX; k++) {
             const o = BANKS_OFF + k * BANK_REC;
             if (sl[o + BANK_LABEL] === 1 && cstr(sl, o, BANK_LABEL) === label)
@@ -1451,7 +1469,7 @@ function applyRow(img, row) {
     put32(img, b + 2, Math.max(0, Math.round(p * 1000)));
     put32(img, b + 6, rx);
     put32(img, b + 10, tx);
-    putCstr(img, b + 16, 32, String(row.Name || "").slice(0, 16));
+    putCstr(img, b + 16, 32, radioText(row.Name || "").slice(0, 16));
     if (mode === OPEN_MODES.FM) {
         const tone = String(row.Tone || "").trim();
         const txHz = row.rToneFreq ? parseFloat(row.rToneFreq) : 0;
