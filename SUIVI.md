@@ -2368,3 +2368,22 @@ suite n'apparaît qu'une fois la partie gauche défilée.
 - Studio : un caractère hors Latin-1 (œ, apostrophe courbe, accent décomposé)
   devient lisible au lieu d'un octet au hasard.
 - Tests : `gfx_text.cpp`, `test_core.js` ; avant/après dans l'émulateur.
+
+## 2026-12-22 — DMR : l'appelant affiché suit le changement de TS
+
+Laurent : Moni TS off, deux canaux du même hotspot, un par TS, les deux TS
+occupés. En changeant de canal, la voix est la bonne, mais l'écran garde
+l'identifiant de l'autre TS.
+
+- Cause : le récepteur n'annonce un appel qu'à son début ou quand il change.
+  À fréquence égale, il continue sans repartir de zéro : le filtre de TS
+  changeait pour la voix, mais l'appel déjà affiché restait et celui de
+  l'autre TS, écarté à son début, n'était jamais repris.
+- `DmrStatus` garde maintenant l'appel de chaque TS, filtré ou non, et
+  `dmrStatus_refilter()` applique les nouveaux filtres aux appels en cours
+  (TS, CC, TG, Moni). Sans Moni TG, la voix de l'autre TS restait muette
+  jusqu'à l'appel suivant : corrigé aussi.
+- Un appel tout juste terminé ne reste plus affiché 3 s sur un canal qui ne
+  le prend pas, ni après un changement de fréquence.
+- Tests : `dmr_filter.cpp` (échoue sans la correction). À valider sur le
+  poste.
