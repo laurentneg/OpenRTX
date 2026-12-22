@@ -2310,3 +2310,5 @@ da07961e), et les versions qui ajoutent un mode partent d'elle.
 - CHIRP et Studio : Moni TS corrigé (Studio écrivait 1, que la radio lit
   Off), ajout de TX Freq Corr, Mic Gain FM, Mic Gain Dig et de la barre de
   squelch du spectre. CHIRP n'offre plus Data FR en C4FM.
+- Éditeur de canal : la sélection reste sur « Mode » quand le mode change et
+  que la liste des lignes change avec lui.

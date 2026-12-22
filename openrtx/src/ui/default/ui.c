@@ -153,6 +153,7 @@ extern void _ui_drawChannelDelete(ui_state_t* ui_state);
 extern void _ui_drawChannelEdit(ui_state_t* ui_state);
 extern uint8_t _ui_channelEditFieldCount(const channel_t *ch);
 extern uint8_t _ui_channelEditFieldId(const channel_t *ch, uint8_t index);
+extern uint8_t _ui_channelEditFieldRow(const channel_t *ch, uint8_t field);
 extern bool _ui_labelScrollDue(void);
 #ifdef CONFIG_TETRA
 extern void _ui_drawSettingsTetraListDelete(ui_state_t* ui_state);
@@ -9653,13 +9654,14 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
                         _ui_ceListStep(ech, field, -step);
                     else if (msg.keys & KEY_ENTER || msg.keys & KEY_ESC)
-                    {
                         ui_state.edit_mode = false;
-                        if (field == CE_MODE &&
-                            ui_state.menu_selected >=
-                            _ui_channelEditFieldCount(ech))
-                            ui_state.menu_selected = 0;
-                    }
+                    /*
+                     * Another mode, another list of rows: stay on the field
+                     * being edited.
+                     */
+                    if (field == CE_MODE)
+                        ui_state.menu_selected =
+                            _ui_channelEditFieldRow(ech, field);
                 }
                 else if (ui_state.edit_mode && _ui_ceIsDvText(field))
                 {
