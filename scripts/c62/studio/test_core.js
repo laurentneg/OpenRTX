@@ -184,6 +184,57 @@ ok(cp.csvRow(60).Name === s61.Name && cp.csvRow(61).Name === s60.Name &&
    "swap");
 cp.swap(60, 61);
 
+// Move: channels in the way shift to the first free slot, towards the
+// one moved, with their identity, Skip and banks
+{
+    const m = C.Codeplug.blank();
+    const put = (i, n) => { m.create(i, 145500000 + i * 12500);
+                            m.setName(i, n); };
+    const row = () => {
+        const o = [];
+        for (let i = 0; i < C.CH_MAX; i++) {
+            const x = m.channel(i);
+            if (x) o.push((i + 1) + x.name + (x.identity || "") +
+                          (x.skip === "S" ? "s" : "") + x.banks);
+        }
+        return o.join(" ");
+    };
+    for (const [i, n] of [[0, "A"], [1, "B"], [2, "C"], [4, "E"]]) put(i, n);
+    put(299, "Z");
+    m.setIdentity(1, 2); m.setSkip(1, true); m.setBanks(1, "X");
+    m.setBanks(299, "Y");
+    const o = 11428 - 90;
+    C.put16(m.img, 298, 1);             // VFO A on B
+    if (m.img.length > o + 108) { m.img[o + 106] = 0x81;
+                                  C.put16(m.img, o + 107, 299); }
+    const start = row();
+    m.move(299, 0);
+    ok(row() === "1ZY 2A 3B2sX 4C 5E", "300 -> 1 shifts to the free slot: " +
+       row());
+    ok(C.u16(m.img, 298) === 2, "VFO A stays on its channel");
+    m.move(0, 299);
+    ok(row() === "2A 3B2sX 4C 5E 300ZY", "1 -> 300, a free slot: " + row());
+    m.move(1, 3);
+    ok(row() === "2B2sX 3C 4A 5E 300ZY", "2 -> 4 shifts down: " + row());
+    m.move(4, 1);
+    ok(row() === "2E 3B2sX 4C 5A 300ZY", "5 -> 2 shifts up: " + row());
+    ok(m.makeRoom(2) && row() === "2E 4B2sX 5C 6A 300ZY",
+       "room at 3 for a new channel: " + row());
+    m.move(3, 511);
+    ok(row() === "2E 5C 6A 300ZY 512B2sX", "4 -> 512: " + row());
+    ok(C.u16(m.img, 298) === 511, "VFO A followed every move");
+    m.img[301] = 1;
+    m.move(511, 0);
+    ok(C.u16(m.img, 298) === 511, "bank on: the rank is left alone");
+    m.img[301] = 0;
+    const back = new C.Codeplug(m.seal());
+    ok(back.exportCsv() === m.exportCsv(), "moves survive the seal");
+    for (let i = 0; i < C.CH_MAX; i++) if (!m.used(i)) put(i, "f");
+    ok(!m.makeRoom(3) && m.count() === C.CH_MAX, "full: no room");
+    m.move(511, 0);
+    ok(m.count() === C.CH_MAX, "full: a move loses nothing");
+}
+
 // Identities table and banks table
 const idt = C.TABLES.find((t) => t.key === "identities");
 const r0 = idt.cols(0);

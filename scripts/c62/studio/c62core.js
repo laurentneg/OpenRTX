@@ -66,6 +66,11 @@ const CH_USED = 768;
 const CHANNELS = 832;
 const CALLSIGN = SETTINGS + 6;
 const CODEPLUG_SPAN = 0x10000;
+// Channels the VFOs were left on (c62_storage.h; settings.dwMem)
+const UI_INDEX = 298;           // side A, u16
+const UI_BANK_ON = 301;         // the indexes are then ranks in a bank
+const DW_MEM = 106;             // settings_t: side B, bit 7 written
+const DW_MEM_INDEX = 107;       // u16
 
 // The channels of a Codeplug (cp.ch): used flags, identities, prefixes
 // and digital records of the 512 channels
@@ -1054,6 +1059,72 @@ class Codeplug {
         const tmp = this.snapshot(a);
         this.copy(b, a);
         this.restore(b, tmp);
+        this.followVfos(new Map([[a, b], [b, a]]));
+    }
+
+    /* First free slot from i on, going by step (1 or -1); src counts
+     * as free. -1 when there is none. */
+    freeFrom(i, step, src) {
+        for (; i >= 0 && i < CH_MAX; i += step)
+            if (i === src || !this.used(i)) return i;
+        return -1;
+    }
+
+    /* Where the channels from slot i go to free it: the slot that
+     * takes the last one shifted (i when it is free already), -1 when
+     * all are taken. Up first, for a new channel. */
+    roomAt(i) {
+        const up = this.freeFrom(i, 1);
+        return up >= 0 ? up : this.freeFrom(i, -1);
+    }
+
+    /* Put channel src in slot dst. Channels in the way shift by one
+     * towards src, up to the first free slot: none is lost and their
+     * order stays. Identity, Skip and banks go with each channel. */
+    move(src, dst) {
+        if (src === dst || !this.used(src)) return;
+        const s = this.snapshot(src);
+        const end = this.freeFrom(dst, dst < src ? 1 : -1, src);
+        this.remove(src);
+        const map = this.shift(dst, end);
+        this.restore(dst, s);
+        map.set(src, dst);
+        this.followVfos(map);
+    }
+
+    /* Free slot dst for a new channel; false when all are taken. */
+    makeRoom(dst) {
+        const end = this.roomAt(dst);
+        if (end < 0) return false;
+        this.followVfos(this.shift(dst, end));
+        return true;
+    }
+
+    /* Shift channels dst..end by one, onto the free slot end. */
+    shift(dst, end) {
+        const map = new Map();
+        const step = end < dst ? -1 : 1;
+        for (let k = end; k !== dst; k -= step) {
+            this.copy(k - step, k);
+            map.set(k - step, k);
+        }
+        if (end !== dst) this.remove(dst);
+        return map;
+    }
+
+    /* The channels the two VFOs were left on, after a move (old slot ->
+     * new slot). With a bank on, the radio saves ranks: left alone. */
+    followVfos(map) {
+        const img = this.img;
+        if (img[UI_BANK_ON]) return;
+        const at = [UI_INDEX];
+        const o = SETTINGS_TAIL - SETTINGS_PREFIX;
+        if (img.length >= o + DW_MEM_INDEX + 2 && (img[o + DW_MEM] & 0x80))
+            at.push(o + DW_MEM_INDEX);
+        for (const k of at) {
+            const to = map.get(u16(img, k));
+            if (to !== undefined) put16(img, k, to);
+        }
     }
 
     snapshot(i) {

@@ -81,6 +81,16 @@ th { font-size: 12px; color: var(--muted); font-weight: 600;
 tr.sel td { background: var(--sel); }
 tr.unused td { color: var(--muted); }
 td.num { color: var(--muted); width: 32px; text-align: right; }
+.w-num { width: 44px; text-align: right; color: inherit; }
+dialog .w-num { width: 70px; border-color: var(--line); color: var(--ink); }
+.grip { cursor: grab; user-select: none; padding: 2px 3px; }
+.grip:hover { color: var(--accent); }
+tr.dragged { opacity: .45; }
+tr.drop-before td { box-shadow: inset 0 2px 0 var(--accent); }
+tr.drop-after td { box-shadow: inset 0 -2px 0 var(--accent); }
+#drop-tip { position: fixed; z-index: 30; pointer-events: none;
+            background: var(--accent); color: var(--accent-ink);
+            padding: 3px 8px; border-radius: 6px; font-size: 12px; }
 input, select {
     font: inherit; color: var(--ink); background: transparent;
     border: 1px solid transparent; border-radius: 4px; padding: 3px 5px;

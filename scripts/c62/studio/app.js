@@ -580,7 +580,16 @@ function channelRow(i) {
     dupBox.value = dup;
     const fm = c.mode === "FM";
     tr.append(
-        h("td", {class: "num"}, i + 1),
+        h("td", {class: "num"}, dragHandle(tr, i),
+          h("input", {class: "w-num", value: i + 1, inputmode: "numeric",
+                      title: "Numéro du canal : tapez-en un autre pour " +
+                          "le déplacer",
+                      onfocus: (e) => e.target.select(),
+                      onchange: (e) => {
+                          const t = e.target.value;
+                          e.target.value = i + 1;
+                          renumber(i, t);
+                      }})),
         h("td", {}, h("input", {class: "w-name", value: c.name,
                                 maxlength: 16,
                                 onchange: upd((e) =>
@@ -677,21 +686,230 @@ function newChannel(i) {
     cp.create(i, rx);
     selected = i;
     touch();
+    showChannels();
+}
+
+/* Draw the channels again without losing the place: the selected row
+ * stays in sight. from: the slot it was in, to keep it at the same
+ * height on the screen while the others move around it. */
+function showChannels(from) {
+    const top = (w, i) => {
+        const r = w && w.querySelector('tr[data-i="' + i + '"]');
+        return r ? r.getBoundingClientRect().top -
+            w.getBoundingClientRect().top : null;
+    };
+    const old = document.querySelector(".tablewrap");
+    const y = window.scrollY;
+    const sy = old ? old.scrollTop : 0, sx = old ? old.scrollLeft : 0;
+    let was = from === undefined ? null : top(old, from);
+    if (was !== null && (was < 0 || was > old.clientHeight)) was = null;
     render();
+    renderDetail();
+    const w = document.querySelector(".tablewrap");
+    if (!w) return;
+    w.scrollTop = sy;
+    w.scrollLeft = sx;
+    let now = top(w, selected);
+    if (now !== null) {
+        if (was !== null) w.scrollTop += now - was;
+        now = top(w, selected);
+        const head = w.querySelector("thead").offsetHeight;
+        const row = w.querySelector("tr.sel").offsetHeight;
+        if (now < head) w.scrollTop -= head - now;
+        else if (now + row > w.clientHeight)
+            w.scrollTop += now + row - w.clientHeight;
+    }
+    window.scrollTo(window.scrollX, y);
+}
+
+// -- channel numbers
+
+/* A typed channel number as a slot, -1 when there is no such number. */
+function parseSlot(text) {
+    const n = /^\s*\d+\s*$/.test(text) ? Number(text) : 0;
+    return n >= 1 && n <= C.CH_MAX ? n - 1 : -1;
+}
+
+function channelTitle(i) {
+    const c = cp.channel(i);
+    return (i + 1) + " (" + (c.name || mhzText(c.rx) + " MHz") + ")";
+}
+
+/* What shifting channels dst..end does, "" when dst is free. */
+function shiftText(dst, end) {
+    if (dst === end) return "";
+    const by = end > dst ? "+1" : "−1";
+    const last = end > dst ? end - 1 : end + 1;
+    if (last === dst) return "le canal " + (dst + 1) + " passe au n° " +
+        (end + 1);
+    return "les canaux " + (Math.min(dst, last) + 1) + " à " +
+        (Math.max(dst, last) + 1) + " changent de numéro (" + by + ")";
+}
+
+function moveChannel(src, dst, from) {
+    cp.move(src, dst);
+    selected = dst;
+    touch();
+    showChannels(from);
+}
+
+/* The number of channel i typed over: a taken number asks first. */
+async function renumber(i, text) {
+    const j = parseSlot(text);
+    if (j === i) return;
+    if (j < 0) {
+        await tell("Numéro invalide", h("p", {}, "Entrez un numéro de 1 à " +
+                                        C.CH_MAX + "."));
+        return;
+    }
+    if (cp.used(j)) {
+        const end = cp.freeFrom(j, j < i ? 1 : -1, i);
+        const how = await choose("Le numéro " + (j + 1) + " est pris",
+            h("div", {},
+              h("p", {}, "Canal " + channelTitle(j) + "."),
+              h("p", {}, h("b", {}, "Insérer"), " : " + shiftText(j, end) +
+                "."),
+              h("p", {}, h("b", {}, "Échanger"), " : les canaux " + (i + 1) +
+                " et " + (j + 1) + " échangent leurs numéros.")),
+            [{key: null, label: "Annuler"}, {key: "swap", label: "Échanger"},
+             {key: "insert", label: "Insérer", primary: true}]);
+        if (!how) return;
+        if (how === "swap") {
+            cp.swap(i, j);
+            selected = j;
+            touch();
+            showChannels(i);
+            return;
+        }
+    }
+    moveChannel(i, j, i);
+}
+
+/* A new channel at a chosen number. */
+async function addChannelAt() {
+    const free = freeSlot(selected >= 0 ? selected + 1 : 0);
+    if (free < 0) { noRoom(); return; }
+    const note = h("p", {class: "hint"});
+    const num = h("input", {class: "w-num", id: "new-num", value: free + 1,
+                            inputmode: "numeric"});
+    const check = () => {
+        const j = parseSlot(num.value);
+        num.classList.toggle("bad", j < 0);
+        note.textContent = j < 0 ? "Un numéro de 1 à " + C.CH_MAX + "."
+            : !cp.used(j) ? "Emplacement libre."
+            : "Pris par le canal " + channelTitle(j) + ". Insérer : " +
+              shiftText(j, cp.roomAt(j)) + ".";
+    };
+    num.addEventListener("input", check);
+    num.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        $("dlg-menu").querySelector("button.primary").click();
+    });
+    check();
+    const done = ask("Nouveau canal", h("div", {},
+        h("label", {}, "Numéro : ", num), note), "Créer");
+    num.focus();
+    num.select();
+    if (!await done) return;
+    const j = parseSlot(num.value);
+    if (j < 0) return;
+    cp.makeRoom(j);
+    newChannel(j);
+}
+
+// -- drag and drop
+
+let drag = null;            // {src, dst, end}: the drop as it would be
+
+function dragHandle(tr, i) {
+    return h("span", {class: "grip", draggable: "true",
+        title: "Glisser pour déplacer le canal",
+        ondragstart: (e) => {
+            drag = {src: i, dst: -1};
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", String(i + 1));
+            e.dataTransfer.setDragImage(tr, 10, 10);
+            tr.classList.add("dragged");
+        },
+        ondragend: () => {
+            tr.classList.remove("dragged");
+            clearDrop();
+            drag = null;
+        }}, "⠿");
+}
+
+function clearDrop() {
+    for (const r of document.querySelectorAll(".drop-before, .drop-after"))
+        r.classList.remove("drop-before", "drop-after");
+    const tip = $("drop-tip");
+    if (tip) tip.remove();
+    if (drag) drag.dst = -1;
+}
+
+/* The slot for a drop on the upper or lower half of row r: the free
+ * slot on that side when there is one, so that nothing else moves,
+ * else between the two channels. */
+function dropSlot(src, r, after) {
+    if (r === src) return src;
+    if (!cp.used(r)) return r;
+    const side = after ? r + 1 : r - 1;
+    if (side === src) return src;
+    if (side >= 0 && side < C.CH_MAX && !cp.used(side)) return side;
+    const gap = after ? r + 1 : r;
+    return src < gap ? gap - 1 : gap;
+}
+
+function dragOver(e) {
+    if (!drag) return;
+    // Near the top or the bottom the list scrolls (this event repeats
+    // while the mouse stays there)
+    const w = e.currentTarget, view = w.getBoundingClientRect();
+    if (e.clientY < view.top + 45) w.scrollTop -= 25;
+    else if (e.clientY > view.bottom - 45) w.scrollTop += 25;
+    const tr = e.target.closest && e.target.closest("tr[data-i]");
+    if (!tr) { clearDrop(); return; }
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const r = Number(tr.dataset.i), box = tr.getBoundingClientRect();
+    const after = e.clientY > box.top + box.height / 2;
+    clearDrop();
+    const dst = dropSlot(drag.src, r, after);
+    if (dst === drag.src) return;
+    drag.dst = dst;
+    tr.classList.add(after ? "drop-after" : "drop-before");
+    const shifts = shiftText(dst, cp.freeFrom(dst, dst < drag.src ? 1 : -1,
+                                              drag.src));
+    document.body.append(h("div", {id: "drop-tip",
+        style: "left:" + (e.clientX + 16) + "px;top:" + (e.clientY + 14) +
+            "px"}, "→ n° " + (dst + 1) + (shifts ? " · " + shifts : "")));
+}
+
+function dropRow(e) {
+    if (!drag) return;
+    e.preventDefault();
+    const {src, dst} = drag;
+    clearDrop();
+    drag = null;
+    if (dst >= 0) moveChannel(src, dst);
 }
 
 function channelsPage() {
     const wrap = h("div", {});
     const tools = h("div", {class: "grp", style: "margin-bottom:10px"},
         h("label", {}, h("input", {type: "checkbox", checked: showEmpty,
-            onchange: (e) => { showEmpty = e.target.checked; render(); }}),
+            onchange: (e) => { showEmpty = e.target.checked;
+                               showChannels(selected); }}),
           " Afficher les emplacements vides"),
         h("div", {class: "sep"}),
         h("button", {onclick: () => moveSel(-1)}, "↑ Monter"),
         h("button", {onclick: () => moveSel(1)}, "↓ Descendre"),
         h("button", {onclick: dupSel}, "Dupliquer"),
         h("button", {class: "danger", onclick: delSel}, "Supprimer"),
-        h("button", {onclick: addChannel}, "+ Nouveau canal"));
+        h("button", {onclick: addChannel}, "+ Nouveau canal"),
+        h("button", {onclick: addChannelAt,
+                     title: "Créer un canal au numéro de votre choix"},
+          "+ Nouveau au n°…"));
     const table = h("table", {},
         h("thead", {}, h("tr", {}, ["#", "Nom", "RX (MHz)", "Duplex",
             "Décalage / TX", "Mode", "Largeur", "Puissance", "CTCSS TX",
@@ -703,7 +921,8 @@ function channelsPage() {
             body.append(channelRow(i));
     table.append(body);
     wrap.append(h("div", {class: "card"}, tools,
-                  h("div", {class: "tablewrap"}, table)),
+                  h("div", {class: "tablewrap", ondragover: dragOver,
+                            ondrop: dropRow}, table)),
                 h("div", {id: "detail"}));
     setTimeout(renderDetail, 0);
     return wrap;
@@ -713,10 +932,16 @@ function moveSel(d) {
     if (selected < 0) return;
     const j = selected + d;
     if (j < 0 || j >= C.CH_MAX) return;
-    cp.swap(selected, j);
+    const from = selected;
+    cp.swap(from, j);
     selected = j;
     touch();
-    render();
+    showChannels(from);
+}
+
+function noRoom() {
+    tell("Plus de place", h("p", {}, "Les " + C.CH_MAX +
+                            " canaux sont pris."));
 }
 
 function freeSlot(from) {
@@ -728,16 +953,16 @@ function freeSlot(from) {
 function dupSel() {
     if (selected < 0 || !cp.used(selected)) return;
     const k = freeSlot(selected + 1);
-    if (k < 0) { tell("Plus de place", h("p", {}, "Les " + C.CH_MAX + " canaux sont pris.")); return; }
+    if (k < 0) { noRoom(); return; }
     cp.copy(selected, k);
     selected = k;
     touch();
-    render();
+    showChannels();
 }
 
 function addChannel() {
     const k = freeSlot(selected >= 0 ? selected + 1 : 0);
-    if (k < 0) { tell("Plus de place", h("p", {}, "Les " + C.CH_MAX + " canaux sont pris.")); return; }
+    if (k < 0) { noRoom(); return; }
     newChannel(k);
 }
 
@@ -749,7 +974,7 @@ async function delSel() {
         return;
     cp.remove(selected);
     touch();
-    render();
+    showChannels(selected);
 }
 
 /* The digital fields of the selected channel, for its mode. */
