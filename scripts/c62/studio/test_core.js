@@ -437,6 +437,17 @@ function fakeRadio(part, appArea, chanArea) {
     ok(cp9.channel(400) && cp9.channel(400).name === "AREA" &&
        cp9.channel(0).name === "VIA OCPL", "channel 401 through the link");
 
+    // A saved .bin with the contacts: the channels after them stay
+    const db = new C.ContactsDb([]);
+    const old = back.slice(), whole = back.slice();
+    old.fill(0xFF, C.DB_JOURNAL_OFF);       // what the page did before
+    ok(!new C.Codeplug(old).used(400), "channel 401 needs the area");
+    db.putInto(whole);
+    const cp10 = new C.Codeplug(whole);
+    ok(cp10.count() === cp9.count() && cp10.channel(400).name === "AREA",
+       "contacts put in a partition keep all channels");
+    ok(C.ContactsDb.fromPartition(whole) !== null, "and are read back");
+
     // Apps: a made-up image, installed, listed, removed
     const img = new Uint8Array(512);
     C.put32(img, 0, C.APP_MAGIC); C.put16(img, 4, C.APP_ABI);

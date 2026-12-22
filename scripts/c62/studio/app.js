@@ -385,7 +385,8 @@ function load(part, from) {
     }
     dirty = false;
     selected = -1;
-    log("codeplug v" + cp.version() + " " + from +
+    log("codeplug v" + cp.version() + " " + from + ", " + cp.count() +
+        " canaux" +
         (cp.ids ? ", identités" : "") + (cp.sl ? ", plages et banques" : ""));
     setBusy(false);
     render();
@@ -416,17 +417,18 @@ function saveBin() {
     let part;
     try {
         part = cp.seal();
-        if (db) {
-            const area = db.area();
-            part.fill(0xFF, C.DB_JOURNAL_OFF);
-            part.set(area, C.DB_JOURNAL_OFF);
-        }
+        if (db) db.putInto(part);
+        const n = new C.Codeplug(part).count();
+        if (n !== cp.count())
+            throw new Error("le fichier n'aurait que " + n + " canaux sur " +
+                            cp.count());
     } catch (e) {
         tell("Enregistrement impossible", h("p", {}, e.message));
         return;
     }
     download("c62_stockage_" + stamp() + ".bin", part);
-    log("enregistré : partition de " + (part.length >> 10) + " Kio" +
+    log("enregistré : partition de " + (part.length >> 10) + " Kio, " +
+        cp.count() + " canaux" +
         (db ? " avec " + db.list.length + " contacts" : " sans la base de " +
          "contacts (non lue)") + ", à écrire en 0x2B0000 seulement");
 }
