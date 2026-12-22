@@ -278,6 +278,33 @@ TEST_CASE("NXDN 6.25 kHz in dual watch, 12.5 kHz on the other side: "
     dv_io_end();
 }
 
+TEST_CASE("The end of a call is reported from PTT release to receive",
+          "[dv][tx]")
+{
+    /* rtx.cpp keeps a new configuration waiting for that time */
+    const int kinds[] = { DV_KIND_DSTAR, DV_KIND_DPMR, DV_KIND_YSF,
+                          DV_KIND_P25, DV_KIND_NXDN };
+
+    for (int k : kinds) {
+        INFO("kind " << k);
+        setup(k, 0);
+        REQUIRE(!dv_io_ending());
+        key_and_talk(500);
+        REQUIRE(!dv_io_ending());
+        ptt = false;
+        REQUIRE(dv_io_ending());
+        dv_io_update(&st);
+        /* PTT pressed again too early: this call still ends first */
+        ptt = true;
+        REQUIRE(dv_io_ending());
+        ptt = false;
+        REQUIRE(run_until_rx(5000) >= 0);
+        REQUIRE(!dv_io_ending());
+        dv_io_end();
+        REQUIRE(!dv_io_ending());
+    }
+}
+
 TEST_CASE("Stalled transmit stream: the guard switches the transmitter off",
           "[dv][tx]")
 {

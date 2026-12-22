@@ -177,6 +177,13 @@ void rtx_configure(const rtxStatus_t *cfg);
 const rtxStatus_t *rtx_getStatus();
 
 /**
+ * True while the transmitter is on, the end of a digital call after PTT
+ * release included. Can be called from any thread.
+ * @return true if transmitting.
+ */
+bool rtx_transmitting();
+
+/**
  * High-level code is in charge of calling this function periodically, since it
  * contains all the RTX management functionalities.
  */
