@@ -16,7 +16,8 @@ const MAGIC = 0x584E504F;
 const PART_OFF = 0x2B0000;
 const PART_SIZE = 0xA0000;
 const PAGE = 4096;
-const CH_COUNT = 64;
+const CH_COUNT = 64;            // channels of the storage image (legacy)
+const CH_MAX = 512;             // memory channels, in the channel area
 const CH_SIZE = 100;
 const HDR_SIZE = 16;
 const VERSION_SIZES = {4: 7232, 5: 7348, 6: 10780, 7: 11428, 8: 11460};
@@ -42,12 +43,40 @@ const BANK_LABEL = 10;
 const BANKS_OFF = RANGES_SIZE;
 const SKIP_OFF = BANKS_OFF + BANK_REC * BANK_MAX;
 const BANKS_FLAGS = SKIP_OFF + 16;
-const SL_AREA = RANGES_SIZE + BANK_REC * BANK_MAX + 20;
+// The first 128 channels of each bank and of Skip there, as an older
+// firmware wrote them; channels 128-511 after (scan_ranges_c62.c)
+const SL_AREA_V1 = RANGES_SIZE + BANK_REC * BANK_MAX + 20;
+const BANK_FIRST = 128;
+const BANK_MORE = (CH_MAX - BANK_FIRST) / 8;
+const MORE_OFF = SL_AREA_V1;
+const MORE_SKIP = MORE_OFF + BANK_MORE * BANK_MAX;
+const SL_AREA = MORE_SKIP + BANK_MORE;
+// Channel area (platform/drivers/NVM/c62_chan_area.h): two 4 KiB pages
+// for each group of 26 channels
+const CH_AREA_OFF = 0x78000;
+const CH_PER_PAGE = 26;
+const CH_GROUPS = Math.ceil(CH_MAX / CH_PER_PAGE);
+const CH_AREA_SIZE = CH_GROUPS * 2 * PAGE;
+const CH_MAGIC = [0x4F, 0x43, 0x48, 0x31];   // "OCH1"
+const CH_REC = CH_SIZE + 52 + 1;    // prefix, digital fields, identity
+const CH_USED_BYTES = 4;
+const CH_AREA_VERSION = 1;
 const SETTINGS = 8;
 const CH_USED = 768;
 const CHANNELS = 832;
 const CALLSIGN = SETTINGS + 6;
 const CODEPLUG_SPAN = 0x10000;
+
+// The channels of a Codeplug (cp.ch): used flags, identities, prefixes
+// and digital records of the 512 channels
+const CB_ID = CH_MAX;
+const CB_CH = 2 * CH_MAX;
+const CB_DV = CB_CH + CH_MAX * CH_SIZE;
+const CB_SIZE = CB_DV + CH_MAX * 52;
+const usedOff = (i) => i;
+const idOff = (i) => CB_ID + i;
+const chOff = (i) => CB_CH + i * CH_SIZE;
+const dvOff = (i) => CB_DV + i * 52;
 
 // c62_fields.py
 const SETTINGS_PREFIX = 90;
@@ -497,9 +526,9 @@ const TABLES = [
 
 /* Digital fields of channel index, as [field, modes]. */
 function channelFields(index) {
-    const p = CHANNELS + index * CH_SIZE;
-    const d = CH_DV + index * CH_DV_SIZE;
-    const F = (k, l, o, kd, opt) => new Field(k, l, "img", o, kd, opt);
+    const p = chOff(index);
+    const d = dvOff(index);
+    const F = (k, l, o, kd, opt) => new Field(k, l, "ch", o, kd, opt);
     const lists = ["Aucune"];
     for (let n = 1; n <= 8; n++) lists.push(String(n));
     return [
@@ -550,9 +579,9 @@ const CHAN_DST_SLOT = {2: 4, 15: 8, 8: 12};
  * the radio has not set up yet (no magic) is left to the radio.
  */
 function chanDstFollow(img, index) {
-    const p = CHANNELS + index * CH_SIZE;
+    const p = chOff(index);
     const dst = p + 48;             // the description's first bytes
-    const called = CH_DV + index * CH_DV_SIZE + 48;
+    const called = dvOff(index) + 48;
     if (img[dst] !== CHAN_DST_MAGIC || called + 4 > img.length) return;
     const mode = img[p], holder = img[dst + 1];
     if (mode === holder) return;
@@ -564,7 +593,7 @@ function chanDstFollow(img, index) {
 }
 
 function dmrFlagsGet(img, index) {
-    const f = img[CH_DV + index * CH_DV_SIZE + 1];
+    const f = img[dvOff(index) + 1];
     return {cc: (f & 0x80) ? (f & 15) : 1,
             ts: (f & 0xA0) === 0xA0 ? 1 : 2,
             priv: (f & 0x90) === 0x90};
@@ -573,14 +602,14 @@ function dmrFlagsGet(img, index) {
 function dmrFlagsSet(img, index, cc, ts, priv) {
     const cur = dmrFlagsGet(img, index);
     if (cur.cc === cc && cur.ts === ts && cur.priv === !!priv) return false;
-    const off = CH_DV + index * CH_DV_SIZE + 1;
+    const off = dvOff(index) + 1;
     img[off] = 0x80 | (cc & 15) | (ts === 1 ? 0x20 : 0) |
                (priv ? 0x10 : 0) | (img[off] & 0x40);
     return true;
 }
 
 function tetraListGet(img, index) {
-    const p = CHANNELS + index * CH_SIZE;
+    const p = chOff(index);
     if (img[p + 98] || img[p + 99] === 0 || img[p + 99] > TETRA_LIST_MAX)
         return 0;
     return img[p + 99];
@@ -588,7 +617,7 @@ function tetraListGet(img, index) {
 
 function tetraListSet(img, index, value) {
     if (tetraListGet(img, index) === value) return false;
-    const p = CHANNELS + index * CH_SIZE;
+    const p = chOff(index);
     img[p + 98] = value ? 0 : 1;
     img[p + 99] = value;
     return true;
@@ -673,6 +702,166 @@ function writeArea(part, base, magicBytes, area, seq) {
     part.fill(0xFF, base + PAGE, base + 2 * PAGE);
 }
 
+// ------------------------------------------------------------ channel area
+
+/* Channels in group g (the last one is shorter). */
+function groupCount(g) {
+    return Math.max(0, Math.min(CH_PER_PAGE, CH_MAX - g * CH_PER_PAGE));
+}
+
+/* {seq, body} of a valid page of group g, or null. */
+function groupPage(part, g, page) {
+    const off = CH_AREA_OFF + (g * 2 + page) * PAGE;
+    if (off + PAGE > part.length || !eqBytes(part, off, CH_MAGIC))
+        return null;
+    const seq = u32(part, off + 4), n = groupCount(g);
+    const len = u16(part, off + 12), crc = u16(part, off + 14);
+    if (seq === 0 || seq === 0xFFFFFFFF || part[off + 8] !== g ||
+        part[off + 9] !== n || part[off + 10] !== CH_REC ||
+        part[off + 11] !== CH_AREA_VERSION ||
+        len !== CH_USED_BYTES + n * CH_REC)
+        return null;
+    const body = part.slice(off + HDR_SIZE, off + HDR_SIZE + len);
+    if (crcCcitt(body) !== crc) return null;
+    return {seq: seq, body: body};
+}
+
+/*
+ * The channel area: {recs, seqs}, recs[i] the 153-byte record of channel
+ * i or null. null when group 0 was never written (the channels are then
+ * still in the storage image).
+ */
+function readChanArea(part) {
+    const recs = new Array(CH_MAX).fill(null);
+    const seqs = new Array(CH_GROUPS).fill(0);
+    let group0 = false;
+    for (let g = 0; g < CH_GROUPS; g++) {
+        const pages = [groupPage(part, g, 0), groupPage(part, g, 1)]
+            .filter((x) => x);
+        if (!pages.length) continue;
+        pages.sort((a, b) => a.seq - b.seq);
+        const best = pages[pages.length - 1];
+        seqs[g] = best.seq;
+        if (g === 0) group0 = true;
+        for (let i = 0; i < groupCount(g); i++) {
+            if (!(best.body[i >> 3] & (1 << (i & 7)))) continue;
+            const o = CH_USED_BYTES + i * CH_REC;
+            recs[g * CH_PER_PAGE + i] = best.body.slice(o, o + CH_REC);
+        }
+    }
+    return group0 ? {recs: recs, seqs: seqs} : null;
+}
+
+/* Every group in its first page (next sequence), the second erased. */
+function writeChanArea(part, ch, seqs) {
+    for (let g = 0; g < CH_GROUPS; g++) {
+        const n = groupCount(g);
+        const body = new Uint8Array(CH_USED_BYTES + n * CH_REC);
+        for (let i = 0; i < n; i++) {
+            const c = g * CH_PER_PAGE + i;
+            if (!ch[usedOff(c)]) continue;
+            body[i >> 3] |= 1 << (i & 7);
+            const o = CH_USED_BYTES + i * CH_REC;
+            body.set(ch.subarray(chOff(c), chOff(c) + CH_SIZE), o);
+            body.set(ch.subarray(dvOff(c), dvOff(c) + CH_DV_SIZE),
+                     o + CH_SIZE);
+            body[o + CH_REC - 1] = ch[idOff(c)];
+        }
+        let seq = seqs ? seqs[g] + 1 : 1;
+        if (seq >= 0xFFFFFFFF) seq = 1;
+        const off = CH_AREA_OFF + g * 2 * PAGE;
+        const page = new Uint8Array(2 * PAGE).fill(0xFF);
+        page.set(CH_MAGIC, 0);
+        put32(page, 4, seq);
+        page[8] = g;
+        page[9] = n;
+        page[10] = CH_REC;
+        page[11] = CH_AREA_VERSION;
+        put16(page, 12, body.length);
+        put16(page, 14, crcCcitt(body));
+        page.set(body, HDR_SIZE);
+        part.set(page, off);
+    }
+}
+
+/* The channels of a storage image (and of the identity area ids). */
+function legacyChannels(img, ids) {
+    const ch = new Uint8Array(CB_SIZE);
+    const hasDv = img.length >= CH_DV + CH_COUNT * CH_DV_SIZE;
+    for (let i = 0; i < CH_COUNT; i++) {
+        if (!img[CH_USED + i]) continue;
+        ch[usedOff(i)] = 1;
+        const b = CHANNELS + i * CH_SIZE;
+        ch.set(img.subarray(b, b + CH_SIZE), chOff(i));
+        if (hasDv) {
+            const d = CH_DV + i * CH_DV_SIZE;
+            ch.set(img.subarray(d, d + CH_DV_SIZE), dvOff(i));
+        }
+        if (ids && ids[ID_TABLE + i] <= ID_MAX)
+            ch[idOff(i)] = ids[ID_TABLE + i];
+    }
+    return ch;
+}
+
+/* The channels of the channel area. */
+function areaChannels(recs) {
+    const ch = new Uint8Array(CB_SIZE);
+    recs.forEach((r, i) => {
+        if (!r) return;
+        ch[usedOff(i)] = 1;
+        ch.set(r.subarray(0, CH_SIZE), chOff(i));
+        ch.set(r.subarray(CH_SIZE, CH_SIZE + CH_DV_SIZE), dvOff(i));
+        ch[idOff(i)] = r[CH_REC - 1];
+    });
+    return ch;
+}
+
+/* Channels 1-64 copied back to the storage image and the identity
+ * area, so that an older firmware finds them. */
+function mirrorLegacy(ch, img, ids) {
+    const hasDv = img.length >= CH_DV + CH_COUNT * CH_DV_SIZE;
+    for (let i = 0; i < CH_COUNT; i++) {
+        img[CH_USED + i] = ch[usedOff(i)];
+        img.set(ch.subarray(chOff(i), chOff(i) + CH_SIZE),
+                CHANNELS + i * CH_SIZE);
+        if (hasDv)
+            img.set(ch.subarray(dvOff(i), dvOff(i) + CH_DV_SIZE),
+                    CH_DV + i * CH_DV_SIZE);
+        if (ids) ids[ID_TABLE + i] = ch[usedOff(i)] ? ch[idOff(i)] : 0;
+    }
+}
+
+function bankBits(slot, ch) {
+    if (ch < BANK_FIRST) return [BANKS_OFF + slot * BANK_REC + 12, ch];
+    return [MORE_OFF + slot * BANK_MORE, ch - BANK_FIRST];
+}
+
+function skipBits(ch) {
+    if (ch < BANK_FIRST) return [SKIP_OFF, ch];
+    return [MORE_SKIP, ch - BANK_FIRST];
+}
+
+function bankHas(sl, slot, ch) {
+    const [o, b] = bankBits(slot, ch);
+    return sl[BANKS_OFF + slot * BANK_REC + BANK_LABEL] === 1 &&
+        bitOf(sl, o, b);
+}
+
+function setBank(sl, slot, ch, on) {
+    const [o, b] = bankBits(slot, ch);
+    setBit(sl, o, b, on);
+}
+
+function isSkip(sl, ch) {
+    const [o, b] = skipBits(ch);
+    return bitOf(sl, o, b);
+}
+
+function setSkip(sl, ch, on) {
+    const [o, b] = skipBits(ch);
+    setBit(sl, o, b, on);
+}
+
 function blankImage() {
     const img = new Uint8Array(VERSION_SIZES[4]);
     put32(img, 0, MAGIC);
@@ -705,6 +894,12 @@ class Codeplug {
         const sl = readArea(part, SL_OFF, SL_MAGIC, RANGES_SIZE, SL_AREA);
         this.sl = sl ? sl.area : null;
         this.slSeq = sl ? sl.seq : 0;
+        // The 512 channels: from the channel area, else the 64 of the
+        // storage image (a radio not yet on the 512-channel firmware)
+        const ca = readChanArea(part);
+        this.ch = ca ? areaChannels(ca.recs)
+            : legacyChannels(this.img, this.ids);
+        this.chSeqs = ca ? ca.seqs : null;
     }
 
     static fromBlob(blob) { return new Codeplug(partitionBytes(blob)); }
@@ -716,14 +911,16 @@ class Codeplug {
         cp.img = blankImage();
         cp.ids = null; cp.idSeq = 0;
         cp.sl = null; cp.slSeq = 0;
+        cp.ch = new Uint8Array(CB_SIZE);
+        cp.chSeqs = null;
         return cp;
     }
 
     version() { return u16(this.img, 4); }
-    hasDv() { return this.img.length >= CH_DV + CH_COUNT * CH_DV_SIZE; }
+    hasDv() { return true; }        // every channel has its digital record
     area(name) {
         return name === "img" ? this.img : name === "ids" ? this.ids
-            : this.sl;
+            : name === "ch" ? this.ch : this.sl;
     }
 
     ensureIds() {
@@ -738,7 +935,8 @@ class Codeplug {
     }
 
     /* The partition to send: image sealed in the first slot (sequence
-     * after the newest), the areas with their next sequence. */
+     * after the newest), the areas with their next sequence, the
+     * channel area; channels 1-64 also in the image for older firmware. */
     seal() {
         const part = this.part.slice();
         let seq = 1;
@@ -746,10 +944,12 @@ class Codeplug {
             const s = parseSlot(part, off);
             if (s) seq = Math.max(seq, s.seq + 1);
         }
+        mirrorLegacy(this.ch, this.img, this.ids);
         if (this.ids) writeArea(part, ID_OFF, ID_MAGIC, this.ids,
                                 this.idSeq + 1);
         if (this.sl) writeArea(part, SL_OFF, SL_MAGIC, this.sl,
                                this.slSeq + 1);
+        writeChanArea(part, this.ch, this.chSeqs);
         const img = this.img;
         const ver = u16(img, 4);
         if (VERSION_SIZES[ver] !== img.length)
@@ -775,30 +975,42 @@ class Codeplug {
 
     // -- channels
 
-    used(i) { return this.img[CH_USED + i] !== 0; }
+    count() {
+        let n = 0;
+        for (let i = 0; i < CH_MAX; i++) if (this.used(i)) n++;
+        return n;
+    }
+
+    /* Channels an older firmware keeps (the first 64). */
+    legacyCount() {
+        let n = 0;
+        for (let i = 0; i < CH_COUNT; i++) if (this.used(i)) n++;
+        return n;
+    }
+
+    used(i) { return this.ch[usedOff(i)] !== 0; }
 
     channel(i) {
         if (!this.used(i)) return null;
-        const img = this.img, b = CHANNELS + i * CH_SIZE;
-        const flags = img[b + 1];
-        const rx = u32(img, b + 6), tx = u32(img, b + 10);
-        const mode = OPEN_NAME[img[b]] || "FM";
+        const ch = this.ch, b = chOff(i);
+        const flags = ch[b + 1];
+        const rx = u32(ch, b + 6), tx = u32(ch, b + 10);
+        const mode = OPEN_NAME[ch[b]] || "FM";
         const t = (v) => ((v & 1) && (v >> 1) < TONES.length) ? (v >> 1) : -1;
         const mod = (flags >> 3) & 0x1F;
         return {
             index: i,
-            name: cstr(img, b + 16, 32).slice(0, 16),
+            name: cstr(ch, b + 16, 32).slice(0, 16),
             rx: rx, tx: tx,
             mode: mode,
             narrow: (flags & 3) === 0,
-            power: u32(img, b + 2),
-            rxTone: mode === "FM" ? t(img[b + 89]) : -1,
-            txTone: mode === "FM" ? t(img[b + 90]) : -1,
-            can: img[b + 89] & 0x0F,
+            power: u32(ch, b + 2),
+            rxTone: mode === "FM" ? t(ch[b + 89]) : -1,
+            txTone: mode === "FM" ? t(ch[b + 90]) : -1,
+            can: ch[b + 89] & 0x0F,
             module: (mod >= 1 && mod <= 26) ? String.fromCharCode(64 + mod)
                 : "",
-            identity: this.ids && this.ids[ID_TABLE + i] <= ID_MAX
-                ? this.ids[ID_TABLE + i] : 0,
+            identity: ch[idOff(i)] <= ID_MAX ? ch[idOff(i)] : 0,
             skip: this.skip(i),
             banks: this.banks(i),
         };
@@ -806,163 +1018,147 @@ class Codeplug {
 
     /* A new channel: zeroed, used, TETRA listens to all. */
     create(i, rx) {
-        const img = this.img, b = CHANNELS + i * CH_SIZE;
-        img.fill(0, b, b + CH_SIZE);
-        if (this.hasDv())
-            img.fill(0, CH_DV + i * CH_DV_SIZE, CH_DV + (i + 1) * CH_DV_SIZE);
-        img[b] = OPEN_MODES.FM;
-        img[b + 1] = 1;
-        put32(img, b + 2, 5000);
-        put32(img, b + 6, rx || 145500000);
-        put32(img, b + 10, rx || 145500000);
-        img[b + 98] = 1;
-        img[CH_USED + i] = 1;
+        const ch = this.ch, b = chOff(i);
+        ch.fill(0, b, b + CH_SIZE);
+        ch.fill(0, dvOff(i), dvOff(i) + CH_DV_SIZE);
+        ch[b] = OPEN_MODES.FM;
+        ch[b + 1] = 1;
+        put32(ch, b + 2, 5000);
+        put32(ch, b + 6, rx || 145500000);
+        put32(ch, b + 10, rx || 145500000);
+        ch[b + 98] = 1;
+        ch[idOff(i)] = 0;
+        ch[usedOff(i)] = 1;
     }
 
     remove(i) {
-        const img = this.img, b = CHANNELS + i * CH_SIZE;
-        img[CH_USED + i] = 0;
-        img.fill(0, b, b + CH_SIZE);
-        if (this.ids) this.ids[ID_TABLE + i] = 0;
+        const ch = this.ch, b = chOff(i);
+        ch[usedOff(i)] = 0;
+        ch.fill(0, b, b + CH_SIZE);
+        ch.fill(0, dvOff(i), dvOff(i) + CH_DV_SIZE);
+        ch[idOff(i)] = 0;
         if (this.sl && (this.sl[BANKS_FLAGS] & 1)) {
-            setBit(this.sl, SKIP_OFF, i, false);
-            for (let k = 0; k < BANK_MAX; k++)
-                setBit(this.sl, BANKS_OFF + k * BANK_REC + 12, i, false);
+            setSkip(this.sl, i, false);
+            for (let k = 0; k < BANK_MAX; k++) setBank(this.sl, k, i, false);
         }
     }
 
     /* Copy channel src over dst (prefix, digital record, identity,
      * skip and banks). */
     copy(src, dst) {
-        const img = this.img;
-        img.copyWithin(CHANNELS + dst * CH_SIZE, CHANNELS + src * CH_SIZE,
-                       CHANNELS + (src + 1) * CH_SIZE);
-        if (this.hasDv())
-            img.copyWithin(CH_DV + dst * CH_DV_SIZE, CH_DV + src * CH_DV_SIZE,
-                           CH_DV + (src + 1) * CH_DV_SIZE);
-        img[CH_USED + dst] = img[CH_USED + src];
-        if (this.ids) this.ids[ID_TABLE + dst] = this.ids[ID_TABLE + src];
-        if (this.sl && (this.sl[BANKS_FLAGS] & 1)) {
-            setBit(this.sl, SKIP_OFF, dst, this.skip(src) === "S");
-            for (let k = 0; k < BANK_MAX; k++) {
-                const o = BANKS_OFF + k * BANK_REC + 12;
-                setBit(this.sl, o, dst, bitOf(this.sl, o, src));
-            }
-        }
+        this.restore(dst, this.snapshot(src));
     }
 
     swap(a, b) {
         if (a === b) return;
-        const tmp = Codeplug.prototype.snapshot.call(this, a);
+        const tmp = this.snapshot(a);
         this.copy(b, a);
         this.restore(b, tmp);
     }
 
     snapshot(i) {
+        const ch = this.ch;
         const s = {
-            prefix: this.img.slice(CHANNELS + i * CH_SIZE,
-                                   CHANNELS + (i + 1) * CH_SIZE),
-            dv: this.hasDv() ? this.img.slice(CH_DV + i * CH_DV_SIZE,
-                                              CH_DV + (i + 1) * CH_DV_SIZE)
-                : null,
-            used: this.img[CH_USED + i],
-            id: this.ids ? this.ids[ID_TABLE + i] : 0,
+            prefix: ch.slice(chOff(i), chOff(i) + CH_SIZE),
+            dv: ch.slice(dvOff(i), dvOff(i) + CH_DV_SIZE),
+            used: ch[usedOff(i)],
+            id: ch[idOff(i)],
             skip: this.skip(i) === "S",
             banks: [],
         };
         if (this.sl && (this.sl[BANKS_FLAGS] & 1))
-            for (let k = 0; k < BANK_MAX; k++)
-                s.banks.push(bitOf(this.sl, BANKS_OFF + k * BANK_REC + 12, i));
+            for (let k = 0; k < BANK_MAX; k++) {
+                const [o, b] = bankBits(k, i);
+                s.banks.push(bitOf(this.sl, o, b));
+            }
         return s;
     }
 
     restore(i, s) {
-        this.img.set(s.prefix, CHANNELS + i * CH_SIZE);
-        if (s.dv) this.img.set(s.dv, CH_DV + i * CH_DV_SIZE);
-        this.img[CH_USED + i] = s.used;
-        if (this.ids) this.ids[ID_TABLE + i] = s.id;
+        const ch = this.ch;
+        ch.set(s.prefix, chOff(i));
+        ch.set(s.dv, dvOff(i));
+        ch[usedOff(i)] = s.used;
+        ch[idOff(i)] = s.id;
         if (this.sl && (this.sl[BANKS_FLAGS] & 1)) {
-            setBit(this.sl, SKIP_OFF, i, s.skip);
+            setSkip(this.sl, i, s.skip);
             for (let k = 0; k < BANK_MAX; k++)
-                setBit(this.sl, BANKS_OFF + k * BANK_REC + 12, i,
-                       !!s.banks[k]);
+                setBank(this.sl, k, i, !!s.banks[k]);
         }
     }
 
     setName(i, name) {
-        const b = CHANNELS + i * CH_SIZE;
-        if (cstr(this.img, b + 16, 32).slice(0, 16) === name.slice(0, 16))
+        const b = chOff(i);
+        if (cstr(this.ch, b + 16, 32).slice(0, 16) === name.slice(0, 16))
             return;
-        putCstr(this.img, b + 16, 32, name.slice(0, 16));
+        putCstr(this.ch, b + 16, 32, name.slice(0, 16));
     }
 
     setFreqs(i, rx, tx) {
-        const b = CHANNELS + i * CH_SIZE;
-        put32(this.img, b + 6, rx);
-        put32(this.img, b + 10, tx);
+        const b = chOff(i);
+        put32(this.ch, b + 6, rx);
+        put32(this.ch, b + 10, tx);
     }
 
     setMode(i, mode) {
-        const b = CHANNELS + i * CH_SIZE;
-        if (this.img[b] === OPEN_MODES[mode]) return;
-        this.img[b] = OPEN_MODES[mode];
-        chanDstFollow(this.img, i);
+        const ch = this.ch, b = chOff(i);
+        if (ch[b] === OPEN_MODES[mode]) return;
+        ch[b] = OPEN_MODES[mode];
+        chanDstFollow(ch, i);
         // The byte shared by tones and the CAN: no stale tone or CAN
         if (mode === "M17") {
-            const can = this.img[b + 89] & 0x0F;
-            this.img[b + 89] = 0;
-            this.img[b + 90] = 0;
+            const can = ch[b + 89] & 0x0F;
+            ch[b + 89] = 0;
+            ch[b + 90] = 0;
             this.setCan(i, can);
         } else if (mode !== "FM") {
-            this.img[b + 89] = 0;
-            this.img[b + 90] = 0;
+            ch[b + 89] = 0;
+            ch[b + 90] = 0;
         }
         // P25 keeps its NAC where NXDN keeps its source ID: a channel
         // that becomes P25 starts on the default (0: any NAC, sends
         // $293), not on a stale NXDN ID
-        const d = CH_DV + i * CH_DV_SIZE;
-        if (mode === "P25" && this.img.length >= d + CH_DV_SIZE)
-            put16(this.img, d + 2, 0);
+        if (mode === "P25") put16(ch, dvOff(i) + 2, 0);
     }
 
     setNarrow(i, narrow) {
-        const b = CHANNELS + i * CH_SIZE;
-        this.img[b + 1] = (this.img[b + 1] & ~0x03) | (narrow ? 0 : 1);
+        const b = chOff(i);
+        this.ch[b + 1] = (this.ch[b + 1] & ~0x03) | (narrow ? 0 : 1);
     }
 
-    setPower(i, mw) { put32(this.img, CHANNELS + i * CH_SIZE + 2, mw); }
+    setPower(i, mw) { put32(this.ch, chOff(i) + 2, mw); }
 
     setTone(i, which, idx) {
-        const o = CHANNELS + i * CH_SIZE + (which === "rx" ? 89 : 90);
-        this.img[o] = idx < 0 ? 0 : ((idx << 1) | 1);
+        const o = chOff(i) + (which === "rx" ? 89 : 90);
+        this.ch[o] = idx < 0 ? 0 : ((idx << 1) | 1);
     }
 
     setCan(i, can) {
         can &= 0x0F;
-        this.img[CHANNELS + i * CH_SIZE + 89] = can | (can << 4);
+        this.ch[chOff(i) + 89] = can | (can << 4);
     }
 
     setModule(i, letter) {
-        const b = CHANNELS + i * CH_SIZE;
+        const b = chOff(i);
         letter = (letter || "").toUpperCase();
         const m = (letter >= "A" && letter <= "Z")
             ? letter.charCodeAt(0) - 64 : 0;
-        this.img[b + 1] = (this.img[b + 1] & 0x07) | (m << 3);
+        this.ch[b + 1] = (this.ch[b + 1] & 0x07) | (m << 3);
     }
 
     setIdentity(i, n) {
-        if (!this.ids && !n) return;
-        this.ensureIds()[ID_TABLE + i] = n;
+        this.ch[idOff(i)] = n;
+        if (n) this.ensureIds();
     }
 
     skip(i) {
         if (!this.sl || !(this.sl[BANKS_FLAGS] & 1)) return "";
-        return bitOf(this.sl, SKIP_OFF, i) ? "S" : "";
+        return isSkip(this.sl, i) ? "S" : "";
     }
 
     setSkip(i, on) {
         if (!this.sl && !on) return;
-        setBit(this.ensureSl(), SKIP_OFF, i, on);
+        setSkip(this.ensureSl(), i, on);
     }
 
     bankLabels() {
@@ -977,11 +1173,9 @@ class Codeplug {
     banks(i) {
         if (!this.sl || !(this.sl[BANKS_FLAGS] & 1)) return "";
         const out = [];
-        for (let k = 0; k < BANK_MAX; k++) {
-            const o = BANKS_OFF + k * BANK_REC;
-            if (this.sl[o + BANK_LABEL] === 1 && bitOf(this.sl, o + 12, i))
-                out.push(cstr(this.sl, o, BANK_LABEL));
-        }
+        for (let k = 0; k < BANK_MAX; k++)
+            if (bankHas(this.sl, k, i))
+                out.push(cstr(this.sl, BANKS_OFF + k * BANK_REC, BANK_LABEL));
         return out.join(";");
     }
 
@@ -990,10 +1184,8 @@ class Codeplug {
             .filter((s) => s);
         if (!this.sl && !labels.length) return;
         const sl = this.ensureSl();
-        for (let k = 0; k < BANK_MAX; k++)
-            setBit(sl, BANKS_OFF + k * BANK_REC + 12, i, false);
-        for (const l of labels)
-            setBit(sl, BANKS_OFF + this.bankSlot(l) * BANK_REC + 12, i, true);
+        for (let k = 0; k < BANK_MAX; k++) setBank(sl, k, i, false);
+        for (const l of labels) setBank(sl, this.bankSlot(l), i, true);
     }
 
     bankSlot(label) {
@@ -1008,6 +1200,8 @@ class Codeplug {
             const o = BANKS_OFF + k * BANK_REC;
             if (sl[o + BANK_LABEL] !== 1) {
                 sl.fill(0, o, o + BANK_REC);
+                const m = MORE_OFF + k * BANK_MORE;
+                sl.fill(0, m, m + BANK_MORE);
                 putCstr(sl, o, BANK_LABEL, label);
                 sl[o + BANK_LABEL] = 1;
                 return k;
@@ -1066,7 +1260,7 @@ class Codeplug {
             }
         }
         lines.push(CSV_COLUMNS.join(","));
-        for (let i = 0; i < CH_COUNT; i++) {
+        for (let i = 0; i < CH_MAX; i++) {
             const r = this.csvRow(i);
             if (r) lines.push(CSV_COLUMNS.map((k) => csvCell(r[k])).join(","));
         }
@@ -1099,12 +1293,11 @@ class Codeplug {
         }
         const hasSkip = head.includes("Skip");
         const hasBanks = head.includes("Banks");
-        img.fill(0, CH_USED, CH_USED + CH_COUNT);
-        img.fill(0, CHANNELS, CHANNELS + CH_COUNT * CH_SIZE);
+        this.ch.fill(0);
         const seen = new Set();
-        const chanIds = new Array(CH_COUNT).fill(0);
+        const chanIds = new Array(CH_MAX).fill(0);
         for (const row of rows) {
-            const i = applyRow(img, row, this.hasDv());
+            const i = applyRow(this.ch, row);
             seen.add(i);
             const idt = String(row.Identity || "").trim();
             const n = idt ? Number(idt) : 0;
@@ -1114,21 +1307,19 @@ class Codeplug {
             if (this.sl || hasSkip || hasBanks) {
                 const sl = this.ensureSl();
                 if (hasSkip)
-                    setBit(sl, SKIP_OFF, i,
-                           String(row.Skip || "").trim().toUpperCase() === "S");
+                    setSkip(sl, i,
+                            String(row.Skip || "").trim().toUpperCase() === "S");
                 if (hasBanks) this.setBanks(i, row.Banks || "");
             }
         }
-        if (this.ids || chanIds.some((x) => x)) {
-            const ids = this.ensureIds();
-            for (let i = 0; i < CH_COUNT; i++) ids[ID_TABLE + i] = chanIds[i];
-        }
+        for (let i = 0; i < CH_MAX; i++) this.ch[idOff(i)] = chanIds[i];
+        if (chanIds.some((x) => x)) this.ensureIds();
         if (this.sl) {
-            for (let i = 0; i < CH_COUNT; i++) {
+            for (let i = 0; i < CH_MAX; i++) {
                 if (seen.has(i)) continue;
-                setBit(this.sl, SKIP_OFF, i, false);
+                setSkip(this.sl, i, false);
                 for (let k = 0; k < BANK_MAX; k++)
-                    setBit(this.sl, BANKS_OFF + k * BANK_REC + 12, i, false);
+                    setBank(this.sl, k, i, false);
             }
         }
         return rows.length;
@@ -1159,14 +1350,14 @@ function mhz(text) {
 }
 
 /* c62_chirp.apply_row: returns the channel index. */
-function applyRow(img, row, hasDv) {
+function applyRow(img, row) {
     const loc = parseInt(row.Location || "0", 10);
-    if (!(loc >= 1 && loc <= CH_COUNT))
-        throw new Error("emplacement hors de 1..64 : " + row.Location);
-    const i = loc - 1, b = CHANNELS + i * CH_SIZE;
+    if (!(loc >= 1 && loc <= CH_MAX))
+        throw new Error("emplacement hors de 1.." + CH_MAX + " : " +
+                        row.Location);
+    const i = loc - 1, b = chOff(i);
     img.fill(0, b, b + CH_SIZE);
-    if (hasDv) img.fill(0, CH_DV + i * CH_DV_SIZE,
-                        CH_DV + (i + 1) * CH_DV_SIZE);
+    img.fill(0, dvOff(i), dvOff(i) + CH_DV_SIZE);
     let om = String(row.OpenMode || "").trim().toUpperCase();
     const cm = String(row.Mode || "FM").trim().toUpperCase();
     if (om === "TETRA") om = "T";
@@ -1205,7 +1396,7 @@ function applyRow(img, row, hasDv) {
         img[b + 89] = can | (can << 4);
     }
     img[b + 98] = 1;
-    img[CH_USED + i] = 1;
+    img[usedOff(i)] = 1;
     return i;
 }
 
@@ -1395,8 +1586,15 @@ class Ocpl {
         if (pay.length >= 21 && u32(pay, 15))
             this.apps = {base: u32(pay, 11), size: u32(pay, 15),
                          slotSize: pay[19] * 4096, abi: pay[20]};
+        // 512-channel firmware: where the channel area is
+        this.chanArea = null;
+        if (pay.length >= 29) {
+            const off = u32(pay, 21), n = u32(pay, 25);
+            if (n && off + n <= PART_SIZE)
+                this.chanArea = {off: off, size: n};
+        }
         return {version: ver, size: size, page: page, span: span,
-                apps: this.apps};
+                apps: this.apps, chanArea: this.chanArea};
     }
 
     /* Offset and length inside the storage partition or the app slots. */
@@ -1611,7 +1809,7 @@ const DB_JOURNAL_OFF = 0x10000;
 const DB_JOURNAL_SIZE = 0x4000;
 const DB_BANK_SIZE = 0x2000;
 const DB_IMAGE_OFF = 0x14000;
-const DB_IMAGE_MAX = PART_SIZE - DB_IMAGE_OFF;
+const DB_IMAGE_MAX = CH_AREA_OFF - DB_IMAGE_OFF;   // the channels after
 const DB_HDR = 32;
 const DB_REC = 42;
 const DB_MODES = ["DMR", "NXDN", "DPMR", "YSF", "DSTAR", "M17", "TETRA"];
@@ -1866,8 +2064,10 @@ class ContactsDb {
 }
 
 const api = {
-    MAGIC, PART_OFF, PART_SIZE, CH_COUNT, CH_SIZE, CHANNELS, CH_USED, CH_DV,
-    CH_DV_SIZE, ID_OFF, SL_OFF, SLOTS_OFF, ID_TABLE, ID_MAX, BANK_MAX,
+    MAGIC, PART_OFF, PART_SIZE, CH_COUNT, CH_MAX, CH_SIZE, CHANNELS, CH_USED,
+    CH_DV, CH_DV_SIZE, CH_AREA_OFF, CH_AREA_SIZE, SL_AREA, chOff, dvOff,
+    idOff, readChanArea, bankHas, isSkip, DB_IMAGE_MAX, ID_OFF, SL_OFF,
+    SLOTS_OFF, ID_TABLE, ID_MAX, BANK_MAX,
     TETRA_LIST_MAX, CODEPLUG_SPAN, VERSION_SIZES, TONES, TIMERS, MODE_LIST,
     MODE_LABEL, OPEN_MODES, CSV_COLUMNS, TABLES,
     crcCcitt, frame, Field, radioFields, digitalFields, channelFields,

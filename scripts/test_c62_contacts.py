@@ -188,9 +188,9 @@ class ContactsTest(unittest.TestCase):
         self.assertFalse(os.path.exists(out))
 
     def test_capacity(self):
-        self.assertEqual(cc.IMAGE_MAX, 573440)
-        self.assertEqual(cc.capacity(), 13032)
-        self.assertEqual(cc.capacity(index=False), 13652)
+        self.assertEqual(cc.IMAGE_MAX, 409600)
+        self.assertEqual(cc.capacity(), 9308)
+        self.assertEqual(cc.capacity(index=False), 9751)
 
 
 if __name__ == "__main__":

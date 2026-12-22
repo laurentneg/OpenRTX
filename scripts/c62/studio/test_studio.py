@@ -109,6 +109,7 @@ def contacts_check(out):
 
 
 def python_seal(part):
+    """What the CHIRP driver uploads for an unchanged codeplug."""
     part = bytearray(part)
     img = c.best_image(part)
     seq = 1
@@ -117,11 +118,17 @@ def python_seal(part):
         if slot:
             seq = max(seq, slot[0] + 1)
     found = c.read_identities(part)
+    ids = found[1] if found else None
+    area = c.read_chan_area(part)
+    work = c.work_image(img, part, ids)
     if found:
-        c.write_identities(part, found[1], found[0] + 1)
+        c.mirror_identities(work, ids)
+        c.write_identities(part, ids, found[0] + 1)
     lists = c.read_scan_lists(part)
     if lists:
         c.write_scan_lists(part, lists[1], lists[0] + 1)
+    c.write_chan_area(part, work, area[1] if area else None)
+    img = c.storage_image(work)
     hdr = c.seal(img, seq)
     part[c.SLOTS_OFF:c.SLOTS_END] = b"\xff" * (c.SLOTS_END - c.SLOTS_OFF)
     part[c.SLOTS_OFF:c.SLOTS_OFF + c.HDR_SIZE] = hdr

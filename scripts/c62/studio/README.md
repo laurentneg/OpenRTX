@@ -25,8 +25,12 @@ then open http://localhost:8000. Any static host over HTTPS works too.
 ## Use
 
 - **Lire le poste**: radio on, cable plugged in. The page wakes the PC
-  link by itself and reads the 64 KiB codeplug area.
-- **Écrire dans le poste**: writes it back; the radio reboots.
+  link by itself and reads the 64 KiB codeplug area, then the 160 KiB
+  channel area (512 memory channels) when the firmware has one (the
+  OCPL hello gives its offset and size).
+- **Écrire dans le poste**: writes both back; the radio reboots. Channels
+  1-64 are also copied to the storage image, so an older firmware (64
+  channels, no channel area) still finds them.
 - **Ouvrir / Enregistrer .bin**: storage partition image (to flash at
   0x2B0000 only), a PC link read, or a full 4 MiB backup.
 - **Exporter / Importer CSV**: the columns of `scripts/c62_chirp.py`.

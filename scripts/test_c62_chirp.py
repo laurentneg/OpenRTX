@@ -60,6 +60,13 @@ def identity_area(labels, default=0, channels=None):
     return area
 
 
+def legacy_row(img, row):
+    """A channel in a storage image as an older firmware wrote it."""
+    work = cc.work_image(img)
+    cc.apply_row(work, row)
+    return cc.storage_image(work)
+
+
 def v8_partition(img_v4):
     """A version 8 image at the first slot, as current firmware leaves."""
     img = bytearray(img_v4) + bytearray(cc.VERSION_SIZES[8] - len(img_v4))
@@ -105,9 +112,9 @@ class ChirpTest(unittest.TestCase):
         self.assertIsNotNone(cc.parse_slot(part, cc.SLOTS_OFF))
 
     def test_legacy_image_at_start_still_reads(self):
-        img = cc.blank_image()
-        cc.apply_row(img, {"Location": "5", "Name": "Old",
-                           "Frequency": "145.500000"})
+        img = legacy_row(cc.blank_image(),
+                         {"Location": "5", "Name": "Old",
+                          "Frequency": "145.500000"})
         part = bytearray(b"\xff" * cc.PART_SIZE)
         part[0:cc.HDR_SIZE] = cc.seal(img, 3)
         part[cc.HDR_SIZE:cc.HDR_SIZE + len(img)] = img
@@ -119,9 +126,9 @@ class ChirpTest(unittest.TestCase):
         self.assertEqual(rows[0]["Identity"], "0")
 
     def test_version_8_dump_round_trip(self):
-        img = cc.blank_image()
-        cc.apply_row(img, {"Location": "2", "Name": "Rep",
-                           "Frequency": "438.500000"})
+        img = legacy_row(cc.blank_image(),
+                         {"Location": "2", "Name": "Rep",
+                          "Frequency": "438.500000"})
         part = v8_partition(img)
         cc.write_identities(part, identity_area(
             [("Default", "F4ABC"), ("Club", "F8KXX")],
@@ -186,6 +193,86 @@ class ChirpTest(unittest.TestCase):
         cc.write_identities(part, identity_area([("Default", "F4ABC")]), 2)
         part[cc.ID_OFF + cc.HDR_SIZE + 3] ^= 0xFF
         self.assertIsNone(cc.read_identities(part))
+
+
+    def test_512_channels_in_the_area(self):
+        rows = "".join("%d,C%d,%.6f,,0.000000,,,,FM,1.000,FM,,,%d,%s,%s\n" %
+                       (n, n, 144 + n / 1000.0, n % 3,
+                        "S" if n == 300 else "",
+                        "Haut" if n > 128 else "Bas")
+                       for n in (1, 64, 65, 129, 300, 512))
+        text = ("Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,"
+                "cToneFreq,Mode,Power,OpenMode,Can,Module,Identity,Skip,"
+                "Banks\n" + rows)
+        cc.cmd_import(write(self.dir, "big.csv", text),
+                      self.path("p.bin"), None)
+        with open(self.path("p.bin"), "rb") as f:
+            part = f.read()
+        recs, seqs = cc.read_chan_area(part)
+        self.assertEqual(sum(r is not None for r in recs), 6)
+        self.assertEqual(seqs, [1] * cc.CH_GROUPS)
+        # Channels 1-64 also in the image, for an older firmware
+        img = cc.best_image(part)
+        self.assertEqual(img[cc.CH_USED], 1)
+        self.assertEqual(img[cc.CH_USED + 63], 1)
+        self.assertEqual(sum(img[cc.CH_USED:cc.CH_USED + 64]), 2)
+        cc.cmd_export(self.path("p.bin"), self.path("out.csv"))
+        out = read_rows(self.path("out.csv"))
+        self.assertEqual([r["Location"] for r in out],
+                         ["1", "64", "65", "129", "300", "512"])
+        self.assertEqual([r["Identity"] for r in out],
+                         ["1", "1", "2", "0", "0", "2"])
+        self.assertEqual(out[4]["Skip"], "S")
+        self.assertEqual([r["Banks"] for r in out],
+                         ["Bas", "Bas", "Bas", "Haut", "Haut", "Haut"])
+        self.assertEqual(out[5]["Frequency"], "144.512000")
+
+        # Again over that dump: sequences go up
+        cc.cmd_import(self.path("out.csv"), self.path("p2.bin"),
+                      self.path("p.bin"))
+        with open(self.path("p2.bin"), "rb") as f:
+            recs2, seqs2 = cc.read_chan_area(f.read())
+        self.assertEqual(seqs2, [2] * cc.CH_GROUPS)
+        self.assertEqual(recs2, recs)
+
+    def test_location_past_512(self):
+        bad = OLD_CSV.replace("2,M17,", "513,M17,")
+        with self.assertRaises(ValueError):
+            cc.cmd_import(write(self.dir, "bad.csv", bad),
+                          self.path("p.bin"), None)
+
+    def test_area_wins_over_the_image(self):
+        """Once the firmware has the channel area, the image is old."""
+        img = legacy_row(cc.blank_image(),
+                         {"Location": "1", "Name": "Image",
+                          "Frequency": "145.500000"})
+        part = v8_partition(img)
+        work = cc.work_image(cc.best_image(part))
+        work[cc.used_off(0)] = 0
+        cc.apply_row(work, {"Location": "200", "Name": "Area",
+                            "Frequency": "430.000000"})
+        cc.write_chan_area(part, work)
+        with open(self.path("dump.bin"), "wb") as f:
+            f.write(part)
+        cc.cmd_export(self.path("dump.bin"), self.path("out.csv"))
+        rows = read_rows(self.path("out.csv"))
+        self.assertEqual([(r["Location"], r["Name"]) for r in rows],
+                         [("200", "Area")])
+
+    def test_short_scan_lists_area_reads(self):
+        """A scan lists area of an older firmware (688 bytes)."""
+        part = bytearray(b"\xff" * cc.PART_SIZE)
+        area = bytearray(cc.SL_AREA_V1)
+        area[cc.BANKS_FLAGS] = 1
+        hdr = cc.SL_MAGIC + struct.pack("<IHHI", 3, len(area),
+                                        cc.crc_ccitt(area), 0)
+        part[cc.SL_OFF:cc.SL_OFF + cc.HDR_SIZE] = hdr
+        part[cc.SL_OFF + cc.HDR_SIZE:
+             cc.SL_OFF + cc.HDR_SIZE + len(area)] = area
+        seq, got = cc.read_scan_lists(part)
+        self.assertEqual(seq, 3)
+        self.assertEqual(len(got), cc.SL_AREA)
+        self.assertFalse(cc.is_skip(got, 400))
 
 
 if __name__ == "__main__":

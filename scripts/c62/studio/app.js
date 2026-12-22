@@ -63,9 +63,8 @@ function status(text, cur, max) {
 function idle() {
     const parts = [];
     if (cp) {
-        const used = [...Array(C.CH_COUNT).keys()].filter((i) => cp.used(i));
-        parts.push("Codeplug v" + cp.version() + " · " + used.length +
-                   "/64 canaux");
+        parts.push("Codeplug v" + cp.version() + " · " + cp.count() + "/" +
+                   C.CH_MAX + " canaux");
     }
     if (db) parts.push(db.list.length.toLocaleString("fr") + " contacts");
     status(parts.length ? parts.join(" · ") : "Aucun codeplug");
@@ -207,8 +206,9 @@ async function readRadio() {
     const what = await choose("Lire le poste", h("div", {},
         h("p", {}, "Que lire ?"),
         h("p", {class: "hint"}, "Configuration : canaux, réglages, " +
-          "identités, banques, plages (64 Kio, quelques secondes). " +
-          "Contacts : la base complète (jusqu'à 560 Kio, environ une " +
+          "identités, banques, plages (64 Kio, puis 160 Kio pour les 512 " +
+          "canaux, environ 30 s). " +
+          "Contacts : la base complète (jusqu'à 400 Kio, environ une " +
           "minute)."),
         (cp && dirty) || dbDirty ? h("p", {class: "warnbox"},
             "Les modifications non écrites de ce que vous relisez seront " +
@@ -223,9 +223,19 @@ async function readRadio() {
         let data = null, got = null;
         const t0 = Date.now();
         if (what !== "db") {
-            data = await readSafe(link, 0, hi.span,
-                (cur, tot) => status("Lecture de la configuration…", cur, tot));
-            log("configuration : " + data.length + " octets lus en " +
+            const ca = hi.chanArea;
+            const total = hi.span + (ca ? ca.size : 0);
+            const prog = (base) => (cur) =>
+                status("Lecture de la configuration…", base + cur, total);
+            data = new Uint8Array(C.PART_SIZE).fill(0xFF);
+            data.set(await readSafe(link, 0, hi.span, prog(0)));
+            // 512-channel firmware: the channels are in their own area
+            if (ca)
+                data.set(await readSafe(link, ca.off, ca.size,
+                                        prog(hi.span)), ca.off);
+            else
+                log("firmware sans zone de canaux : 64 canaux au plus");
+            log("configuration : " + total + " octets lus en " +
                 ((Date.now() - t0) / 1000).toFixed(1) + " s");
         }
         if (what !== "cfg") got = await readContacts(link);
@@ -233,10 +243,8 @@ async function readRadio() {
             log("ligne série" + link.stats() + " ; lecture finie par blocs " +
                 "de " + link.maxRead + " octets");
         if (data) {
-            const part = new Uint8Array(C.PART_SIZE).fill(0xFF);
-            part.set(data);
-            load(part, "lu dans le poste");
-            lastRead = part.slice();
+            load(data, "lu dans le poste");
+            lastRead = data.slice();
         }
         if (got) {
             db = got;
@@ -287,7 +295,7 @@ async function readContacts(link) {
     const hdr = head.subarray(C.DB_JOURNAL_SIZE);
     const len = C.ContactsDb.imageLength(hdr);
     if (!len) { log("pas de base de contacts dans le poste"); return new C.ContactsDb([]); }
-    if (len > C.PART_SIZE - C.DB_IMAGE_OFF)
+    if (len > C.DB_IMAGE_MAX)
         throw new Error("en-tête de base de contacts incohérent");
     const img = new Uint8Array(len);
     img.set(hdr);
@@ -341,10 +349,20 @@ async function writeRadio() {
                 (area.length >> 10) + " Kio)");
         }
         if (part) {
-            await link.writeRange(0, part.subarray(0, hi.span),
-                (cur, tot) => status("Écriture de la configuration…",
-                                     cur, tot));
-            log("configuration : " + hi.span + " octets écrits");
+            const ca = hi.chanArea;
+            const total = hi.span + (ca ? ca.size : 0);
+            const prog = (base) => (cur) =>
+                status("Écriture de la configuration…", base + cur, total);
+            if (!ca && cp.count() > cp.legacyCount()) {
+                await tell("Firmware trop ancien", h("p", {},
+                    "Ce firmware n'a que 64 canaux : les canaux après le " +
+                    "64e ne seront pas écrits. Mettez à jour le firmware."));
+            }
+            await link.writeRange(0, part.subarray(0, hi.span), prog(0));
+            if (ca)
+                await link.writeRange(ca.off,
+                    part.subarray(ca.off, ca.off + ca.size), prog(hi.span));
+            log("configuration : " + total + " octets écrits");
         }
         status("Validation, le poste redémarre…");
         await link.commit();
@@ -680,7 +698,7 @@ function channelsPage() {
             "CTCSS RX", "Identité", "Skip", "Banques"].map((t) =>
                 h("th", {}, t)))));
     const body = h("tbody", {});
-    for (let i = 0; i < C.CH_COUNT; i++)
+    for (let i = 0; i < C.CH_MAX; i++)
         if (showEmpty || cp.used(i) || i === selected)
             body.append(channelRow(i));
     table.append(body);
@@ -694,7 +712,7 @@ function channelsPage() {
 function moveSel(d) {
     if (selected < 0) return;
     const j = selected + d;
-    if (j < 0 || j >= C.CH_COUNT) return;
+    if (j < 0 || j >= C.CH_MAX) return;
     cp.swap(selected, j);
     selected = j;
     touch();
@@ -702,7 +720,7 @@ function moveSel(d) {
 }
 
 function freeSlot(from) {
-    for (let k = from; k < C.CH_COUNT; k++) if (!cp.used(k)) return k;
+    for (let k = from; k < C.CH_MAX; k++) if (!cp.used(k)) return k;
     for (let k = 0; k < from; k++) if (!cp.used(k)) return k;
     return -1;
 }
@@ -710,7 +728,7 @@ function freeSlot(from) {
 function dupSel() {
     if (selected < 0 || !cp.used(selected)) return;
     const k = freeSlot(selected + 1);
-    if (k < 0) { tell("Plus de place", h("p", {}, "Les 64 canaux sont pris.")); return; }
+    if (k < 0) { tell("Plus de place", h("p", {}, "Les " + C.CH_MAX + " canaux sont pris.")); return; }
     cp.copy(selected, k);
     selected = k;
     touch();
@@ -719,7 +737,7 @@ function dupSel() {
 
 function addChannel() {
     const k = freeSlot(selected >= 0 ? selected + 1 : 0);
-    if (k < 0) { tell("Plus de place", h("p", {}, "Les 64 canaux sont pris.")); return; }
+    if (k < 0) { tell("Plus de place", h("p", {}, "Les " + C.CH_MAX + " canaux sont pris.")); return; }
     newChannel(k);
 }
 
@@ -871,9 +889,9 @@ function renderDetail() {
         row("Module (réflecteur)", s);
     }
     if (c.mode === "DMR" && cp.hasDv()) {
-        const f = C.dmrFlagsGet(cp.img, i);
+        const f = C.dmrFlagsGet(cp.ch, i);
         const set = (cc, ts, priv) => {
-            C.dmrFlagsSet(cp.img, i, cc, ts, priv); touch(); renderDetail();
+            C.dmrFlagsSet(cp.ch, i, cc, ts, priv); touch(); renderDetail();
         };
         row("Code couleur", numInput(f.cc, 0, 15,
                                      (v) => set(v, f.ts, f.priv)));
@@ -883,23 +901,23 @@ function renderDetail() {
                               (k) => set(f.cc, f.ts, k === 1)));
     }
     for (const [f, modes] of C.channelFields(i)) {
-        if (!modes.includes(c.mode) || !f.fits(cp.img)) continue;
+        if (!modes.includes(c.mode) || !f.fits(cp.ch)) continue;
         if (f.key === "dmr_tg") row(f.label, tgPicker(f));
         else if (f.key === "dmr_list")
             row(f.label, namedSelect(f, tableNames("dmr_lists"), "Aucune"));
-        else row(f.label, fieldInput(f, cp.img));
+        else row(f.label, fieldInput(f, cp.ch));
     }
     if (c.mode === "T") {
         const lists = tableNames("tetra_lists");
         const s = h("select", {onchange: (e) => {
-            C.tetraListSet(cp.img, i, Number(e.target.value)); touch(); }},
+            C.tetraListSet(cp.ch, i, Number(e.target.value)); touch(); }},
             h("option", {value: 0}, "Tout écouter"),
             [...Array(C.TETRA_LIST_MAX).keys()].map((k) => {
                 const it = lists.find((x) => x.n === k + 1);
                 return h("option", {value: k + 1}, (k + 1) + " · " +
                          (it ? it.label : "(vide)"));
             }));
-        s.value = C.tetraListGet(cp.img, i);
+        s.value = C.tetraListGet(cp.ch, i);
         row("Liste de groupes", s);
     }
     if (!form.children.length)
@@ -916,7 +934,7 @@ function renderDetail() {
 /* DMR TG: one of the 32 codeplug contacts, or any ID. */
 function tgPicker(f) {
     const contacts = tableNames("dmr_contacts");
-    const cur = f.get(cp.img);
+    const cur = f.get(cp.ch);
     const num = h("input", {type: "number", min: 0, max: f.hi, value: cur,
                             class: "w-md"});
     const sel = h("select", {},
@@ -924,7 +942,7 @@ function tgPicker(f) {
         contacts.map((c) => h("option", {value: c.id}, c.label)));
     sel.value = contacts.some((c) => c.id === cur) ? cur : "other";
     const put = (v) => {
-        try { if (f.set(cp.img, v)) touch(); num.classList.remove("bad"); }
+        try { if (f.set(cp.ch, v)) touch(); num.classList.remove("bad"); }
         catch (e) { num.classList.add("bad"); log(e.message); }
     };
     sel.addEventListener("change", () => {
@@ -943,14 +961,14 @@ function tgPicker(f) {
 /* A list field (0 = none, k = record k) shown with the record names. */
 function namedSelect(f, names, none) {
     const s = h("select", {onchange: (e) => {
-        if (f.set(cp.img, Number(e.target.value))) touch(); }},
+        if (f.set(cp.ch, Number(e.target.value))) touch(); }},
         f.options.map((o, k) => {
             if (k === 0) return h("option", {value: 0}, none);
             const it = names.find((x) => x.n === k);
             return h("option", {value: k}, k + " · " +
                      (it ? it.label : "(vide)"));
         }));
-    s.value = f.get(cp.img);
+    s.value = f.get(cp.ch);
     return s;
 }
 

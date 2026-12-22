@@ -305,6 +305,8 @@ def synthetic_part():
     img += bytearray(cf.IMAGE_V8 - len(img))
     struct.pack_into("<H", img, 4, 8)
     modes = list(cf.OPEN_MODES)
+    legacy = img
+    img = c62.work_image(legacy)        # channels at their working offsets
     for i, om in enumerate(modes):
         c62.apply_row(img, {
             "Location": str(i + 1), "Name": "CH %s" % om,
@@ -313,9 +315,9 @@ def synthetic_part():
             "Mode": "NFM" if om == "FM" else "FM", "Power": "5",
             "OpenMode": om, "Can": "3" if om == "M17" else "",
             "Module": "B" if om == "M17" else ""})
-        p = cf.CHANNELS + i * cf.CH_SIZE
+        p = c62.ch_off(i)
         img[p + 48:p + 60] = b"description\x00"  # not a CHIRP field
-    dv = lambda i: cf.CH_DV + i * cf.CH_DV_SIZE  # noqa: E731
+    dv = c62.dv_off
     i = modes.index("DMR")
     struct.pack_into("<I", img, dv(i) + 48, 2080)
     img[dv(i)] = 3                      # RX list 3
@@ -332,12 +334,13 @@ def synthetic_part():
     i = modes.index("DPMR")
     struct.pack_into("<I", img, dv(i) + 48, 12345)
     i = modes.index("T")
-    p = cf.CHANNELS + i * cf.CH_SIZE
+    p = c62.ch_off(i)
     struct.pack_into("<I", img, p + 94, 2081234)
     img[p + 98] = 0
     img[p + 99] = 2
     struct.pack_into("<I", img, cf.TETRA_GROUPS, 1001)
     img[cf.TETRA_GROUPS + 4:cf.TETRA_GROUPS + 9] = b"Paris"
+    img = c62.storage_image(img)        # as an older firmware left it
     part = bytearray(b"\xff" * c62.PART_SIZE)
     hdr = c62.seal(img, 5)
     part[c62.SLOTS_OFF:c62.SLOTS_OFF + c62.HDR_SIZE] = hdr
@@ -361,7 +364,9 @@ def synthetic_part():
 
 def state(r):
     """The codeplug, without its CRC (sealing for upload sets it)."""
-    img = bytearray(r._img)
+    # The storage image as it would be sealed (channels 1-64 copied back
+    # to it), then every channel of the working image
+    img = c62.storage_image(r._img) + r._img[c62.WORK_EXT:]
     img[6:8] = b"\0\0"
     return (bytes(img), bytes(r._ids or b""), bytes(r._sl or b""))
 
@@ -377,7 +382,7 @@ class DriverTest(unittest.TestCase):
     def roundtrip(self, part):
         r = radio_from(part)
         before = state(r)
-        for n in range(1, c62.CH_COUNT + 1):
+        for n in range(1, c62.CH_MAX + 1):
             r.set_memory(r.get_memory(n))
         self.assertEqual(state(r), before, "channels changed on rewrite")
         r.set_settings(r.get_settings())
@@ -457,7 +462,7 @@ class DriverTest(unittest.TestCase):
         # $293), talkgroup
         q = cf.OPEN_MODES.index("P25") + 1
         mem = r.get_memory(q)
-        d = cf.CH_DV + (q - 1) * cf.CH_DV_SIZE
+        d = c62.dv_off(q - 1)
         r._img[d + 2:d + 4] = b"\x00\x00"
         mem = r.get_memory(q)
         self.assertEqual(str(extra(mem, "p25_nac").value), "000")
@@ -476,7 +481,7 @@ class DriverTest(unittest.TestCase):
             mem = r.get_memory(1)
             extra(mem, "openmode").value.set_value("NXDN")
             r.set_memory(mem)
-            d1 = cf.CH_DV
+            d1 = c62.dv_off(0)
             r._img[d1 + 2:d1 + 4] = (1234).to_bytes(2, "little")
             mem = r.get_memory(1)
             extra(mem, "openmode").value.set_value("P25")
@@ -485,7 +490,7 @@ class DriverTest(unittest.TestCase):
             r.set_memory(mem)
             self.assertEqual(bytes(r._img[d1 + 2:d1 + 4]), want)
         # The description CHIRP does not show is still there
-        p = cf.CHANNELS + (y - 1) * cf.CH_SIZE
+        p = c62.ch_off(y - 1)
         self.assertEqual(bytes(r._img[p + 48:p + 59]), b"description")
         # A new channel
         mem = sys.modules["chirp.chirp_common"].Memory()
@@ -501,7 +506,7 @@ class DriverTest(unittest.TestCase):
         """A mode change brings the talkgroup of the new mode back."""
         r = radio_from(synthetic_part())
         n = cf.OPEN_MODES.index("DMR") + 1
-        p = cf.CHANNELS + (n - 1) * cf.CH_SIZE
+        p = c62.ch_off(n - 1)
         dst = struct.pack("<BBHIII", cf.CHAN_DST_MAGIC, cf.OP["DMR"], 0,
                           1, 10200, 7)
         r._img[p + 48:p + 64] = dst
@@ -680,6 +685,23 @@ class DriverTest(unittest.TestCase):
         again = radio_from(bytes(sealed))
         self.assertEqual(state(again), before)
         self.assertEqual(again.get_memory(2).name, "Changed")
+        # Past the 64 of the storage image: in the channel area
+        self.assertIsNotNone(c62.read_chan_area(sealed))
+        mem = again.get_memory(2)
+        mem.number = c62.CH_MAX
+        mem.name = "Last"
+        again.set_memory(mem)
+        third = radio_from(bytes(again._seal_part()))
+        self.assertEqual(third.get_memory(c62.CH_MAX).name, "Last")
+        self.assertEqual(third.get_memory(2).name, "Changed")
+        # Channels 1-64 are still in the storage image for older firmware
+        img = c62.best_image(bytearray(third._seal_part()))
+        self.assertEqual(c62.cstr(bytes(
+            img[c62.CHANNELS + c62.CH_SIZE + 16:
+                c62.CHANNELS + c62.CH_SIZE + 32])), "Changed")
+        # Area sequences go up on each upload
+        seqs = c62.read_chan_area(third._seal_part())[1]
+        self.assertTrue(all(q >= 2 for q in seqs))
 
     def test_junk_bytes_kept(self):
         """Bytes no mode or setting uses as they are: still written back
