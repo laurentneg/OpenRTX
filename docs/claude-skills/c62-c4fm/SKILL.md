@@ -15,7 +15,8 @@ Load `c62-workflow` too. Reference radio: Yaesu FT5D.
 | 8 Dec 2026 | Simplex TX: V/D1 narrow and wide, DN | Working (DN fixed by FEC-only ambe49) |
 | 10 Dec 2026 | Repeater RX | Works when strong enough; callsign also read from communication frames |
 | 10 Dec 2026 | VW TX (IMBE, 08172e34) | Built, to test |
-| 11 Dec 2026 | VW / V1 | No audio on OpenWebRX: **open** |
+| 20 Dec 2026 | DN whitening table (a0531267) | Two wrong bits fixed; V/D1 silent on OpenWebRX is digiham's bug (patch in `scripts/c62/openwebrx`) |
+| 22 Dec 2026 | End of call (1c7f15ff) | **Confirmed on the air** by Laurent |
 | — | FT5D VW wide → C62 | KO, FICH logs requested |
 | — | Mic background noise in V/D1, DN | Open, compare with NXDN |
 
@@ -47,7 +48,7 @@ Load `c62-workflow` too. Reference radio: Yaesu FT5D.
   only at FN 0.
 - `locked` must expire 300 ms after the last frame even without text
   (another DG-ID), or the radio stays in RX.
-- Data FR carries no voice: keying without audio is normal.
+- Data FR carries no voice: no longer offered, sent as DN.
 - Repeater RX ideas not yet checked: the repeater may send DG-ID 0 or its
   own DG-ID (filter), wide mode from the repeater, timing between frames
   of a repeater output, inverted polarity.

@@ -94,7 +94,7 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 6). PTT does not work in these builds |
 | `C62_MBE` | `OFF` | Download the mbevocoder (not shipped) and turn on D-STAR, NXDN, dPMR, DMR and P25. Use `-DC62_MBE=ON` for a build with every mode |
 | `C62_YSF` | `ON` | C4FM / YSF mode |
-| `C62_SONDE`, `C62_KISS_TNC` | `ON` | Apps: M20 radiosonde receiver, KISS TNC |
+| `C62_APPS` | `ON` | Loadable apps (Menu > Apps), built and installed apart: see `apps/README.md` |
 | `C62_REG43_SWEEP` | `OFF` | Cycle `REG_43` through 7 test values in M17 RX |
 | `C62_REG43_SWEEP_MS` | `1400` | Recorded time per sweep value (one burst covers all 7 values) |
 

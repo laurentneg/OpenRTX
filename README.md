@@ -37,9 +37,11 @@ Status details, per mode, are in the [user guide](docs/c62-user-guide.md).
 - Contacts database (up to 13,032 entries, with edits on the radio) and
   up to 8 named identities (callsign, DMR ID, NXDN, dPMR, TETRA ISSI).
 - Scan of VFO ranges and memory banks, with Skip scan; spectrum analyser
-  (long press on 5).
-- Apps: Meteomodem M20 radiosonde receiver, 1200 baud KISS TNC (APRS),
-  PC link for CHIRP and C62 Studio.
+  (long press on 5) with waterfall and a squelch bar that stops on a signal.
+- Transmit frequency correction and microphone gains (FM and digital).
+- Apps installed apart from the firmware: Meteomodem M20 radiosonde
+  receiver, 1200 baud KISS TNC (APRS), POCSAG pager. PC link for CHIRP and
+  C62 Studio.
 
 ## Documentation
 
