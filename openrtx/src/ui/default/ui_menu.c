@@ -2291,7 +2291,7 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
         case DMR_S_MONI_TS:
             /* Off: the channel's timeslot only; on: both */
             sniprintf(buf, max_len, "%s",
-                      last_state.settings.dmrSlotFilter
+                      (last_state.settings.dmrSlotFilter == 3)
                           ? currentLanguage->on
                           : currentLanguage->off);
             break;

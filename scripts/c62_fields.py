@@ -60,14 +60,16 @@ class Field:
     """
     A value in one of the areas ("img", "ids", "sl"): kind "int"
     (fmt struct code, optional bit shift and width, lo..hi), "list"
-    (an int whose values index options), "bool", "str" (size bytes,
+    (an int whose values index options), "bool" (written as on, any
+    other value but on read as off when on is not 1), "str" (size bytes,
     pad NUL or space), "mask" (a bit mask shown as "1;3;5") or "hex"
     (an int shown in hexadecimal, 0 as default when given).
     """
 
     def __init__(self, key, label, area, off, kind, fmt="B", shift=0,
                  width=None, lo=0, hi=None, options=None, size=0,
-                 pad=b"\x00", values=None, default=None, zero=None):
+                 pad=b"\x00", values=None, default=None, zero=None,
+                 on=1, alias=None):
         self.key = key
         self.label = label
         self.area = area
@@ -83,6 +85,8 @@ class Field:
         self.pad = pad
         self.default = default
         self.zero = zero
+        self.on = on
+        self.alias = alias or {}    # raw value read as another
         nbits = 8 * struct.calcsize(fmt)
         if width is None:
             width = nbits
@@ -123,8 +127,9 @@ class Field:
             return text.rstrip(" ") if self.pad == b" " else text
         raw = self._raw(buf)
         if self.kind == "bool":
-            return bool(raw)
+            return bool(raw) if self.on == 1 else raw == self.on
         if self.kind == "list":
+            raw = self.alias.get(raw, raw)
             if self.values is not None:
                 return self.values.index(raw) if raw in self.values else 0
             return min(raw, len(self.options) - 1)
@@ -152,7 +157,7 @@ class Field:
                 raw + b"\x00" * (self.size - len(raw))
             return True
         if self.kind == "bool":
-            self._put_raw(buf, 1 if value else 0)
+            self._put_raw(buf, self.on if value else 0)
         elif self.kind == "list":
             idx = int(value)
             self._put_raw(buf, self.values[idx] if self.values else idx)
@@ -229,6 +234,16 @@ def radio_fields():
           width=2, options=["VFO +-1 MHz", "VFO +-5 MHz", "Band"]),
         F("extended_rx", "Extended RX (18-620, 840-1300 MHz)", "img",
           _s(17), "bool", shift=6, width=1),
+        F("tx_freq_corr", "TX frequency correction (x10 Hz)", "img",
+          _s(105), "int", fmt="b", lo=-125, hi=125),
+        F("mic_gain_fm", "Mic Gain FM (dB)", "img", _s(109), "int",
+          fmt="b", lo=-6, hi=6),
+        F("mic_gain_dig", "Mic Gain Dig (dB)", "img", _s(110), "int",
+          fmt="b", lo=-12, hi=12),
+        F("spec_sql_on", "Spectrum squelch bar", "img", _s(104), "bool",
+          shift=5, width=1),
+        F("spec_sql", "Spectrum squelch bar level (dBm, 0 = -100)", "img",
+          _s(111), "int", fmt="b", lo=-130, hi=0),
     ]
 
 
@@ -250,7 +265,7 @@ def digital_fields():
         F("dmr_moni_tg", "DMR Moni TG (any talkgroup)", "img", DMR + 5,
           "bool"),
         F("dmr_moni_ts", "DMR Moni TS (both timeslots)", "img", _s(94),
-          "bool"),
+          "bool", on=3),
         F("p25_nofollow", "P25 stay on the control channel", "img",
           _s(104), "bool", shift=0, width=1),
         F("p25_hide_enc", "P25 hide encrypted calls", "img", _s(104),
@@ -441,8 +456,10 @@ def channel_fields(index):
            pad=b" "), ("YSF",)),
         (F("ysf_dev", "C4FM deviation", "img", d + 8, "list",
            options=["Wide", "Narrow"]), ("YSF",)),
+        # Data FR (1) carries no voice: no longer offered, read as DN
         (F("ysf_dt", "C4FM data type", "img", d + 9, "list",
-           options=["V/D-1", "Data FR", "DN", "VW"]), ("YSF",)),
+           options=["V/D-1", "DN", "VW"], values=[0, 2, 3],
+           alias={1: 2}), ("YSF",)),
         (F("dstar_ur", "D-STAR UR", "img", d + 20, "str", size=8,
            pad=b" "), ("DSTAR",)),
         (F("dstar_rpt1", "D-STAR RPT1", "img", d + 28, "str", size=8,
@@ -460,6 +477,35 @@ def channel_fields(index):
         (F("p25_tg", "P25 talkgroup", "img", d + 48, "int", fmt="I",
            hi=65535), ("P25",)),
     ]
+
+
+CHAN_DST_MAGIC = 0xD5
+# Where channel_t.mode_dst keeps the destination of each of these modes
+CHAN_DST_SLOT = {OP["DMR"]: 4, OP["P25"]: 8, OP["DPMR"]: 12}
+
+
+def chan_dst_follow(img, index):
+    """
+    After the mode of a channel changed, as core/chan_dst.c: the
+    talkgroup of the mode left is kept, the one of the new mode comes
+    back. A channel the radio has not set up yet (no magic) is left to
+    the radio.
+    """
+    p = CHANNELS + index * CH_SIZE
+    dst = p + 48                        # the description's first bytes
+    called = CH_DV + index * CH_DV_SIZE + 48
+    if img[dst] != CHAN_DST_MAGIC or called + 4 > len(img):
+        return
+    mode, holder = img[p], img[dst + 1]
+    if mode == holder:
+        return
+    if holder in CHAN_DST_SLOT:
+        o = dst + CHAN_DST_SLOT[holder]
+        img[o:o + 4] = img[called:called + 4]
+    if mode in CHAN_DST_SLOT:
+        o = dst + CHAN_DST_SLOT[mode]
+        img[called:called + 4] = img[o:o + 4]
+    img[dst + 1] = mode
 
 
 def dmr_flags_get(img, index):
