@@ -1584,6 +1584,10 @@ static int      dmr_vsync_run;
 static int      dmr_hop;
 /* Auto: where a data sync without a slot type was last seen, 0 none */
 static uint32_t dmr_inv_cand[2];
+/* Auto: data bursts in a row with a sound slot type, and their CC */
+static int      dmr_idle_run;
+static uint8_t  dmr_idle_cc;
+#define DMR_IDLE_RUN 8
 static unsigned dmr_d_found;  /* syncs found while searching (console) */
 static uint8_t  dmr_pend[12][9];
 static int      dmr_pend_n;
@@ -1792,6 +1796,7 @@ static void dmr_lose(void)
     dmr_have_lc = 0;
     dmr_vsync_run = 0;
     dmr_hop = 0;
+    dmr_idle_run = 0;
     dmr_inv_cand[0] = dmr_inv_cand[1] = 0;
     dmr_rej = 0;
     dmr_elc.state = 0;
@@ -1820,8 +1825,21 @@ static int dmr_burst(rtxStatus_t *status, const uint8_t *d, int sync)
         uint8_t info[12];
         dmr_lc lc;
 
+        int e;
+
         dmr_sf = -1;
-        if (dmr_slot_type_get(bits, &cc, &dt) < 0)
+        e = dmr_slot_type_get(bits, &cc, &dt);
+        /*
+         * Auto: data bursts in a row, each with a sound slot type and the
+         * same colour code, are DMR even without a call (a repeater
+         * sending only idle bursts and CSBKs).
+         */
+        if (e >= 0 && e <= 1 && (dmr_idle_run == 0 || cc == dmr_idle_cc))
+            dmr_idle_run++;
+        else
+            dmr_idle_run = (e >= 0 && e <= 1);
+        dmr_idle_cc = cc;
+        if (e < 0)
             return 0;
         dmr_d_cc = cc;
         if (!dmr_cc_ok(status, cc)) {
@@ -2172,6 +2190,10 @@ static void pull_dmr(rtxStatus_t *status)
                 int want = dmr_sf < 0 || dmr_sf == 5;
 
                 r = dmr_burst(status, dmr_db + DMR_LEAD, sync);
+                if (sync == DMR_SYNC_NONE || dmr_sync_is_voice(sync))
+                    dmr_idle_run = 0;
+                else if (auto_on && dmr_idle_run > 0)
+                    auto_hint = 1;  /* FM waits */
                 if (sync != DMR_SYNC_NONE)
                     dmr_miss = 0;
                 else if (want)
@@ -2901,6 +2923,9 @@ static int auto_confirmed(const rtxStatus_t *status)
     if (kind == DV_KIND_DSTAR)
         return (status->dv_synced && status->dv_rx[0] != '\0') ||
                (ds_in_voice && ds_fr > 21u && ds_missed == 0);
+    /* DMR without a call: a repeater's idle bursts and CSBKs */
+    if (kind == DV_KIND_DMR && dmr_idle_run >= DMR_IDLE_RUN)
+        return 1;
     if (!locked && !status->dv_synced)
         return 0;
     if (kind == DV_KIND_DMR)

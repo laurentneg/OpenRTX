@@ -363,12 +363,37 @@ TEST_CASE("Auto finds DMR with the two clocks 0.1 % apart", "[dv][auto][dmr]")
     }
 }
 
-TEST_CASE("Auto takes no DMR on idle slots alone", "[dv][auto][dmr]")
+/*
+ * A repeater with no call sends idle bursts (and CSBKs) on both slots,
+ * a data sync and a slot type in each: that is DMR too, which Auto
+ * showed as FM.
+ */
+TEST_CASE("Auto finds a DMR repeater sending idle bursts only",
+          "[dv][auto][dmr]")
 {
-    std::vector<int16_t> x = dmr_stream(REPEATER_IDLE, 200, false, 0);
+    for (bool inv : { false, true }) {
+        std::vector<int16_t> x = dmr_stream(REPEATER_IDLE, 100, false, 0);
 
-    REQUIRE(auto_finds_dmr(x, 0) < 0);
-    x = dmr_stream(HOTSPOT_FILL, 200, false, 0);
+        if (inv)
+            for (auto &v : x)
+                v = (int16_t) -v;
+        for (size_t skip : { (size_t) 0, (size_t) 7777 }) {
+            long long t = auto_finds_dmr(x, skip);
+
+            INFO((inv ? "inverted" : "normal") << ", from sample " << skip
+                 << ": found after " << t << " ms");
+            REQUIRE(t >= 0);
+            REQUIRE(t < 1000);
+        }
+    }
+}
+
+TEST_CASE("Auto takes no DMR on a hotspot's fill or on noise",
+          "[dv][auto][dmr]")
+{
+    /* The fill burst has no sync: a hotspot without a call is no DMR */
+    std::vector<int16_t> x = dmr_stream(HOTSPOT_FILL, 200, false, 0);
+
     REQUIRE(auto_finds_dmr(x, 0) < 0);
 
     /* A minute of noise on an open squelch */
