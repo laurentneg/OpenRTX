@@ -16,7 +16,7 @@ Load `c62-workflow` too. Branch `c62_full_modes` (it merges the former
 | 2 | Compact header (Settings > Display > Header) | Flashed |
 | 3 | Dual watch: orange PTT side, green RX side, A/B square | Flashed |
 | 4 | Caller card + "last heard" line | Flashed, not tested on the air |
-| 5 | Contacts database (13,032 + 96 edits journal) | Flashed; database not imported on the radio |
+| 5 | Contacts database (9,308 + 96 edits journal) | Flashed; database not imported on the radio |
 | 6 | Named identities (8) | Flashed |
 | 7 | Modern style (`ui_theme.c`); Classic removed 14 Dec | Flashed |
 | 15-16 | Spectrum keys reworked (df99ed93), memory spectrum | 7cb024f7 flashed 11 Dec, validated |

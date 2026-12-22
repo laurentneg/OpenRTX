@@ -155,7 +155,7 @@ frequency is set in *Settings > Radio > Tone Burst*: 1750 Hz (default),
 | Entry | Contents |
 |---|---|
 | Banks | "All channels" then up to 10 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks |
-| Channels | The 64 channels. Enter loads, edit, P2 deletes. Digits jump to a channel number |
+| Channels | The 512 memory channels. Enter loads, edit, P2 deletes. Digits jump to a channel number |
 
 On a memory channel, **Up / Down** (and the knob) go to the next channel
 there is, skipping empty slots and wrapping from the last to the first;
@@ -412,7 +412,7 @@ signal has been gone 2 s.
 
 ## 6. Contacts
 
-Menu > Contacts. The database holds up to 13,032 contacts imported from a
+Menu > Contacts. The database holds up to 9,308 contacts imported from a
 computer, plus up to 96 changes made on the radio (added, edited or deleted
 entries, kept in a journal that survives reboots and re-imports done with
 `--keep-journal`).
@@ -582,6 +582,9 @@ Esc leaves an app.
   `Banks` separated by `;`):
   `scripts/c62_chirp.py export|import`, with `--from` to keep the rest of
   the dump.
+- 512 memory channels: CHIRP shows locations 1 to 512, and C62 Studio
+  and the CSV tools read and write all of them. A radio on an older
+  firmware keeps only channels 1 to 64.
 
 ## 12. Console
 
