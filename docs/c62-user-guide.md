@@ -15,12 +15,12 @@ every operating mode. Build and flash steps are in
 | FM (wide / narrow) | yes | yes | Working |
 | AM (airband) | yes | no | Working; *muffled audio on strong stations under diagnosis* |
 | USB / LSB | yes | no | Validated 8 Dec |
-| D-STAR | yes | yes | Working with an MMDVM hotspot; *some cut-outs open* |
+| D-STAR | yes | yes | Working with an MMDVM hotspot; clean end of call since 20 Dec |
 | NXDN 6.25 kHz (4800 bit/s) | yes | yes | Validated |
 | NXDN 12.5 kHz (9600 bit/s EHR) | yes | yes | Validated 8 Dec; *to be improved* |
-| dPMR | yes | yes | Untested |
-| C4FM (YSF) | yes | yes | DN working; repeater RX works on a strong enough signal; *VW/V1 without audio on OpenWebRX* |
-| DMR Tier I/II (direct) | yes | yes | *Not working in the current build* |
+| dPMR | yes | yes | TX rewritten after ETSI TS 102 658 (16 Dec); *RX still on the older format*; untested on the air |
+| C4FM (YSF) | yes | yes | Working; end of call confirmed on the air 22 Dec; repeater RX works on a strong enough signal. V/D1 needs a patched OpenWebRX (section 5) |
+| DMR Tier I/II (direct) | yes | yes | Working in simplex and with a hotspot, TS1 and TS2 decoded by OpenWebRX (22 Dec); *no transmission through a repeater* |
 | P25 Phase 1 | yes | yes | RX working; TX deviation fixed 14 Dec, to be confirmed on the air |
 | M17 | yes | yes | Working (frozen) |
 | TETRA (TMO and DMO) | yes | no | Working (frozen) |
@@ -72,6 +72,10 @@ TX. All colours are in `openrtx/src/ui/default/ui_theme.c`.
 A label that does not fit first switches to a smaller font (down to 8 pt),
 then scrolls one character every 350 ms with a pause at each end.
 
+With *Ch Display* on Label + frequency (+ number), the label is the large
+line and the frequency a small one. In a compact dual watch panel the
+number and the frequency share the top line and the label fills the panel.
+
 ### Dual watch
 
 *Settings > Radio > Dual Watch* has three values:
@@ -81,7 +85,8 @@ then scrolls one character every 350 ms with a pause at each end.
   that has the focus; `*` moves the focus and the receiver.
 - **Recv**: both VFOs shown, the receiver alternates between A and B.
 
-With Disp or Recv the screen shows two panels, A and B.
+With Disp or Recv the screen shows two panels, A and B. Each side comes back
+after a power cycle as it was, on its VFO or its memory channel.
 
 - The **PTT side** (the one you edit and transmit on) has a 3-pixel orange
   bar on the left and an orange letter. `*` moves the focus.
@@ -136,6 +141,11 @@ focused side.
 Mode cycle (key 5): FM → AM → USB → LSB → D-STAR → NXDN → dPMR → C4FM →
 DMR → M17 → TETRA → Auto → FM.
 
+**Channel plans** (5 held, focus on a VFO): a list to put the VFO on the
+channels of Marine VHF, PMR446 or CB, or Off for free tuning. Up/Down and
+the keypad then choose a channel of the plan, and the scan goes through
+its channels.
+
 **PTT + MONI in FM** sends the repeater tone burst while MONI is held. The
 frequency is set in *Settings > Radio > Tone Burst*: 1750 Hz (default),
 2100, 1000 or 1450 Hz.
@@ -173,21 +183,31 @@ spectrum, dual watch *Recv* or in the menus.
 | Settings | Display, Radio, FM, Digital, M17, Accessibility, Default Settings |
 | Spectrum | Spectrum analyser (section 8) |
 | Scan | Start scan and scan settings (section 9) |
-| Apps | Sonde M20, KISS TNC (section 10) |
+| Apps | PC link and the apps installed on the radio (section 10) |
 | Info, About | Battery, RSSI, heap, band, hardware version |
 
 **Settings > Radio**: Offset, Direction, Step, Dual Watch (OFF / Disp /
 Recv), DW Hold,
 Extended RX (wider receive coverage; when on, frequency stepping jumps
 the 620-840 MHz gap), Tone Burst, Spectrum Cols, Spectrum Jump, Spec.
-View (Spectrum / Waterfall / Both).
+View (Spectrum / Waterfall / Both), and for the transmitter, all at 0 by
+default (the level and frequency the radio always had):
+
+- **TX Freq Corr**: -1250 to +1250 Hz by 10 Hz (100 Hz on a long press),
+  every mode. It moves the transmitter only, to match a hotspot that is off
+  frequency; reception and the repeater offset do not change.
+- **Mic Gain FM**: -6 to +6 dB, FM only.
+- **Mic Gain Dig**: -12 to +12 dB, every digital voice mode, M17 included.
+  It comes after the automatic microphone level and is limited softly:
+  louder, never clipped. A receiver with its own automatic gain, another
+  C62 for one, hides most of the difference.
 
 **Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Narrow 12.5 /
 Wide 25 kHz).
 
 **Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
 (RAN, Identity, Dst), dPMR (Identity, Called), C4FM (DG RX, DG TX, Dest,
-Dev, DT), DMR (Moni CC, Moni TG, RX slot, the channel's CC, TS, TG and RX
+Dev, DT), DMR (Moni CC, Moni TG, Moni TS, the channel's CC, TS, TG and RX
 list, Contacts, RX lists), TETRA
 (groups and their labels, lists, AFC), P25 (Follow calls, Encrypted
 Show/Hide, Talkgroups All/Listed; OK turns a value over; then the NAC and
@@ -205,6 +225,9 @@ list), **Skip scan** (Yes / No), and Save.
 Text entry: the cursor starts after the last character. A key appends,
 P2 deletes one character. Frequencies: Enter accepts the digits typed so
 far and fills the missing zeros.
+
+DMR, P25 and dPMR each keep their own talkgroup (or called ID) in a
+channel or a VFO: changing the mode brings back the one of the new mode.
 
 Numbers (IDs, talkgroups, colour codes, C4FM DG-IDs, NXDN RAN, P25 NAC,
 M17 CAN, TETRA ISSI and GSSIs),
@@ -252,6 +275,10 @@ from the identity. Through an MMDVM hotspot:
 Receive: header, late entry on the data sync, slow-data text message,
 end-of-call pattern. RX polarity is detected by itself.
 
+Transmit: after PTT is released the call goes on to the end of its
+superframe, in silence (up to 400 ms), then sends its end pattern three
+times.
+
 ### NXDN
 
 Fields: RAN, Dst (group), BW (6.25 / 12.5 kHz), Identity. The source ID
@@ -270,13 +297,14 @@ Fields: DG RX, DG TX, Dest, Dev (W/N, TX deviation only), DT (data type).
 |---|---|---|
 | V/D1 (DN-like half rate, AMBE+2) | yes (OpenWebRX does not play V/D1: digiham bug) | yes |
 | DN | yes | yes |
-| VW (voice full rate, IMBE) | yes (new, to be checked) | yes |
+| VW (voice full rate, IMBE) | yes | yes |
 | Data FR | no longer offered (no voice); a channel that holds it sends DN | no voice |
 
 Validated simplex with a Yaesu FT5D, narrow and wide. Repeater RX works
 when the signal is strong enough; the callsign is also read from the
 communication frames, so a late entry shows it (before that the card shows
-`DG-ID n` and "No callsign yet"). The quick menu key 2/3 sets RX and TX
+`DG-ID n` and "No callsign yet"). To hear V/D1 on OpenWebRX, build its
+digiham with `scripts/c62/openwebrx/digiham-ysf-vd1.patch`. The quick menu key 2/3 sets RX and TX
 DG-ID together.
 
 ### DMR (Tier I/II direct)
@@ -286,12 +314,11 @@ Settings > Digital > DMR:
 - The DMR ID is the identity's (Settings > Digital > Identities).
 - **Moni CC**: on = accept any colour code.
 - **Moni TG**: on = hear every talkgroup (default on).
-- **RX slot**: Both (default), TS1 or TS2. TS1 or TS2 hears only that
-  slot. Both hears both slots with Moni TG on; with Moni TG off, only the
-  channel's own timeslot (the one it transmits on). The slot is known from
+- **Moni TS**: off (default) = hear only the timeslot of the channel or the
+  VFO, the one it transmits on; on = hear both. The slot is known from
   a repeater's CACH (when its parity passes) or the direct mode TS1/TS2
   syncs. A simplex hotspot or a radio in plain direct mode sends no slot:
-  its calls pass whatever the slot setting.
+  its calls pass whatever the setting.
 - **Colour code**, **Timeslot**, **Talkgroup**: those of the channel in use,
   a VFO's too (the only place a VFO's colour code is set). Enter, then
   digits or Up/Down (the talkgroup steps through the contacts), Enter to
@@ -307,8 +334,10 @@ Channel fields: TG/ID (Up/Down picks from contacts, digits type an ID),
 Call (Group/Private), CC (default 1), TS (default 2, as an MMDVM simplex
 hotspot), RX list.
 
-The radio transmits with direct-mode syncs for the chosen timeslot and a
-continuous carrier (like MMDVM_HS in DMO). With Moni CC off only the
+The radio transmits a continuous carrier (like MMDVM_HS in DMO): it covers
+both slots, so it is not for use through a repeater. TS2, the default,
+uses the mobile (MS) syncs a simplex hotspot expects; TS1 uses direct-mode
+syncs with a repeater sync now and then, and a simplex hotspot ignores it. With Moni CC off only the
 channel's colour code is heard. With Moni TG off you only hear the channel
 TG, the TGs of its RX list, and private calls to your ID; a call joined
 late stays silent until its link control names it. A call the filter drops
@@ -317,8 +346,9 @@ scan.
 
 ### dPMR
 
-Fields: Called ID, Identity (the own ID comes from the identity). Built and
-present, not tested on the air yet.
+Fields: Called ID, Identity (the own ID comes from the identity). The
+transmitter follows ETSI TS 102 658; the receiver still expects the older
+format, so two C62 do not hear each other. Not tested on the air yet.
 
 ### M17
 
@@ -361,7 +391,7 @@ screens name the mode "P25 NAC293 TG1234" (no NAC when it is the default).
 ### Auto
 
 Receive-only scanner of modes on one frequency: D-STAR, NXDN 6.25, C4FM,
-DMR and FM run on the same samples. The first mode with a confirmed call
+DMR, M17 and FM run on the same samples. The first mode with a confirmed call
 takes over until 300 ms after the end of the call. DMR is confirmed by its
 link control, or on a weak signal by three voice syncs 360 ms apart; the
 DMR mode's receiver then takes the call (every CC, TG and slot) until the
@@ -374,7 +404,10 @@ signal has been gone 2 s.
   C4FM DG-ID, DMR CC/TS/TG or the caller of a private call).
 - **PTT** transmits in the detected mode with those settings. With nothing
   detected, PTT is refused with a beep.
-- RAN, DG-ID and DMR slot filters are ignored. NXDN 12.5, M17, dPMR, P25
+- M17 is found by its syncs, then received by the M17 mode whatever the
+  CAN; PTT answers on the module heard. *Open: M17 reported silent in Auto
+  on the air.*
+- RAN, DG-ID and DMR slot filters are ignored. NXDN 12.5, dPMR, P25
   and TETRA are not part of Auto.
 
 ## 6. Contacts
@@ -434,10 +467,20 @@ marked *Skip scan* left out), centred and cyclic.
 | 7 / 9 | Finer / wider step (VFO only) |
 | 2 / 8 | Vertical range 80 / 60 / 40 / 20 dB |
 | # | **Freeze (HOLD)** and listen to the centre column, in the mode of the starting VFO or channel (AM, USB, LSB, otherwise FM); press again to resume the sweep |
+| * | Set the **squelch bar**: Up/Down or 1/3 by 1 dB, 2/8 by 5 dB, `#` removes it, `*`, Enter or Esc when done (closes by itself after 6 s). Held: bar on / off |
 | 0 | View: spectrum bars, waterfall, or both (bars above the waterfall); kept like *Spec. View* in Settings > Radio |
 
 The bottom line shows the step, the column count (x19…x159) and SCAN/HOLD
 (HOLD AM / USB / LSB when listening in those modes).
+
+**Squelch bar.** A dotted orange line, in dBm. A column that rises over it
+stops the sweep and is listened to in its own mode (in a memory spectrum,
+the channel's; digital ones through the Auto receiver, without RAN, CC or
+talkgroup filter; TETRA in FM) until its level stays 3 dB under the bar for
+2 s. Its frequency or channel name shows in magenta. Enter keeps it; `#`
+goes on and ignores that column until it falls under the bar again (for a
+carrier that never stops). The first and last frequencies of the sweep are
+printed above the plot.
 
 **Waterfall.** One line per complete sweep, newest at the top. The
 colour is the signal strength alone, on a fixed scale from -130 dBm
@@ -500,25 +543,22 @@ floor + 6 dB) so weak digital signals still stop the scan.
 
 ## 10. Apps (Menu > Apps)
 
-### Sonde M20
+**PC link** is part of the firmware: CHIRP, C62 Studio and the scripts talk
+to the radio on the programming cable while it is open.
 
-Receives Meteomodem M20 radiosondes (decoder from the UV-K1/K5 firmware by
-F4HWN). Shows ID, position, altitude, vertical and horizontal speed,
-heading, temperature and humidity.
+The other apps are small programs kept apart from the firmware, up to 8 of
+them. Build them with `scripts/c62/build_apps.sh`, then install the `.capp`
+files from the *Apps* tab of C62 Studio or with `scripts/c62/c62_apps.py`,
+the radio in PC link. No reboot, and a firmware flash keeps them. Details
+and how to write one: `apps/README.md`.
 
-- Up / Down: ±5 kHz. 4: re-centre. 6: serial output on the programming
-  cable (115200 baud, same 29-byte frame as the K5 app; the console is
-  muted meanwhile). Esc: leave.
+| App | Use |
+|---|---|
+| **Sonde M20** | Meteomodem M20 radiosondes (decoder from the UV-K1/K5 firmware by F4HWN): ID, position, altitude, speeds, heading, temperature, humidity. Up / Down: 5 kHz; 4: re-centre; 6: serial output on the cable |
+| **KISS TNC** | 1200 baud AFSK packet TNC (from the UV-K1/K5 app by F4WAT and F4HWN) over the cable, for APRSdroid or any KISS client. **The PTT key does nothing** while it runs; only AX.25 frames from the host are sent. 2: test frame to the host; 3: receive only; 4: baud rate |
+| **POCSAG** | Text pages at 512, 1200 and 2400 baud at the same time. Up / Down: scroll and browse; 0: delete the page (held: all) |
 
-### KISS TNC
-
-1200 baud AFSK packet TNC (from the UV-K1/K5 app by F4WAT and F4HWN) over
-the programming cable at 115200 baud, for APRSdroid or any KISS client.
-While the app runs, the cable line used for PTT becomes the serial input:
-**the PTT key does nothing** until you leave. Only AX.25 frames from the
-host are transmitted (DCD, p-persistence, TXDELAY apply).
-
-- 2: send a test frame to the host. 3: receive only. Esc: leave.
+Esc leaves an app.
 
 ## 11. Storage, codeplug and backup
 

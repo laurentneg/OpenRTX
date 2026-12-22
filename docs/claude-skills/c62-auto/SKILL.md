@@ -13,7 +13,8 @@ Load `c62-workflow` too.
 |---|---|---|
 | 8 Dec 2026 (13) | `2d6c1781` | **Validated / frozen** |
 | 9 Dec 2026 (1) | af45f0e3 | Unfrozen at Laurent's request for: FM opens after 500 ms without digital sync, last mode remembered, detected settings kept, PTT in the detected mode, save to channel. Flashed. Re-freeze after his tests |
-| — | — | NXDN 12.5, M17, dPMR not in Auto (Laurent to decide for NXDN 12.5) |
+| 20 Dec 2026 | 05f9ee61 | M17 found and handed to the M17 receiver; reported silent on the air: **open** |
+| — | — | NXDN 12.5, dPMR not in Auto (Laurent to decide for NXDN 12.5) |
 
 ## Files
 

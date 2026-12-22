@@ -17,6 +17,7 @@ direct mode, dsd-fme `-fs`.
 | 11 Dec 2026 | Whole mode (ui-refonte 7cb024f7) | **Not working** per Laurent |
 | 12 Dec 2026 | RX stuck on wrong TS (keep=1 slot) | **Fix**: skip rejected slot + keep full 60 ms frame |
 | 12 Dec 2026 | RX replaced by the Super62 receiver (Laurent, 5af9c24d) | **Working on the air** per Laurent |
+| 22 Dec 2026 | TX TS1 (b921cbc3) and TS2 with MS syncs (ff29263e) | **OK on OpenWebRX** per Laurent |
 | 13 Dec 2026 | Speech on mbevocoder (32b2cb9d), RX list + contact names (1fcd47c6) | Built, to test on the air |
 
 ## Files
@@ -35,8 +36,8 @@ Receive (since 12 Dec, from `~/Super62`):
 - `openrtx/src/rtx/OpMode_DMR.cpp`: runs the receiver, writes
   `dv_rx` ("src > TGdst" with contact names) for the caller card; on PTT
   it hands over to `dv_io` (`enterDvTx`), the transmitter below.
-- Filters: `Settings dmrSlotFilter` (both by default: the card shows the
-  slot heard), CC of the channel unless Moni CC, talkgroups of the RX
+- Filters: Moni TS, `settings.dmrSlotFilter` (3 = both slots, anything
+  else = the channel's), CC of the channel unless Moni CC, talkgroups of the RX
   list and own ID unless Moni TG (`dmrStatus_setTalkgroups`).
 
 Transmit, and Auto's detection (unchanged):
@@ -71,8 +72,9 @@ Transmit, and Auto's detection (unchanged):
 
 ## Pitfalls
 
-- An MS sync has no slot: the AnyTone showed TS2 always. TX uses direct
-  TS1/TS2 syncs.
+- An MS sync has no slot: the AnyTone showed TS2 always. TX uses MS syncs
+  on TS2 (digiham knows no direct-mode sync) and direct TS1 syncs with one
+  BS sync in four on TS1. Never an MS sync on TS1.
 - Rejecting a wrong-slot sync must skip that 30 ms burst and keep a full
   60 ms frame in the dibit buffer. A one-slot keep window left RX stuck
   on the idle/filler slot and never locked the wanted TS.

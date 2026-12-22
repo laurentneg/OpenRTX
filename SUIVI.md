@@ -1917,11 +1917,396 @@ les deux VFO mais l'écran (fréquence / canal) restait celui de l'ancien
 VFO ; l'écran et le mode de saisie suivent maintenant le VFO affiché.
 Vérifié dans l'émulateur. Non flashé.
 
-**20/12, mode canal : label en gros, fréquence en petit.** Demande de
-Laurent (19/12) : inverser label et fréquence. Avec Ch Display
-Label+Freq(+Num), le label est la grande ligne et la fréquence une petite
-ligne dessous, en single watch et dans les deux panneaux du dual watch
-(compact ou non). Un label trop large rétrécit jusqu'à 8 pt puis défile.
-En panneau compact le numéro du canal reste sur la première ligne
-(ba2ee841). Vérifié dans l'émulateur (capture
-`c62/canal_label_gros_20261220.png`). Non flashé.
+## 2026-12-16 — VFO A/B inversés après un flash, affichage du scan
+
+VFO inversés : la sauvegarde (périodique et à l'arrêt) écrivait
+`state.channel` comme VFO A et `dw_channel` comme VFO B, alors que
+`state.channel` contient B quand le récepteur est sur B (dual watch,
+mode Disp avec focus B, ou VFO 2 en single watch). Au démarrage la radio
+repart toujours sur A : les deux VFO revenaient échangés. Correctif
+`vfo_store_get()` (core/vfo_store.c), test hôte « VFO Store Test ».
+Scan : Marine/PMR446/CB n'affichent plus 1x/2x mais « Scanning » et la
+barre de progression.
+Image flash_tp_20261216-1430, non flashée.
+
+## 2026-12-16 — Émission D-STAR, dPMR et C4FM vers le hotspot
+
+Retours de Laurent (MMDVM + dsd-fme) : fin D-STAR bruitée, dPMR en
+« CRC ERR » puis plus de synchro, C4FM avec beaucoup de FICH/DCH en
+erreur. Branche `fix/hotspot-dstar-dpmr-ysf` (worktree
+`~/OpenRTX-dstar-dpmr-ysf`).
+
+- D-STAR : notre motif de fin était bon, mais dsd-fme lit toujours 21
+  trames après une synchro sans chercher la fin : en relâchant le PTT au
+  milieu d'une supertrame, il décodait la fin et le silence comme des
+  données lentes (« pO O … »). L'appel finit maintenant sur une
+  supertrame complète (jusqu'à ~400 ms de plus après le PTT), puis la
+  fin. Le motif de fin reste à ≤1 erreur pour MMDVM.
+- dPMR : l'émetteur était un format maison (FS1 faux, pas de CCH, ni code
+  couleur, ni embrouilleur, ni Hamming ; 1 trame vocale par 40 ms).
+  Réécrit selon ETSI TS 102 658 : en-tête (préambule, FS1, HI0/HI1 en
+  CRC8, code couleur), supertrames FS2/CC + CCH (CRC7, FN 0..3, ID
+  appelé puis propre) + 4 trames AMBE+2, fin FS3 + END0/END1 ; IDs
+  traduits par l'annexe A ; code couleur tiré de la fréquence. Modulateur
+  4FSK 8 kHz de NXDN avec l'impulsion racine de cosinus surélevé 0.2 du
+  § 14.2.2.2 (et non celle de NXDN). Le récepteur dPMR n'a pas changé
+  (toujours l'ancien format) : à reprendre.
+- C4FM : impulsion NXDN (RRC × sinc) remplacée par la RRC 0.2 de MMDVM ;
+  le choix large/étroit réinitialisait le modulateur et effaçait
+  l'impulsion et la pré-compensation du passe-haut 40 Hz.
+- Test hôte « DV Transmit Test » (tests/unit/dv_tx.cpp) : chaîne
+  d'émission → passe-haut 40 Hz → récepteurs de référence (D-STAR à la
+  dsd-fme / MMDVM, dPMR à la dsd-fme / DSDcc, C4FM en RRC). Échouait
+  avant chaque correctif (D-STAR fin après 18 trames au lieu de 20 ;
+  C4FM œil 0,43 ; dPMR œil 0,42 avec l'impulsion NXDN), passe après.
+  39/39 tests hôtes OK.
+- Image flash_tp_20261216-1638_dvtx (MBE, dump OFF), non flashée. FLASH 852368 (81 %), RAM 201512 (77 %).
+
+## 2026-12-16 — Émission bloquée (LED rouge), correction de fréquence TX
+
+Laurent : en NXDN la radio est restée en émission, LED rouge allumée, le
+PTT ne faisait plus rien, il a fallu l'éteindre. Il veut aussi corriger
+la fréquence d'émission (hotspot décalé), distincte du décalage relais.
+Branche `fix/nxdn-txguard-txoffset` (worktree `~/OpenRTX-txguard`), base
+= image flash_tp_20261216-1657_all (8a2c1e42 + groupe par mode).
+
+- Cause : en double veille, au relâchement du PTT la configuration repasse
+  au côté réception. Si ce côté n'a pas la même vitesse NXDN (12,5 / 6,25
+  kHz), dv_io remettait le moteur à zéro pendant qu'il fermait l'appel :
+  la demande de fin était effacée, le moteur repartait sur un nouvel
+  appel que plus rien ne terminait. Corrigé : la vitesse n'est plus
+  changée pendant une émission, elle l'est au retour en réception.
+- Garde-fou : 2,5 s après le relâchement sans fin d'appel, la fin est
+  redemandée ; 1 s plus tard l'émetteur est coupé et la radio repasse en
+  réception (message `dv tx: no end ...` sur la console).
+- Test hôte « DV Transmit End Test » (tests/unit/dv_io_tx.cpp, dv_io +
+  dv_link réels, audio et horloge simulés) : NXDN 12,5→6,25 et 6,25→12,5
+  restaient en émission plus de 10 s avant le correctif ; flux de sortie
+  bloqué coupé à 3,5 s ; D-STAR, dPMR, C4FM, P25 finissent. 41/41 OK.
+- Settings > Radio > « TX Freq Corr » (es « Corr. TX ») : -1250 à +1250 Hz,
+  pas de 10 Hz (100 Hz en appui long), tous les modes. Seul l'émetteur
+  bouge (radio_C62.cpp) ; la réception, le contrôle de bande et les
+  protocoles (code canal dPMR, clés DMR) gardent la fréquence du canal.
+  Sauvegardé en fin de réglages (octet ajouté, 0 sur les anciennes
+  sauvegardes). Pour un hotspot à RXOffset 75 Hz : régler +70 ou +80 Hz
+  selon le sens de son erreur.
+- Image flash_tp_20261216-1931_nxdnfix_all (mêmes options
+  que 1657_all), non flashée. FLASH 853756 (81 %), RAM 201584 (77 %).
+
+- Flashée le 17/12 à 09:49 (cskburn --verify-all, md5 zephyr b6c9634a…, dsp aeadbc2d… conformes).
+
+**17/12, apps séparées (branche locale `c62-apps`).** Sonde M20 et
+KISS TNC sortent du firmware et deviennent des apps compilées à part
+(`apps/`, SDK `apps/sdk`, ABI `openrtx/include/apps/openrtx_app.h`).
+Place : la partition DSP passe de 1 Mo à 768 Ko (image DSP
+456 Ko, garde-fou au build), 8 emplacements de 32 Ko à 0x1C0000, app
+exécutée depuis 128 Ko de PSRAM à 0x303A0000 (psram_ap réduit à
+1664 Ko, 1053 Ko utilisés). Nouvelle app POCSAG (512/1200/2400 bauds
+en parallèle, BCH 2 bits, sortie série multimon-ng), test hôte
+`make -C apps test`. Installation depuis l'onglet Apps de C62 Studio
+ou `scripts/c62/c62_apps.py`, sans redémarrage. Firmware compilé
+(FLASH 815632 o). Pas testé sur le poste, non flashé.
+
+**17/12 12:15, image avec les apps flashée.** Branche locale
+`apps-tp-20261217` = fix/nxdn-txguard-txoffset (d0cb5d69, image flashée
+le matin) + les 3 commits du système d'apps. Image
+`flash_tp_20261217-1212_apps` (zephyr md5 1f863de6, DSP
+inchangé aeadbc2d), flashée avec cskburn --verify-all, md5 OK. Les apps
+(.capp dans le même dossier) restent à installer en liaison PC.
+
+**20/12, lot de retours du 18-19/12 (branche locale `fixes-20261220`,
+depuis `apps-tp-20261217` ce7fdfb9, l'image sur le poste).**
+- DMR : « RX slot » (Both/TS1/TS2) imposait le slot reçu à tous les
+  canaux. Il devient « Moni TS » On/Off : Off reçoit le TS du canal ou du
+  VFO (celui de l'émission), On les deux. Les anciennes valeurs se lisent
+  Off. L'émission DMR reste une porteuse continue avec le remplissage
+  MMDVM dans l'autre slot (simplex/hotspot) : elle couvre l'autre TS d'un
+  relais. Un vrai mode relais (salves de 30 ms calées sur le relais, sync
+  MS) n'existe pas encore.
+- Analyseur de spectre : les deux analyses vérifiées. Vrai :
+  radio_enableRx() à chaque bin (commutateurs, filtre, 5 ms d'attente +
+  5 ms de stabilisation). Faux ou marginal : la latence d'ordonnanceur
+  entre deux appels (la tâche RTX rappelle spectrum_hop() aussitôt), le
+  tick Zephyr (100 µs). Fait : radio_tuneRxFast() (REG_38/39 + RX enable
+  seulement), enableRx complet au premier bin de chaque balayage et après
+  hold/centre, RSSI lu 3 ms après le saut, 8 bins par appel. Filtre FI
+  inchangé (les niveaux resteraient comparables au S-mètre).
+- Dual watch : le VFO B sur un canal revient sur son canal au démarrage
+  (settings.dwMem/dwMemIndex ajoutés en fin de settings).
+- Saisie d'un numéro de canal : Esc ferme la bulle, sans basculer
+  canal/fréquence.
+- Canal mémoire : label en grand (rétréci puis défilant), fréquence en
+  8 pt ; en dual watch compact, numéro + fréquence sur la ligne du haut.
+- M17 : l'indicatif de l'appelant reste affiché (avant, la source LSF du
+  lien remplaçait l'indicatif étendu une fois sur deux) ; « via » montre
+  le lien. Mode Auto : M17 trouvé par ses syncs (démodulateur C4FM à
+  8 kHz, deux syncs à 192 symboles) puis reçu par le mode M17, comme DMR.
+- Tests hôte : DV Auto (M17 trouvé, DMR jamais pris pour M17), VFO store.
+- 11:03, image unique avec tout : M17 remplacé par la version de la branche
+  `fix/m17-auto-callsign` (d71517fd, 75b84548 : en Auto tout CAN/dst est
+  entendu, PTT après un appel M17 répond en M17, l'appelant d'un appel
+  relayé reste affiché), Esc en dual watch depuis l'écran canal (93f425ec),
+  test DMR répéteur (da07961e). Bins
+  `flash_tp_20261220-1103_all` (zephyr md5 5783dc09), pas
+  flashés, remplacés par `flash_tp_20261220-1111_all_tp`, flashés le
+  20/12 vers 15:47, md5 vérifié.
+
+**20/12 16:12, spectre à trous.** Retour de Laurent sur l'image flashée : le
+spectre rapide laisse des trous réguliers (124.350 MHz, 12,5 kHz, x79 : deux
+bins sur quatre vides, barres et waterfall). Cause probable : après le
+retune rapide, la mesure RSSI du BK4819 n'est pas toujours sortie au bout
+de 3 ms et le registre lit sous le plancher. Correctif 9e8508ce : un RSSI
+sous -130 dBm est relu toutes les 500 µs, 6 ms de plus au pire. Bins
+`flash_tp_20261220-1612_spectrum` (zephyr md5 5a959afb), pas
+flashés.
+
+## 2026-12-20 — D-STAR, artefacts audio en fin d'émission
+
+Laurent : en D-STAR, au relâchement du PTT, la fin de l'émission porte des
+artefacts audio ; pas dans les autres modes. Cause : depuis le 16/12,
+l'appel D-STAR se termine sur une supertrame complète (jusqu'à 400 ms
+après le PTT), et pendant ce temps l'encodeur D-STAR continuait à coder
+le micro (clic du PTT, bruits de manipulation) : c'était envoyé comme de
+la voix. Les autres modes (YSF, NXDN, DMR, P25) n'encodent plus rien une
+fois la fin demandée. Correctif : `dstar_prime_one()` s'arrête aussi à
+la fin ; les trames déjà en file partent, puis la trame de silence
+D-STAR standard (9E 8D 32 88 26 1A 3F 61 E8). Test hôte « D-STAR Tail
+Test » (tests/unit/dstar_tail.cpp, codec qui marque chaque trame du
+numéro de la trame micro) : avant, des trames micro d'après le
+relâchement passaient à l'antenne ; après, aucune. Branche
+`fix/dstar-tail-20261220` (worktree `~/OpenRTX-dstar-tail`, partie de
+fixes-20261220 bd1371d1).
+
+## 2026-12-20 soir — Fin D-STAR/C4FM sur OpenWebRX, niveau micro numérique
+
+Laurent (image 1850) : sur OpenWebRX, erreurs et artefacts audio après
+chaque émission D-STAR et C4FM, « le poste continue d'émettre un truc » ;
+en numérique, la voix émise paraît faible.
+
+- D-STAR : digiham (le décodeur D-STAR d'OpenWebRX) ne cherche le motif
+  de fin qu'à l'endroit des données lentes d'une trame (72 bits après le
+  début de la tranche suivante). Notre motif unique, juste après la
+  dernière trame, tombe avant : digiham continuait à jouer le bruit
+  comme de la voix jusqu'à quatre supertrames (> 1 s) après la fin. Le
+  modem MMDVM envoie le motif trois fois ; on fait pareil. Test « D-STAR
+  Tail Test » : modèle de digiham, 43 trames de bruit jouées avant,
+  aucune après (seule la tranche du motif, 20 ms).
+- C4FM : digiham rejoue les trames suivantes comme voix tant qu'il n'a
+  pas décodé une trame de fin (TC), jusqu'à 12 trames. Deux trames TC au
+  lieu d'une (robustesse, cause non prouvée sur PC : notre TC se décode
+  bien au banc).
+- Niveau micro : les encodeurs prenaient le micro brut (D-STAR seul
+  +6 dB). Nouveau `core/mic_agc.c` dans dv_io pour tous les modes
+  numériques (D-STAR, C4FM, NXDN, dPMR, DMR, P25 ; pas M17) : crêtes de
+  parole vers −3 dBFS, baisse immédiate, hausse 10 dB/s pendant la
+  parole, −12 à +24 dB, maintien pendant les pauses, limiteur doux
+  au-dessus de 24000. Gain D-STAR propre ramené à 0 dB. La ligne console
+  `dv tx: mic peak …` donne aussi le gain. Test « Mic AGC Test ».
+- Branche `fix/dv-tail-level-20261220` (worktree `~/OpenRTX-dv-tail2`,
+  partie de combined-20261220 e7f2eab2). 45/45 tests hôtes.
+
+**20/12 (soir), C4FM : V/D1 muet sur OpenWebRX, mode Data, bruit en DN.**
+Laurent (image 2103) : D-STAR bon, C4FM coupe bien à la fin, volume bon ;
+V/D1 sans audio sur OpenWebRX, mode Data inutile, DN avec un bruit de
+fond (« comme un parasite ») et une voix chevrotante, pas en VW.
+
+- DN : la table de blanchiment PN9 d'un bloc DN (`ysf_pn95`, ysf.c)
+  finissait par 1 1 1 1 1 0 0 0 au lieu de 1 1 1 1 0 0 0 1 (dsd-fme,
+  MMDVMHost 0xF1, le générateur lui-même). Le bit 100 porte le bit 46
+  des 49 paramètres (bit bas de b7, un coefficient spectral) : il
+  partait inversé dans chaque bloc DN depuis le 7/12. De C62 à C62 la
+  même table servait des deux côtés, d'où rien vu au banc. Corrigé
+  (e6477913). La réception DN d'un Yaesu en profite aussi.
+- Silence DN : n'appelle plus l'encodeur (zéros encodés depuis le côté
+  émission pendant que le fil encodeur tournait) ; trame de silence
+  AMBE+2 fixe (937891d6).
+- V/D1 : nos trames sont justes, OpenWebRX ne peut pas en jouer.
+  digiham (0.6, jketterl et luarvique) écrit `out[k / 4] = …` au lieu
+  de `|=` dans `decodeV1VoicePayload` : seuls 2 bits par octet restent,
+  aucune trame V/D1 ne se décode, quel que soit l'émetteur (Yaesu
+  compris). Le V/D1 marchait vers le FT5D (8/12). Pas de contournement
+  possible côté émission.
+- Banc PC `scripts/c62/ysf_audio_test.sh` (tests/unit/ysf_audio.cpp,
+  vrai vocodeur) : parole → dv_link au rythme radio → récepteur RRC →
+  lecture des blocs comme digiham. Avant : DN 0/400 blocs justes (bit
+  46 dans les 400) ; après : V/D1 400/400, DN 400/400, VW 399/400. Test
+  « YSF Frame Test » : bloc DN relu par la méthode digiham.
+- Mode Data FR retiré du choix (menu rapide, éditeur, saisie, C62
+  Studio) : V/D1 → DN → VW. Un canal qui garde Data est affiché et émis
+  en DN, l'octet n'est pas réécrit (codeplugs intacts).
+- Branche `fix/c4fm-vd1-dn-20261220` (worktree `~/OpenRTX-c4fm`, depuis
+  l'image 2103, 10f3d499). 45/45 tests hôtes, test_core.js OK. Image
+  `flash_tp_20261220-2144_c4fm`, non flashée.
+## 2026-12-20 nuit — Sensibilité micro (Settings > Radio > Mic Gain)
+
+Demande : un réglage de gain micro à l'émission ; le niveau actuel
+convient, la valeur par défaut doit le garder tel quel.
+
+- Échelle : −6 à +6 dB par pas de 1 dB, défaut 0 dB (affiché « 0 dB »,
+  « +3 dB »…), comme « TX Freq Corr » (Haut/Bas ou molette, maintien =
+  répétition). Champ `settings_t.micGain` ajouté en fin de structure
+  (queue C62, 20/32 octets) : les sauvegardes existantes lisent 0 =
+  comportement d'avant, une valeur hors plage compte pour 0 dB.
+- FM : le gain multiplie le micro (48 kHz) avant le BK4819, dans
+  csk6_codec.c, avec saturation à pleine échelle.
+- M17 : le gain multiplie le micro après le ×13 existant, avant Codec2
+  (audio_codec.c), avec saturation.
+- D-STAR, C4FM, NXDN, dPMR, DMR, P25 : un gain avant l'AGC serait annulé
+  par elle ; le gain déplace la cible de l'AGC (−3 dBFS à 0 dB, −9 dBFS à
+  −6 dB). Au-dessus de 0 dB les crêtes entrent dans le limiteur doux :
+  plus fort, plus compressé, jamais écrêté.
+- À 0 dB rien ne change, bit à bit (test « Mic Gain Test » : identité,
+  saturation sans repliement, AGC identique à 0 dB, −6 dB = 6 dB plus
+  bas). Branche `feat/micgain-20261220` (worktree `~/OpenRTX-micgain`,
+  partie de all-20261220-spectrum 8da790a3).
+
+## 2026-12-21 — Mic Gain FM et Mic Gain Dig
+
+Laurent (image 2149_allfix) : Mic Gain sans effet en C4FM, seulement en
+FM ; demande un deuxième réglage pour le numérique.
+
+- Cause, mesurée au banc PC avec le vrai vocodeur AMBE+2 (parole réelle,
+  micro à −20 dBFS crête) : le réglage déplaçait la cible de l'AGC. Avec
+  un micro calme l'AGC est déjà près de son plafond (+24 dB) et le
+  limiteur doux plie les crêtes : +3/+6 dB ne donnaient que +0,8/+1,2 dB
+  de niveau décodé (−6 dB donnait bien −3,6 dB). De plus un récepteur
+  qui a son propre gain automatique sur la voix décodée (le C62 lui-même
+  dans mbe_codec.c, sans doute aussi les décodeurs logiciels) rattrape
+  tout écart : −24,5 dBFS quel que soit le réglage.
+- Nouveau : deux réglages dans Settings > Radio. « Mic Gain FM »
+  (l'ancien champ micGain, −6..+6 dB, FM seule) et « Mic Gain Dig »
+  (micGainDig ajouté en fin, −12..+12 dB, tous les modes numériques,
+  M17 compris). En numérique le gain s'applique APRÈS l'AGC (cible
+  inchangée), puis un limiteur doux (genou 24000, jamais d'écrêtage) ;
+  en M17 après le ×13, avant Codec2. 0 dB = bit à bit comme avant.
+- Mesure (niveau décodé sans AGC de réception, par rapport à 0 dB) :
+  −12 dB → −12,0 ; −6 → −4,7 ; +3 → +2,4 ; +6 → +5,0 ; +9 → +7,5 ;
+  +12 → +9,3 dB.
+- Les commits Mic Gain avaient converti CMakeLists.txt, threads.c et les
+  tables de chaînes en fins de ligne LF : remis en CRLF.
+- Branche `feat/micgain-dig-20261221` (worktree `~/OpenRTX-micdig`),
+  partie de combined-all-20261220b 56fa8266 (image 2149_allfix, avec les
+  correctifs C4FM).
+
+## Spectre : barre de squelch (21/12)
+
+Demande de Laurent : une barre horizontale en pointillés, réglable ; tout
+pic qui la dépasse arrête le balayage et on écoute (dans le bon mode)
+jusqu'à la fin de la communication, puis le balayage reprend.
+
+- Touches dans le spectre : `*` court = régler la barre (Haut/Bas ou
+  1/3 ±1 dB, 2/8 ±5 dB, `#` la retire, `*`/OK/Esc terminé, fermeture
+  seule après 6 s) ; `*` long = barre affichée ou non. Niveau gardé dans
+  les réglages (settings.specSql, octet ajouté en fin, défaut −100 dBm).
+- Barre orange en pointillés sur l'échelle des barres (vue spectre et
+  vue mixte) ; pendant le réglage, tirets plus longs + niveau en dBm. En
+  bas : « x79 S-85 » ; « SQL » (ou « SQL AM », « SQL DMR »…) pendant un
+  arrêt sur la barre, « HOLD » pour `#`.
+- Arrêt : la colonne en magenta, sa fréquence (ou le nom du canal) en
+  haut en magenta. Fin de com = niveau 3 dB sous la barre pendant 2 s.
+  Une colonne pas revue dans les 600 ms après l'accord = faux pic, le
+  balayage repart tout de suite. `#` pendant l'arrêt = on repart et
+  cette colonne est ignorée jusqu'à ce qu'elle repasse sous la barre
+  (utile pour une porteuse continue, un canal de contrôle).
+  OK pendant l'arrêt = le VFO (ou le canal) passe sur ce qui est entendu.
+- Mode d'écoute : FM, AM, USB, LSB tels quels ; spectre VFO numérique =
+  le mode du VFO (ses réglages) ; spectre des canaux mémoire = mode de
+  chaque canal, le numérique D-STAR/NXDN/C4FM/DMR/M17 via le moniteur
+  Auto (pas de filtre RAN/CC/TG) ; dPMR, P25 dans leur mode ; TETRA en FM
+  (comme avant).
+- Le scan et le roaming, qui utilisent aussi le balayage, n'ont jamais
+  la barre (chaque départ l'efface).
+- Tests PC : spectrum_test (nouveaux cas squelch), 47/47 tests meson OK,
+  émulateur C62 (c62/spectre_squelch_20261221.png).
+- Branche `feat/spectrum-sql-20261221` (worktree `~/OpenRTX-specsql`),
+  partie de f604f05f (image 1327_tpchan).
+
+**21/12 (soir), largeur d'émission D-STAR / DMR, DMR muet sur OpenWebRX.**
+Laurent (image 1739_merged) : D-STAR et DMR sembleraient déborder de leur
+bande ; son D-STAR moins bon que NXDN / P25 ; DMR non décodé par
+OpenWebRX ; V/D1 C4FM toujours muet.
+
+- Banc PC : `dv_link` avec le vrai vocodeur, interpolateur 48 kHz, FM,
+  passe-haut 40 Hz, puis la vraie chaîne d'OpenWebRX (image Docker
+  slechev/openwebrxplus-softmbe : digiham 0.6.11, csdr 0.18.40).
+- Largeur calculée (99 % de la puissance) : D-STAR 5,0 kHz (±1200 Hz),
+  NXDN 6,25 4,1 kHz, DMR 7,5 kHz (4FSK idéal : 7,6), P25 8,0, C4FM 9,6.
+  Rien ne déborde dans les échantillons, le DMR n'est pas écrêté. Ces
+  valeurs supposent l'étalonnage 23000 = 2400 Hz (mot 0x582) ; la
+  déviation réelle à l'antenne n'a jamais été mesurée.
+- DMR muet, vraie cause : digiham ne connaît que les syncs BS et MS. La
+  C62 émettait les syncs direct-mode TS1 / TS2 depuis le 8/12 (14) : 0 s
+  d'audio au banc. Correctif : syncs MS sur TS2 (le défaut ; MMDVM_HS les
+  accepte, l'AnyTone les affiche TS2), 8,9 s d'audio sur 9. TS1 garde ses
+  syncs direct-mode (seules à dire TS1) : toujours muet sur OpenWebRX.
+- D-STAR : 0,1 % de bits faux en sortie du démodulateur d'OpenWebRX. Les
+  trames D-STAR reçues par cette chaîne, décodées par mbevocoder,
+  donnent PESQ 2,2 à 2,8 (DMR : 2,4 à 2,9) ; par le décodeur logiciel de
+  l'image (mbelib-neo 2.0.0), 1,3 à 1,6 (DMR : 1,7 à 2,1). La perte vient
+  donc surtout de ce décodeur, pas de l'émission. D-STAR non modifié.
+- V/D1 : confirmé, muet dans la vraie chaîne ; les mêmes dibits relus
+  avec `|=` redonnent la voix. Correctif d'une ligne à appliquer côté
+  OpenWebRX : `scripts/c62/openwebrx/digiham-ysf-vd1.patch`.
+- Test « DV Transmit Test » : syncs émises sur TS1, TS2 et canal jamais
+  réglé. 47/47 tests hôtes.
+
+**21/12 (nuit), DMR TS1 sur OpenWebRX et fin d'appel C4FM.**
+Laurent (image 2150_dmrsync, flashée) : D-STAR mieux, DMR bon en TS2 mais
+pas en TS1, V/D1 OK, artefacts en fin de transmission en C4FM seulement.
+
+- C4FM : la voix s'arrêtait net sur la trame de fin (au banc, dernier
+  échantillon décodé jusqu'à ±15000), alors que D-STAR, DMR et P25
+  finissent leur supertrame en silence. Une trame de silence (100 ms) est
+  émise avant les deux trames de fin : la voix décodée retombe à zéro.
+  Cause plausible, à confirmer à l'écoute.
+- DMR TS1 : digiham ne connaît pas les syncs direct-mode. En TS1, une sync
+  voix sur quatre est une sync de relais (BS), avec un en-tête et une fin
+  de plus, les numéros de slot devant les salves et des salves « idle »
+  sur TS2. Aucune sync MS ni TS2 : un hotspot simplex ignore toujours le
+  TS1. TS2 : échantillons identiques à 2150_dmrsync.
+- Banc : OpenWebRX joue tout l'appel TS1 ; la C62 le reçoit complet
+  (132 salves sur 132, slot 1). Pas vérifié : comment une autre radio
+  (AnyTone) prend ce mélange de syncs en TS1.
+- 47/47 tests hôtes.
+
+**22/12, fin d'appel C4FM : la vraie cause, vue à l'antenne.**
+Laurent (image 2246_ts1_c4fmfin) : DMR TS1 et TS2 bons, artefacts de fin en
+C4FM inchangés. Enregistrement IQ de la C62 sur 145,525 MHz (RTL-SDR,
+`~/c62/iq_c4fm_20261222/a.cu8`) : trois appels DN, un NXDN. OpenWebRX (au
+banc) joue jusqu'à une seconde de bruit après la fin des appels DN.
+
+- Les trois appels DN sont coupés en pleine trame, sans la trame de silence
+  ni les deux trames de fin. Seul un changement de mode coupe ainsi
+  l'émetteur : au relâchement du PTT, la double veille (focus sur l'autre
+  côté) et le mode Auto envoient aussitôt la configuration de réception, et
+  `rtx_task` l'appliquait pendant la fin d'appel. Elle attend maintenant la
+  fin de l'émission (`dv_io_ending`), pour tous les modes de dv_io.
+- Un appel DN et l'appel NXDN ont un trou de 150 ms (porteuse sans
+  modulation) juste avant la fin : le récepteur perd le calage des trames.
+  Cause la plus probable : l'écriture des réglages en flash, retenue par le
+  PTT seulement et faite dès le relâchement. `nvm_poll` attend maintenant
+  que l'émetteur soit éteint (`rtx_transmitting`), M17 et FM compris.
+- La trame de silence ajoutée le 21/12 reste (sans effet audible).
+- Déduit du code et du signal, à confirmer par un nouvel enregistrement.
+- 47/47 tests hôtes (« DV Transmit End Test » complété).
+- Confirmé le 22/12 à 11 h 20 avec l'image `flash_tp_20261222-1032_c4fmcut`,
+  double veille active (enregistrement `b_calls.cu8`) : les quatre appels DN
+  finissent par leurs deux trames de fin, plus aucun trou, en DN comme en
+  NXDN. Laurent n'entend plus d'artefact sur OpenWebRX.
+
+## 2026-12-22 — Tous les correctifs sur la base
+
+Les correctifs du 16 au 22/12 n'étaient que dans l'image combinée. Ils sont
+maintenant sur la base (branche `base-20261222`, partie de `c62_full_modes`
+da07961e), et les versions qui ajoutent un mode partent d'elle.
+
+- Repris un par un depuis `combined-20261220` 38159d5d : écart de code vérifié
+  contre cette branche, il ne reste que ce qui n'appartient pas à la base.
+- Label de canal et Moni TS : la version flashée remplace celle de la base
+  (ba2ee841). Moni TS vaut 3 (On) ; toute autre valeur se lit Off.
+- Groupe par mode : DMR, P25 et dPMR gardent chacun le leur dans le canal
+  (`core/chan_dst.c`). CHIRP et Studio font le même échange au changement de
+  mode : avant, le groupe DMR devenait le groupe P25.
+- CHIRP et Studio : Moni TS corrigé (Studio écrivait 1, que la radio lit
+  Off), ajout de TX Freq Corr, Mic Gain FM, Mic Gain Dig et de la barre de
+  squelch du spectre. CHIRP n'offre plus Data FR en C4FM.
