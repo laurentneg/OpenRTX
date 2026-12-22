@@ -1550,6 +1550,14 @@ dv_auto_test = executable('dv_auto_test',
                                      'cpp_args'     : linux_cpp_args + dv_auto_defs,
                                      'dependencies' : [catch2_dep, threads_dep]})
 
+# C62 memory channel area (tests/unit/c62_chan_area.cpp)
+c62_chan_area_test = executable('c62_chan_area_test',
+                                sources : ['platform/drivers/NVM/c62_chan_area.c',
+                                           'openrtx/src/core/crc.c',
+                                           'openrtx/src/core/dv_config.c',
+                                           'tests/unit/c62_chan_area.cpp'],
+                                kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Scan banks (tests/unit/scan_banks.cpp)
 scan_banks_test = executable('scan_banks_test',
                              sources : ['openrtx/src/core/scan_banks.c',
@@ -1672,6 +1680,7 @@ test('Frequency Limits Test', freq_limits_test)
 test('Channel Plans Test',    chan_plans_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
+test('C62 Channel Area Test', c62_chan_area_test)
 test('Sonde M20 Test',       sonde_m20_test)
 test('AFSK KISS Test',       afsk_kiss_test)
 test('Scan Test',            scan_fsm_test)
