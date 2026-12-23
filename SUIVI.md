@@ -2406,6 +2406,26 @@ Branche `c62_full_modes-rebase-20261223` : les 67 commits d'amont du 02/12 au
   dans le dernier commit de code.
 - Tests PC : 59/59. À valider sur le poste.
 
+## 2026-12-23 — Auto : P25 cherché sur le flux 48 kHz
+
+Retour de Laurent après le flash de la 1648 : P25 toujours pas détecté en
+Auto. Le correctif du 22/12 y était bien.
+
+- Reproduit sur PC avec un signal P25 passé par le bruit, le filtre FI et le
+  discriminateur : l'Auto ratait P25 sous environ 17 dB de rapport
+  signal/bruit, à partir d'environ 1 kHz d'écart de fréquence, et toujours en
+  simulcast (LSM). Le mode P25 recevait tous ces signaux.
+- L'Auto cherchait P25 dans un échantillon sur six, sans filtre. Il lit
+  maintenant le discriminateur à 48 kHz et y cherche P25 avec le démodulateur
+  du mode P25 (C4FM et LSM). Les autres modes reçoivent toujours un
+  échantillon sur six.
+- Double veille : le côté est gardé tant que l'Auto a passé la main au
+  récepteur P25.
+- Console en Auto : `dv auto: P25 NAC … level … DC …` à la détection ; chaque
+  seconde où l'Auto joue de la FM, `dv auto: P25 syncs N, NID ok N, …`.
+- Lequel de ces défauts jouait à l'antenne n'est pas établi. À valider sur le
+  poste, charge CPU de l'Auto comprise.
+
 ## 2026-12-24 — Puissance sur le poste et FM en 6,25 kHz
 
 Laurent : choisir sur le poste les niveaux de puissance de Studio (0,5 W

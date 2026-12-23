@@ -14,12 +14,15 @@ Load `c62-workflow` too.
 | 8 Dec 2026 (13) | `2d6c1781` | **Validated / frozen** |
 | 9 Dec 2026 (1) | af45f0e3 | Unfrozen at Laurent's request for: FM opens after 500 ms without digital sync, last mode remembered, detected settings kept, PTT in the detected mode, save to channel. Flashed. Re-freeze after his tests |
 | 20 Dec 2026 | 05f9ee61 | M17 found and handed to the M17 receiver; reported silent on the air: **open** |
+| 23 Dec 2026 | see git log | P25 looked for at 48 kHz with the P25 mode's demodulator, C4FM and LSM: **to be tested on the air** |
 | — | — | NXDN 12.5, dPMR not in Auto (Laurent to decide for NXDN 12.5) |
 
 ## Files
 
 - `dv_link.c` Auto path, option `CONFIG_DVAUTO` (on when D-STAR, NXDN,
   C4FM and DMR are built).
+- Discriminator read at 48 kHz (`dv_io.c`, `wide_rx`): P25 is looked for in
+  all of it (`dv_link_auto_p25`), the others get one sample in six.
 - Flat 8 kHz path; receivers called in turn on the same samples, each one's
   code unchanged. First confirmed call wins until 300 ms after its end.
 - Confirmation: NXDN and C4FM on a valid frame; D-STAR on header, or late
