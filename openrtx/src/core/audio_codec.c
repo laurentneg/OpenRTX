@@ -14,6 +14,7 @@
 #include <errno.h>
 #include "core/dsp.h"
 #include "core/mic_gain.h"
+#include "core/utils.h"
 #include "hwconfig.h"
 // codec2 system library has a weird include prefix
 #if defined(CONFIG_CODEC2_MOD)
@@ -278,15 +279,11 @@ static void *encodeFunc(void *arg)
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
             if (micGain == MIC_GAIN_UNITY) {
-                audio.data[outIdx++] = sample * CONFIG_MIC_GAIN;
+                audio.data[outIdx++] = s16_mulSat(sample, CONFIG_MIC_GAIN);
             } else {
-                int32_t v = (int32_t)sample * CONFIG_MIC_GAIN;
-                if (v > 32767)
-                    v = 32767;
-                if (v < -32768)
-                    v = -32768;
                 audio.data[outIdx++] =
-                    mic_gain_sample_soft((int16_t)v, micGain);
+                    mic_gain_sample_soft(s16_mulSat(sample, CONFIG_MIC_GAIN),
+                                         micGain);
             }
         }
 

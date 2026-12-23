@@ -293,8 +293,9 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 #endif
                 status->M17_can_rx = streamType.fields.CAN;
 
-                if (streamType.fields.encType == ENCRYPTION_NONE) {
-                    meta_t &meta = lsf.metadata();
+                if(streamType.fields.encType == ENCRYPTION_NONE)
+                {
+                    meta_t& meta = lsf.metadata();
 
                     switch (streamType.fields.encSubType) {
                         case META_EXTD_CALLSIGN: {
@@ -346,9 +347,10 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
                 bool clear = (streamType.fields.encType == ENCRYPTION_NONE)
                           && canMatch && callMatch;
                 status->M17_clear = clear;
-                if((pthSts == PATH_CLOSED) && (canMatch == true) && (callMatch == true))
-                {
-                    rxAudioPath = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_RX);
+                if ((pthSts == PATH_CLOSED) && (canMatch == true)
+                    && (callMatch == true) && (type == FrameType::STREAM)) {
+                    rxAudioPath = audioPath_request(SOURCE_MCU, SINK_SPK,
+                                                    PRIO_RX);
                     pthSts = audioPath_getStatus(rxAudioPath);
                 }
 

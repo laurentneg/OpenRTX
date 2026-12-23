@@ -62,14 +62,6 @@ extern "C" {
 #define CONFIG_MESSAGES_SECTION ".psram_section"
 
 /*
- * The framebuffer (40 KiB) in PSRAM too, the SRAM it leaves goes to the heap:
- * Codec2 needs about 31 KiB at the start of each M17 call, the encoder as
- * much again when TX follows RX at once. The panel gets a copy anyway
- * (shadowBuffer of display_c62.c, also in PSRAM).
- */
-#define CONFIG_GFX_FB_SECTION ".psram_section"
-
-/*
  * Settings and VFO are saved a few seconds after they change: at power off
  * the supply collapses too fast for a reliable flash write.
  */

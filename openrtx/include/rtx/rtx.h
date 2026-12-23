@@ -226,6 +226,22 @@ bool rtx_autoM17();
  */
 bool rtx_autoP25();
 
+/**
+ * Submit a packet reception request.
+ *
+ * @param packet: pointer to packet descriptor.
+ * @return zero on success a negative error code otherwise.
+ */
+int rtx_addPacketRx(struct pktDesc *packet);
+
+/**
+ * Submit a packet transmission request.
+ *
+ * @param packet: pointer to packet descriptor.
+ * @return zero on success a negative error code otherwise.
+ */
+int rtx_addPacketTx(struct pktDesc *packet);
+
 #ifdef __cplusplus
 }
 #endif

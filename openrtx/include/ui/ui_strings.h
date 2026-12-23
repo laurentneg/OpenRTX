@@ -167,6 +167,13 @@ typedef struct
     const char *txFreqCorr;
     const char *micGain;
     const char *micGainDig;
+    const char* messages;
+    const char* noMessages;
+    const char* newMessage;
+    const char* reply;
+    const char* send;
+    const char* to;
+    const char* message;
 }
 stringsTable_t;
 

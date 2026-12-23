@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/utils.h"
 #include "core/scan.h"
 #include "core/chan_plans.h"
 #include "core/dual_watch.h"
@@ -82,7 +83,7 @@ static bool keep_for_scan(const channel_t *ch)
 /* Squelch level as a threshold in dBm, the formula of OpMode_FM. */
 static int16_t threshold(void)
 {
-    return (int16_t)(-127 + (state.settings.sqlLevel * 66) / 15 + 1);
+    return (int16_t)(sLevelToRssi(state.settings.sqlLevel) + 1);
 }
 
 /* Noise floor measured during the sweep, smoothed over the batches. */
@@ -683,7 +684,7 @@ void scan_stop(bool keep, bool *sync_rtx)
     fsm.phase = SCAN_OFF;
     if (dual)
         dual_watch_note_activity();
-    state.txDisable = !freq_mode_tx_allowed(state.channel.mode);
+    state.pttDisable = !freq_mode_tx_allowed(state.channel.mode);
     *sync_rtx = true;
 }
 
@@ -792,9 +793,9 @@ void scan_task(bool *sync_rtx)
         bool want = block ||
                     !freq_mode_tx_allowed(dual_watch_focus_channel()->mode);
 
-        if (state.txDisable != want)
+        if (state.pttDisable != want)
         {
-            state.txDisable = want;
+            state.pttDisable = want;
             *sync_rtx = true;
         }
     }

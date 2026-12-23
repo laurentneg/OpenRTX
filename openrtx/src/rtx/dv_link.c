@@ -35,6 +35,7 @@
 #include "protocols/dv/gmsk.h"
 #include "protocols/mbe_codec.h"
 #include "core/dsp.h"
+#include "core/utils.h"
 #include "interfaces/delays.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -3004,7 +3005,7 @@ static void auto_fm_play(const int16_t *samples, size_t n)
 /* Carrier above the squelch level, with the FM mode's hysteresis. */
 static int auto_carrier(const rtxStatus_t *status)
 {
-    rssi_t sql = -127 + (status->sqlLevel * 66) / 15;
+    rssi_t sql = sLevelToRssi(status->sqlLevel);
     rssi_t rssi = rtx_getRssi();
 
     if (!auto_sql && rssi > sql + 1)

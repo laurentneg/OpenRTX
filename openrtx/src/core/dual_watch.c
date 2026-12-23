@@ -70,7 +70,7 @@ bool dual_watch_rx_active(void)
          * Valid LSF while in RX indicates useful decode / audio path.
          * Brief LSF without a stream still occupies the side.
          */
-        rtxStatus_t st = rtx_getCurrentStatus();
+        rtxStatus_t st = *rtx_getStatus();
         return st.lsfOk && (st.opStatus == RX);
     }
 #endif

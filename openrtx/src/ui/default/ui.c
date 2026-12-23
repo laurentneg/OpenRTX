@@ -94,6 +94,7 @@
 #include "protocols/TETRA/TetraStatus.h"
 #endif
 #include "protocols/YSF/ysf.h"
+#include "core/messages.h"
 
 /* UI main screen functions, their implementation is in "ui_main.c" */
 extern void _ui_drawMainBackground();
@@ -1410,7 +1411,7 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
     return result;
 }
 
-static void _ui_textInputReset(char *buf, size_t bufSize);
+void _ui_textInputReset(char *buf, size_t bufSize);
 static void _ui_textInputResume(char *buf);
 static unsigned long _ui_parseU(const char *s, unsigned long maxv);
 int _ui_dvMenuCount(void);
@@ -1419,13 +1420,13 @@ int _ui_dvMenuIndex(int kind);
 uint8_t _ui_dvRowMap(uint8_t page, uint8_t shown);
 uint8_t _ui_dvRowUnmap(uint8_t page, uint8_t row);
 int _ui_dvPageRows(uint8_t page);
-static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
+void _ui_textInputKeypad(char *buf, uint16_t max_len, kbd_msg_t msg,
                                 bool callsign);
-static void _ui_textInputDel(char *buf);
+void _ui_textInputDel(char *buf);
 static void _ui_numInputDigit(char *buf, uint8_t maxlen, uint8_t digit);
 static void _ui_menuUp(uint16_t menu_entries);
 static void _ui_menuDown(uint16_t menu_entries);
-static void _ui_textInputConfirm(char *buf);
+void _ui_textInputConfirm(char *buf);
 
 /*
  * Numeric fields (IDs, talkgroups, colour codes, DG-IDs, RAN, NAC): one
@@ -2069,7 +2070,7 @@ bool _ui_checkStandby(long long time_since_last_event)
 
 static bool _ui_rxWake(void)
 {
-    rtxStatus_t st = rtx_getCurrentStatus();
+    rtxStatus_t st = *rtx_getStatus();
 
 #ifdef CONFIG_M17
     if (st.opMode == OPMODE_M17 || rtx_autoM17())
@@ -2106,23 +2107,24 @@ static void _ui_enterStandby()
 }
 
 /**
- * TETRA mode has no squelch: a call, or a text message that has just come
- * in, wakes the display up as an open squelch does.
+ * A TETRA text message that has just come in wakes the display up. The
+ * calls are those of _ui_rxWake(): clear voice only.
  */
-static bool _ui_tetraActivity()
+static bool _ui_tetraNewText(void)
 {
 #ifdef CONFIG_TETRA
     static long long lastSds;
+    struct tetraStatus ts;
+    bool newSds;
 
-    if(state.channel.mode != OPMODE_TETRA)
+    if (state.channel.mode != OPMODE_TETRA)
         return false;
 
-    struct tetraStatus ts;
     tetra_getStatus(&ts);
-    bool newSds = (ts.sdsSrc != 0) && (ts.sdsTime != lastSds);
+    newSds = (ts.sdsSrc != 0) && (ts.sdsTime != lastSds);
     lastSds = ts.sdsTime;
 
-    return ts.call || ts.voice || newSds;
+    return newSds;
 #else
     return false;
 #endif
@@ -3451,7 +3453,7 @@ static unsigned long _ui_parseU(const char *s, unsigned long maxv)
 static void _ui_ceLoadText(channel_t *ch, uint8_t field);
 static void _ui_ceApplyText(channel_t *ch, uint8_t field);
 
-static void _ui_textInputReset(char *buf, size_t bufSize)
+void _ui_textInputReset(char *buf, size_t bufSize)
 {
     ui_state.input_number = 0;
     ui_state.input_position = 0;
@@ -3902,7 +3904,7 @@ static void _ui_ceApplyText(channel_t *ch, uint8_t field)
     }
 }
 
-static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
+void _ui_textInputKeypad(char *buf, uint16_t max_len, kbd_msg_t msg,
                          bool callsign)
 {
     long long now = getTick();
@@ -4001,7 +4003,7 @@ static void _ui_numInputDigit(char *buf, uint8_t maxlen, uint8_t digit)
     ui_state.last_keypress = 1;
 }
 
-static void _ui_textInputConfirm(char *buf)
+void _ui_textInputConfirm(char *buf)
 {
     buf[ui_state.input_position + 1] = '\0';
 }
@@ -4524,7 +4526,7 @@ no_scan:
         {
             hash_armed = false;
             if (_ui_scanStart(sync_rtx))
-                state.txDisable = false;
+                state.pttDisable = false;
         }
         else
         {
@@ -4713,9 +4715,9 @@ static void _ui_menuAppsEvent(kbd_msg_t msg, bool *sync_rtx)
             state.app_opmode = (app_host_flags() & OAPP_F_RX)
                                ? OPMODE_APP : OPMODE_NONE;
             state.app_rx_offset = 0;
-            /* Menus force txDisable; an app that sends needs it off. */
+            /* Menus close the PTT gate; an app that sends needs it off. */
             if (app_host_flags() & OAPP_F_TX)
-                state.txDisable = false;
+                state.pttDisable = false;
             state.ui_screen = APP_RUN;
             *sync_rtx = true;
             return;
@@ -4800,7 +4802,7 @@ static void _ui_menuScanEvent(kbd_msg_t msg, bool *sync_rtx)
         if (state.ui_screen != MAIN_VFO && state.ui_screen != MAIN_MEM)
             state.ui_screen = state.channel_is_mem ? MAIN_MEM : MAIN_VFO;
         if (_ui_scanStart(sync_rtx))
-            state.txDisable = false;
+            state.pttDisable = false;
     }
 }
 
@@ -5166,7 +5168,7 @@ static void _ui_leaveSpectrum(bool *sync_rtx, bool keep)
     else
         _ui_spectrum_setVfo(spec_orig_rx, spec_orig_tx);
     state.ui_screen = back;
-    state.txDisable = false;
+    state.pttDisable = false;
     *sync_rtx = true;
 }
 
@@ -7135,7 +7137,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             case MAIN_VFO:
             {
                 // Enable Tx in MAIN_VFO mode, except on RX-only modes
-                if (state.txDisable &&
+                if (state.pttDisable &&
                     freq_mode_tx_allowed(dual_watch_focus_channel()->mode))
                 {
                     state.pttDisable = false;
@@ -7376,7 +7378,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             // MEM screen
             case MAIN_MEM:
                 // Enable Tx in MAIN_MEM mode, except on RX-only modes
-                if (state.txDisable &&
+                if (state.pttDisable &&
                     freq_mode_tx_allowed(dual_watch_focus_channel()->mode))
                 {
                     state.pttDisable = false;
@@ -7599,6 +7601,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #ifdef CONFIG_GPS
                         case M_GPS:
                             state.ui_screen = MENU_GPS;
+                            break;
+#endif
+#ifdef CONFIG_MESSAGES
+                        case M_MESSAGES:
+                            state.ui_screen = MESSAGES_LIST;
                             break;
 #endif
                         case M_SETTINGS:
@@ -10158,6 +10165,18 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     spec_fkey_long = false;
                 }
                 break;
+#ifdef CONFIG_MESSAGES
+            // Messages inbox list, detail view and compose form
+            case MESSAGES_LIST:
+                _ui_fsmMessagesList(&ui_state, msg);
+                break;
+            case MESSAGES_DETAIL:
+                _ui_fsmMessagesDetail(&ui_state, msg);
+                break;
+            case MESSAGES_COMPOSE:
+                _ui_fsmMessagesCompose(&ui_state, msg);
+                break;
+#endif
         }
 
         /*
@@ -10173,7 +10192,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #endif
         if ((macro_menu == true) ||
             ((inMemOrVfo == false) && !appMayTx &&
-             (state.txDisable == false)))
+             (state.pttDisable == false)))
         {
             state.pttDisable = true;
             *sync_rtx = true;
@@ -10190,9 +10209,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 
             if (rx_only && inMemOrVfo && !macro_menu)
             {
-                if (!state.txDisable)
+                if (!state.pttDisable)
                 {
-                    state.txDisable = true;
+                    state.pttDisable = true;
                     *sync_rtx = true;
                 }
                 if (platform_getPttStatus() &&
@@ -10237,7 +10256,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
         }
 #endif //            CONFIG_GPS
 
-        if (txOngoing || _ui_rxWake() || (state.volume != last_state.volume))
+        bool newText = _ui_tetraNewText();
+        if (txOngoing || _ui_rxWake() || newText ||
+            (state.volume != last_state.volume))
         {
             _ui_exitStandby(now);
         }
@@ -10590,6 +10611,20 @@ bool ui_updateGUI()
         case MAIN_SPECTRUM:
             _ui_drawSpectrum(&ui_state);
             break;
+#ifdef CONFIG_MESSAGES
+        // Messages inbox list view
+        case MESSAGES_LIST:
+            _ui_drawMessagesList(&ui_state);
+            break;
+        // Messages detail view
+        case MESSAGES_DETAIL:
+            _ui_drawMessagesDetail(&ui_state);
+            break;
+        // Messages compose screen
+        case MESSAGES_COMPOSE:
+            _ui_drawMessagesCompose(&ui_state);
+            break;
+#endif
     }
 
     /* Divider under the slim title bar, as under the compact header. */

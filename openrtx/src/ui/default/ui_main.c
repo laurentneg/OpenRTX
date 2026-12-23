@@ -291,7 +291,7 @@ static bool _ui_callShown(void)
     }
 #endif
 #ifdef CONFIG_M17
-    rtxStatus_t status = rtx_getCurrentStatus();
+    rtxStatus_t status = *rtx_getStatus();
     if (((status.opMode == OPMODE_M17) || rtx_autoM17()) && status.lsfOk)
         return true;
 #endif
@@ -325,7 +325,7 @@ static bool _ui_callShown(void)
         || last_state.channel.mode == OPMODE_AUTO
 #endif
         ) {
-        rtxStatus_t st = rtx_getCurrentStatus();
+        rtxStatus_t st = *rtx_getStatus();
 
         /* Who is transmitting, the same way M17 takes the screen. */
         if (st.dv_synced && st.dv_rx[0] != '\0')
@@ -502,7 +502,7 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
     {
         uint16_t meter_w = (uint16_t)(8 * (bar_w + gap) - gap);
         uint16_t sql_w = (uint16_t)(meter_w * last_state.settings.sqlLevel /
-                                    15);
+                                    SLEVEL_MAX);
 
         if (sql_w > 0)
             gfx_drawRect((point_t){ (int16_t)x, (int16_t)(h - 1) },
@@ -814,7 +814,7 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
         case OPMODE_DPMR:
         case OPMODE_YSF:
         {
-            rtxStatus_t st = rtx_getCurrentStatus();
+            rtxStatus_t st = *rtx_getStatus();
             const char *name = currentLanguage->dstar;
 
             if (last_state.channel.mode == OPMODE_NXDN)
@@ -838,7 +838,7 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
 #ifdef CONFIG_P25_RX
         case OPMODE_P25:
         {
-            rtxStatus_t st = rtx_getCurrentStatus();
+            rtxStatus_t st = *rtx_getStatus();
             const channel_t *pc = &last_state.channel;
 
             if (st.dv_synced && st.dv_rx[0] != '\0') {
@@ -862,7 +862,7 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
 #ifdef CONFIG_DVAUTO
         case OPMODE_AUTO:
         {
-            rtxStatus_t st = rtx_getCurrentStatus();
+            rtxStatus_t st = *rtx_getStatus();
             const char *heard = _ui_autoHeard();
 
 #ifdef CONFIG_M17
@@ -920,7 +920,7 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
         case OPMODE_DMR:
 #ifdef CONFIG_DMR
         {
-            rtxStatus_t st = rtx_getCurrentStatus();
+            rtxStatus_t st = *rtx_getStatus();
 
             /*
              * When a call is heard, dv_rx carries the received TS/CC and
@@ -2189,7 +2189,7 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
     if (last_state.channel.mode == OPMODE_M17 ||
         (last_state.channel.mode == OPMODE_AUTO && rtx_autoM17()))
     {
-        rtxStatus_t st = rtx_getCurrentStatus();
+        rtxStatus_t st = *rtx_getStatus();
 
         if ((st.opMode != OPMODE_M17 && !rtx_autoM17()) || !st.lsfOk)
             return false;
@@ -2263,7 +2263,7 @@ static bool _ui_callSource(uint8_t *mode, char *text, size_t len)
             )
             return false;
 
-        st = rtx_getCurrentStatus();
+        st = *rtx_getStatus();
         if (!st.dv_synced || st.dv_rx[0] == '\0')
             return false;
 #ifdef CONFIG_DVAUTO
@@ -2794,7 +2794,7 @@ static bool _ui_callCard(callCard_t *c)
         case OPMODE_DSTAR:
         {
             /* The header fields of the call heard, when there are. */
-            rtxStatus_t ds = rtx_getCurrentStatus();
+            rtxStatus_t ds = *rtx_getStatus();
             char dmsg[21] = { 0 };
 
             memcpy(dmsg, ds.dstar_msg, sizeof(dmsg));
@@ -2855,7 +2855,7 @@ static bool _ui_callCard(callCard_t *c)
 #ifdef CONFIG_M17
         case OPMODE_M17:
         {
-            rtxStatus_t st = rtx_getCurrentStatus();
+            rtxStatus_t st = *rtx_getStatus();
             char mod = _ui_rxModuleLetter(dst);
 
             sniprintf(c->caller, sizeof(c->caller), "%s", src);
@@ -2973,7 +2973,7 @@ static bool _ui_callCard(callCard_t *c)
      */
     if (mode == OPMODE_NXDN)
     {
-        rtxStatus_t nx = rtx_getCurrentStatus();
+        rtxStatus_t nx = *rtx_getStatus();
 
         if (nx.nxdn_alias[0] != '\0')
         {

@@ -1469,6 +1469,7 @@ dv_tx_test = executable('dv_tx_test',
                                    'openrtx/src/protocols/P25/P25Tx.c',
                                    'openrtx/src/protocols/YSF/ysf.c',
                                    'openrtx/src/protocols/YSF/ysf_modem.c',
+                                   'openrtx/src/core/utils.c',
                                    'openrtx/src/rtx/dv_link.c',
                                    'tests/unit/dv_tx.cpp'],
                         kwargs  : unit_test_opts +
@@ -1507,6 +1508,7 @@ dstar_tail_test = executable('dstar_tail_test',
                                         'openrtx/src/protocols/P25/P25Tx.c',
                                         'openrtx/src/protocols/YSF/ysf.c',
                                         'openrtx/src/protocols/YSF/ysf_modem.c',
+                                        'openrtx/src/core/utils.c',
                                         'openrtx/src/rtx/dv_link.c',
                                         'tests/unit/dstar_tail.cpp'],
                              kwargs  : unit_test_opts +
@@ -1532,6 +1534,7 @@ dv_io_tx_test = executable('dv_io_tx_test',
                                       'openrtx/src/protocols/P25/P25Tx.c',
                                       'openrtx/src/protocols/YSF/ysf.c',
                                       'openrtx/src/protocols/YSF/ysf_modem.c',
+                                      'openrtx/src/core/utils.c',
                                       'openrtx/src/rtx/dv_link.c',
                                       'openrtx/src/core/mic_agc.c',
                                       'openrtx/src/core/mic_gain.c',
@@ -1561,6 +1564,7 @@ dv_auto_test = executable('dv_auto_test',
                                      'openrtx/src/protocols/P25/P25Tx.c',
                                      'openrtx/src/protocols/YSF/ysf.c',
                                      'openrtx/src/protocols/YSF/ysf_modem.c',
+                                     'openrtx/src/core/utils.c',
                                      'openrtx/src/rtx/dv_link.c',
                                      'tests/unit/dv_auto.cpp'],
                           kwargs  : unit_test_opts +
@@ -1636,6 +1640,14 @@ chan_plans_test = executable('chan_plans_test',
                                         'tests/unit/chan_plans.cpp'],
                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+slevel_test = executable('slevel_test',
+                         sources : unit_test_src + ['tests/unit/slevel.cpp'],
+                         kwargs  : unit_test_opts)
+
+audio_codec_test = executable('audio_codec_test',
+                              sources : unit_test_src + ['tests/unit/audio_codec.cpp'],
+                              kwargs  : unit_test_opts)
+
 # Baseband replay (tests/platform/M17Replay.hpp): a command line tool and a
 # unit test replaying a committed recording through the same class. The test
 # gets the asset directory as an absolute path so it does not depend on the
@@ -1679,6 +1691,54 @@ dv_text_test = executable('dv_text_test',
     dependencies : catch2_dep)
 
 test('DV Text Test', dv_text_test)
+ringbuf_test = executable('ringbuf_test',
+                          sources : ['tests/unit/ringbuf.cpp'],
+                          kwargs  : unit_test_opts)
+
+rtx_tx_disable_test = executable('rtx_tx_disable_test',
+                                  sources : unit_test_src + ['tests/unit/rtx_tx_disable.cpp'],
+                                  kwargs  : unit_test_opts)
+
+m17_packet_disassembly_test = executable('m17_packet_disassembly_test',
+                                         sources : unit_test_src + ['tests/unit/M17_packet_disassembly.cpp'],
+                                         kwargs  : unit_test_opts)
+
+m17_packet_framing_test = executable('m17_packet_framing_test',
+                                     sources : unit_test_src + ['tests/unit/M17_packet_framing.cpp'],
+                                     kwargs  : unit_test_opts)
+
+m17_sms_packet_test = executable('m17_sms_packet_test',
+                                  sources : unit_test_src + ['tests/unit/M17_sms_packet.cpp'],
+                                  kwargs  : unit_test_opts)
+
+m17_packet_opmode_test = executable('m17_packet_opmode_test',
+                                     sources : unit_test_src + ['tests/unit/M17_packet_opmode.cpp'],
+                                     kwargs  : unit_test_opts)
+
+# Built without unit_test_src: the stub replaces the rtx_addPacketRx() and
+# rtx_addPacketTx() definitions from rtx.cpp. The CONFIG_MESSAGES_* sizes are
+# pinned so the size arithmetic in the tests holds whatever the defaults in
+# messages.c or a target's overrides are.
+messages_test_defs = ['-DCONFIG_MESSAGES_MAX_ENTRIES=32',
+                      '-DCONFIG_MESSAGES_POOL_BYTES=3200',
+                      '-DCONFIG_MESSAGES_MAX_SOURCES=2',
+                      '-DCONFIG_MESSAGES_RX_SLOTS=1']
+messages_test = executable('messages_test',
+                           sources : ['openrtx/src/core/messages.c',
+                                      'tests/unit/rtx_packet_stub.cpp',
+                                      'tests/unit/messages.cpp'],
+                           kwargs  : unit_test_opts + {
+                             'c_args'   : linux_c_args + messages_test_defs,
+                             'cpp_args' : linux_cpp_args + messages_test_defs})
+
+m17_sms_test = executable('m17_sms_test',
+                          sources : ['openrtx/src/core/messages.c',
+                                     'tests/unit/rtx_packet_stub.cpp',
+                                     'openrtx/src/protocols/M17/MessageSource.cpp',
+                                     'openrtx/src/protocols/M17/SmsPacket.cpp',
+                                     'tests/unit/m17_sms.cpp'],
+                          kwargs  : unit_test_opts)
+
 test('M17 Golay Unit Test',   m17_golay_test)
 test('M17 Viterbi Unit Test', m17_viterbi_test)
 test('M17 Demodulator Test',  m17_demodulator_test)
@@ -1724,6 +1784,8 @@ test('Mic AGC Test',         mic_agc_test)
 test('Mic Gain Test',        mic_gain_test)
 test('DV Transmit End Test', dv_io_tx_test, timeout : 120)
 test('DV Auto DMR Test',     dv_auto_test, timeout : 120)
+test('S-Level Test', slevel_test)
+test('Audio Codec Test',     audio_codec_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 test('Ring Buffer Test', ringbuf_test)
 test('RTX TX Disable Test', rtx_tx_disable_test)

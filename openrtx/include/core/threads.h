@@ -33,8 +33,6 @@
  * KB (Viterbi, MAC, SDS), plus the event callback and newlib's snprintf.
  */
 #define RTX_THREAD_STKSIZE    4096
-#elif defined(PLATFORM_C62) || defined(EMULATOR_C62)
-#define RTX_THREAD_STKSIZE    1024
 #else
 #define RTX_THREAD_STKSIZE    1024
 #endif

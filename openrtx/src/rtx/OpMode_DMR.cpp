@@ -569,7 +569,7 @@ static bool voxUpdate(const rtxStatus_t *rtx, bool busy)
 {
     uint8_t level = state.settings.voxLevel;
     long long now = getTick();
-    bool on = (level != 0) && (rtx->txDisable == 0);
+    bool on = (level != 0) && (rtx->pttDisable == 0);
 
     if (on != voxMonitoring) {
         audio_setMicMonitor(on);
@@ -647,7 +647,7 @@ void dmrTxVoxOff(void)
 /** @return true if PTT or VOX asks for a transmission allowed here */
 static bool txWanted(const rtxStatus_t *rtx)
 {
-    return txKeyed(rtx) && !rtx->txDisable;
+    return txKeyed(rtx) && !rtx->pttDisable;
 }
 
 #ifdef CONFIG_ROGER_BEEP
@@ -868,7 +868,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         }
         return;
     }
-    if (platform_getPttStatus() && rtx->txDisable == 0 &&
+    if (platform_getPttStatus() && rtx->pttDisable == 0 &&
         (rtx->opStatus == RX || rtx->opStatus == OFF) &&
         freq_mode_tx_allowed(OPMODE_DMR) &&
         freq_tx_permitted(rtx->txFrequency, false)) {

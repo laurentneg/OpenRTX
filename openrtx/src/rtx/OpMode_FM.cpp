@@ -10,6 +10,7 @@
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/rtx.h"
 #include "core/freq_limits.h"
+#include "core/utils.h"
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "drivers/baseband/AT1846S.h"

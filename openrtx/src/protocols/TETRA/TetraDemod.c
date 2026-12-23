@@ -210,6 +210,8 @@ static void reacquire(struct tetraDemod *dm)
     dm->badSymbols = 0;
     dm->holdLeft = 0;
     dm->anchored = false;
+    for (int q = 0; q < 4; q++)
+        dm->share[q] = 0.25f;
     dm->reacquired++;
 }
 

@@ -278,7 +278,7 @@ static void tune(uint8_t idx, bool *sync_rtx)
     state.channel = c;
     state.channel_is_mem = true;
     state.channel_index = (uint16_t)sel;
-    state.txDisable = !freq_mode_tx_allowed(c.mode);
+    state.pttDisable = !freq_mode_tx_allowed(c.mode);
     rs->ctx_ch = rs->ch_num[idx];
     rs->was_synced = false;
     *sync_rtx = true;

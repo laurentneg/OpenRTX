@@ -58,8 +58,10 @@ target_compile_definitions(app PRIVATE CONFIG_C62_CODEPLUG_LINK)
 # C62_WIDE_RX: widest BK4819 RX channel filter in M17 mode (REG_43 0x7e28).
 # C62_BASEBAND_DUMP: stream the raw 48 kHz RX audio over the console UART,
 #   muting the log. Off by default: its thread runs above the codec and
-#   took the time D-STAR needed (cuts in TX, receive as if at the limit). See platform/drivers/audio/baseband_dump_c62.h and
+#   took the time D-STAR needed (cuts in TX, receive as if at the limit).
+#   See platform/drivers/audio/baseband_dump_c62.h and
 #   scripts/c62_bbdump.py.
+#   M17 transmit also freezes the radio with it (cause not found yet).
 # C62_REG43_SWEEP: in M17 RX, cycle REG_43 through test values, each for
 #   C62_REG43_SWEEP_MS. Use it with the dump to measure each setting.
 #
@@ -665,6 +667,18 @@ endif()
 if(TARGET mbelib_neo AND TARGET mbevocoder)
   zephyr_ld_options(-Wl,--allow-multiple-definition)
 endif()
+
+# Codec2-mod (split-no-doubles), the M17 speech codec: no allocations of
+# its own, the encoder or decoder state is allocated by the codec thread
+set(C62_CODEC2_MOD ${WEST_TOPDIR}/modules/lib/codec2-mod)
+if(NOT EXISTS ${C62_CODEC2_MOD}/src/codec2_mod.c)
+  message(FATAL_ERROR "Codec2-mod not found in ${C62_CODEC2_MOD}: run "
+                      "'west update --group-filter +csk6'")
+endif()
+file(GLOB C62_CODEC2_MOD_SRC ${C62_CODEC2_MOD}/src/*.c)
+target_sources(app PRIVATE ${C62_CODEC2_MOD_SRC})
+target_include_directories(app PRIVATE ${C62_CODEC2_MOD}/inc)
+target_compile_definitions(app PRIVATE CONFIG_CODEC2_MOD)
 
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}), D-STAR ${C62_DSTAR}, "

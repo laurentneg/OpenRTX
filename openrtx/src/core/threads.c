@@ -35,6 +35,9 @@
 #ifdef CONFIG_DVAUTO
 #include "rtx/dv_auto.h"
 #endif
+#include "core/messages.h"
+#include "protocols/M17/MessageSource.h"
+#include "core/beeps.h"
 
 #if defined(PLATFORM_TTWRPLUS)
 #include "pmu.h"
@@ -274,6 +277,7 @@ void *ui_threadFunc(void *arg)
 #endif
             bool tone_en;
             bool tx_disable;
+            bool ptt_disable;
             char src_snap[9];
             bool snap_mem;
             bool rx_only_side;
@@ -415,13 +419,18 @@ void *ui_threadFunc(void *arg)
             state.dv = dv_snap;
 #endif
             tone_en  = state.tone_enabled;
-            tx_disable = ch_snap.rx_only || state.txDisable ||
-                         rx_only_side ||
+            /*
+             * Hard lockout: this channel or mode never transmits, message
+             * packets included. The PTT gate is closed too on the screens
+             * outside VFO/MEM.
+             */
+            tx_disable = ch_snap.rx_only || rx_only_side ||
                          !freq_mode_tx_allowed(ch_snap.mode);
 #ifdef CONFIG_DVAUTO
             if (ch_snap.mode == OPMODE_AUTO)
                 tx_disable = true;
 #endif
+            ptt_disable = tx_disable || state.pttDisable;
 #ifdef CONFIG_TETRA
             memcpy(ui_grp_snap, state.tetra_groups, sizeof(ui_grp_snap));
             memcpy(ui_list_snap, state.tetra_lists, sizeof(ui_list_snap));
@@ -479,6 +488,7 @@ void *ui_threadFunc(void *arg)
             }
 
             rtx_cfg.txDisable = tx_disable;
+            rtx_cfg.pttDisable = ptt_disable;
 
             /*
              * TX frequency correction (Settings > Radio), every mode:
@@ -512,7 +522,7 @@ void *ui_threadFunc(void *arg)
 #ifdef CONFIG_APPS
                 /*
                  * An app that sends (KISS TNC) keys the PA itself. The UI
-                 * forces txDisable on every screen outside VFO/MEM,
+                 * closes the PTT gate on every screen outside VFO/MEM,
                  * including the app's.
                  */
                 if (app_mode == OPMODE_APP

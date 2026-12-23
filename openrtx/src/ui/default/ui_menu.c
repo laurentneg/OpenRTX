@@ -204,7 +204,8 @@ void _ui_drawMenuList(uint16_t selected, int (*getCurrentEntry)(char *buf, uint8
             // A long channel label would wrap over the next row
             ui_fitText(entry_buf, layout.menu_font,
                        (uint16_t)(CONFIG_SCREEN_WIDTH - 1 - pos.x));
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
+            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, "%s",
+                      entry_buf);
             pos.y += layout.menu_h;
         }
     }
@@ -275,8 +276,10 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint16_t selected,
                 else
                     ui_fitText(value_buf, layout.menu_font, room);
             }
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
-            gfx_print(pos, layout.menu_font, TEXT_ALIGN_RIGHT, text_color, value_buf);
+            gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, "%s",
+                      entry_buf);
+            gfx_print(pos, layout.menu_font, TEXT_ALIGN_RIGHT, text_color, "%s",
+                      value_buf);
             pos.y += layout.menu_h;
         }
     }

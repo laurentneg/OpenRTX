@@ -162,5 +162,12 @@ const stringsTable_t englishStrings =
     .txFreqCorr        = "TX Freq Corr",
     .micGain           = "Mic Gain FM",
     .micGainDig        = "Mic Gain Dig",
+    .messages          = "Messages",
+    .noMessages        = "No messages",
+    .newMessage        = "New Message",
+    .reply             = "Reply",
+    .send              = "Send",
+    .to                = "To",
+    .message           = "Message",
 };
 #endif  // ENGLISHSTRINGS_H

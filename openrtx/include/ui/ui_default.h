@@ -110,6 +110,9 @@ enum uiScreen
     APP_CODEPLUG,
 #endif
     MENU_CHAN_PLANS,  /* Quick menu, long 5: the VFO's channel plan */
+    MESSAGES_LIST,
+    MESSAGES_DETAIL,
+    MESSAGES_COMPOSE,
 };
 
 /* Banks made on the radio (core/scan_banks.h), and Skip scan. */

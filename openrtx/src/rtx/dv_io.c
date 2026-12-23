@@ -860,7 +860,7 @@ void dv_io_update(rtxStatus_t *status)
         return;
     }
 
-    if (platform_getPttStatus() && status->txDisable == 0 &&
+    if (platform_getPttStatus() && status->pttDisable == 0 &&
         status->opStatus != OFF) {
         /* Auto mode only listens. */
         int allowed = kind != DV_KIND_AUTO && tx_vocoder_ready();

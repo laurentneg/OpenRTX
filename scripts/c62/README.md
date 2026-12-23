@@ -85,7 +85,7 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | Option | Default | Effect |
 |---|---|---|
 | `C62_WIDE_RX` | `ON` | M17-mode RX uses BK4819 `REG_43 = 0x7e28`, the widest documented filter (see section 4) |
-| `C62_BASEBAND_DUMP` | `OFF` | Send raw 48 kHz RX audio over the UART. The console log is muted after audio starts |
+| `C62_BASEBAND_DUMP` | `OFF` | Send raw 48 kHz RX audio over the UART. The console log is muted after audio starts. For tests only: with it the radio freezes when M17 transmits |
 | `C62_BASEBAND_DUMP_BAUD` | `115200` | UART baud rate during the dump |
 | `C62_BASEBAND_DUMP_BURST` | `OFF` | Record 1 MiB (10.4 s) to PSRAM, send it, repeat |
 | `C62_BASEBAND_DUMP_FORMAT` | `1` | `1` = 16-bit samples, `2` = 12-bit packed (13.9 s per burst) |
@@ -133,8 +133,9 @@ The dump is off by default (it costs D-STAR its timing): build with
 `-DC62_BASEBAND_DUMP=ON -DC62_BASEBAND_DUMP_BURST=ON` for a capture, and
 flash a normal build afterwards.
 
-The dump uses the UART TX line on the Kenwood connector, which is the line
-your programming cable receives on. Put the radio in **M17 mode** on the
+M17 transmit freezes the radio in such a build. The dump uses the UART TX
+line on the Kenwood connector, which is the line your programming cable
+receives on. Put the radio in **M17 mode** on the
 wanted frequency. M17 mode applies the flat audio path: AF bypass, no
 emphasis, no DC filters and the wide `REG_43`. Then:
 

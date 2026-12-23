@@ -162,5 +162,12 @@ const stringsTable_t spanishStrings =
     .txFreqCorr        = "Corr. TX",
     .micGain           = "Gan. mic FM",
     .micGainDig        = "Gan. mic dig",
+    .messages          = "Mensajes",
+    .noMessages        = "Sin mensajes",
+    .newMessage        = "Nuevo mensaje",
+    .reply             = "Responder",
+    .send              = "Enviar",
+    .to                = "Para",
+    .message           = "Mensaje",
 };
 #endif  // SPANISHSTRINGS_H

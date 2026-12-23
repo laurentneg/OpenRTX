@@ -1165,7 +1165,7 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
         return;
     }
     /* Conventional channels only: not while following a trunked call */
-    if (platform_getPttStatus() && rtx->txDisable == 0 && !trunk.ccSeen &&
+    if (platform_getPttStatus() && rtx->pttDisable == 0 && !trunk.ccSeen &&
         (rtx->opStatus == RX || rtx->opStatus == OFF) &&
         freq_mode_tx_allowed(OPMODE_P25) &&
         freq_tx_permitted(rtx->txFrequency, false)) {
