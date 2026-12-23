@@ -2387,3 +2387,21 @@ l'identifiant de l'autre TS.
   le prend pas, ni après un changement de fréquence.
 - Tests : `dmr_filter.cpp` (échoue sans la correction). À valider sur le
   poste.
+
+## 2026-12-23 — Rebase sur c62/tetra de sp5wwp (0fbbe83e)
+
+Branche `c62_full_modes-rebase-20261223` : les 67 commits d'amont du 02/12 au
+05/12, nos commits par-dessus.
+
+- Repris : correctif TETRA DMO, messages SMS M17 (menu Messages), décodage
+  M17 souple, Codec2-mod, filtre du micro du codec, squelch en S-mètre.
+- Émission : l'interface ferme maintenant `pttDisable` ; `txDisable` est le
+  verrou dur (canal ou mode en réception seule). DMR, P25, D-STAR, NXDN,
+  dPMR et C4FM lisent `pttDisable`.
+- Squelch : niveaux 0 à 11 (S0 à S9+20 dB) au lieu de 0 à 15, pour le FM,
+  le scan et le mode Auto. Le seuil d'un même chiffre change : à revérifier.
+- Gardé de notre côté : minuterie du clavier éclairé, réveil de l'écran sur
+  voix TETRA claire seulement (un message texte réveille aussi).
+- Les commits intermédiaires ne compilent pas forcément : l'adaptation est
+  dans le dernier commit de code.
+- Tests PC : 59/59. À valider sur le poste.
