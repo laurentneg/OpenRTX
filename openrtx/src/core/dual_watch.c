@@ -138,14 +138,12 @@ bool dual_watch_rx_active(void)
             return true;
 #endif
 #ifdef CONFIG_P25_RX
-        /* A P25 call handed to the P25 receiver, while it lasts */
+        /*
+         * As for M17: the P25 receiver settles, then waits for the next
+         * frame before it locks, up to 300 ms in which the side was left.
+         */
         if (rtx_autoP25())
-        {
-            struct p25Status ps;
-
-            p25_getStatus(&ps);
-            return ps.locked || ps.current.active;
-        }
+            return true;
 #endif
 #ifdef CONFIG_DMR_RX
         /* A DMR call handed to the DMR receiver */
