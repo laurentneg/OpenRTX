@@ -196,7 +196,7 @@ static void autoM17Leave()
 #if defined(CONFIG_DVAUTO) && defined(CONFIG_P25_RX) && defined(CONFIG_YSF)
 #include "protocols/P25/P25Status.h"
 /*
- * As for DMR and M17: the Auto mode's C4FM receiver only finds P25 (its
+ * As for DMR and M17: the Auto mode only finds P25 (dv_link.c, its
  * frame sync and network ID, twice); the P25 mode's receiver then takes
  * the call, any NAC, without following a trunked system away from the
  * frequency, until it has been gone AUTO_P25_QUIET_MS.

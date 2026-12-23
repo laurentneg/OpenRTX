@@ -15,7 +15,11 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <cmath>
+#include <complex>
 #include <cstring>
+#include <random>
 #include <vector>
 #include <stdint.h>
 
@@ -61,6 +65,53 @@ const uint8_t hs_fill[39] = {
 };
 
 const uint8_t CC = 1;
+
+/*
+ * 8 kHz samples brought to the 48 kHz of the discriminator, which Auto
+ * looks for P25 in: a windowed sin(x)/x over +-8 samples, each sixth
+ * output the sample itself.
+ */
+std::vector<int16_t> to48k(const std::vector<int16_t> &x)
+{
+    const int SPAN = 8;
+    static std::vector<double> h;
+    std::vector<int16_t> y(x.size() * 6);
+
+    if (h.empty())
+        for (int i = -SPAN * 6; i <= SPAN * 6; i++) {
+            double t = M_PI * i / 6.0;
+            double w = 0.5 + 0.5 * cos(M_PI * i / (SPAN * 6.0));
+
+            h.push_back(i == 0 ? 1.0 : w * sin(t) / t);
+        }
+    for (size_t n = 0; n < y.size(); n++) {
+        long at = (long) (n / 6);
+        double v = 0;
+
+        for (long k = at - SPAN + 1; k <= at + SPAN; k++) {
+            long i = (long) n - 6 * k + SPAN * 6;
+
+            if (k >= 0 && k < (long) x.size() && i >= 0 &&
+                i < (long) h.size())
+                v += x[(size_t) k] * h[(size_t) i];
+        }
+        y[n] = (int16_t) std::lround(std::max(-32767.0,
+                                              std::min(32767.0, v)));
+    }
+    return y;
+}
+
+/* 20 ms into Auto as dv_io does: 48 kHz for P25, one in six for the rest */
+void auto_feed(const int16_t *wide, rtxStatus_t *st)
+{
+    int16_t x[160];
+
+    for (size_t i = 0; i < 160; i++)
+        x[i] = wide[6 * i];
+    fake_ms += 20;
+    dv_link_auto_p25(wide, 960);
+    dv_link_rx(x, 160, st);
+}
 
 struct Station {
     ysf_mod m;
@@ -235,9 +286,10 @@ long long auto_finds_dmr(const std::vector<int16_t> &x, size_t skip)
     fake_ms = 1000;
     dv_link_reset(DV_KIND_AUTO, 4800);
 
+    const std::vector<int16_t> wide = to48k(x);
+
     for (size_t k = skip; k + 160 <= x.size(); k += 160) {
-        fake_ms += 20;
-        dv_link_rx(&x[k], 160, &st);
+        auto_feed(&wide[6 * k], &st);
         if (dv_link_auto_heard() == DV_HEARD_DMR)
             return (long long) (k - skip) / 8;
     }
@@ -414,8 +466,12 @@ TEST_CASE("Auto takes no DMR on a hotspot's fill or on noise",
 
 namespace {
 
-/* What Auto hears in x, fed 20 ms at a time: the first mode it reports */
-int auto_heard_first(const std::vector<int16_t> &x)
+/*
+ * What Auto hears in 48 kHz samples, fed 20 ms at a time: the first mode
+ * it reports, and when (ms)
+ */
+int auto_heard_wide(const std::vector<int16_t> &wide,
+                    long long *at = nullptr)
 {
     static uint32_t freq = 439000000;
     rtxStatus_t st;
@@ -429,16 +485,24 @@ int auto_heard_first(const std::vector<int16_t> &x)
     fake_ms = 1000;
     dv_link_reset(DV_KIND_AUTO, 4800);
 
-    for (size_t k = 0; k + 160 <= x.size(); k += 160) {
+    for (size_t k = 0; k + 960 <= wide.size(); k += 960) {
         int h;
 
-        fake_ms += 20;
-        dv_link_rx(&x[k], 160, &st);
+        auto_feed(&wide[k], &st);
         h = dv_link_auto_heard();
-        if (h != DV_HEARD_NONE && h != DV_HEARD_FM)
+        if (h != DV_HEARD_NONE && h != DV_HEARD_FM) {
+            if (at != nullptr)
+                *at = fake_ms - 1000;
             return h;
+        }
     }
     return DV_HEARD_NONE;
+}
+
+/* The same, of 8 kHz samples */
+int auto_heard_first(const std::vector<int16_t> &x)
+{
+    return auto_heard_wide(to48k(x));
 }
 
 /* A C4FM call as a hotspot sends it: header, DN frames, terminator */
@@ -551,7 +615,7 @@ std::vector<int16_t> p25_modulate(const std::vector<uint8_t> &d, bool inv)
 }
 
 /* A P25 voice call: header, superframes of LDU1 + LDU2, terminator */
-std::vector<int16_t> p25_call(unsigned supers, bool inv)
+std::vector<uint8_t> p25_call_dibits(unsigned supers)
 {
     std::vector<uint8_t> d;
     uint8_t buf[P25_LDU_SYMBOLS];
@@ -578,11 +642,16 @@ std::vector<int16_t> p25_call(unsigned supers, bool inv)
     }
     n = p25Tx_tdu(0x293, buf);
     d.insert(d.end(), buf, buf + n);
-    return p25_modulate(d, inv);
+    return d;
+}
+
+std::vector<int16_t> p25_call(unsigned supers, bool inv)
+{
+    return p25_modulate(p25_call_dibits(supers), inv);
 }
 
 /* A control channel: trunking blocks back to back, no voice */
-std::vector<int16_t> p25_control(unsigned n, bool inv)
+std::vector<uint8_t> p25_control_dibits(unsigned n)
 {
     std::vector<uint8_t> d;
     uint8_t blk[3][P25_TSBK_BYTES];
@@ -598,7 +667,12 @@ std::vector<int16_t> p25_control(unsigned n, bool inv)
 
         d.insert(d.end(), buf, buf + len);
     }
-    return p25_modulate(d, inv);
+    return d;
+}
+
+std::vector<int16_t> p25_control(unsigned n, bool inv)
+{
+    return p25_modulate(p25_control_dibits(n), inv);
 }
 
 /* Noise added to a signal, about 15 dB under the outer level */
@@ -622,9 +696,9 @@ void add_noise(std::vector<int16_t> &x, int amp)
 }  // namespace
 
 /*
- * P25 was not in Auto at all (its receiver is the P25 mode's own): a
- * P25 call played as FM. The C4FM receiver now finds its frame sync
- * and network ID and hands the call to the P25 receiver.
+ * P25 was not in Auto at all (its receiver is the P25 mode's own): a P25
+ * call played as FM. Auto now finds its frame sync and network ID and
+ * hands the call to the P25 receiver.
  */
 TEST_CASE("Auto hears a P25 call as P25, in either FM sense",
           "[dv][auto][p25]")
@@ -659,4 +733,201 @@ TEST_CASE("Auto takes no other mode for P25", "[dv][auto][p25]")
     REQUIRE(auto_heard_first(dmr_stream(REPEATER_IDLE, 20, true, 20)) ==
             DV_HEARD_DMR);
     REQUIRE(auto_heard_first(m17_stream(20, false)) == DV_HEARD_M17);
+}
+
+namespace {
+
+typedef std::complex<double> cplx;
+
+/*
+ * On the air, then as the C62 receives: P25 as C4FM or LSM (simulcast,
+ * CQPSK), noise, the 12.5 kHz IF filter and the FM discriminator, at
+ * 48 kHz, after half a second of open squelch.
+ */
+struct Air {
+    bool lsm;
+    double cn;     /* Carrier to noise in the IF, dB */
+    double offset; /* Hz */
+    double ppm;    /* Between the two clocks */
+};
+
+const size_t AIR_NOISE = 24000;
+
+std::vector<int16_t> on_air(const std::vector<uint8_t> &d, const Air &a,
+                            unsigned seed)
+{
+    static const double lv[4] = { 1, 3, -1, -3 };
+    const double IF = 6000;
+    const int H = 80, T = 48;
+    static std::vector<double> c4fm, rrc;
+    std::vector<double> lp;
+    const size_t n = AIR_NOISE + d.size() * 10 + 2 * H + 2400;
+    std::vector<cplx> x(n, 0.0);
+    std::vector<double> f(n, 0.0);
+    std::vector<int16_t> out;
+    double ph = 0;
+
+    if (c4fm.empty())
+        for (int i = -H; i <= H; i++) {
+            double c = 0, r = 0;
+
+            /* Raised cosine (its root for LSM), C4FM's x/sin(x) */
+            for (double hz = 5; hz < 2880; hz += 10) {
+                double g = hz <= 1920 ? 1 :
+                    0.5 * (1 + cos(M_PI * (hz - 1920) / 960));
+                double u = M_PI * hz / 4800;
+                double w = cos(2 * M_PI * hz * i / 48000) * 10 / 2400;
+
+                c += g * u / sin(u) * w;
+                r += sqrt(g) * w;
+            }
+            c4fm.push_back(c);
+            rrc.push_back(r);
+        }
+
+    for (size_t k = 0; k < d.size(); k++) {
+        const size_t at = AIR_NOISE + 10 * k;
+
+        if (a.lsm)
+            ph += lv[d[k] & 3u] * M_PI / 4;
+        const cplx c = std::polar(1.0, ph);
+
+        for (int i = 0; i <= 2 * H; i++) {
+            if (a.lsm)
+                x[at + (size_t) i] += c * rrc[(size_t) i];
+            else
+                f[at + (size_t) i] += lv[d[k] & 3u] * 600 * c4fm[(size_t) i];
+        }
+    }
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> g(0, 1);
+    const double s = sqrt(pow(10, -a.cn / 10) / 2 * 24000 / IF);
+
+    ph = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!a.lsm && i >= AIR_NOISE && i < n - 2400) {
+            ph += 2 * M_PI * f[i] / 48000;
+            x[i] = std::polar(1.0, ph);
+        }
+        x[i] *= std::polar(1.0, 2 * M_PI * a.offset * (double) i / 48000);
+        x[i] += cplx(s * g(rng), s * g(rng));
+    }
+    for (int i = -T; i <= T; i++)
+        lp.push_back((i ? sin(2 * M_PI * IF * i / 48000) / (M_PI * i)
+                        : 2 * IF / 48000) *
+                     (0.54 + 0.46 * cos(M_PI * i / T)));
+
+    std::vector<double> disc;
+    cplx last = 0;
+
+    for (size_t i = 0; i + lp.size() <= n; i++) {
+        cplx y = 0;
+
+        for (size_t k = 0; k < lp.size(); k++)
+            y += x[i + k] * lp[k];
+        /* 6000 counts for the outer symbol, 1800 Hz */
+        disc.push_back(std::arg(y * std::conj(last)) * 48000 / (2 * M_PI) *
+                       6000 / 1800);
+        last = y;
+    }
+    for (double t = 0; t + 1 < disc.size(); t += 1 + a.ppm * 1e-6) {
+        size_t i = (size_t) t;
+        double v = disc[i] + (disc[i + 1] - disc[i]) * (t - (double) i);
+
+        out.push_back((int16_t) std::max(-32768.0, std::min(32767.0, v)));
+    }
+    return out;
+}
+
+}  // namespace
+
+/*
+ * Reported on 23/12/2026: P25 still not found by Auto on the radio, while
+ * the P25 mode received it. Auto looked for it in one discriminator
+ * sample out of six, unfiltered: lost under about 17 dB of carrier to
+ * noise, 1 kHz off frequency, and on any simulcast (LSM) site.
+ */
+TEST_CASE("Auto hears P25 as it comes off the air", "[dv][auto][p25]")
+{
+    const Air airs[] = {
+        { false, 30, 0, 0 },     { false, 15, 0, 0 },
+        { false, 10, 0, 0 },     { false, 20, 1200, 0 },
+        { false, 20, -1200, 0 }, { false, 15, 300, 300 },
+        { true, 30, 0, 0 },      { true, 20, 0, 0 },
+        { true, 15, -300, 100 },
+    };
+    const std::vector<uint8_t> call = p25_call_dibits(4);
+    const std::vector<uint8_t> control = p25_control_dibits(20);
+
+    for (const Air &a : airs)
+        for (bool cc : { false, true })
+            for (unsigned seed = 1; seed <= 3; seed++) {
+                long long at = -1;
+                int h = auto_heard_wide(on_air(cc ? control : call, a, seed),
+                                        &at);
+
+                INFO((cc ? "control" : "voice")
+                     << (a.lsm ? ", LSM" : ", C4FM") << ", C/N " << a.cn
+                     << " dB, offset " << a.offset << " Hz, " << a.ppm
+                     << " ppm, seed " << seed << ": after " << at - 500
+                     << " ms");
+                CHECK(h == DV_HEARD_P25);
+                /* Before Auto opens FM on it */
+                CHECK(at - 500 < 1200);
+            }
+}
+
+TEST_CASE("Auto takes no NXDN, D-STAR, FM or noise for P25",
+          "[dv][auto][p25]")
+{
+    static int16_t wave[60 * 8192];
+    const struct {
+        int kind;
+        int rate;
+        int heard;
+    } modes[] = { { DV_KIND_NXDN, 2400, DV_HEARD_NXDN },
+                  { DV_KIND_NXDN, 4800, DV_HEARD_NONE },
+                  { DV_KIND_DSTAR, 4800, DV_HEARD_DSTAR } };
+
+    for (auto &m : modes) {
+        rtxStatus_t st;
+        size_t n = 0;
+
+        memset(&st, 0, sizeof(st));
+        st.opStatus = TX;
+        strcpy(st.source_address, "F4ALT");
+        dv_link_reset(m.kind, m.rate);
+        for (int c = 0; c < 50 && n + 8192 <= sizeof(wave) / 2; c++)
+            n += dv_link_tx(NULL, wave + n, 8192, &st);
+
+        std::vector<int16_t> x(wave, wave + n);
+        bool wide = dv_link_tx_sample_rate(m.kind) == 48000;
+        int h = wide ? auto_heard_wide(x) : auto_heard_first(x);
+
+        INFO("mode " << m.kind << " at " << m.rate << ", " << n
+                     << " samples");
+        REQUIRE(n > 8000);
+        CHECK(h != DV_HEARD_P25);
+        CHECK(h == m.heard);
+    }
+
+    /* A minute of open squelch, and one of a voice-like FM signal */
+    std::mt19937 rng(5);
+    std::normal_distribution<double> g(0, 1);
+    std::vector<int16_t> noise(48000 * 60), voice(48000 * 60);
+
+    for (size_t i = 0; i < noise.size(); i++) {
+        double t = (double) i / 48000;
+        double f0 = 130 + 40 * sin(2 * M_PI * 0.7 * t);
+        double v = 0;
+
+        noise[i] = (int16_t) std::max(-32767.0,
+                                      std::min(32767.0, 9000 * g(rng)));
+        for (int k = 1; k < 20; k++)
+            v += sin(2 * M_PI * f0 * k * t) / (1 + abs(k - 5));
+        voice[i] = (int16_t) (2500 * v * (0.6 + 0.4 * sin(18 * t)) +
+                              300 * g(rng));
+    }
+    CHECK(auto_heard_wide(noise) != DV_HEARD_P25);
+    CHECK(auto_heard_wide(voice) != DV_HEARD_P25);
 }

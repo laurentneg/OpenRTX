@@ -27,9 +27,10 @@
 #include "protocols/P25/P25Tx.h"
 #endif
 #if defined(CONFIG_DVAUTO) && defined(CONFIG_YSF) && defined(CONFIG_P25_RX)
-/* Auto finds P25 with the C4FM receiver, then hands it to OpMode_P25. */
+/* Auto finds P25 with its own demodulator, then hands it to OpMode_P25. */
 #define AUTO_P25
 #include "protocols/P25/P25Coding.h"
+#include "protocols/P25/P25Link.h"
 #endif
 #include "protocols/dv/fsk4.h"
 #include "protocols/dv/gmsk.h"
@@ -172,29 +173,32 @@ static int      auto_m17;        /* M17 heard */
 #endif
 #ifdef AUTO_P25
 /*
- * P25 seen by the C4FM receiver too (same 4800 symbols/s and dibit
- * map): its frame sync (either FM sense) followed by a network ID that
- * decodes, twice with the same NAC within two seconds. OpMode_P25 then
- * takes the call (rtx.cpp).
+ * P25 is looked for with the P25 mode's demodulator, on the 48 kHz
+ * discriminator samples (dv_link_auto_p25()): its frame sync, then a
+ * network ID that decodes, read as C4FM and as LSM (simulcast), twice
+ * with the same NAC within two seconds. OpMode_P25 then takes the call
+ * (rtx.cpp). The 8 kHz samples the other modes use fold the
+ * discriminator's noise into the signal: P25 was lost on them below
+ * about 17 dB of carrier to noise, and always when simulcast.
  */
 #define P25_AUTO_RUN    2
-#define P25_AUTO_WINDOW 9600       /* dibits: two seconds */
-static uint64_t auto_p25_sr;       /* last 24 dibits */
-static uint32_t auto_p25_n;        /* dibits seen */
-static int      auto_p25_left;     /* NID dibits still to collect */
-static uint8_t  auto_p25_flip;     /* 2 when the sync was negated */
-static uint8_t  auto_p25_nid[33];  /* the NID, a status symbol in it */
+#define P25_AUTO_WINDOW (2 * P25_DEMOD_IN_RATE)
+#if defined(PLATFORM_C62)
+static struct p25Demod auto_p25_rxm
+    __attribute__((section(".psram_section.mbe")));
+#else
+static struct p25Demod auto_p25_rxm;
+#endif
+static int8_t   auto_p25_sym[P25_NID_END + 1]; /* sync and NID symbols */
+static uint32_t auto_p25_n;        /* 48 kHz samples seen */
+static uint32_t auto_p25_at;       /* ... at the last NID */
 static int      auto_p25_run;
 static uint16_t auto_p25_nac;
-static uint32_t auto_p25_at;
 static int      auto_p25;          /* P25 heard */
-/*
- * P25's own demodulator: its transmit pulse is not C4FM's, and through
- * the C4FM receive filter a clean P25 signal sits on its levels no
- * better than noise (the C4FM receiver acquires again and again).
- */
-static ysf_demod auto_p25_rxm;
 static int      auto_p25_hint;     /* a NID decoded: FM waits */
+/* Since the last console line */
+static unsigned auto_p25_syncs;
+static unsigned auto_p25_nids;
 #endif
 /*
  * Encoded transmit slots, oldest first. The encoder keeps adding while
@@ -1366,50 +1370,42 @@ static int auto_m17_dist(uint16_t a, uint16_t b)
 }
 
 #ifdef AUTO_P25
-static int auto_p25_bits(uint64_t x)
-{
-    int d = 0;
-
-    while (x != 0) {
-        x &= x - 1;
-        d++;
-    }
-    return d;
-}
-
-static void auto_p25_dibit(uint8_t dibit);
-
-/* The samples into P25's demodulator and its sync search. */
-static void auto_p25_rx(const int16_t *samples, size_t n)
-{
-    uint8_t got[256];
-    size_t produced;
-    size_t i;
-
-    produced = ysf_demod_samples(&auto_p25_rxm, samples, n, got,
-                                 sizeof(got));
-    for (i = 0; i < produced; i++)
-        auto_p25_dibit(got[i]);
-}
-
-/* The NID collected after a sync: a decode with the same NAC again. */
-static void auto_p25_check(void)
+/* The network ID out of a frame's symbols; < 0 if it does not decode. */
+static int auto_p25_nid(const int8_t *sym, uint16_t *nac)
 {
     uint8_t bits[64];
-    uint16_t nac;
     uint8_t duid;
     unsigned i;
-    unsigned k = 0;
 
-    /* Frame symbols 24..56; 35 (here 11) is a status symbol. */
-    for (i = 0; i < 33; i++) {
-        if (i == 11)
-            continue;
-        bits[k++] = (uint8_t) ((auto_p25_nid[i] >> 1) & 1u);
-        bits[k++] = (uint8_t) (auto_p25_nid[i] & 1u);
-    }
-    if (p25_decodeNid(bits, &nac, &duid) < 0)
-        return;
+    for (i = 0; i < 32; i++)
+        p25_symBits(sym[p25_dataPos(24 + i)], &bits[2 * i],
+                    &bits[2 * i + 1]);
+    return p25_decodeNid(bits, nac, &duid);
+}
+
+static void auto_p25_sync(void *user, const struct p25SyncInfo *info)
+{
+    (void) user;
+    (void) info;
+    auto_p25_syncs++;
+}
+
+/* A symbol after a sync. Only the NID is read: the next sync is then
+ * looked for at once. */
+static enum p25SymAnswer auto_p25_symbol(void *user, unsigned k,
+                                         int8_t value)
+{
+    uint16_t nac;
+
+    (void) user;
+    if (k <= P25_NID_END)
+        auto_p25_sym[k] = value;
+    if (k < P25_NID_END)
+        return P25_SYM_MORE;
+    if (auto_p25_nid(auto_p25_sym, &nac) < 0 &&
+        auto_p25_nid(auto_p25_rxm.alt, &nac) < 0)
+        return P25_SYM_LOST;
+    auto_p25_nids++;
     if (auto_p25_run > 0 && nac == auto_p25_nac &&
         auto_p25_n - auto_p25_at <= P25_AUTO_WINDOW)
         auto_p25_run++;
@@ -1421,36 +1417,28 @@ static void auto_p25_check(void)
     if (auto_p25_run >= P25_AUTO_RUN && !auto_p25) {
         auto_p25 = 1;
 #if defined(PLATFORM_C62)
-        printf("dv auto: P25 NAC %03x%s\n", (unsigned) nac,
-               auto_p25_flip ? ", inverted" : "");
+        printf("dv auto: P25 NAC %03x%s, level %d, DC %d\n",
+               (unsigned) nac, auto_p25_rxm.inverted ? ", inverted" : "",
+               (int) auto_p25_rxm.level, (int) auto_p25_rxm.dc);
 #endif
     }
+    return P25_SYM_LOST;
 }
+#endif
 
-/* One received dibit (polarity as received) into the P25 sync search. */
-static void auto_p25_dibit(uint8_t dibit)
+void dv_link_auto_p25(const int16_t *samples, size_t n)
 {
-    const uint64_t mask = (1ULL << 48) - 1u;
-
-    auto_p25_n++;
-    if (auto_p25_left > 0) {
-        auto_p25_nid[33 - auto_p25_left] = (uint8_t) (dibit ^ auto_p25_flip);
-        if (--auto_p25_left == 0)
-            auto_p25_check();
+#ifdef AUTO_P25
+    /* A mode followed keeps the receiver until its call ends */
+    if (!auto_on || auto_lock >= 0 || samples == NULL)
         return;
-    }
-    auto_p25_sr = ((auto_p25_sr << 2) | (dibit & 3u)) & mask;
-    if (auto_p25_n < 24)
-        return;
-    if (auto_p25_bits(auto_p25_sr ^ P25_SYNC) <= 3) {
-        auto_p25_flip = 0;
-        auto_p25_left = 33;
-    } else if (auto_p25_bits(auto_p25_sr ^ P25_SYNC ^ (0xAAAAAAAAAAAAULL & mask)) <= 3) {
-        auto_p25_flip = 2;
-        auto_p25_left = 33;
-    }
-}
+    auto_p25_n += (uint32_t) n;
+    p25Demod_process(&auto_p25_rxm, samples, (unsigned) n);
+#else
+    (void) samples;
+    (void) n;
 #endif
+}
 
 /* One received dibit (polarity as received) into the M17 sync search. */
 static void auto_m17_dibit(uint8_t dibit)
@@ -2535,14 +2523,12 @@ void dv_link_reset(int new_kind, int rate)
     auto_m17 = 0;
 #endif
 #ifdef AUTO_P25
-    auto_p25_sr = 0;
     auto_p25_n = 0;
-    auto_p25_left = 0;
     auto_p25_run = 0;
     auto_p25 = 0;
-    ysf_demod_init(&auto_p25_rxm);
-    auto_p25_rxm.rx_p25 = true;
-    auto_p25_rxm.onset_reacquire = true;
+    auto_p25_hint = 0;
+    if (new_kind == DV_KIND_AUTO)
+        p25Demod_init(&auto_p25_rxm, auto_p25_sync, auto_p25_symbol, NULL);
 #endif
 #ifdef CONFIG_YSF
     ysf_mod_init(&ysf_txm, YSF_TX_GAIN);
@@ -2996,6 +2982,16 @@ static void auto_fm_play(const int16_t *samples, size_t n)
         dmr_d_found = 0;
         dmr_rxm.onsets = 0;
 #endif
+#ifdef AUTO_P25
+        /* As for DMR; level, DC and sense are those of the last sync */
+        printf("dv auto: P25 syncs %u, NID ok %u, NAC %03x, level %d,"
+               " DC %d, %s\n", auto_p25_syncs, auto_p25_nids,
+               (unsigned) auto_p25_nac, (int) auto_p25_rxm.level,
+               (int) auto_p25_rxm.dc,
+               auto_p25_rxm.inverted ? "inverted" : "normal");
+        auto_p25_syncs = 0;
+        auto_p25_nids = 0;
+#endif
         auto_pk_in = 0;
         auto_pk_out = 0;
     }
@@ -3194,10 +3190,9 @@ static void auto_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
         }
     } else {
 #ifdef AUTO_P25
-        auto_p25_hint = 0;
-        auto_p25_rx(samples, n);
         if (auto_p25_hint)
             auto_dig_tick = now ? now : 1;
+        auto_p25_hint = 0;
 #endif
         for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
             int pcm_before = pcm_n;

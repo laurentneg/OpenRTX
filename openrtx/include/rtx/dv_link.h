@@ -48,6 +48,17 @@ int dv_link_tx_sample_rate(int kind);
 void dv_link_rx(const int16_t *samples, size_t n, rtxStatus_t *status);
 
 /**
+ * \brief Look for P25 in Auto mode, on the 48 kHz discriminator samples.
+ *
+ * To be called before dv_link_rx() with the 8 kHz samples of the same
+ * time. Does nothing in the other modes.
+ *
+ * @param samples: discriminator samples at 48 kHz.
+ * @param n: number of samples.
+ */
+void dv_link_auto_p25(const int16_t *samples, size_t n);
+
+/**
  * \brief Build the next transmit chunk at the mode sample rate.
  *
  * The first call of a PTT sends the header. Later calls send one voice

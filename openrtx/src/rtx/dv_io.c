@@ -248,6 +248,17 @@ static void enc_stop(void)
 static pathId bb_path = -1;
 static streamId bb_id = -1;
 static DV_RAM int16_t bb_buf[2 * BB_HALF];
+#if defined(CONFIG_DVAUTO) && defined(CONFIG_P25_RX) && defined(CONFIG_YSF)
+/*
+ * Auto reads the discriminator at 48 kHz, for P25 (dv_link_auto_p25()).
+ * The other modes get one sample in six of it, what the C62 codec driver
+ * hands over at 8 kHz.
+ */
+#define AUTO_WIDE
+#define WIDE_RATE 48000
+#define WIDE_STEP 6
+static DV_RAM int16_t wide_buf[2 * BB_HALF * WIDE_STEP];
+#endif
 
 static pathId tx_path = -1;
 static streamId tx_id = -1;
@@ -364,6 +375,13 @@ static void open_rx(int new_rate)
     if (bb_path < 0)
         return;
     stream_half = half_for_rate();
+#ifdef AUTO_WIDE
+    if (kind == DV_KIND_AUTO)
+        bb_id = audioStream_start(bb_path, wide_buf,
+                                  2 * stream_half * WIDE_STEP, WIDE_RATE,
+                                  STREAM_INPUT | BUF_CIRC_DOUBLE);
+    else
+#endif
     bb_id = audioStream_start(bb_path, bb_buf, 2 * stream_half,
                               (uint32_t) dv_link_sample_rate(kind),
                               STREAM_INPUT | BUF_CIRC_DOUBLE);
@@ -375,6 +393,20 @@ static void open_rx(int new_rate)
     radio_enableRx();
     start_rx = 0;
 }
+
+#ifdef AUTO_WIDE
+/* A 48 kHz half: P25 on all of it, the other modes on one in six. */
+static void wide_rx(const int16_t *samples, size_t n, rtxStatus_t *status)
+{
+    size_t got = 0;
+    size_t i;
+
+    dv_link_auto_p25(samples, n);
+    for (i = 0; i < n && got < BB_HALF; i += WIDE_STEP)
+        bb_buf[got++] = samples[i];
+    dv_link_rx(bb_buf, got, status);
+}
+#endif
 
 static uint32_t tx_rate_hz(void)
 {
@@ -680,6 +712,9 @@ static void pump_tx(rtxStatus_t *status)
 void dv_io_begin(int new_kind)
 {
     memset(bb_buf, 0, sizeof(bb_buf));
+#ifdef AUTO_WIDE
+    memset(wide_buf, 0, sizeof(wide_buf));
+#endif
     memset(tx_ring, 0, sizeof(tx_ring));
     memset(tx_chunk, 0, sizeof(tx_chunk));
     memset(mic_buf, 0, sizeof(mic_buf));
@@ -951,6 +986,10 @@ void dv_io_update(rtxStatus_t *status)
 #endif
         if (block.data == NULL)
             sleepFor(0, 10);
+#ifdef AUTO_WIDE
+        else if (kind == DV_KIND_AUTO)
+            wide_rx(block.data, block.len, status);
+#endif
         else
             dv_link_rx(block.data, block.len, status);
     }
