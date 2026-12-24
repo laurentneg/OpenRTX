@@ -70,7 +70,7 @@ const resume = C.radioFields().find((f) => f.key === "scan_resume");
 const range = C.radioFields().find((f) => f.key === "scan_range");
 if (style.fits(cp.img)) {
 style.set(cp.img, 1); resume.set(cp.img, 2); range.set(cp.img, 1);
-ok(style.get(cp.img) === 1 && resume.get(cp.img) === 2 &&
+ok(style.get(cp.img) === true && resume.get(cp.img) === 2 &&
    range.get(cp.img) === 1, "bitfields of one byte");
 }
 
