@@ -378,13 +378,21 @@ static uint16_t _ui_mainAreaBottom(void)
                       layout.bottom_pad);
 }
 
+/* FM as shown on the main screen, by its bandwidth. */
+static const char *_ui_fmName(uint8_t bw)
+{
+    if (bw == BW_12_5)
+        return "NFM";
+    return (bw == BW_6_25) ? "FM6.25" : "FM";
+}
+
 /* Short mode name for the compact header badge. */
 static const char *_ui_modeBadge(const channel_t *ch)
 {
     switch (ch->mode)
     {
         case OPMODE_FM:
-            return (ch->bandwidth == BW_12_5) ? "NFM" : "FM";
+            return _ui_fmName(ch->bandwidth);
         case OPMODE_AM:
             return "AM";
         case OPMODE_USB:
@@ -894,10 +902,8 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
         case OPMODE_FM:
 
             // Get Bandwidth string
-            if(last_state.channel.bandwidth == BW_12_5)
-                sniprintf(bw_str, 8, "NFM");
-            else if(last_state.channel.bandwidth == BW_25)
-                sniprintf(bw_str, 8, "FM");
+            sniprintf(bw_str, 8, "%s",
+                      _ui_fmName(last_state.channel.bandwidth));
 
             // Get encdec string
             bool tone_tx_enable = last_state.channel.fm.txToneEn;
@@ -1259,7 +1265,7 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
         {
             bool tx = ch->fm.txToneEn;
             bool rx = ch->fm.rxToneEn;
-            const char *name = (ch->bandwidth == BW_12_5) ? "NFM" : "FM";
+            const char *name = _ui_fmName(ch->bandwidth);
             uint8_t idx = tx ? ch->fm.txTone : ch->fm.rxTone;
 
             if ((tx || rx) && idx < CTCSS_FREQ_NUM)

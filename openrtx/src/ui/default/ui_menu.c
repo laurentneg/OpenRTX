@@ -772,6 +772,13 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint16_t index)
 }
 #endif
 
+static const char *_ui_bandwidthName(uint8_t bw)
+{
+    if (bw == BW_12_5)
+        return currentLanguage->bwNarrow;
+    return (bw == BW_6_25) ? "6.25 kHz" : currentLanguage->bwWide;
+}
+
 int _ui_getFMEntryName(char* buf, uint8_t max_len, uint16_t index)
 {
     if (index >= settings_fm_num)
@@ -811,8 +818,7 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint16_t index)
         {
             const channel_t *fch = _ui_focusChannel();
             sniprintf(buf, max_len, "%s",
-                      (fch->bandwidth == BW_25) ? currentLanguage->bwWide
-                                                : currentLanguage->bwNarrow);
+                      _ui_bandwidthName(fch->bandwidth));
             break;
         }
     }
@@ -1793,7 +1799,10 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
             case BW_12_5:
                 sniprintf(bw_str, 12, "  BW12.5");
                 break;
-            case BW_25:
+            case BW_6_25:
+                sniprintf(bw_str, 12, "  BW6.25");
+                break;
+            default:
                 sniprintf(bw_str, 12, "  BW   25");
                 break;
         }
@@ -3110,8 +3119,7 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint16_t index)
             break;
         case CE_FM_BW:
             sniprintf(buf, max_len, "%s",
-                      (ch->bandwidth == BW_25) ? currentLanguage->bwWide
-                                               : currentLanguage->bwNarrow);
+                      _ui_bandwidthName(ch->bandwidth));
             break;
         case CE_DMR_TG:
         {

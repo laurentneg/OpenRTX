@@ -50,6 +50,9 @@ void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data)
  */
 static uint16_t bk4819_if_normal;
 
+/* FM at 6.25 kHz set, see bk4819_SetFilterBandwidth() */
+static bool bk4819_fm625;
+
 void bk4819_init(const struct BK4819 *dev)
 {
     /* Configure CS as output, idle high */
@@ -60,6 +63,7 @@ void bk4819_init(const struct BK4819 *dev)
     BK4819_writeReg(dev, BK4819_REG_00, BIT(15)); // Soft Reset
     BK4819_writeReg(dev, BK4819_REG_00, 0);       // Normal operation
     BK4819_writeReg(dev, BK4819_REG_37, 0x1d0f);  // Power mode
+    bk4819_fm625 = false;
 
     /* Rx AGC Gain */
     BK4819_writeReg(dev, BK4819_REG_13, 0x3be);
@@ -283,8 +287,48 @@ void bk4819_rtx_off(const struct BK4819 *dev)
     BK4819_writeReg(dev, BK4819_REG_30, BK4819_REG_30_ENABLE_AF_DAC);
 }
 
+/*
+ * FM at 6.25 kHz. REG_43, on the fields <14:4>: RF filter 2.0 kHz, 1.7 kHz
+ * when the signal is weak (as the UV-K1/K5 firmware sets), TX audio
+ * low-pass 2.5 kHz, 12.5 kHz mode. The chip's own 6.25 kHz mode
+ * (<5:4> = 1) is not used: on the C62 it drove the discriminator to the
+ * rails without a carrier. REG_40: half the deviation word of the other
+ * bandwidths, which scales voice, CTCSS and tone burst alike.
+ */
+#define BK4819_REG43_FM625_MASK 0x7ff0u
+#define BK4819_REG43_FM625      0x1040u
+#define BK4819_REG40_DEV_MASK   0x0fffu
+#define BK4819_REG40_FM625      0x0269u
+
+/* The two registers of the other bandwidths, kept while 6.25 kHz is set */
+static uint16_t bk4819_fm_43;
+static uint16_t bk4819_fm_40;
+
+static void bk4819_set_fm625(const struct BK4819 *dev, bool enable)
+{
+    uint16_t r43 = BK4819_readReg(dev, BK4819_REG_43);
+    uint16_t r40 = BK4819_readReg(dev, BK4819_REG_40);
+
+    if (enable && !bk4819_fm625) {
+        bk4819_fm_43 = r43;
+        bk4819_fm_40 = r40;
+    }
+    r43 &= (uint16_t) ~BK4819_REG43_FM625_MASK;
+    r40 &= (uint16_t) ~BK4819_REG40_DEV_MASK;
+    r43 |= enable ? BK4819_REG43_FM625 : bk4819_fm_43 & BK4819_REG43_FM625_MASK;
+    r40 |= enable ? BK4819_REG40_FM625 : bk4819_fm_40 & BK4819_REG40_DEV_MASK;
+    BK4819_writeReg(dev, BK4819_REG_43, r43);
+    BK4819_writeReg(dev, BK4819_REG_40, r40);
+    bk4819_fm625 = enable;
+}
+
 void bk4819_SetFilterBandwidth(const struct BK4819 *dev, uint8_t bandwidth)
 {
+    if (bandwidth == 2 || bk4819_fm625)
+        bk4819_set_fm625(dev, bandwidth == 2);
+    if (bandwidth == 2)
+        return;
+
     uint16_t Value = BK4819_readReg(dev, BK4819_REG_43);
     if (bandwidth) { /* 25kHz */
         BK4819_writeReg(dev, BK4819_REG_43, (Value & ~0x30) | 32);

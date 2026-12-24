@@ -71,6 +71,7 @@
 #include "core/mic_gain.h"
 #include "core/freq_limits.h"
 #include "core/chan_plans.h"
+#include "core/chan_step.h"
 #include "core/chan_dst.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
@@ -2733,8 +2734,8 @@ static void _ui_quickValue(const channel_t *ch, uint8_t key)
                 sniprintf(t, sizeof(t), "CTCSS %u.%u", tone / 10,
                           tone % 10);
             else if (key == 4)
-                sniprintf(t, sizeof(t), "BW %s",
-                          ch->bandwidth == BW_25 ? "25 kHz" : "12.5 kHz");
+                sniprintf(t, sizeof(t), "BW %s kHz",
+                          chanStep_bandwidthKhz(ch->bandwidth));
             break;
         }
         default:
@@ -2862,8 +2863,17 @@ static void _ui_planListEvent(kbd_msg_t msg, bool *sync_rtx)
     }
 }
 
+/* FM at 6.25 kHz: the BK4819 of the C62 has the filter for it */
+#if defined(PLATFORM_C62) || defined(EMULATOR_C62)
+#define FM_HAS_6_25 true
+#else
+#define FM_HAS_6_25 false
+#endif
+
 /* Key 5 of the quick menu: next mode once let go, the plans when held */
 static bool quick5_armed;
+/* Key 6: 1 + the power (mW) before the press, 0 once used */
+static uint32_t quick6_power;
 
 static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 {
@@ -2912,6 +2922,21 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
     {
         quick5_armed = false;
         ui_state.input_number = 5;
+    }
+    /*
+     * 6 steps through the main powers on the press; held, it takes the
+     * level just above the power before the press instead.
+     */
+    if (msg.long_press && (msg.keys & KEY_6))
+    {
+        if (input_isLongPressOf(msg, KEY_6) && quick6_power != 0)
+        {
+            mch->power = chanStep_power(quick6_power - 1, 1, true);
+            quick6_power = 0;
+            _ui_focusChannelChanged(mch, sync_rtx);
+            _ui_quickValue(mch, 6);
+        }
+        return;
     }
 #endif // CONFIG_UI_NO_KEYBOARD
     // CTCSS Encode/Decode Selection
@@ -3123,8 +3148,9 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif
             if(mch->mode == OPMODE_FM)
             {
-                mch->bandwidth++;
-                mch->bandwidth %= 2;
+                /* 25, 12.5, then 6.25 kHz on the C62 */
+                mch->bandwidth = chanStep_bandwidth(mch->bandwidth, -1,
+                                                    FM_HAS_6_25);
                 _ui_focusChannelChanged(mch, sync_rtx);
                 vp_announceBandwidth(mch->bandwidth, queueFlags);
             }
@@ -3139,21 +3165,8 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
             vp_announceRadioMode(mch->mode, queueFlags);
             break;
         case 6:
-
-            switch(mch->power)
-            {
-                case 1000:
-                    mch->power = 2500;
-                    break;
-
-                case 2500:
-                    mch->power = 5000;
-                    break;
-
-                default:
-                    mch->power = 1000;
-            }
-
+            quick6_power = mch->power + 1;
+            mch->power = chanStep_power(mch->power, 1, false);
             _ui_focusChannelChanged(mch, sync_rtx);
             vp_announcePower(mch->power, queueFlags);
             break;
@@ -3646,7 +3659,8 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             ch->nxdn_96 = (uint8_t) (ch->nxdn_96 ^ 0x40u);
             break;
         case CE_FM_BW:
-            ch->bandwidth = (ch->bandwidth == BW_25) ? BW_12_5 : BW_25;
+            ch->bandwidth = chanStep_bandwidth(ch->bandwidth, dir,
+                                               FM_HAS_6_25);
             break;
         case CE_DMR_TG:
         {
@@ -3729,26 +3743,9 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             break;
         }
         case CE_POWER:
-        {
-            /* The quick menu levels; a CHIRP value goes to the next one
-             * in the key's direction, past the ends round. */
-            static const uint32_t levels[] = { 1000, 2500, 5000 };
-            int i;
-
-            if (dir > 0) {
-                for (i = 0; i < 3 && levels[i] <= ch->power; i++)
-                    ;
-                if (i == 3)
-                    i = 0;
-            } else {
-                for (i = 2; i >= 0 && levels[i] >= ch->power; i--)
-                    ;
-                if (i < 0)
-                    i = 2;
-            }
-            ch->power = levels[i];
+            /* A power between two levels goes to the next one */
+            ch->power = chanStep_power(ch->power, dir, true);
             break;
-        }
         default:
             break;
     }
@@ -8637,13 +8634,15 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             _ui_focusChannelChanged(fch, sync_rtx);
                             break;
                         case FM_Bandwidth:
-                            /* Narrow (12.5 kHz) or wide (25 kHz). */
+                            /* Wide 25, narrow 12.5, C62: 6.25 kHz */
                             if (msg.keys & (KEY_UP | KEY_DOWN |
                                             KNOB_LEFT | KNOB_RIGHT))
                             {
-                                fch->bandwidth = (fch->bandwidth == BW_25)
-                                                     ? BW_12_5
-                                                     : BW_25;
+                                fch->bandwidth = chanStep_bandwidth(
+                                    fch->bandwidth,
+                                    (msg.keys & (KEY_UP | KNOB_RIGHT)) ? 1
+                                                                       : -1,
+                                    FM_HAS_6_25);
                                 _ui_focusChannelChanged(fch, sync_rtx);
                                 vp_announceBandwidth(fch->bandwidth,
                                                      queueFlags);

@@ -87,7 +87,8 @@ rtxStatus_t;
  */
 enum bandwidth {
     BW_12_5 = 0, /**< 12.5kHz bandwidth */
-    BW_25 = 1    /**< 25kHz bandwidth   */
+    BW_25 = 1,   /**< 25kHz bandwidth   */
+    BW_6_25 = 2  /**< 6.25kHz bandwidth, C62 only; 3 is not used */
 };
 
 /**

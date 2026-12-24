@@ -52,6 +52,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/mem_step.c',
                'openrtx/src/core/freq_limits.c',
                'openrtx/src/core/chan_plans.c',
+               'openrtx/src/core/chan_step.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
                'openrtx/src/core/input.c',
@@ -1640,6 +1641,18 @@ chan_plans_test = executable('chan_plans_test',
                                         'tests/unit/chan_plans.cpp'],
                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# FM bandwidth and TX power steps, C62 power drive
+chan_step_test = executable('chan_step_test',
+                            sources : ['openrtx/src/core/chan_step.c',
+                                       'tests/unit/chan_step.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
+# C62 BK4819 FM bandwidth: register writes against a fake chip
+bk4819_bw_test = executable('bk4819_bw_test',
+                            sources : ['platform/drivers/baseband/BK4819.c',
+                                       'tests/unit/bk4819_bw.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 slevel_test = executable('slevel_test',
                          sources : unit_test_src + ['tests/unit/slevel.cpp'],
                          kwargs  : unit_test_opts)
@@ -1759,6 +1772,8 @@ test('Spectrum Bin Test',    spectrum_test)
 test('Mic Decimator Test',   mic_decim_test)
 test('Frequency Limits Test', freq_limits_test)
 test('Channel Plans Test',    chan_plans_test)
+test('Channel Step Test',     chan_step_test)
+test('BK4819 Bandwidth Test', bk4819_bw_test)
 test('Contacts Test',        contacts_test)
 test('Identity Test',        identity_test)
 test('C62 Channel Area Test', c62_chan_area_test)

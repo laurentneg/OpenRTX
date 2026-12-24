@@ -9,6 +9,7 @@
  * building blocks in voicePrompts.h/c.
  */
 
+#include "core/chan_step.h"
 #include "core/mem_list.h"
 #include "core/voicePromptUtils.h"
 
@@ -180,8 +181,7 @@ void vp_announceBandwidth(const uint8_t bandwidth,
         vp_queuePrompt(PROMPT_BANDWIDTH);
     }
 
-    char *bandwidths[] = { "12.5", "25" };
-    vp_queueString(bandwidths[bandwidth], vpAnnounceCommonSymbols);
+    vp_queueString(chanStep_bandwidthKhz(bandwidth), vpAnnounceCommonSymbols);
     vp_queuePrompt(PROMPT_KILOHERTZ);
     playIfNeeded(flags);
 }

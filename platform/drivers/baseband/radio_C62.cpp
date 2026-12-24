@@ -12,10 +12,10 @@
 #include <interfaces/delays.h>
 #include <core/utils.h>
 
-#include <algorithm>
 #include <string>
 
 #include "drivers/baseband/BK4819.h"
+#include "drivers/baseband/c62_tx_power.h"
 #include "radioUtils.h"
 #include "core/freq_limits.h"
 #ifdef C62_BASEBAND_DUMP
@@ -655,8 +655,12 @@ void radio_enableTx()
 
     if (flatMode(radioMode))
         applyM17Fields(true);
-    else if (config->txToneEn)
-        bk4819_enable_tx_ctcss(&c62_bk4819, config->txTone);
+    else {
+        /* FM: the receiver may have been on a channel of another width */
+        bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
+        if (config->txToneEn)
+            bk4819_enable_tx_ctcss(&c62_bk4819, config->txTone);
+    }
 
     if (config->txFrequency < 174000000) {
         gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_TX_PA);
@@ -667,14 +671,7 @@ void radio_enableTx()
     gpioDev_set(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
     // depending on power level set PWM duty cycle for APC voltage control
-    // Need table for this instead of quadratic mapping,
-    // and also consider frequency dependence of PA efficiency
-    // and battery voltage, but for now just use a crude quadratic mapping
-    uint8_t power_percent =
-        std::min(config->txPower * config->txPower * 100 / (5000 * 5000), 100U);
-    if (power_percent > 60)
-        power_percent = 60; // limit to 60% duty cycle for safety
-    set_tx_power(power_percent);
+    set_tx_power(c62_apcDuty(config->txPower));
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;

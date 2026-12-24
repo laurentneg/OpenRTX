@@ -124,6 +124,7 @@ target_sources(app
     openrtx/src/core/mem_step.c
     openrtx/src/core/freq_limits.c
     openrtx/src/core/chan_plans.c
+    openrtx/src/core/chan_step.c
     openrtx/src/core/battery.c
     openrtx/src/core/graphics.c
     openrtx/src/core/input.c

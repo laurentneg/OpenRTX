@@ -368,9 +368,13 @@ void bk4819_disable_ctdcss(const struct BK4819 *dev);
 uint16_t bk4819_get_ctcss(const struct BK4819 *dev);
 
 /**
- * @brief Set filter bandwidth (0:12.5KHz 1:25KHz)
+ * @brief Set the FM bandwidth: channel filter, and TX deviation at 6.25 kHz
+ *
+ * 12.5 and 25 kHz share the same TX deviation; 6.25 kHz halves it. Call
+ * it in FM only, before receiving and before transmitting.
  *
  * @param dev: pointer to device data.
+ * @param bandwidth: 0 = 12.5 kHz, 2 = 6.25 kHz, 1 and others = 25 kHz.
  */
 void bk4819_SetFilterBandwidth(const struct BK4819 *dev, uint8_t bandwidth);
 
