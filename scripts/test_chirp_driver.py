@@ -502,6 +502,58 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(str(extra(r.get_memory(40), "openmode").value),
                          "DSTAR")
 
+    def test_fm_bandwidth_and_power(self):
+        r = radio_from(synthetic_part())
+        base = c62.ch_off(0)
+
+        def flags():
+            return r._img[base + 1] & 3
+
+        self.assertEqual(flags(), c62.BW_NARROW)
+        rest = r._img[base + 1] & 0xFC
+        mem = r.get_memory(1)
+        self.assertFalse(bool(extra(mem, "fm_625").value))
+        extra(mem, "fm_625").value.set_value(True)
+        r.set_memory(mem)
+        self.assertEqual(flags(), c62.BW_625)
+        self.assertEqual(r._img[base + 1] & 0xFC, rest)
+        # Read back, and rewritten unchanged
+        mem = r.get_memory(1)
+        self.assertEqual(mem.mode, "NFM")
+        self.assertTrue(bool(extra(mem, "fm_625").value))
+        r.set_memory(mem)
+        self.assertEqual(flags(), c62.BW_625)
+        # The mode column wins on a channel that had it
+        mem.mode = "FM"
+        r.set_memory(mem)
+        self.assertEqual(flags(), c62.BW_WIDE)
+        # Ticked on an FM channel
+        mem = r.get_memory(1)
+        extra(mem, "fm_625").value.set_value(True)
+        r.set_memory(mem)
+        self.assertEqual(flags(), c62.BW_625)
+        mem = r.get_memory(1)
+        extra(mem, "fm_625").value.set_value(False)
+        r.set_memory(mem)
+        self.assertEqual(flags(), c62.BW_NARROW)
+
+        # Every power level, and one between two levels left alone
+        levels = r.get_features().valid_power_levels
+        self.assertEqual([float(p) for p in levels],
+                         [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 5])
+        for level in levels:
+            mem = r.get_memory(1)
+            mem.power = level
+            r.set_memory(mem)
+            self.assertEqual(struct.unpack_from("<I", r._img, base + 2)[0],
+                             int(float(level) * 1000))
+            self.assertEqual(r.get_memory(1).power, level)
+        for mw in (0, 4000, 4500, 10000):
+            struct.pack_into("<I", r._img, base + 2, mw)
+            r.set_memory(r.get_memory(1))
+            self.assertEqual(struct.unpack_from("<I", r._img, base + 2)[0],
+                             mw)
+
     def test_mode_talkgroups(self):
         """A mode change brings the talkgroup of the new mode back."""
         r = radio_from(synthetic_part())

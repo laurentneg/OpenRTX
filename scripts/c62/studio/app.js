@@ -644,17 +644,18 @@ function channelRow(i) {
         })),
         h("td", {}, fm ? (() => {
             const s = h("select", {onchange: upd((e) =>
-                cp.setNarrow(i, e.target.value === "n"))},
-                h("option", {value: "w"}, "25 kHz"),
-                h("option", {value: "n"}, "12,5 kHz"));
-            s.value = c.narrow ? "n" : "w";
+                cp.setBandwidth(i, Number(e.target.value)))},
+                h("option", {value: "1"}, "25 kHz"),
+                h("option", {value: "0"}, "12,5 kHz"),
+                h("option", {value: "2"}, "6,25 kHz"));
+            s.value = String(c.bw);
             return s;
         })() : ""),
         h("td", {}, h("input", {class: "w-sm", type: "number", min: 0,
-                                max: 10, step: 0.5, value: c.power / 1000,
+                                max: 5, step: 0.5, value: c.power / 1000,
             onchange: upd((e) => {
                 const w = parseFloat(e.target.value);
-                if (!(w >= 0 && w <= 10)) throw new Error("puissance 0-10 W");
+                if (!(w >= 0 && w <= 5)) throw new Error("puissance 0-5 W");
                 cp.setPower(i, Math.round(w * 1000));
             })}), " W"),
         h("td", {}, fm ? toneSelect(c.txTone, (k) => {

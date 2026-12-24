@@ -195,6 +195,24 @@ class ChirpTest(unittest.TestCase):
         self.assertIsNone(cc.read_identities(part))
 
 
+    def test_fm_bandwidths(self):
+        rows = [("1", "FM", ""), ("2", "NFM", ""), ("3", "NFM", "6.25"),
+                ("4", "FM", "6.25"), ("5", "NFM", "6,25 kHz")]
+        text = "Location,Name,Frequency,Mode,Power,OpenMode,Bandwidth\n" + \
+            "".join('%s,C,145.500000,%s,0.500,FM,"%s"\n' % r for r in rows)
+        cc.cmd_import(write(self.dir, "bw.csv", text),
+                      self.path("p.bin"), None)
+        with open(self.path("p.bin"), "rb") as f:
+            img = cc.best_image(f.read())
+        base = [cc.CHANNELS + i * cc.CH_SIZE for i in range(5)]
+        self.assertEqual([img[b + 1] & 3 for b in base], [1, 0, 2, 1, 2])
+        self.assertEqual(struct.unpack_from("<I", img, base[0] + 2)[0], 500)
+        cc.cmd_export(self.path("p.bin"), self.path("out.csv"))
+        out = read_rows(self.path("out.csv"))
+        self.assertEqual([(r["Mode"], r["Bandwidth"]) for r in out],
+                         [("FM", ""), ("NFM", ""), ("NFM", "6.25"),
+                          ("FM", ""), ("NFM", "6.25")])
+
     def test_512_channels_in_the_area(self):
         rows = "".join("%d,C%d,%.6f,,0.000000,,,,FM,1.000,FM,,,%d,%s,%s\n" %
                        (n, n, 144 + n / 1000.0, n % 3,

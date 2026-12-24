@@ -76,10 +76,11 @@ except Exception:  # pragma: no cover
 
 PART_ADDR = 0x2B0000
 PART_SIZE = c62.PART_SIZE
+# The levels of the radio's channel editor: 4 and 4.5 W would come out
+# as 5 W does
 POWER_LEVELS = [
-    chirp_common.PowerLevel("1.0W", watts=1.0),
-    chirp_common.PowerLevel("2.5W", watts=2.5),
-    chirp_common.PowerLevel("5.0W", watts=5.0),
+    chirp_common.PowerLevel("%.1fW" % w, watts=w)
+    for w in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 5.0)
 ]
 
 OPEN_MODES = cf.OPEN_MODES
@@ -476,7 +477,11 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         out = bytearray(old)
         out[0] = new[0]
         flags = old[1]
-        if open_mode == "FM" and ((old[1] & 3) == 0) != ((new[1] & 3) == 0):
+        def width(v):
+            # 3 is not used: wide, as the radio takes it
+            return c62.BW_WIDE if (v & 3) == 3 else v & 3
+
+        if open_mode == "FM" and width(old[1]) != width(new[1]):
             flags = (flags & ~0x03) | (new[1] & 0x03)
         def module(v):
             # 1..26 is A..Z, anything else #All
@@ -717,6 +722,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                 _numbered(c62.ID_MAX, _names(self._img, self._ids,
                                              "identities"), "0 default"),
                 current_index=identity))
+        add("fm_625", "FM 6.25 kHz (narrower than NFM)",
+            RadioSettingValueBoolean(row["Bandwidth"] == "6.25"), ("FM",))
         add("can", "M17 CAN",
             RadioSettingValueInteger(0, 15, int(can) if can.isdigit() else 0),
             ("M17",))
@@ -835,6 +842,21 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             tone = ""
 
         power = _power_watts(mem.power)
+        if was_used:
+            # A power between two levels stays if CHIRP's was not changed
+            mw = int.from_bytes(old_prefix[2:6], "little")
+            if mem.power is not None and float(mem.power) == float(
+                    _closest_power(mw / 1000 or 5)):
+                power = mw / 1000
+
+        # 6.25 kHz is shown as NFM: ticked on any FM channel it applies,
+        # a channel that had it and is now FM is wide
+        fm_mode = mem.mode if mem.mode in ("FM", "NFM") else "FM"
+        had_625 = was_used and old_open == "FM" and \
+            (old_prefix[1] & 3) == c62.BW_625
+        fm_625 = "fm_625" in extras and bool(extras["fm_625"].value)
+        if fm_625 and not had_625:
+            fm_mode = "NFM"
         duplex = mem.duplex or ""
         if duplex == "split":
             # TX absolute in offset field for CHIRP split
@@ -857,7 +879,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             "Tone": tone,
             "rToneFreq": "%.1f" % mem.rtone,
             "cToneFreq": "%.1f" % mem.ctone,
-            "Mode": mem.mode if mem.mode in ("FM", "NFM") else "FM",
+            "Mode": fm_mode,
+            "Bandwidth": "6.25" if fm_625 else "",
             "Power": "%.3f" % power,
             "OpenMode": open_mode,
             "Can": can,

@@ -124,7 +124,9 @@ const TIMERS = ["Off", "5 s", "10 s", "15 s", "20 s", "25 s", "30 s",
 const CSV_COLUMNS = ["Location", "Name", "Frequency", "Duplex", "Offset",
                      "Tone", "rToneFreq", "cToneFreq", "Mode", "Power",
                      "OpenMode", "Can", "Module", "Identity", "Skip",
-                     "Banks"];
+                     "Banks", "Bandwidth"];
+// FM bandwidth values of a channel; 3 is read as 25 kHz, as the radio does
+const BW_NARROW = 0, BW_WIDE = 1, BW_625 = 2;
 
 // ------------------------------------------------------------ helpers
 
@@ -1025,7 +1027,7 @@ class Codeplug {
             name: cstr(ch, b + 16, 32).slice(0, 16),
             rx: rx, tx: tx,
             mode: mode,
-            narrow: (flags & 3) === 0,
+            bw: (flags & 3) === 3 ? BW_WIDE : flags & 3,
             power: u32(ch, b + 2),
             rxTone: mode === "FM" ? t(ch[b + 89]) : -1,
             txTone: mode === "FM" ? t(ch[b + 90]) : -1,
@@ -1210,9 +1212,11 @@ class Codeplug {
         if (mode === "P25") put16(ch, dvOff(i) + 2, 0);
     }
 
-    setNarrow(i, narrow) {
+    setBandwidth(i, bw) {
         const b = chOff(i);
-        this.ch[b + 1] = (this.ch[b + 1] & ~0x03) | (narrow ? 0 : 1);
+        if (![BW_NARROW, BW_WIDE, BW_625].includes(bw))
+            throw new Error("largeur de bande inconnue : " + bw);
+        this.ch[b + 1] = (this.ch[b + 1] & ~0x03) | bw;
     }
 
     setPower(i, mw) { put32(this.ch, chOff(i) + 2, mw); }
@@ -1315,7 +1319,7 @@ class Codeplug {
         if (c.mode === "FM" && c.txTone >= 0 && c.rxTone >= 0) tone = "TSQL";
         else if (c.mode === "FM" && c.txTone >= 0) tone = "Tone";
         else if (c.mode === "FM" && c.rxTone >= 0) tone = "RX";
-        const chirp = c.mode === "FM" ? (c.narrow ? "NFM" : "FM")
+        const chirp = c.mode === "FM" ? (c.bw === BW_WIDE ? "FM" : "NFM")
             : CHIRP_MODE[c.mode];
         return {
             Location: i + 1,
@@ -1334,6 +1338,8 @@ class Codeplug {
             Identity: c.identity,
             Skip: c.skip,
             Banks: c.banks,
+            // CHIRP has no mode for 6.25 kHz: NFM, and the width here
+            Bandwidth: c.mode === "FM" && c.bw === BW_625 ? "6.25" : "",
         };
     }
 
@@ -1453,7 +1459,12 @@ function applyRow(img, row) {
     if ((om === "" || om === "FM") && cm === "AM") om = "AM";
     if (om === "" && FROM_CHIRP[cm]) om = FROM_CHIRP[cm];
     const mode = OPEN_MODES[om] || OPEN_MODES.FM;
-    const bw = cm === "NFM" ? 0 : 1;
+    let bw = cm === "NFM" ? BW_NARROW : BW_WIDE;
+    // Only with NFM: a row whose mode was changed to FM is wide again
+    if (mode === OPEN_MODES.FM && bw === BW_NARROW &&
+        String(row.Bandwidth || "").trim().replace(",", ".")
+            .startsWith("6.25"))
+        bw = BW_625;
     const letter = String(row.Module || "").trim().toUpperCase().slice(0, 1);
     const mod = (letter >= "A" && letter <= "Z")
         ? letter.charCodeAt(0) - 64 : 0;

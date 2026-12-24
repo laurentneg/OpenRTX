@@ -103,16 +103,29 @@ cp.setName(61, "RPT FM");
        "a bank label found again");
 }
 cp.setFreqs(61, 145600000, 145000000);
-cp.setNarrow(61, true);
+cp.setBandwidth(61, 2);
+ok(cp.channel(61).bw === 2 && cp.csvRow(61).Mode === "NFM" &&
+   cp.csvRow(61).Bandwidth === "6.25", "FM 6.25 kHz, NFM in the CSV");
+cp.setBandwidth(61, 1);
+ok(cp.csvRow(61).Mode === "FM" && cp.csvRow(61).Bandwidth === "",
+   "FM 25 kHz");
+cp.setBandwidth(61, 0);
+ok(cp.csvRow(61).Mode === "NFM" && cp.csvRow(61).Bandwidth === "",
+   "FM 12.5 kHz");
+let badBw = false;
+try { cp.setBandwidth(61, 3); } catch (e) { badBw = true; }
+ok(badBw && cp.channel(61).bw === 0, "unknown bandwidth refused");
 cp.setTone(61, "tx", C.TONES.indexOf(88.5));
 cp.setTone(61, "rx", C.TONES.indexOf(88.5));
 cp.setIdentity(61, 2);
 cp.setSkip(61, true);
 cp.setBanks(61, "Relais;Local");
 c = cp.channel(61);
-ok(c.txTone === 8 && c.rxTone === 8 && c.narrow, "FM tones");
+ok(c.txTone === 8 && c.rxTone === 8 && c.bw === 0, "FM tones");
 ok(c.identity === 2 && c.skip === "S" && c.banks === "Relais;Local",
    "identity, skip, banks");
+cp.setBandwidth(61, 2);
+cp.setPower(61, 500);
 
 if (cp.hasDv()) {
     cp.create(62, 439000000);

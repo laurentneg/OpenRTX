@@ -118,6 +118,7 @@ FROM_CHIRP = {
 }
 BW_NARROW = 0
 BW_WIDE = 1
+BW_625 = 2     # FM at 6.25 kHz; 3 is read as wide, as the radio does
 
 TONES = [
     67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8,
@@ -130,7 +131,7 @@ TONES = [
 COLUMNS = [
     "Location", "Name", "Frequency", "Duplex", "Offset", "Tone",
     "rToneFreq", "cToneFreq", "Mode", "Power", "OpenMode", "Can",
-    "Module", "Identity", "Skip", "Banks",
+    "Module", "Identity", "Skip", "Banks", "Bandwidth",
 ]
 
 
@@ -579,7 +580,7 @@ def channel_row(img, index, ids=None, sl=None):
     can = img[base + 89] & 0x0F
     open_mode = OPEN_NAME.get(mode, "FM")
     if open_mode == "FM":
-        chirp_mode = "NFM" if bw == BW_NARROW else "FM"
+        chirp_mode = "NFM" if bw in (BW_NARROW, BW_625) else "FM"
     else:
         chirp_mode = CHIRP_MODE[open_mode]
     duplex = ""
@@ -616,6 +617,9 @@ def channel_row(img, index, ids=None, sl=None):
                      if img[id_off(index)] <= ID_MAX else 0),
         "Skip": channel_skip(sl, index),
         "Banks": channel_banks(sl, index),
+        # CHIRP has no mode for 6.25 kHz: NFM, and the width here
+        "Bandwidth": ("6.25" if open_mode == "FM" and bw == BW_625
+                      else ""),
     }
 
 
@@ -666,6 +670,10 @@ def apply_row(img, row):
         open_mode = "AM"
     mode = OPEN_MODES.get(open_mode, OP_FM)
     bw = BW_NARROW if chirp_mode == "NFM" else BW_WIDE
+    # Only with NFM: a row whose mode was changed to FM is wide again
+    width = str(row.get("Bandwidth") or "").strip().replace(",", ".")
+    if mode == OP_FM and bw == BW_NARROW and width.startswith("6.25"):
+        bw = BW_625
     letter = (row.get("Module") or "").strip().upper()[:1]
     mod = (ord(letter) - ord("A") + 1) if ("A" <= letter <= "Z") else 0
     flags = (bw & 3) | ((mod & 0x1F) << 3)
