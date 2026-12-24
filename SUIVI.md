@@ -2432,3 +2432,37 @@ compris), et avoir la largeur 6,25 kHz sur le poste, dans CHIRP et Studio.
 - Un ancien firmware prend un canal 6,25 kHz pour du 25 kHz.
 - Tests PC : 61/61, CHIRP et Studio, menus dans l'émulateur. À valider sur le
   poste.
+
+## 2026-12-24 (soir) — BF en 6,25 kHz, scan et spectre
+
+Laurent (image 1514_power_bw625) : BF très basse en 6,25 kHz même à fond ;
+la barre du scan fait des allers-retours et des émissions ne sont pas
+trouvées ; dans le spectre, une fréquence change de niveau quand elle
+devient la fréquence centrale.
+
+- 6,25 kHz : l'excursion est divisée une seule fois (REG_40 0x4d2 -> 0x269,
+  voix, CTCSS et 1750 Hz ensemble), donc 6 dB de BF en moins chez tout
+  récepteur qui ne compense pas. Le C62 ne compensait pas : +6 dB après le
+  démodulateur (REG_43 bit 2), en 6,25 kHz seulement. Émission inchangée.
+- Fréquences manquées (depuis le 20/12, 984279fb) : le premier canal de
+  chaque lot de 16 était lu 5 ms après un redémarrage du récepteur, quand le
+  RSSI remonte encore de -160 dBm. Sur le journal du poste du 20/12
+  (`flash_tp_20261220-1949_specdiag3`) : 2 à 19 dB sous les autres colonnes.
+  Avec 16 canaux ou moins, toujours le même canal. Le balayage ne redémarre
+  plus le récepteur, et attend le RSSI quand il le faut.
+- À côté d'un signal fort, le niveau bougeait de moins de 1 dB entre deux
+  lectures et passait pour stable : 3 ms d'accord demandés, sauf entre deux
+  colonnes calmes.
+- Écoute du centre (#) : la barre montrait le RSSI d'avant le balayage puis
+  le redémarrage ; elle part maintenant du niveau reçu. La traînée des
+  barres suit le centre.
+- Barre du scan : elle suivait la sonde, en avance sur la décision, et
+  revenait sur le candidat (jusqu'à 15 entrées) ; 16 canaux faisaient 13
+  tours par seconde. Elle suit les entrées décidées, un tour par seconde au
+  plus, et se pose sur le canal tenu.
+- Canaux mémoire sondés en 12,5 kHz quand le canal de départ est en 6,25.
+- Inchangé : un VFO sans plage balaie les multiples de son pas. En 12,5 kHz
+  les canaux en xx,xx625 (PMR446) ne sont pas sondés : pas de 6,25 kHz, ou
+  une plage.
+- À vérifier sur le poste : tout. Le bit 2 du REG_43 vient du firmware
+  UV-K1/K5, jamais mesuré sur le C62.

@@ -103,6 +103,7 @@ openrtx/src/core/dual_watch.c
 openrtx/src/core/spectrum.c
 openrtx/include/core/spectrum.h
 tests/unit/spectrum.cpp
+tests/unit/spectrum_sweep.cpp
 openrtx/src/core/state.c
 openrtx/include/core/state.h
 openrtx/src/core/utils.c
