@@ -4927,6 +4927,7 @@ static void _ui_specMemShow(bool start, int shift)
     if (start)
     {
         spectrum_start_list(cols, n);
+        spectrum_set_list_wide(true);
         _ui_specSqlApply();
     }
     else

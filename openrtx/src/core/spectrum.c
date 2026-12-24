@@ -14,6 +14,15 @@
 #include <pthread.h>
 #include <string.h>
 
+/*
+ * The emulator has no receiver to tune: its sweep draws moving carriers.
+ * tests/unit/spectrum_sweep.cpp defines SPECTRUM_TUNES_RADIO to run the
+ * radio's sweep against a simulated receiver.
+ */
+#if !defined(PLATFORM_LINUX) && !defined(SPECTRUM_TUNES_RADIO)
+#define SPECTRUM_TUNES_RADIO
+#endif
+
 static pthread_mutex_t lock;
 static bool lock_ready;
 
@@ -54,12 +63,22 @@ static uint8_t col_mode[SPECTRUM_BINS_MAX];
 static bool col_modes;
 
 /*
- * Epoch of the last full radio_enableRx() of the sweep. The first bin of
- * each sweep, and the first after a start, a hold or a new centre, is
- * tuned in full (switches, filter, mode); the others only retune.
+ * False: the next column is tuned in full (switches, filter, mode), the
+ * others only retune. A full tune restarts the RSSI, so the sweep does it
+ * only when the receiver was used for something else; the driver asks for
+ * one by refusing the fast retune (other LNA, other mode, receiver off).
  */
-static uint32_t tuned_epoch;
 static bool tuned_valid;
+
+/* Level of the last column measured, and the lowest ones around. */
+#define NO_LEVEL 1
+static rssi_t last_level = NO_LEVEL;
+static rssi_t low_level = NO_LEVEL;
+static uint8_t low_age;
+
+/* Memory channels probed at 12.5 kHz from a 6.25 kHz channel. */
+static bool list_wide;
+static bool width_kept;
 
 /*
  * Waterfall: one row per complete sweep, newest at wf_head. A cell is the
@@ -226,6 +245,25 @@ static uint8_t index_of_step(freq_t step)
     return 4;
 }
 
+void spectrum_slide(int16_t *v, uint8_t n, int bins, int16_t fill)
+{
+    int from = 0;
+    int to = n;
+
+    if (bins > 0 && bins < n)
+    {
+        from = n - bins;
+        memmove(v, v + bins, (size_t)from * sizeof(v[0]));
+    }
+    else if (bins <= 0 && bins > -(int)n)
+    {
+        to = -bins;
+        memmove(v + to, v, (size_t)(n - to) * sizeof(v[0]));
+    }
+    for (int i = from; i < to; i++)
+        v[i] = fill;
+}
+
 static void slide_bins(int bins)
 {
     int n = count;
@@ -238,35 +276,14 @@ static void slide_bins(int bins)
         return;
     }
 
-    if (bins > 0)
-    {
-        size_t keep = (size_t)(n - bins);
-        memmove(live_dbm, live_dbm + bins, keep * sizeof(live_dbm[0]));
-        memmove(peak_dbm, peak_dbm + bins, keep * sizeof(peak_dbm[0]));
-        for (int i = n - bins; i < n; i++)
-        {
-            live_dbm[i] = SPECTRUM_FLOOR_DBM;
-            peak_dbm[i] = SPECTRUM_FLOOR_DBM;
-        }
-    }
-    else
-    {
-        int k = -bins;
-        size_t keep = (size_t)(n - k);
-        memmove(live_dbm + k, live_dbm, keep * sizeof(live_dbm[0]));
-        memmove(peak_dbm + k, peak_dbm, keep * sizeof(peak_dbm[0]));
-        for (int i = 0; i < k; i++)
-        {
-            live_dbm[i] = SPECTRUM_FLOOR_DBM;
-            peak_dbm[i] = SPECTRUM_FLOOR_DBM;
-        }
-    }
+    spectrum_slide(live_dbm, count, bins, SPECTRUM_FLOOR_DBM);
+    spectrum_slide(peak_dbm, count, bins, SPECTRUM_FLOOR_DBM);
     wf_slide(bins);
     memset(sql_skip, 0, sizeof(sql_skip));
     epoch++;
 }
 
-#ifdef PLATFORM_LINUX
+#ifndef SPECTRUM_TUNES_RADIO
 /*
  * The emulator RSSI does not depend on frequency. Carriers drift with
  * time so the bars keep moving for as long as the sweep runs.
@@ -341,6 +358,7 @@ void spectrum_start(freq_t center, freq_t step, uint8_t bins)
     center_freq = center;
     step_hz = step ? step : 12500;
     list_mode = false;
+    list_wide = false;
     active = true;
     starts++;
     holding = false;
@@ -371,6 +389,7 @@ void spectrum_start_list(const freq_t *freqs, uint8_t n)
     pthread_mutex_lock(&lock);
     copy_list(freqs, n);
     list_mode = true;
+    list_wide = false;
     active = true;
     starts++;
     holding = false;
@@ -401,6 +420,14 @@ void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift)
     end_auto_hold();
     if (holding)
         park_due = true;
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_set_list_wide(bool wide)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    list_wide = wide;
     pthread_mutex_unlock(&lock);
 }
 
@@ -679,34 +706,67 @@ __attribute__((weak)) bool radio_tuneRxFast(void)
     return false;
 }
 
-#ifndef PLATFORM_LINUX
-/*
- * RSSI after a fast retune. The BK4819 measurement is not settled at
- * once: it may read under the noise floor (not out yet) or above the
- * level (gain still moving), and a sweep then showed holes or regular
- * false peaks drifting across the waterfall. Two readings in a row,
- * SPECTRUM_FAST_WAIT_US apart, must agree within SPECTRUM_FAST_AGREE_DB;
- * at worst the lower of the last two is taken.
- */
-static rssi_t fast_rssi(void)
+#ifdef SPECTRUM_TUNES_RADIO
+/* From one quiet column to another: no level on its way up or down. */
+static bool quiet_step(rssi_t level)
 {
-    rssi_t prev = radio_getRssi();
-    rssi_t cur = prev;
+    rssi_t d = level - last_level;
+
+    return last_level != NO_LEVEL &&
+           last_level <= low_level + SPECTRUM_FAST_QUIET_DB &&
+           d >= -SPECTRUM_FAST_NEAR_DB && d <= SPECTRUM_FAST_NEAR_DB;
+}
+
+/* Lowest levels of the band: down at once, up 1 dB every 8 columns. */
+static void track_low(rssi_t level)
+{
+    if (low_level == NO_LEVEL || level <= low_level)
+    {
+        low_level = level;
+        low_age = 0;
+    }
+    else if (++low_age >= 8)
+    {
+        low_level++;
+        low_age = 0;
+    }
+}
+
+/*
+ * RSSI once it has settled. The BK4819 measurement follows a retune with
+ * a lag of several ms, on both sides of a strong signal and after a
+ * restart: read too soon, a column showed part of the previous one and
+ * the first ones of a sweep were under the noise.
+ */
+static rssi_t settled_rssi(void)
+{
+    rssi_t cur = radio_getRssi();
+    rssi_t lo = cur;
+    rssi_t hi = cur;
+    int run = 0;
 
     for (int t = 0; t < SPECTRUM_FAST_WAIT_STEPS; t++)
     {
         delayUs(SPECTRUM_FAST_WAIT_US);
         cur = radio_getRssi();
-        if (prev >= SPECTRUM_FLOOR_DBM && prev <= 0 &&
-            cur >= prev - SPECTRUM_FAST_AGREE_DB &&
-            cur <= prev + SPECTRUM_FAST_AGREE_DB)
-            return (rssi_t)((prev + cur) / 2);
-        if (t + 1 < SPECTRUM_FAST_WAIT_STEPS)
-            prev = cur;
+        if (cur < lo)
+            lo = cur;
+        if (cur > hi)
+            hi = cur;
+        run++;
+        if (hi - lo > SPECTRUM_FAST_AGREE_DB || hi > 0)
+        {
+            lo = cur;
+            hi = cur;
+            run = 0;
+            continue;
+        }
+        if (run >= (quiet_step(cur) ? 1 : SPECTRUM_FAST_WINDOW))
+            break;
     }
-    /* Never settled: the lower one, a false peak is worse than a dip. */
-    if (prev >= SPECTRUM_FLOOR_DBM && prev < cur)
-        return prev;
+    last_level = cur;
+    if (cur <= 0)
+        track_low(cur);
     return cur;
 }
 #endif
@@ -722,6 +782,7 @@ static bool hop_one(rtxStatus_t *st)
     uint32_t seen;
     bool mute;
     bool full;
+    bool wide;
     rssi_t sample = SPECTRUM_FLOOR_DBM;
 
     pthread_mutex_lock(&lock);
@@ -735,7 +796,20 @@ static bool hop_one(rtxStatus_t *st)
     mute = !af_muted;
     freq = list_mode ? list_freq[index]
                      : spectrum_bin_freq(center_freq, step_hz, count, index);
-    full = index == 0 || !tuned_valid || tuned_epoch != seen;
+    wide = list_mode && list_wide;
+    if (wide && st->bandwidth == BW_6_25)
+    {
+        st->bandwidth = BW_12_5;
+        width_kept = true;
+        tuned_valid = false;
+    }
+    else if (!wide && width_kept)
+    {
+        st->bandwidth = BW_6_25;
+        width_kept = false;
+        tuned_valid = false;
+    }
+    full = !tuned_valid;
     pthread_mutex_unlock(&lock);
 
     if (freq == 0 || !freq_in_band(freq))
@@ -760,7 +834,7 @@ static bool hop_one(rtxStatus_t *st)
      * Linux logs every enableRx(). A sweep would flood the console and
      * stall the UI, and the emulator does not tune anyway.
      */
-#ifndef PLATFORM_LINUX
+#ifdef SPECTRUM_TUNES_RADIO
     if (mute)
     {
         radio_disableAfOutput();
@@ -771,18 +845,25 @@ static bool hop_one(rtxStatus_t *st)
     if (!full && radio_tuneRxFast())
     {
         delayUs(SPECTRUM_FAST_SETTLE_US);
-        sample = fast_rssi();
+        sample = settled_rssi();
     }
     else
     {
         radio_enableRx();
         st->opStatus = RX;
-        tuned_epoch = seen;
         tuned_valid = true;
+        last_level = NO_LEVEL;
+        low_level = NO_LEVEL;
         delayMs(SPECTRUM_SETTLE_MS);
+        /* A radio that retunes fast has its RSSI restarted: wait for it. */
+        if (radio_tuneRxFast())
+        {
+            delayMs(SPECTRUM_RESTART_MS);
+            sample = settled_rssi();
+        }
+        else
+            sample = radio_getRssi();
     }
-    if (full)
-        sample = radio_getRssi();
     if (sample > 0)
     {
         delayMs(2);
@@ -1014,7 +1095,33 @@ bool spectrum_hold_check(rssi_t rssi, long long now)
     return released;
 }
 
-void spectrum_park(rtxStatus_t *st)
+void spectrum_rx_restarted(bool new_channel)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    tuned_valid = false;
+    /* The configuration has its channel's own width again. */
+    if (new_channel)
+        width_kept = false;
+    pthread_mutex_unlock(&lock);
+}
+
+void spectrum_hold_sample(rssi_t rssi)
+{
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    if (active && holding && !park_due && listen_index < count && rssi <= 0)
+    {
+        if (rssi < SPECTRUM_FLOOR_DBM)
+            rssi = SPECTRUM_FLOOR_DBM;
+        live_dbm[listen_index] = (int16_t)rssi;
+        if (live_dbm[listen_index] > peak_dbm[listen_index])
+            peak_dbm[listen_index] = live_dbm[listen_index];
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+bool spectrum_park(rtxStatus_t *st)
 {
     freq_t center;
     uint8_t mode;
@@ -1038,7 +1145,13 @@ void spectrum_park(rtxStatus_t *st)
     pthread_mutex_unlock(&lock);
 
     if (!due || center == 0)
-        return;
+        return false;
+
+    if (width_kept)
+    {
+        st->bandwidth = BW_6_25;
+        width_kept = false;
+    }
 
     st->rxFrequency = center;
     st->txDisable = 1;
@@ -1049,4 +1162,9 @@ void spectrum_park(rtxStatus_t *st)
     radio_enableRx();
     st->opStatus = RX;
     tuned_valid = false;
+#ifdef SPECTRUM_TUNES_RADIO
+    /* The RSSI restarts with the receiver. */
+    delayMs(SPECTRUM_SETTLE_MS + SPECTRUM_RESTART_MS);
+#endif
+    return true;
 }

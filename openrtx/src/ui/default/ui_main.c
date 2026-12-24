@@ -4289,7 +4289,19 @@ static void _ui_spectrumFade(const int16_t *live, uint8_t n)
     bool reset = n != spec_fade_n || center != spec_fade_center ||
                  step != spec_fade_step || starts != spec_fade_starts;
     long long dt = now - spec_fade_tick;
+    int64_t moved = (int64_t)center - (int64_t)spec_fade_center;
     int16_t drop;
+
+    /* A new centre moves the columns, the glow goes with them. */
+    if (reset && n == spec_fade_n && step == spec_fade_step && step != 0 &&
+        starts == spec_fade_starts && !spectrum_is_list() &&
+        moved % (int64_t)step == 0 && moved / (int64_t)step < n &&
+        moved / (int64_t)step > -(int64_t)n)
+    {
+        spectrum_slide(spec_fade, n, (int)(moved / (int64_t)step),
+                       SPECTRUM_FLOOR_DBM);
+        reset = false;
+    }
 
     if (dt < 0 || dt > 2000)
         dt = 0;
@@ -4625,7 +4637,7 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     /*
      * HOLD: the sweep is stopped and the radio listens to the centre, or
      * to the column over the squelch bar; that column follows the
-     * received level instead of the last sweep.
+     * received level (spectrum_hold_sample()).
      */
     if (hold)
     {
@@ -4633,9 +4645,6 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
         if (h >= n)
             h = (uint8_t)(n / 2);
-        live[h] = (int16_t)last_state.rssi;
-        if (live[h] > peak[h])
-            peak[h] = live[h];
         head = h;
     }
     else

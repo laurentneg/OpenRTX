@@ -39,12 +39,27 @@ extern "C" {
 
 /**
  * After a fast retune the RSSI is read every SPECTRUM_FAST_WAIT_US until
- * two readings in a row agree within SPECTRUM_FAST_AGREE_DB, at most
- * SPECTRUM_FAST_WAIT_STEPS times (6 ms more at worst, 0.5 ms usually).
+ * the readings stay within SPECTRUM_FAST_AGREE_DB, at most
+ * SPECTRUM_FAST_WAIT_STEPS times (20 ms). From one quiet column to the
+ * next, SPECTRUM_FAST_NEAR_DB apart at most and SPECTRUM_FAST_QUIET_DB
+ * above the lowest levels, two readings are enough. Anywhere else the
+ * level is on its way up or down, by less than 1 dB from one reading to
+ * the next: SPECTRUM_FAST_WINDOW more (3 ms) must agree.
  */
 #define SPECTRUM_FAST_WAIT_US    500
-#define SPECTRUM_FAST_WAIT_STEPS 12
+#define SPECTRUM_FAST_WAIT_STEPS 40
 #define SPECTRUM_FAST_AGREE_DB   1
+#define SPECTRUM_FAST_NEAR_DB    2
+#define SPECTRUM_FAST_QUIET_DB   6
+#define SPECTRUM_FAST_WINDOW     6
+
+/**
+ * Wait after the receiver was restarted (radio_enableRx()), on a radio
+ * with a fast retune. The BK4819 RSSI then climbs from -160 dBm: 12 dB
+ * under the noise after 5 ms, 3 dB after 10 ms (C62, console of
+ * 20/12/2026).
+ */
+#define SPECTRUM_RESTART_MS 10
 
 /**
  * Bins measured per spectrum_hop() call at most. The keys stay served:
@@ -167,6 +182,15 @@ void spectrum_start_list(const freq_t *freqs, uint8_t n);
 void spectrum_set_list(const freq_t *freqs, uint8_t n, int shift);
 
 /**
+ * Probe a table at 12.5 kHz at least. Its channels have their own width,
+ * the receiver that of the channel it came from: at 6.25 kHz a wider
+ * signal reads low. Cleared by every start: call it after.
+ *
+ * @param wide: true for a list of memory channels.
+ */
+void spectrum_set_list_wide(bool wide);
+
+/**
  * Number of complete sweeps since boot: it changes once every column has
  * been measured again.
  *
@@ -267,8 +291,35 @@ void spectrum_hop(rtxStatus_t *st);
  * Tune the centre once when listening. Called only from the RTX thread.
  *
  * @param st: RTX status whose rxFrequency is written for the driver.
+ * @return true when the receiver was just tuned: older RSSI is stale.
  */
-void spectrum_park(rtxStatus_t *st);
+bool spectrum_park(rtxStatus_t *st);
+
+/**
+ * The receiver was restarted by someone else during the sweep: the next
+ * column waits for its RSSI. Called only from the RTX thread.
+ *
+ * @param new_channel: true when a configuration was just taken.
+ */
+void spectrum_rx_restarted(bool new_channel);
+
+/**
+ * Level of the column listened to while holding, so that it shows on the
+ * graph as the sweep's do. Ignored unless parked on it.
+ *
+ * @param rssi: received level, dBm.
+ */
+void spectrum_hold_sample(rssi_t rssi);
+
+/**
+ * Slide a row of levels as the columns do when the centre moves.
+ *
+ * @param v: levels, one per column.
+ * @param n: number of columns.
+ * @param bins: columns the centre moved, positive upwards.
+ * @param fill: level of the columns coming in.
+ */
+void spectrum_slide(int16_t *v, uint8_t n, int bins, int16_t fill);
 
 /**
  * Mode heard while listening (HOLD), see spectrum_listen_of(). The

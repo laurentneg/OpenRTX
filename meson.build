@@ -1361,6 +1361,14 @@ spectrum_test = executable('spectrum_test',
                            sources : unit_test_src + ['tests/unit/spectrum.cpp'],
                            kwargs  : unit_test_opts)
 
+# The radio's sweep against a simulated receiver (tests/unit/spectrum_sweep.cpp)
+spectrum_sweep_test = executable('spectrum_sweep_test',
+                                 sources : ['openrtx/src/core/spectrum.c',
+                                            'tests/unit/spectrum_sweep.cpp'],
+                                 kwargs  : unit_test_opts + {
+                                     'c_args'       : linux_c_args + ['-DSPECTRUM_TUNES_RADIO'],
+                                     'dependencies' : [catch2_dep, threads_dep]})
+
 # The microphone's 48 to 8 kHz decimator (tests/unit/mic_decim.cpp)
 mic_decim_test = executable('mic_decim_test',
                             sources : ['openrtx/src/core/mic_decim.c',
@@ -1769,6 +1777,7 @@ test('DSP Low Pass Decimator Test', dsp_lowpass_test)
 test('DSP DC Block Test',    dsp_dcblock_test)
 test('GFX Text Test',        gfx_text_test)
 test('Spectrum Bin Test',    spectrum_test)
+test('Spectrum Sweep Test',  spectrum_sweep_test)
 test('Mic Decimator Test',   mic_decim_test)
 test('Frequency Limits Test', freq_limits_test)
 test('Channel Plans Test',    chan_plans_test)

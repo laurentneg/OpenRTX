@@ -343,6 +343,7 @@ static void start_batch(void)
         batch_w = true;
     }
     spectrum_start_list(batch_freq, (uint8_t)(n + (batch_w ? 1 : 0)));
+    spectrum_set_list_wide(mem_src);
     batch_sweeps = spectrum_sweeps();
 }
 

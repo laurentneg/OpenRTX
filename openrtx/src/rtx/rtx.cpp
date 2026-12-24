@@ -349,6 +349,7 @@ void rtx_task()
 {
     // Check if there is a pending new configuration and, in case, read it.
     bool reconfigure = false;
+    bool newChannel = false;
     if(pthread_mutex_trylock(cfgMutex) == 0)
     {
         if((newCnf != NULL) && !txEnding())
@@ -359,6 +360,7 @@ void rtx_task()
             rtxStatus.opStatus = tmp;
 
             reconfigure = true;
+            newChannel = true;
             newCnf = NULL;
         }
 
@@ -519,6 +521,7 @@ void rtx_task()
 
         // Tell radio driver that there was a change in its configuration.
         radio_updateConfiguration();
+        spectrum_rx_restarted(newChannel);
     }
 
     /*
@@ -550,7 +553,9 @@ void rtx_task()
             }
             spectrumScanning = false;
         }
-        spectrum_park(&rtxStatus);
+        /* Just tuned: the filter starts from this column's level. */
+        if(spectrum_park(&rtxStatus))
+            reinitFilter = true;
 
         /*
          * Held by the squelch bar: the end of the call (the level gone
@@ -594,6 +599,7 @@ void rtx_task()
                 rssi = radio_getRssi();
                 reinitFilter = false;
             }
+            spectrum_hold_sample(rssi);
         }
     } else {
         // Reinit required if current operating status is TX or OFF
