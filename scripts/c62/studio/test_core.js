@@ -206,7 +206,8 @@ if (cp.hasDv()) {
 const s60 = cp.csvRow(60), s61 = cp.csvRow(61);
 cp.swap(60, 61);
 ok(cp.csvRow(60).Name === s61.Name && cp.csvRow(61).Name === s60.Name &&
-   cp.csvRow(60).Banks === "Relais;Local" && cp.csvRow(61).Banks === "",
+   cp.csvRow(60).Banks === "Relais;Local" &&
+   cp.csvRow(61).Banks === s60.Banks,
    "swap");
 cp.swap(60, 61);
 
