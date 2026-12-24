@@ -549,7 +549,8 @@ Menu > Scan:
   PMR446, Marine VHF. Enter edits, P1 adds, P2 deletes, `#` makes it the
   default.
 - **Default range**: None (the whole band the receiver accepts around the
-  VFO) or one of the ranges.
+  VFO, in steps counted from the VFO frequency) or one of the ranges, from
+  its low edge.
 
 Channels with *Skip scan* = Yes are left out of the memory scan and of the
 memory spectrum. Digital channels are probed with a lower threshold (noise

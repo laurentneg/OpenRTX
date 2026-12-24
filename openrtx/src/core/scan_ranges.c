@@ -113,6 +113,51 @@ uint16_t scan_range_entries(uint32_t lo, uint32_t hi, uint32_t step)
     return (uint16_t)((n > 65535u) ? 65535u : n);
 }
 
+/* Most steps on both sides of the VFO: the entries fit in 16 bits. */
+#define LIST_STEPS 65534u
+
+void scan_range_list(struct scanVfoList *l, const scanRange_t *r, uint32_t f,
+                     uint32_t step, bool (*allowed)(uint32_t hz, bool ext),
+                     bool extended)
+{
+    uint32_t hi;
+
+    if (r != NULL) {
+        if (r->step != 0)
+            step = r->step;
+        l->lo = r->lo;
+        hi = r->hi;
+    } else {
+        uint32_t below = 0;
+        uint32_t above = 0;
+
+        while (below < LIST_STEPS && f > (below + 1) * step
+               && allowed(f - (below + 1) * step, extended))
+            below++;
+        while (above < LIST_STEPS && allowed(f + (above + 1) * step, extended))
+            above++;
+        /* Too many for a list: those nearest to the VFO on each side. */
+        if (below + above > LIST_STEPS) {
+            if (above < LIST_STEPS / 2)
+                below = LIST_STEPS - above;
+            else if (below < LIST_STEPS / 2)
+                above = LIST_STEPS - below;
+            else
+                below = above = LIST_STEPS / 2;
+        }
+        l->lo = f - below * step;
+        hi = f + above * step;
+    }
+
+    l->step = step;
+    l->total = scan_range_entries(l->lo, hi, step);
+    /* The first entry above f, the start after the end. */
+    if (f >= l->lo && f < hi && l->total > 0)
+        l->first = (uint16_t)(((f - l->lo) / step + 1) % l->total);
+    else
+        l->first = 0;
+}
+
 /* Platforms without a storage for them keep the presets in RAM. */
 __attribute__((weak)) int nvm_readScanRanges(scanRangeTable_t *t)
 {

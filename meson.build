@@ -1598,6 +1598,8 @@ scan_banks_test = executable('scan_banks_test',
 # Scan ranges (tests/unit/scan_ranges.cpp)
 scan_ranges_test = executable('scan_ranges_test',
                               sources : ['openrtx/src/core/scan_ranges.c',
+                                         'openrtx/src/core/scan_fsm.c',
+                                         'openrtx/src/core/freq_limits.c',
                                          'tests/unit/scan_ranges.cpp'],
                               kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 

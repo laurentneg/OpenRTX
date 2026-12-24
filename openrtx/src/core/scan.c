@@ -241,66 +241,30 @@ static uint32_t resume_ms(void)
 static uint8_t range_sel;
 
 /*
- * Entries of a VFO scan: the selected range on its step (the VFO step
- * when it has none), or with None the whole band the receiver covers
- * around f. The scan starts after f when f is in the list, else at its
- * start, and wraps from the end to the start.
+ * Entries of a VFO scan: the selected range from its low edge, on its
+ * step (the VFO step when it has none), or with None the whole band the
+ * receiver covers around f, in steps counted from f.
  */
 static uint16_t vfo_list(freq_t f, uint16_t *first)
 {
-    bool ext = state.settings.extendedRx;
     const scanRange_t *r = NULL;
-    freq_t lo;
-    freq_t hi;
-    uint16_t total;
+    struct scanVfoList l;
+    uint32_t step = freq_steps[state.step_index];
 
-    vfo_step = freq_steps[state.step_index];
-    if (vfo_step == 0)
-        vfo_step = 12500;
+    if (step == 0)
+        step = 12500;
     if (range_sel > 0 && range_sel <= SCAN_RANGE_MAX &&
         scan_range_ok(&state.scan_ranges.r[range_sel - 1]))
         r = &state.scan_ranges.r[range_sel - 1];
     else
         range_sel = 0;
 
-    if (r != NULL)
-    {
-        if (r->step != 0)
-            vfo_step = r->step;
-        lo = r->lo;
-        hi = r->hi;
-    }
-    else
-    {
-        /*
-         * Steps on each side inside what RX allows, on the grid of the
-         * step (multiples of 12.5 kHz for 12.5 kHz), not on the VFO
-         * frequency, which may be off the grid.
-         */
-        freq_t g = f - f % vfo_step;
-        uint32_t below = 0;
-        uint32_t above = 0;
-
-        if (!freq_rx_allowed(g, ext))
-            g += vfo_step;
-        while (below + above < 65534u && g > (below + 1) * vfo_step &&
-               freq_rx_allowed(g - (below + 1) * vfo_step, ext))
-            below++;
-        while (below + above < 65534u &&
-               freq_rx_allowed(g + (above + 1) * vfo_step, ext))
-            above++;
-        lo = g - below * vfo_step;
-        hi = g + above * vfo_step;
-    }
-
-    vfo_lo = lo;
-    total = scan_range_entries(lo, hi, vfo_step);
-    /* The first entry above f, the start after the end. */
-    if (f >= lo && f < hi && total > 0)
-        *first = (uint16_t)(((f - lo) / vfo_step + 1) % total);
-    else
-        *first = 0;
-    return total;
+    scan_range_list(&l, r, f, step, freq_rx_allowed,
+                    state.settings.extendedRx);
+    vfo_lo = l.lo;
+    vfo_step = l.step;
+    *first = l.first;
+    return l.total;
 }
 
 static void go_home(void)

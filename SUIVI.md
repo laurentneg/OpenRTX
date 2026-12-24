@@ -2461,8 +2461,28 @@ devient la fréquence centrale.
   tours par seconde. Elle suit les entrées décidées, un tour par seconde au
   plus, et se pose sur le canal tenu.
 - Canaux mémoire sondés en 12,5 kHz quand le canal de départ est en 6,25.
-- Inchangé : un VFO sans plage balaie les multiples de son pas. En 12,5 kHz
-  les canaux en xx,xx625 (PMR446) ne sont pas sondés : pas de 6,25 kHz, ou
-  une plage.
+- Un VFO sans plage balayait les multiples de son pas : changé juste après,
+  section suivante.
 - À vérifier sur le poste : tout. Le bit 2 du REG_43 vient du firmware
   UV-K1/K5, jamais mesuré sur le C62.
+
+## 2026-12-24 (soir) — Scan VFO : la grille part du VFO
+
+Laurent : sur 446 MHz les canaux sont décalés, le scan doit partir de la
+fréquence exacte.
+
+- Avec None, la grille était arrondie aux multiples du pas (40d615cd, 10/12).
+  En 12,5 kHz, un VFO sur 446,00625 sondait 446,000, 446,0125... : aucun des
+  16 canaux PMR446. Elle est maintenant VFO ± n x pas, et le reste au retour
+  en début de bande, à la reprise et sur ▲▼. Remplace le choix du 10/12 : un
+  VFO hors grille balaie donc hors grille.
+- Les plages partaient déjà de leur borne basse exacte, avec leur pas ou
+  celui du VFO. La plage PMR446 couvre les 16 canaux dans les images d'avant.
+- Barre, exclusion (#) et reprise comptent en entrées : elles suivent.
+- RX étendu, pas de 6,25 kHz ou moins : la liste (65535 entrées) se
+  remplissait vers le bas et rien au-dessus du VFO n'était balayé. Elle garde
+  maintenant les entrées les plus proches des deux côtés.
+- Une borne tapée au clavier a 4 décimales : 446,00625 se tape 446,0062, soit
+  50 Hz d'écart, sans effet. La plage PMR446 fournie est exacte.
+- Calcul dans `scan_range_list` (`scan_ranges.c`), testé sur le PC. À
+  vérifier sur le poste.
