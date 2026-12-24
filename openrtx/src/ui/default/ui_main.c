@@ -3394,7 +3394,7 @@ static void _ui_drawScanProgress(uint16_t x, uint16_t y, uint16_t w,
         cw = 4;
     if (cw > w / 4)
         cw = (uint16_t)(w / 4);
-    cx = (uint16_t)(x + (uint32_t)(w - cw) * v.pos / (v.total - 1));
+    cx = (uint16_t)(x + (uint32_t)(w - cw) * v.bar / (v.total - 1));
     gfx_drawRect((point_t){ (int16_t)x, (int16_t)(y + 1) }, w, th,
                  ui_theme()->fill_dim, true);
     gfx_drawRect((point_t){ (int16_t)cx, (int16_t)y }, cw, ch,

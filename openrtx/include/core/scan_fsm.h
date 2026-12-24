@@ -33,6 +33,13 @@ typedef enum
 }
 scanPhase_t;
 
+/**
+ * Shortest turn of the progress bar. A list of 16 channels is swept in
+ * less than 0.1 s, a few turns between two screens: the cursor would seem
+ * to jump to and fro.
+ */
+#define SCAN_BAR_TURN_MS 1000
+
 /** What the caller has to do after a step. */
 typedef enum
 {
@@ -81,6 +88,12 @@ typedef struct
     uint16_t    skip_far[SCAN_SKIP_FAR];  /**< excluded, >= SCAN_LIST_MAX */
     uint8_t     n_far;
     bool        down;           /**< sweep towards lower entries       */
+
+    /* Progress bar, see scan_fsm_bar() */
+    bool        at_cur;         /**< decided up to cur, not to next    */
+    uint32_t    done;           /**< entries decided since the start   */
+    uint32_t    bar;            /**< of them, those the bar has shown  */
+    long long   bar_since;      /**< time of its last move             */
 }
 scanFsm_t;
 
@@ -159,6 +172,18 @@ uint16_t scan_fsm_entry(const scanFsm_t *f, uint16_t first, uint32_t k);
  * @param down: true for lower entries first.
  */
 void scan_fsm_set_down(scanFsm_t *f, bool down);
+
+/**
+ * Entry under the cursor of the progress bar. It only moves in the
+ * direction of the sweep: it follows the entries decided on, not those
+ * being probed (the sweep goes back to a candidate found behind), at
+ * SCAN_BAR_TURN_MS a turn at most. On a held channel, that channel.
+ *
+ * @param f: scan state.
+ * @param now: current time.
+ * @return the entry.
+ */
+uint16_t scan_fsm_bar(scanFsm_t *f, long long now);
 
 /** @return true when the entry is excluded. */
 bool scan_fsm_skipped(const scanFsm_t *f, uint16_t entry);

@@ -532,3 +532,86 @@ TEST_CASE("Scan after a hit or a turn misses no step", "[scan]")
     for (uint16_t e = 0; e < 40; e++)
         REQUIRE(seen[e] == 1);
 }
+
+/* Moves of the bar the way of the sweep, between two screens */
+static uint32_t barMove(const scanFsm_t *f, uint16_t from, uint16_t to)
+{
+    return (uint32_t)(f->down ? from + f->total - to
+                              : to + f->total - from) % f->total;
+}
+
+TEST_CASE("The progress bar never goes back", "[scan][bar]")
+{
+    for (bool down : { false, true })
+        for (uint16_t total : { 2, 7, 16, 17, 40, 200, 3040, 65534 })
+        {
+            scanFsm_t f;
+            long long now = 0;
+            uint16_t shown;
+            uint32_t moved = 0;
+            unsigned n = 0;
+
+            scan_fsm_start(&f, total, total / 3, 5000, false, now);
+            scan_fsm_set_down(&f, down);
+            f.confirm_ms = 400;
+            shown = scan_fsm_bar(&f, now);
+
+            /* A screen every 25 ms; a batch every 75 ms, with one
+             * candidate in three batches that never confirms */
+            while (now < 6000)
+            {
+                scanInput_t in = quiet(now);
+
+                if (f.phase == SCAN_SWEEP && now % 75 == 0)
+                {
+                    uint16_t len = total < 16 ? total : 16;
+                    int hit = (++n % 3 == 0)
+                                  ? scan_fsm_entry(&f, f.next, len / 2)
+                                  : -1;
+
+                    in = batch(now, len, hit);
+                }
+                scan_fsm_step(&f, &in);
+                now += 25;
+
+                uint16_t bar = scan_fsm_bar(&f, now);
+                uint32_t step = barMove(&f, shown, bar);
+
+                CAPTURE(down, total, now, shown, bar);
+                REQUIRE(bar < total);
+                /* A turn a second at most: 25 ms are 1/40 of the bar. A
+                 * step backwards would show as nearly a whole turn. */
+                REQUIRE(step <= total / 40u + 1u);
+                shown = bar;
+                moved += step;
+            }
+            CAPTURE(down, total);
+            REQUIRE(moved > 0);
+        }
+}
+
+TEST_CASE("The progress bar is on the held channel", "[scan][bar]")
+{
+    scanFsm_t f;
+
+    scan_fsm_start(&f, 40, 0, 5000, false, 0);
+    scanInput_t in = batch(75, 16, 9);
+
+    REQUIRE(scan_fsm_step(&f, &in) == SCAN_ACT_LISTEN);
+    in = quiet(100);
+    in.active = true;
+    scan_fsm_step(&f, &in);
+    REQUIRE(f.phase == SCAN_HOLD);
+    REQUIRE(scan_fsm_bar(&f, 100) == 9);
+
+    /* Going on: from there, up to the end of the next batch */
+    REQUIRE(scan_fsm_next(&f, false) == SCAN_ACT_SWEEP);
+    in = batch(200, 16, -1);
+    scan_fsm_step(&f, &in);
+    REQUIRE(f.next == 26);
+    REQUIRE(scan_fsm_bar(&f, 5000) == 26);
+
+    /* Turned round, it starts again from the sweep */
+    scan_fsm_set_down(&f, true);
+    REQUIRE(scan_fsm_bar(&f, 5000) == 26);
+}

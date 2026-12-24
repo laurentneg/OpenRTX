@@ -829,6 +829,7 @@ void scan_view(scanView_t *view)
     else
         e = fsm.cur;
     view->pos = e;
+    view->bar = scan_fsm_bar(&fsm, getTick());
     view->freq = entry_freq(e);
     if ((fsm.phase == SCAN_HOLD || fsm.phase == SCAN_PAUSE) &&
         fsm.resume_ms != 0)

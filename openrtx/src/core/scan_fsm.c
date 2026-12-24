@@ -24,7 +24,56 @@ uint16_t scan_fsm_entry(const scanFsm_t *f, uint16_t first, uint32_t k)
 
 void scan_fsm_set_down(scanFsm_t *f, bool down)
 {
+    if (f->down != down)
+    {
+        /* The bar turns round where the sweep does. */
+        f->bar = f->done;
+        f->at_cur = false;
+    }
     f->down = down;
+}
+
+uint16_t scan_fsm_bar(scanFsm_t *f, long long now)
+{
+    uint16_t at = f->at_cur ? f->cur : f->next;
+    uint32_t lag;
+
+    if (f->total == 0)
+        return 0;
+    if (f->phase == SCAN_HOLD || f->phase == SCAN_PAUSE)
+    {
+        f->bar = f->done;
+        f->bar_since = now;
+        return at;
+    }
+
+    /* A turn behind at most: a short list is swept many times meanwhile. */
+    lag = f->done - f->bar;
+    if (lag > f->total)
+        f->bar += (lag - 1) - (lag - 1) % f->total;
+    lag = f->done - f->bar;
+    if (lag == 0 || now < f->bar_since)
+        f->bar_since = now;
+    else
+    {
+        uint64_t moves = (uint64_t)(now - f->bar_since) * f->total /
+                         SCAN_BAR_TURN_MS;
+
+        if (moves >= lag)
+        {
+            f->bar = f->done;
+            f->bar_since = now;
+        }
+        else if (moves > 0)
+        {
+            f->bar += (uint32_t)moves;
+            f->bar_since += (long long)(moves * SCAN_BAR_TURN_MS /
+                                        f->total);
+        }
+        lag = f->done - f->bar;
+    }
+    /* lag entries before the last one decided. */
+    return scan_fsm_entry(f, at, f->total - lag);
 }
 
 bool scan_fsm_skipped(const scanFsm_t *f, uint16_t entry)
@@ -52,18 +101,29 @@ scanAction_t scan_fsm_start(scanFsm_t *f, uint16_t total, uint16_t first,
     f->carrier_only = carrier_only;
     f->since = now;
     f->quiet_since = now;
+    f->bar_since = now;
     f->phase = SCAN_SWEEP;
     return SCAN_ACT_SWEEP;
 }
 
+/* The candidate is behind: the entries up to the next one are decided. */
+static void leave_cur(scanFsm_t *f)
+{
+    if (f->at_cur)
+        f->done++;
+    f->at_cur = false;
+}
+
 static scanAction_t sweep_on(scanFsm_t *f)
 {
+    leave_cur(f);
     f->phase = SCAN_SWEEP;
     return SCAN_ACT_SWEEP;
 }
 
 static scanAction_t pause_home(scanFsm_t *f, long long now)
 {
+    leave_cur(f);
     f->phase = SCAN_PAUSE;
     f->quiet_since = now;
     f->listen_since = now;
@@ -131,6 +191,10 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
             if (in->hit >= 0)
             {
                 f->cur = wrap(f, (uint32_t)in->hit);
+                f->done += f->down
+                         ? wrap(f, (uint32_t)f->next + f->total - f->cur)
+                         : wrap(f, (uint32_t)f->cur + f->total - f->next);
+                f->at_cur = true;
                 f->next = scan_fsm_entry(f, f->cur, 1);
                 f->since = in->now;
                 f->quiet_since = in->now;
@@ -139,6 +203,7 @@ scanAction_t scan_fsm_step(scanFsm_t *f, const scanInput_t *in)
                 return SCAN_ACT_LISTEN;
             }
             f->next = scan_fsm_entry(f, f->next, in->batch_len);
+            f->done += in->batch_len;
             /* The other side is heard only when something is there. */
             if (f->dual && in->w_hit)
                 return watch(f, in->now);
