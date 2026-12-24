@@ -14,6 +14,7 @@ Load `c62-workflow` too.
 | before Dec 2026 | upstream | RX/TX OK |
 | 8 Dec 2026 | | Tone burst (PTT + MONI) present, frequency setting OK |
 | 9 Dec 2026 | | Opening a real repeater with the tone burst: **to test** |
+| 24 Dec 2026 | feat/power-bw625 | FM 6.25 kHz, power 0.5 to 5 W on the radio: bench only, **to test on the air** |
 
 ## Files
 
@@ -26,12 +27,20 @@ Load `c62-workflow` too.
 - Setting *Radio > Tone Burst* (1750, 2100, 1000, 1450 Hz) stored in the
   4 free bits of the `kbd_timer` settings byte (0 = 1750 Hz).
 
+- 6.25 kHz (`BW_6_25` = 2, last value: never renumber): REG_43 filter
+  2.0 / 1.7 kHz in the 12.5 kHz mode, REG_40 0x269 (half of 0x4d2), in
+  `bk4819_SetFilterBandwidth()`, called for RX and TX. The chip's 6.25 kHz
+  mode (<5:4> = 1) is avoided: discriminator at the rails on this radio.
+- Power: `c62_apcDuty()` (`c62_tx_power.h`), quadratic, never measured.
+
 ## Test procedure
 
 1. RX/TX with a reference radio, wide and narrow, with and without CTCSS.
 2. Tone burst: open a real repeater; check the tone frequency with a
    second receiver or SDR and the deviation level.
-3. After FM, switch to NXDN/C4FM/DMR and check RX still works (AFC).
+3. 6.25 kHz: width on an SDR against 12.5 kHz, voice both ways, CTCSS, then
+   back to 12.5 / 25 kHz and to a digital mode.
+4. After FM, switch to NXDN/C4FM/DMR and check RX still works (AFC).
 
 ## Pitfalls
 

@@ -2405,3 +2405,30 @@ Branche `c62_full_modes-rebase-20261223` : les 67 commits d'amont du 02/12 au
 - Les commits intermédiaires ne compilent pas forcément : l'adaptation est
   dans le dernier commit de code.
 - Tests PC : 59/59. À valider sur le poste.
+
+## 2026-12-24 — Puissance sur le poste et FM en 6,25 kHz
+
+Laurent : choisir sur le poste les niveaux de puissance de Studio (0,5 W
+compris), et avoir la largeur 6,25 kHz sur le poste, dans CHIRP et Studio.
+
+- Puissance : touche 6 du menu rapide 0,5 / 1 / 2,5 / 5 W ; 6 maintenue,
+  niveau suivant parmi tous (0,5 à 3,5 W par 0,5 W, puis 5 W). Éditeur de
+  canal : tous ces niveaux.
+- 4 et 4,5 W ne sont pas proposés : la commande de l'ampli est limitée à 60 %,
+  atteints à 3,9 W, la sortie est donc celle de 5 W. Les watts sont des
+  réglages, jamais mesurés.
+- Au-delà de 6,5 W (possible dans Studio), le calcul débordait et la puissance
+  retombait : borné à 5 W, Studio aussi.
+- FM 6,25 kHz (valeur 2, les canaux existants ne changent pas) : filtre RX
+  2,0 kHz (1,7 en signal faible), excursion TX divisée par deux par rapport au
+  12,5 et au 25 kHz, qui ont la même. Largeur à l'antenne non mesurée.
+- Le mode 6,25 kHz propre à la puce n'est pas utilisé : il saturait le
+  discriminateur sur ce poste.
+- Un émetteur FM applique maintenant la largeur de son canal même si l'autre
+  côté de la double veille écoutait avec une autre.
+- CSV : colonne Bandwidth (6.25), avec le mode NFM. CHIRP : case « FM 6.25
+  kHz » dans les propriétés OpenRTX, niveaux de 0,5 à 5 W, et une puissance
+  intermédiaire n'est plus arrondie quand on modifie autre chose.
+- Un ancien firmware prend un canal 6,25 kHz pour du 25 kHz.
+- Tests PC : 61/61, CHIRP et Studio, menus dans l'émulateur. À valider sur le
+  poste.

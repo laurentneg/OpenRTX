@@ -130,9 +130,9 @@ focused side.
 | 1 | CTCSS: off → RX → TX → both | RAN +1 | Data type V/D1 → DN → VW | Group / Private | | |
 | 2 | CTCSS tone − | Destination +1 | DG-ID − (RX and TX) | Colour code − | Called ID +1 | |
 | 3 | CTCSS tone + | | DG-ID + | Colour code + | | |
-| 4 | Wide / narrow | 6.25 / 12.5 kHz | Wide / narrow (TX deviation) | Timeslot 1 / 2 | | |
+| 4 | Wide 25 / narrow 12.5 / 6.25 kHz | 6.25 / 12.5 kHz | Wide / narrow (TX deviation) | Timeslot 1 / 2 | | |
 | 5 | Next mode | Next mode | Next mode | Next mode | Next mode | Next mode |
-| 6 | Power 1 / 2.5 / 5 W | same | same | same | same | |
+| 6 | Power 0.5 / 1 / 2.5 / 5 W; held: the next of all levels | same | same | same | same | |
 | 7 / 8 | Brightness − / + | | | | | |
 | 9 | Keypad lock | | | | | |
 | 0 | Copy the focused VFO to the other one | | | | | |
@@ -202,8 +202,8 @@ default (the level and frequency the radio always had):
   louder, never clipped. A receiver with its own automatic gain, another
   C62 for one, hides most of the difference.
 
-**Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Narrow 12.5 /
-Wide 25 kHz).
+**Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Wide 25 /
+Narrow 12.5 / 6.25 kHz).
 
 **Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
 (RAN, Identity, Dst), dPMR (Identity, Called), C4FM (DG RX, DG TX, Dest,
@@ -218,7 +218,7 @@ talkgroup of the channel in use, a VFO's too), callsign.
 ### Channel editor
 
 Fields appear according to the mode: label, RX and TX frequency, mode,
-**Power** (1 / 2.5 / 5 W, every mode), the mode's own fields (listed in
+**Power** (0.5 to 3.5 W by 0.5 W, then 5 W, every mode), the mode's own fields (listed in
 section 5), the **Identity** for digital modes and M17, **Banks** (tick
 list), **Skip scan** (Yes / No), and Save.
 
@@ -244,9 +244,23 @@ settings.
 
 ### FM
 
-Wide (25 kHz) or narrow (12.5 kHz), CTCSS encode/decode, repeater offset
-(*Settings > Radio > Offset / Direction*). Tone burst with PTT + MONI, or
+Wide (25 kHz), narrow (12.5 kHz) or 6.25 kHz, CTCSS encode/decode, repeater
+offset (*Settings > Radio > Offset / Direction*). Tone burst with PTT + MONI, or
 hold `#`.
+
+**6.25 kHz** (badge `FM6.25`) receives through a narrower filter and sends
+with half the deviation of the two others, voice, CTCSS and tone burst
+alike. The width on the air has not been measured yet: check it with an SDR
+before using it between busy channels. The digital modes keep their own
+width.
+
+**Power**: the levels are settings of the amplifier drive, not measured
+watts. 4 and 4.5 W (codeplug editors) give the same output as 5 W, the drive
+being limited.
+
+In CHIRP a 6.25 kHz channel has the mode NFM and *FM 6.25 kHz* ticked under
+its *OpenRTX* properties; in the CSV files, `NFM` and `6.25` in the
+`Bandwidth` column.
 
 ### AM (airband)
 
