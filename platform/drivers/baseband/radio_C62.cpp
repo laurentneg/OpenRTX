@@ -363,6 +363,7 @@ void radio_tuneVcxo(const int16_t vhfOffset, const int16_t uhfOffset)
 }
 
 extern "C" void csk6_set_voice_kind(int kind);
+extern "C" void csk6_set_fm_narrow(bool on);
 #ifdef C62_AM_DIAG
 extern "C" void csk6_am_diag_take(int *peak, int *clips);
 #endif
@@ -381,6 +382,13 @@ static int radio_voice_filter(void)
     if (radioMode == OPMODE_USB)
         return 3;
     return 0;
+}
+
+/* Level of the voice for the width of the channel, FM only. */
+static void setFmWidth(void)
+{
+    csk6_set_fm_narrow(radioMode == OPMODE_FM && config != NULL
+                       && config->bandwidth == BW_6_25);
 }
 
 void radio_setOpmode(const enum opmode mode)
@@ -426,6 +434,7 @@ void radio_setOpmode(const enum opmode mode)
 
     radioMode = mode;
     csk6_set_voice_kind(radio_voice_filter());
+    setFmWidth(); // Off when leaving FM, before any audio of the new mode
 }
 
 bool radio_checkRxDigitalSquelch()
@@ -523,6 +532,7 @@ void radio_enableRx()
         }
     } else {
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
+        setFmWidth();
         if (config->rxToneEn)
             bk4819_enable_rx_ctcss(&c62_bk4819, config->rxTone);
     }
@@ -658,6 +668,7 @@ void radio_enableTx()
     else {
         /* FM: the receiver may have been on a channel of another width */
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
+        setFmWidth();
         if (config->txToneEn)
             bk4819_enable_tx_ctcss(&c62_bk4819, config->txTone);
     }

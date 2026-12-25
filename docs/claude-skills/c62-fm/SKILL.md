@@ -29,9 +29,10 @@ Load `c62-workflow` too.
 
 - 6.25 kHz (`BW_6_25` = 2, last value: never renumber): REG_43 filter
   2.0 / 1.7 kHz in the 12.5 kHz mode, REG_40 0x269 (half of 0x4d2), in
-  `bk4819_SetFilterBandwidth()`, called for RX and TX. REG_43 bit 2 (+6 dB
-  after the demodulator) makes up for half the deviation in RX; a receiver
-  that does not is 6 dB low, as expected. The chip's 6.25 kHz
+  `bk4819_SetFilterBandwidth()`, called for RX and TX. The voice level is
+  made up on the 48 kHz samples (`core/fm_narrow.c`, called by
+  `csk6_codec.c`): RX +7 dB, TX a leveller that never raises the peaks.
+  REG_43 bit 2 (+6 dB) is not used: never measured. The chip's 6.25 kHz
   mode (<5:4> = 1) is avoided: discriminator at the rails on this radio.
 - Power: `c62_apcDuty()` (`c62_tx_power.h`), quadratic, never measured.
 

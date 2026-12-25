@@ -2486,3 +2486,27 @@ fréquence exacte.
   50 Hz d'écart, sans effet. La plage PMR446 fournie est exacte.
 - Calcul dans `scan_range_list` (`scan_ranges.c`), testé sur le PC. À
   vérifier sur le poste.
+
+## 2026-12-25 — BF en 6,25 kHz, suite
+
+Laurent (image 2126_scan_vfo) : spectre et scan bons ; en 6,25 kHz l'audio
+reste bien plus faible qu'en 12,5 ou 25. Sens pas précisé : les deux traités.
+
+- Émission : rien n'avait changé. L'excursion est la moitié (REG_40 0x269, un
+  choix de moitié, sans source ni mesure). Chaîne FM simulée sur 9 voix : 6,2
+  à 6,5 dB de moins qu'en 12,5. Le filtre TX à 2,5 kHz n'en fait que 0,2 à 0,5.
+- Un niveleur (`core/fm_narrow.c`) remonte les passages faibles vers les
+  crêtes avant la puce : +4,8 dB en moyenne simulée (3,0 à 6,4 selon la voix),
+  crête d'excursion jamais plus haute (-0,1 à -1,2 dB), largeur à 99 %
+  inchangée. Retard 7 ms. Pauses pas remontées.
+- L'ALC de la puce (REG_4B, actif) vient après et n'est pas simulé : il peut
+  réduire ce gain.
+- Réception : le +6 dB de la puce (REG_43 bit 2) était bien écrit et rien ne
+  l'annulait, mais son effet n'a jamais été mesuré ici. Remplacé par +7 dB sur
+  les échantillons, juste avant le haut-parleur, crêtes pliées et pas
+  écrêtées. Le filtre RF de 2,0 kHz ne coûte que 0,3 dB.
+- CTCSS et 1750 Hz : faits par la puce, inchangés. 12,5, 25 et numérique :
+  échantillons et registres inchangés.
+- Excursion plus forte (à décider, pas fait) : x1,2 = +1,6 dB, x1,4 = +2,9 dB,
+  x1,6 = +4,1 dB, pour 1,2 / 2,3 / 3,4 dB de plus dans le canal voisin.
+- À vérifier sur le poste.

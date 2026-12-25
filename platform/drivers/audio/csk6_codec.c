@@ -13,6 +13,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/sys_io.h>
 #include <hwconfig.h>
+#include "core/fm_narrow.h"
 #include "core/mic_decim.h"
 #include "core/mic_gain.h"
 #include "csk6_codec.h"
@@ -110,6 +111,9 @@ static int init_result;
 static bool input_enabled[2];
 static int output_source[2] = { NO_SOURCE, NO_SOURCE };
 static bool routes_dirty;
+/* FM at 6.25 kHz, see csk6_set_fm_narrow(). The state is the worker's. */
+static volatile bool fm_narrow;
+static struct fmNarrowTx fm_narrow_tx;
 /* Only the worker accesses vendor objects and actual device state. */
 static AudioRecord record;
 static AudioTrack playback_track;
@@ -380,6 +384,7 @@ static void apply_routes(void)
     }
     if (routes_dirty) {
         routes_dirty = false;
+        fmNarrow_reset(&fm_narrow_tx);
         k_condvar_broadcast(&changed);
     }
 }
@@ -410,6 +415,7 @@ static void capture_frame(void)
      * the others after the AGC in dv_io.c).
      */
     int32_t fm_mic_gain = mic_gain_q12(mic_gain_db());
+    bool narrow = fm_narrow;
 #ifdef C62_BASEBAND_DUMP
     /* Raw 48 kHz radio samples, before any rate selection */
     int16_t dump[64];
@@ -462,11 +468,13 @@ static void capture_frame(void)
                     queue_pop(q);
                 if (sink == SINK_SPK && source == SOURCE_RTX)
                     sample = shape_voice(sample);
-                if (sink == SINK_RTX && source == SOURCE_MIC
-                    && fm_mic_gain != MIC_GAIN_UNITY)
-                    queue_push(q, mic_gain_sample(sample, fm_mic_gain));
-                else
-                    queue_push(q, sample);
+                if (sink == SINK_RTX && source == SOURCE_MIC) {
+                    if (fm_mic_gain != MIC_GAIN_UNITY)
+                        sample = mic_gain_sample(sample, fm_mic_gain);
+                    if (narrow)
+                        sample = fmNarrow_tx(&fm_narrow_tx, sample);
+                }
+                queue_push(q, sample);
             }
         }
     }
@@ -502,6 +510,15 @@ static volatile int voice_kind;
 void csk6_set_voice_kind(int kind)
 {
     voice_kind = kind;
+}
+
+/*
+ * Set from radio_C62.cpp: FM on a 6.25 kHz channel, both ways (see
+ * core/fm_narrow.h). Every other mode and width: false, samples untouched.
+ */
+void csk6_set_fm_narrow(bool on)
+{
+    fm_narrow = on;
 }
 
 /* 3 kHz cosine: one cycle is exactly 16 samples at 48 kHz. */
@@ -601,7 +618,7 @@ static int16_t shape_voice(int16_t sample)
             y = -32768;
         return (int16_t) y;
     }
-    return sample;
+    return fm_narrow ? fmNarrow_rx(sample) : sample;
 }
 
 static int16_t output_sample(unsigned int channel)

@@ -294,12 +294,12 @@ void bk4819_rtx_off(const struct BK4819 *dev)
  * (<5:4> = 1) is not used: on the C62 it drove the discriminator to the
  * rails without a carrier. REG_40: half the deviation word of the other
  * bandwidths, which scales voice, CTCSS and tone burst alike.
- * REG_43 <2>, +6 dB after the FM demodulator (same field list, in
- * App/driver/bk4819.c of that firmware): half the deviation gives half the
- * audio, this brings the voice back to the level of the other bandwidths.
+ * Half the deviation gives half the audio: the level is made up on the
+ * samples (core/fm_narrow.h), not with REG_43 <2>, +6 dB after the
+ * demodulator in the same field list: never measured on this radio.
  */
-#define BK4819_REG43_FM625_MASK 0x7ff4u
-#define BK4819_REG43_FM625      0x1044u
+#define BK4819_REG43_FM625_MASK 0x7ff0u
+#define BK4819_REG43_FM625      0x1040u
 #define BK4819_REG40_DEV_MASK   0x0fffu
 #define BK4819_REG40_FM625      0x0269u
 

@@ -1492,6 +1492,13 @@ mic_agc_test = executable('mic_agc_test',
                                      'tests/unit/mic_agc.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Voice level of FM at 6.25 kHz (tests/unit/fm_narrow.cpp)
+fm_narrow_test = executable('fm_narrow_test',
+                            sources : ['openrtx/src/core/fm_narrow.c',
+                                       'openrtx/src/core/mic_gain.c',
+                                       'tests/unit/fm_narrow.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Microphone gain of the settings (tests/unit/mic_gain.cpp)
 mic_gain_test = executable('mic_gain_test',
                            sources : ['openrtx/src/core/mic_gain.c',
@@ -1808,6 +1815,7 @@ test('DV Transmit Test',     dv_tx_test, timeout : 120)
 test('D-STAR Tail Test',     dstar_tail_test)
 test('Mic AGC Test',         mic_agc_test)
 test('Mic Gain Test',        mic_gain_test)
+test('FM Narrow Test',       fm_narrow_test)
 test('DV Transmit End Test', dv_io_tx_test, timeout : 120)
 test('DV Auto DMR Test',     dv_auto_test, timeout : 120)
 test('S-Level Test', slevel_test)

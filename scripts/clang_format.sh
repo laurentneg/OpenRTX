@@ -136,6 +136,9 @@ openrtx/src/core/mic_agc.c
 openrtx/include/core/mic_agc.h
 tests/unit/mic_gain.cpp
 openrtx/src/core/mic_gain.c
+openrtx/src/core/fm_narrow.c
+openrtx/include/core/fm_narrow.h
+tests/unit/fm_narrow.cpp
 openrtx/include/core/mic_gain.h
 openrtx/src/ui/default/ui.c
 openrtx/src/ui/default/ui_main.c

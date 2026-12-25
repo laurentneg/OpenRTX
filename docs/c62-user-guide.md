@@ -197,6 +197,8 @@ default (the level and frequency the radio always had):
   every mode. It moves the transmitter only, to match a hotspot that is off
   frequency; reception and the repeater offset do not change.
 - **Mic Gain FM**: -6 to +6 dB, FM only.
+  At 6.25 kHz the voice is also levelled: quiet speech is raised towards the
+  peaks, the peaks stay where they were.
 - **Mic Gain Dig**: -12 to +12 dB, every digital voice mode, M17 included.
   It comes after the automatic microphone level and is limited softly:
   louder, never clipped. A receiver with its own automatic gain, another

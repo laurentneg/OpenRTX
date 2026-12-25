@@ -81,31 +81,18 @@ TEST_CASE("6.25 kHz narrows the filter and halves the deviation", "[bk4819]")
     REQUIRE(regs[0x40] == FM_40);
 }
 
-/* Received audio for a deviation word, 12.5 kHz mode: word x (1 or 2) */
-static unsigned rxLevel(uint16_t word)
-{
-    return (word & 0x0fffu) * ((regs[0x43] & 0x0004) ? 2u : 1u);
-}
-
-TEST_CASE("6.25 kHz is heard as loud as the other bandwidths", "[bk4819]")
+TEST_CASE("6.25 kHz leaves the demodulator gain alone", "[bk4819]")
 {
     regs[0x43] = FM_43;
     regs[0x40] = 0x3000;
     bk4819_init(&chip);
-    unsigned other = rxLevel(regs[0x40]);
 
-    /* The deviation is halved once, however often the width is set */
+    /* The level is made up on the samples (core/fm_narrow.h), once; the
+     * deviation is halved once, however often the width is set */
     for (int i = 0; i < 4; i++)
         bk4819_SetFilterBandwidth(&chip, 2);
     REQUIRE((regs[0x40] & 0x0fff) == 0x269);
-    REQUIRE(rxLevel(regs[0x40]) == other);
-
-    /* +6 dB for 6.25 kHz only */
-    bk4819_SetFilterBandwidth(&chip, 0);
-    REQUIRE((regs[0x43] & 0x0004) == 0);
-    bk4819_SetFilterBandwidth(&chip, 2);
-    bk4819_SetFilterBandwidth(&chip, 1);
-    REQUIRE((regs[0x43] & 0x0004) == 0);
+    REQUIRE((regs[0x43] & 0x0004) == (FM_43 & 0x0004));
 }
 
 TEST_CASE("12.5 and 25 kHz write what they did", "[bk4819]")
