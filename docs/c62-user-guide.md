@@ -193,6 +193,10 @@ the 620-840 MHz gap), Tone Burst, Spectrum Cols, Spectrum Jump, Spec.
 View (Spectrum / Waterfall / Both), and for the transmitter, all at 0 by
 default (the level and frequency the radio always had):
 
+Step goes from 1 kHz up; 8.33 kHz is the airband channel spacing (25/3 kHz
+exactly): Up / Down always land on an airband channel, and the VFO shows the
+real frequency (118.00833), not the channel name (118.010).
+
 - **TX Freq Corr**: -1250 to +1250 Hz by 10 Hz (100 Hz on a long press),
   every mode. It moves the transmitter only, to match a hotspot that is off
   frequency; reception and the repeater offset do not change.

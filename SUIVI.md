@@ -2531,3 +2531,18 @@ et 10 kHz : VFO, analyseur de spectre, scan VFO et pas des plages de scan.
 - Le filtre AM n'est pas changé.
 - Testé sur le PC (calculs, listes de scan, colonnes du spectre). À vérifier
   sur le poste.
+
+## 2026-12-26 — Double veille : menu ouvert pendant un appel
+
+Laurent : en double veille, un appel reçu sur le VFO A se coupait quand il
+ouvrait un menu, et le poste passait sur B.
+
+- Un menu ouvert pendant un appel garde maintenant le côté reçu jusqu'à la
+  fin de l'appel et du temps de maintien.
+- Ouvrir ou fermer un menu ne change plus que le verrou d'émission
+  (`rtx_setTxGate()`) : avant, le récepteur était reconfiguré et pouvait
+  perdre l'appel.
+- Le balayage du spectre, du scan et du roaming met le récepteur en FM : le
+  mode du canal revient toujours à la fin, même si seul le verrou d'émission
+  a changé entre-temps.
+- Test PC « Dual Watch Menu Test ». Validé par Laurent sur le poste.
