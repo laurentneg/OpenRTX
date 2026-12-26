@@ -47,6 +47,8 @@
 static pthread_mutex_t *cfgMutex; // Mutex for incoming config messages
 static const rtxStatus_t *newCnf; // Pointer for incoming config messages
 static bool gatePending;          // rtx_setTxGate() not applied yet
+static rtxStatus_t lastCnf;       // The last configuration posted
+static bool cnfOverridden;        // The RTX changed it since (spectrum)
 static bool gateTxDisable;
 static bool gatePttDisable;
 static rtxStatus_t rtxStatus;     // RTX driver status
@@ -369,16 +371,35 @@ void rtx_task()
             // Copy new configuration and override opStatus flags
             uint8_t tmp = rtxStatus.opStatus;
             memcpy(&rtxStatus, newCnf, sizeof(rtxStatus_t));
+            memcpy(&lastCnf, newCnf, sizeof(rtxStatus_t));
             rtxStatus.opStatus = tmp;
 
             reconfigure = true;
             newChannel = true;
             newCnf = NULL;
+            cnfOverridden = false;
             /* The configuration carries its own TX lockout. */
             gatePending = false;
         }
         else if(gatePending)
         {
+            /*
+             * A spectrum sweep (the spectrum screen, a roaming probe, a
+             * memory scan batch) put the receiver in FM: once it is over,
+             * the channel's configuration comes back whole. Else a
+             * digital channel was left in FM, its squelch
+             * opening on the signal.
+             */
+            if(cnfOverridden && !spectrum_is_active())
+            {
+                uint8_t tmp = rtxStatus.opStatus;
+
+                memcpy(&rtxStatus, &lastCnf, sizeof(rtxStatus_t));
+                rtxStatus.opStatus = tmp;
+                reconfigure = true;
+                newChannel = true;
+                cnfOverridden = false;
+            }
             rtxStatus.txDisable  = gateTxDisable ? 1 : 0;
             rtxStatus.pttDisable = (gatePttDisable || gateTxDisable) ? 1 : 0;
             gatePending = false;
@@ -413,6 +434,7 @@ void rtx_task()
             rtxStatus.txToneEn = 0;
             rtxStatus.toneEn = false;
             reconfigure = true;
+            cnfOverridden = true;
         }
     }
 

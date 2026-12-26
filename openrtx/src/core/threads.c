@@ -609,13 +609,21 @@ void *ui_threadFunc(void *arg)
              * VFO once the menu was closed.
              */
             rtxStatus_t cfg_cmp = rtx_cfg;
+            bool gate_changed = cfg_was.txDisable != rtx_cfg.txDisable ||
+                                cfg_was.pttDisable != rtx_cfg.pttDisable;
             bool gate_only;
 
+            /*
+             * Nothing changed at all: a resync asked on purpose (the end
+             * of a spectrum sweep or a roaming probe, which left the RTX
+             * in FM). That one stays a whole configuration.
+             */
             cfg_was.txDisable  = 0;
             cfg_was.pttDisable = 0;
             cfg_cmp.txDisable  = 0;
             cfg_cmp.pttDisable = 0;
-            gate_only = memcmp(&cfg_was, &cfg_cmp, sizeof(cfg_cmp)) == 0;
+            gate_only = gate_changed &&
+                        memcmp(&cfg_was, &cfg_cmp, sizeof(cfg_cmp)) == 0;
             pthread_mutex_unlock(&rtx_mutex);
 
             if (gate_only)
