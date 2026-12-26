@@ -461,6 +461,7 @@ void *ui_threadFunc(void *arg)
             pthread_mutex_unlock(&state_mutex);
 
             pthread_mutex_lock(&rtx_mutex);
+            rtxStatus_t cfg_was = rtx_cfg;
             rtx_cfg.opMode      = ch_snap.mode;
             rtx_cfg.bandwidth   = ch_snap.bandwidth;
             rtx_cfg.rxFrequency = ch_snap.rx_frequency;
@@ -600,9 +601,27 @@ void *ui_threadFunc(void *arg)
             }
 #endif
 
+            /*
+             * Only the TX lockout changed (a menu opened or closed, an
+             * RX-only screen): the receiver is left as it is. A full
+             * configuration starts the receivers again and could lose a
+             * call in progress, and dual watch then went to the other
+             * VFO once the menu was closed.
+             */
+            rtxStatus_t cfg_cmp = rtx_cfg;
+            bool gate_only;
+
+            cfg_was.txDisable  = 0;
+            cfg_was.pttDisable = 0;
+            cfg_cmp.txDisable  = 0;
+            cfg_cmp.pttDisable = 0;
+            gate_only = memcmp(&cfg_was, &cfg_cmp, sizeof(cfg_cmp)) == 0;
             pthread_mutex_unlock(&rtx_mutex);
 
-            rtx_configure(&rtx_cfg);
+            if (gate_only)
+                rtx_setTxGate(rtx_cfg.txDisable, rtx_cfg.pttDisable);
+            else
+                rtx_configure(&rtx_cfg);
             sync_rtx = false;
         }
 

@@ -46,6 +46,9 @@
 
 static pthread_mutex_t *cfgMutex; // Mutex for incoming config messages
 static const rtxStatus_t *newCnf; // Pointer for incoming config messages
+static bool gatePending;          // rtx_setTxGate() not applied yet
+static bool gateTxDisable;
+static bool gatePttDisable;
 static rtxStatus_t rtxStatus;     // RTX driver status
 static rssi_t rssi;               // Current RSSI in dBm
 static bool reinitFilter;         // Flag for RSSI filter re-initialisation
@@ -305,6 +308,15 @@ void rtx_terminate()
     radio_terminate();
 }
 
+void rtx_setTxGate(bool txDisable, bool pttDisable)
+{
+    pthread_mutex_lock(cfgMutex);
+    gateTxDisable  = txDisable;
+    gatePttDisable = pttDisable;
+    gatePending    = true;
+    pthread_mutex_unlock(cfgMutex);
+}
+
 void rtx_configure(const rtxStatus_t *cfg)
 {
     /*
@@ -362,6 +374,14 @@ void rtx_task()
             reconfigure = true;
             newChannel = true;
             newCnf = NULL;
+            /* The configuration carries its own TX lockout. */
+            gatePending = false;
+        }
+        else if(gatePending)
+        {
+            rtxStatus.txDisable  = gateTxDisable ? 1 : 0;
+            rtxStatus.pttDisable = (gatePttDisable || gateTxDisable) ? 1 : 0;
+            gatePending = false;
         }
 
         pthread_mutex_unlock(cfgMutex);

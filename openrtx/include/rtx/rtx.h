@@ -169,6 +169,18 @@ void rtx_terminate();
 void rtx_configure(const rtxStatus_t *cfg);
 
 /**
+ * Change only the TX lockout and the PTT gate, without a new RTX
+ * configuration: the receiver goes on as it is. A menu opened or closed
+ * changes nothing else, and a full configuration made the receivers
+ * start again, which could lose a call in progress (digital frame
+ * sync).
+ *
+ * @param txDisable: hard TX lockout.
+ * @param pttDisable: PTT/voice TX gate.
+ */
+void rtx_setTxGate(bool txDisable, bool pttDisable);
+
+/**
  * Obtain a read-only pointer to the RTX driver's internal status data
  * structure. The pointer is valid for the lifetime of the process.
  * Callers must not write through it.  No copy is made; suitable for
