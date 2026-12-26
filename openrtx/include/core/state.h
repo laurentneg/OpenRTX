@@ -83,6 +83,7 @@ typedef struct {
 
 extern const uint32_t freq_steps[];
 extern const size_t n_freq_steps;
+#define FREQ_STEP_DEFAULT 5 /* 12.5 kHz in freq_steps[] */
 
 enum TunerMode {
     VFO = 0,

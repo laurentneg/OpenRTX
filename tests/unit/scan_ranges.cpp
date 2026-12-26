@@ -10,6 +10,7 @@
 
 extern "C" {
 #include "core/freq_limits.h"
+#include "core/freq_step.h"
 #include "core/scan_fsm.h"
 #include "core/scan_ranges.h"
 }
@@ -219,4 +220,30 @@ TEST_CASE("Scan list: both sides of the VFO when the band is too long",
     REQUIRE(l.total == 65535);
     REQUIRE(pmrChannelsIn(l) == 16);
     REQUIRE(hzOf(l, l.first) == PMR_FIRST + 6250u);
+}
+
+TEST_CASE("Scan list: 8.33 kHz entries are the airband channels",
+          "[scan][ranges]")
+{
+    struct scanVfoList l;
+    scanRange_t air = {};
+
+    air.used = 1;
+    air.lo = 118000000u;
+    air.hi = 137000000u;
+    air.step = FREQ_STEP_8K33;
+    scan_range_list(&l, &air, 118008333u, 12500u, freq_rx_allowed, false);
+    REQUIRE(l.total == 2281);
+    REQUIRE(l.first == 2);
+    REQUIRE(l.lo + freq_step_span(l.step, 1) == 118008333u);
+    REQUIRE(l.lo + freq_step_span(l.step, 2) == 118016667u);
+    REQUIRE(l.lo + freq_step_span(l.step, 2280) == 137000000u);
+
+    /* None: the VFO is an entry, the next one is a step above it */
+    scan_range_list(&l, NULL, 121500000u, FREQ_STEP_8K33, freq_rx_allowed,
+                    false);
+    REQUIRE(l.lo == 118000000u);
+    REQUIRE(l.total == 6721);           /* 118-174 MHz */
+    REQUIRE(l.lo + freq_step_span(l.step, l.first - 1) == 121500000u);
+    REQUIRE(l.lo + freq_step_span(l.step, l.total - 1) == 174000000u);
 }

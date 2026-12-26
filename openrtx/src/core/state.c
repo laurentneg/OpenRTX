@@ -13,6 +13,7 @@
 #include "core/dv_config.h"
 #include "core/state.h"
 #include "core/battery.h"
+#include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/identity.h"
 #include "core/vfo_store.h"
@@ -49,8 +50,9 @@ static void _state_keepDwMem(const vfoStore_t *st)
 }
 
 // Commonly used frequency steps, expressed in Hz
-const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000 };
+const uint32_t freq_steps[] = { 1000,  5000,  6250,  FREQ_STEP_8K33,
+                                10000, 12500, 15000, 20000,
+                                25000, 50000, 100000 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
 void state_init()
@@ -166,7 +168,7 @@ void state_init()
     state.rtxStatus = RTX_OFF;
     state.emergency = false;
     state.pttDisable = false;
-    state.step_index = 4; // Default frequency step 12.5kHz
+    state.step_index = FREQ_STEP_DEFAULT; // Default frequency step 12.5kHz
     state.dw_side_b = false;
     state.dw_focus_b = false;
     state.dw_last_activity = 0;

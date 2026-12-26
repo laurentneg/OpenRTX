@@ -9,6 +9,7 @@
 
 extern "C" {
 #include "core/freq_limits.h"
+#include "core/freq_step.h"
 }
 
 TEST_CASE("Narrow RX is airband plus the amateur windows", "[freq]")
@@ -91,4 +92,81 @@ TEST_CASE("Extended entry uses eight keypad digits", "[freq]")
 {
     REQUIRE(freq_entry_digits(false) == 7);
     REQUIRE(freq_entry_digits(true) == 8);
+}
+
+TEST_CASE("The 8.33 kHz step stays on the airband channels", "[freq]")
+{
+    const uint32_t step = FREQ_STEP_8K33;
+    uint32_t f = 118000000;
+
+    f += freq_step_delta(step, f, 1);
+    REQUIRE(f == 118008333);
+    f += freq_step_delta(step, f, 1);
+    REQUIRE(f == 118016667);
+    f += freq_step_delta(step, f, 1);
+    REQUIRE(f == 118025000);
+
+    /* Up to 137 MHz and back: no drift */
+    for (int i = 3; i < 2280; i++)
+        f += freq_step_delta(step, f, 1);
+    REQUIRE(f == 137000000);
+    for (int i = 0; i < 2280; i++)
+        f += freq_step_delta(step, f, -1);
+    REQUIRE(f == 118000000);
+}
+
+TEST_CASE("The 8.33 kHz step puts other frequencies on the grid", "[freq]")
+{
+    const uint32_t step = FREQ_STEP_8K33;
+
+    /* Between two channels: the next one each way */
+    REQUIRE(118012500 + freq_step_delta(step, 118012500, 1) == 118016667);
+    REQUIRE(118012500 + freq_step_delta(step, 118012500, -1) == 118008333);
+    /* Typed with four decimals: already on the channel */
+    REQUIRE(118008300 + freq_step_delta(step, 118008300, 1) == 118016667);
+    REQUIRE(118016700 + freq_step_delta(step, 118016700, 1) == 118025000);
+    REQUIRE(118016700 + freq_step_delta(step, 118016700, -1) == 118008333);
+
+    REQUIRE(freq_step_snap(step, 118012400) == 118008333);
+    REQUIRE(freq_step_snap(step, 118012600) == 118016667);
+}
+
+TEST_CASE("Steps of 8.33 kHz are counted without rounding errors", "[freq]")
+{
+    const uint32_t step = FREQ_STEP_8K33;
+    int32_t n = 0;
+
+    REQUIRE(freq_step_span(step, 3) == 25000);
+    REQUIRE(freq_step_span(step, -3) == -25000);
+    REQUIRE(freq_step_span(step, 2280) == 19000000);
+    for (int32_t k = 0; k < 65535; k++)
+    {
+        uint32_t span = (uint32_t)freq_step_span(step, k);
+
+        if (freq_step_fit(step, span) != (uint32_t)k ||
+            (k > 0 && freq_step_fit(step, span - 1) != (uint32_t)k - 1))
+            FAIL("count wrong at " << k);
+        /* Between two rounded channels the move may be 1 Hz off */
+        for (int64_t e = -1; e <= 1; e++)
+            if (!freq_step_count(step, (int64_t)span + e, &n) || n != k)
+                if (k > 0)
+                    FAIL("move wrong at " << k);
+    }
+    REQUIRE(freq_step_count(step, -8334, &n));
+    REQUIRE(n == -1);
+    REQUIRE_FALSE(freq_step_count(step, 4000, &n));
+}
+
+TEST_CASE("The other steps are unchanged", "[freq]")
+{
+    int32_t n = 0;
+
+    REQUIRE(freq_step_delta(12500, 446006250, 1) == 12500);
+    REQUIRE(freq_step_delta(6250, 446006250, -1) == -6250);
+    REQUIRE(freq_step_span(12500, -4) == -50000);
+    REQUIRE(freq_step_fit(12500, 24999) == 1);
+    REQUIRE(freq_step_snap(12500, 145506250) == 145512500);
+    REQUIRE(freq_step_count(12500, -25000, &n));
+    REQUIRE(n == -2);
+    REQUIRE_FALSE(freq_step_count(12500, 12501, &n));
 }

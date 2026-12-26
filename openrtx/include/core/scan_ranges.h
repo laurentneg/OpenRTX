@@ -118,7 +118,7 @@ void scan_range_label(const scanRange_t *r, char *buf, size_t len);
  */
 uint16_t scan_range_entries(uint32_t lo, uint32_t hi, uint32_t step);
 
-/** Entries of a VFO scan: entry e is lo + e * step. */
+/** Entries of a VFO scan: entry e is lo + freq_step_span(step, e). */
 struct scanVfoList {
     uint32_t lo;    /**< frequency of entry 0, Hz            */
     uint32_t step;  /**< Hz                                  */

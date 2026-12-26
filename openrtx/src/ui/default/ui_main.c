@@ -22,6 +22,7 @@
 #include "ui/ui_strings.h"
 #include "core/utils.h"
 #include "core/dual_watch.h"
+#include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
 #include "rtx/rtx.h"
@@ -1418,7 +1419,8 @@ static fontSize_t _ui_fracFont(fontSize_t main)
 
 /**
  * Three digits after the decimal. Steps finer than 5 kHz can land
- * on a further digit (12.5 kHz → "5", 6.25 kHz → "25"), drawn small.
+ * on a further digit (12.5 kHz → "5", 6.25 kHz → "25", 8.33 kHz →
+ * "33"), drawn small.
  */
 static void _ui_mhzParts(freq_t freq, char *body, size_t blen,
                          char *extra, size_t elen)
@@ -1438,7 +1440,13 @@ static void _ui_mhzParts(freq_t freq, char *body, size_t blen,
     if ((rem % 100u) == 0)
         sniprintf(extra, elen, "%lu", (unsigned long)(rem / 100u));
     else
-        sniprintf(extra, elen, "%02lu", (unsigned long)(rem / 10u));
+    {
+        /* 8.33 kHz: 333 and 667 Hz are shown "33" and "67" */
+        uint32_t tens = (rem + 5u) / 10u;
+
+        sniprintf(extra, elen, "%02lu",
+                  (unsigned long)((tens > 99u) ? 99u : tens));
+    }
 }
 
 /**
@@ -1783,6 +1791,8 @@ static uint8_t   scan_track_plan;
 static freq_t _ui_scanMhzStep(const scanView_t *v, uint32_t mhz)
 {
     uint64_t edge;
+    uint32_t span;
+    uint32_t n;
 
     if (v->step == 0 || v->freq < v->lo)
         return v->freq;
@@ -1791,13 +1801,17 @@ static freq_t _ui_scanMhzStep(const scanView_t *v, uint32_t mhz)
         edge = (uint64_t)mhz * 1000000u;
         if (edge <= v->lo)
             return v->lo;
-        return (freq_t)(v->lo + ((edge - v->lo + v->step - 1) / v->step) *
-                                    v->step);
+        span = (uint32_t)(edge - v->lo);
+        n = freq_step_fit(v->step, span);
+        if (freq_step_span(v->step, (int32_t)n) < (int64_t)span)
+            n++;
+        return (freq_t)(v->lo + freq_step_span(v->step, (int32_t)n));
     }
     edge = (uint64_t)(mhz + 1u) * 1000000u - 1u;
     if (edge < v->lo)
         return v->freq;
-    return (freq_t)(v->lo + ((edge - v->lo) / v->step) * v->step);
+    n = freq_step_fit(v->step, (uint32_t)(edge - v->lo));
+    return (freq_t)(v->lo + freq_step_span(v->step, (int32_t)n));
 }
 
 static void _ui_scanFlash(freq_t f, long long now)
@@ -4290,16 +4304,16 @@ static void _ui_spectrumFade(const int16_t *live, uint8_t n)
                  step != spec_fade_step || starts != spec_fade_starts;
     long long dt = now - spec_fade_tick;
     int64_t moved = (int64_t)center - (int64_t)spec_fade_center;
+    int32_t cols = 0;
     int16_t drop;
 
     /* A new centre moves the columns, the glow goes with them. */
     if (reset && n == spec_fade_n && step == spec_fade_step && step != 0 &&
         starts == spec_fade_starts && !spectrum_is_list() &&
-        moved % (int64_t)step == 0 && moved / (int64_t)step < n &&
-        moved / (int64_t)step > -(int64_t)n)
+        freq_step_count(step, moved, &cols) && cols < (int32_t)n &&
+        cols > -(int32_t)n)
     {
-        spectrum_slide(spec_fade, n, (int)(moved / (int64_t)step),
-                       SPECTRUM_FLOOR_DBM);
+        spectrum_slide(spec_fade, n, (int)cols, SPECTRUM_FLOOR_DBM);
         reset = false;
     }
 

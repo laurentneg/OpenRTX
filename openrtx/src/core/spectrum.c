@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/state.h"
 #include "core/freq_limits.h"
@@ -242,7 +243,7 @@ static uint8_t index_of_step(freq_t step)
         if (freq_steps[i] == step)
             return (uint8_t)i;
     }
-    return 4;
+    return FREQ_STEP_DEFAULT;
 }
 
 void spectrum_slide(int16_t *v, uint8_t n, int bins, int16_t fill)
@@ -314,7 +315,7 @@ freq_t spectrum_bin_freq(freq_t center, freq_t step, uint8_t n,
 
     mid = (int32_t)(n / 2);
     off = (int32_t)index - mid;
-    freq = (int64_t)center + (int64_t)off * (int64_t)step;
+    freq = (int64_t)center + freq_step_span(step, off);
     if (freq < 0)
         return 0;
     if (freq > 0xffffffffLL)
@@ -543,9 +544,10 @@ void spectrum_set_center(freq_t center)
     if (center != center_freq && step_hz != 0)
     {
         int64_t delta = (int64_t)center - (int64_t)center_freq;
+        int32_t bins;
 
-        if ((delta % (int64_t)step_hz) == 0)
-            slide_bins((int)(delta / (int64_t)step_hz));
+        if (freq_step_count(step_hz, delta, &bins))
+            slide_bins((int)bins);
         else
             clear_bins();
     }

@@ -26,6 +26,14 @@ TEST_CASE("Spectrum bin frequency is centred", "[spectrum]")
             center + (freq_t)31 * step);
 }
 
+TEST_CASE("Spectrum columns follow the 8.33 kHz channels", "[spectrum]")
+{
+    REQUIRE(spectrum_bin_freq(125000000, 8333, 63, 32) == 125008333);
+    REQUIRE(spectrum_bin_freq(125000000, 8333, 63, 33) == 125016667);
+    REQUIRE(spectrum_bin_freq(125000000, 8333, 63, 34) == 125025000);
+    REQUIRE(spectrum_bin_freq(125000000, 8333, 63, 1) == 124750000);
+}
+
 TEST_CASE("Spectrum frequency stays in band limits", "[spectrum]")
 {
     REQUIRE(spectrum_freq_in_limits(145000000, true, 136, 174,

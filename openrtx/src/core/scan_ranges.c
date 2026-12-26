@@ -5,6 +5,7 @@
  */
 
 #include "core/scan_ranges.h"
+#include "core/freq_step.h"
 #include <string.h>
 
 static void preset(scanRange_t *r, const char *label, uint32_t lo,
@@ -109,12 +110,17 @@ uint16_t scan_range_entries(uint32_t lo, uint32_t hi, uint32_t step)
 
     if (step == 0 || hi < lo)
         return 0;
-    n = (hi - lo) / step + 1;
+    n = freq_step_fit(step, hi - lo) + 1;
     return (uint16_t)((n > 65535u) ? 65535u : n);
 }
 
 /* Most steps on both sides of the VFO: the entries fit in 16 bits. */
 #define LIST_STEPS 65534u
+
+static uint32_t span(uint32_t step, uint32_t n)
+{
+    return (uint32_t)freq_step_span(step, (int32_t)n);
+}
 
 void scan_range_list(struct scanVfoList *l, const scanRange_t *r, uint32_t f,
                      uint32_t step, bool (*allowed)(uint32_t hz, bool ext),
@@ -127,14 +133,16 @@ void scan_range_list(struct scanVfoList *l, const scanRange_t *r, uint32_t f,
             step = r->step;
         l->lo = r->lo;
         hi = r->hi;
+        l->total = scan_range_entries(l->lo, hi, step);
     } else {
         uint32_t below = 0;
         uint32_t above = 0;
 
-        while (below < LIST_STEPS && f > (below + 1) * step
-               && allowed(f - (below + 1) * step, extended))
+        while (below < LIST_STEPS && f > span(step, below + 1)
+               && allowed(f - span(step, below + 1), extended))
             below++;
-        while (above < LIST_STEPS && allowed(f + (above + 1) * step, extended))
+        while (above < LIST_STEPS
+               && allowed(f + span(step, above + 1), extended))
             above++;
         /* Too many for a list: those nearest to the VFO on each side. */
         if (below + above > LIST_STEPS) {
@@ -145,15 +153,16 @@ void scan_range_list(struct scanVfoList *l, const scanRange_t *r, uint32_t f,
             else
                 below = above = LIST_STEPS / 2;
         }
-        l->lo = f - below * step;
-        hi = f + above * step;
+        l->lo = f - span(step, below);
+        hi = f + span(step, above);
+        l->total = (uint16_t)(below + above + 1);
     }
 
     l->step = step;
-    l->total = scan_range_entries(l->lo, hi, step);
     /* The first entry above f, the start after the end. */
     if (f >= l->lo && f < hi && l->total > 0)
-        l->first = (uint16_t)(((f - l->lo) / step + 1) % l->total);
+        l->first = (uint16_t)((freq_step_fit(step, f - l->lo) + 1)
+                              % l->total);
     else
         l->first = 0;
 }

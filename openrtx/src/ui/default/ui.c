@@ -67,6 +67,7 @@
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
 #include "core/dual_watch.h"
+#include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/mic_gain.h"
 #include "core/freq_limits.h"
@@ -827,12 +828,12 @@ static bool _ui_step_one(freq_t *freq, int dir)
         return false;
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     {
-        int32_t delta = (dir > 0) ? (int32_t)step : -(int32_t)step;
+        int32_t delta = freq_step_delta(step, *freq, dir);
 
         next = freq_rx_step(*freq, delta, state.settings.extendedRx);
     }
 #else
-    next = (dir > 0) ? (*freq + step) : (*freq - step);
+    next = (freq_t)((int64_t)*freq + freq_step_delta(step, *freq, dir));
 #endif
     if (!_ui_freq_check_limits(next))
         return false;
@@ -1041,7 +1042,19 @@ static bool _ui_step_pair(channel_t *ch, int dir, bool big)
         if (!_ui_step_big(&rx, dir) || !_ui_step_big(&tx, dir))
             return false;
     }
-    else if (!_ui_step_one(&rx, dir) || !_ui_step_one(&tx, dir))
+    else if (!_ui_step_one(&rx, dir))
+        return false;
+    else if (freq_steps[state.step_index] == FREQ_STEP_8K33)
+    {
+        /* Onto the airband grid: TX follows RX, the shift is kept. */
+        int64_t tx64 = (int64_t)tx + (int64_t)rx - (int64_t)prev;
+
+        if (tx64 < 0 || tx64 > (int64_t)UINT32_MAX ||
+            !_ui_freq_check_limits((freq_t)tx64))
+            return false;
+        tx = (freq_t)tx64;
+    }
+    else if (!_ui_step_one(&tx, dir))
         return false;
     ch->rx_frequency = rx;
     ch->tx_frequency = tx;
@@ -5019,16 +5032,15 @@ static void _ui_spectrum_nudge(int steps)
     freq_t next = center;
     freq_t tx = dst->tx_frequency;
     int count = (steps < 0) ? -steps : steps;
-    int32_t delta;
 
     if (step == 0 || center == 0 || steps == 0)
         return;
 
-    delta = (steps > 0) ? (int32_t)step : -(int32_t)step;
     for (int i = 0; i < count; i++)
     {
         freq_t cand;
         int64_t tx64;
+        int32_t delta = freq_step_delta(step, next, steps);
 
         if (steps < 0 && next < step)
             break;
@@ -5095,13 +5107,14 @@ static void _ui_snap_settings_step(channel_t *dst)
         return;
 
     rx = dst->rx_frequency;
-    snapped = (freq_t)((((uint64_t)rx + step / 2u) / step) * step);
+    snapped = freq_step_snap(step, rx);
 #if defined(PLATFORM_C62) || defined(EMULATOR_C62)
     if (!freq_rx_allowed(snapped, state.settings.extendedRx)) {
-        freq_t up = freq_rx_step(snapped, (int32_t)step,
+        freq_t up = freq_rx_step(snapped, freq_step_delta(step, snapped, 1),
                                  state.settings.extendedRx);
         freq_t down = (snapped > step)
-                          ? freq_rx_step(snapped, -(int32_t)step,
+                          ? freq_rx_step(snapped,
+                                         freq_step_delta(step, snapped, -1),
                                          state.settings.extendedRx)
                           : snapped;
         uint32_t du = (up > rx) ? (up - rx) : (rx - up);

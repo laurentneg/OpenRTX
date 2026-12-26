@@ -10,6 +10,7 @@
 #include "core/dual_watch.h"
 #include "core/freq_limits.h"
 #include "core/mem_list.h"
+#include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/state.h"
 #include "interfaces/delays.h"
@@ -70,7 +71,7 @@ static freq_t entry_freq(uint16_t e)
         return mem_list.freq[e];
     if (plan_src != CHPLAN_OFF)
         return chanPlan_freq(plan_src, chanPlan_at(plan_src, e));
-    return vfo_lo + (freq_t)e * vfo_step;
+    return vfo_lo + (freq_t)freq_step_span(vfo_step, e);
 }
 
 static bool keep_for_scan(const channel_t *ch)

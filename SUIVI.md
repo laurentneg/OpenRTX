@@ -2510,3 +2510,24 @@ reste bien plus faible qu'en 12,5 ou 25. Sens pas précisé : les deux traités.
 - Excursion plus forte (à décider, pas fait) : x1,2 = +1,6 dB, x1,4 = +2,9 dB,
   x1,6 = +4,1 dB, pour 1,2 / 2,3 / 3,4 dB de plus dans le canal voisin.
 - À vérifier sur le poste.
+
+## 2026-12-26 — Pas aéronautique de 8,33 kHz
+
+Demandé par Laurent. Un pas de plus dans la liste (réglage Step), entre 6,25
+et 10 kHz : VFO, analyseur de spectre, scan VFO et pas des plages de scan.
+
+- Le pas exact est 25/3 kHz. Il s'écrit 8333 dans la liste, mais les calculs
+  (`core/freq_step.h`) comptent 25000/3 Hz : trois pas font 25 kHz, et
+  118 -> 137 MHz -> 118 retombe juste. Un pas de 8333 Hz dériverait de 1 Hz
+  tous les trois pas.
+- En 8,33, Haut/Bas va toujours sur un canal aéronautique : depuis 118,0125,
+  le pas suivant est 118,01667. Une fréquence à moins de 1 kHz d'un canal
+  compte comme ce canal. L'écart TX/RX est gardé.
+- Le VFO affiche 118,00833 et 118,01667 (deux derniers chiffres en petit).
+- La plage de scan « Air » reste à 25 kHz : mettre son pas à 8,33 dans
+  Menu > Scan > Ranges pour balayer tous les canaux.
+- Les noms de canaux aéronautiques (118.005 pour 118.000 en 8,33) ne sont pas
+  affichés : l'écran montre la fréquence réelle.
+- Le filtre AM n'est pas changé.
+- Testé sur le PC (calculs, listes de scan, colonnes du spectre). À vérifier
+  sur le poste.
