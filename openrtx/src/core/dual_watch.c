@@ -25,6 +25,8 @@
 #endif
 
 static bool dw_was_ptt;
+/* Tick a call was last heard on the RX side, 0 since the last swap */
+static long long dw_heard_at;
 /* Tick the RX side's receiver locked to a digital signal, 0 when not */
 static long long dw_lock_since;
 
@@ -314,6 +316,7 @@ void dual_watch_swap(bool *sync_rtx)
     state.dw_side_b = !state.dw_side_b;
     state.dw_last_activity = getTick();
     dw_lock_since = 0;
+    dw_heard_at = 0;
 
     /*
      * Identical A/B VFOs must not thrash rtx_configure every dwell —
@@ -376,6 +379,23 @@ void dual_watch_task(bool *sync_rtx)
      */
     if (state.settings.dual_watch == DW_DISP || dual_watch_paused())
     {
+        /*
+         * A call heard on the other VFO when a menu opens is not cut:
+         * the receiver stays on it until the call ends and its hold time
+         * is over, then goes to the edited VFO. In Disp only the focus
+         * VFO hears, the other one is left at once.
+         */
+        if (state.settings.dual_watch != DW_DISP &&
+            state.dw_focus_b != state.dw_side_b)
+        {
+            long long now = getTick();
+
+            if (dw_has_activity())
+                dw_heard_at = now;
+            if (dw_heard_at != 0 &&
+                (now - dw_heard_at) < (long long)dual_watch_hold_ms())
+                return;
+        }
         if (state.dw_focus_b != state.dw_side_b)
             dual_watch_swap(sync_rtx);
         dual_watch_note_activity();
@@ -384,6 +404,7 @@ void dual_watch_task(bool *sync_rtx)
 
     if (dw_has_activity())
     {
+        dw_heard_at = getTick();
         dual_watch_note_activity();
         dw_lock_since = 0;
         return;
