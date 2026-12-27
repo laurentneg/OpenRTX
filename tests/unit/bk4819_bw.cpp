@@ -55,6 +55,17 @@ static const struct BK4819 chip = { &spi, { &port, 0 } };
 /* What the chip has after the driver's init; 43 is a made-up reset value */
 static const uint16_t FM_43 = 0x3408, FM_40 = 0x34d2;
 
+/*
+ * The driver remembers that it is in 6.25 kHz, and the cases run in any
+ * order: out of it first, whatever the case before left.
+ */
+static void startWide()
+{
+    bk4819_SetFilterBandwidth(&chip, 0);
+    regs[0x43] = FM_43;
+    regs[0x40] = FM_40;
+}
+
 TEST_CASE("6.25 kHz narrows the filter and halves the deviation", "[bk4819]")
 {
     regs[0x43] = FM_43;
@@ -97,8 +108,7 @@ TEST_CASE("6.25 kHz leaves the demodulator gain alone", "[bk4819]")
 
 TEST_CASE("12.5 and 25 kHz write what they did", "[bk4819]")
 {
-    regs[0x43] = FM_43;
-    regs[0x40] = FM_40;
+    startWide();
     writes = 0;
     bk4819_SetFilterBandwidth(&chip, 1);
     REQUIRE(regs[0x43] == (FM_43 | 0x20));
@@ -112,8 +122,7 @@ TEST_CASE("12.5 and 25 kHz write what they did", "[bk4819]")
 
 TEST_CASE("AM between two FM channels keeps the FM registers", "[bk4819]")
 {
-    regs[0x43] = FM_43;
-    regs[0x40] = FM_40;
+    startWide();
     bk4819_SetFilterBandwidth(&chip, 2);
     uint16_t narrow = regs[0x43];
     bk4819_set_am(&chip, true);
