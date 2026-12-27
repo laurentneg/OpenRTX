@@ -85,21 +85,21 @@ uint16_t scan_bank_size(const scanBank_t *b)
     return n;
 }
 
-uint16_t scan_banks_of(const scanBankTable_t *t, uint16_t ch)
+uint32_t scan_banks_of(const scanBankTable_t *t, uint16_t ch)
 {
-    uint16_t mask = 0;
+    uint32_t mask = 0;
 
     for (uint8_t i = 0; i < SCAN_BANK_MAX; i++)
         if (scan_bank_has(&t->b[i], ch))
-            mask |= (uint16_t)(1u << i);
+            mask |= 1ul << i;
     return mask;
 }
 
-void scan_banks_set_of(scanBankTable_t *t, uint16_t ch, uint16_t mask)
+void scan_banks_set_of(scanBankTable_t *t, uint16_t ch, uint32_t mask)
 {
     for (uint8_t i = 0; i < SCAN_BANK_MAX; i++)
         if (t->b[i].used)
-            set_bit(t->b[i].ch, ch, (mask & (1u << i)) != 0);
+            set_bit(t->b[i].ch, ch, (mask & (1ul << i)) != 0);
 }
 
 bool scan_skip(const scanBankTable_t *t, uint16_t ch)

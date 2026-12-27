@@ -6433,7 +6433,7 @@ static bool _ui_banksMenuKeys(kbd_msg_t msg, bool *f1Handled)
 
         *f1Handled = true;
         if (slot >= SCAN_BANK_MAX)
-            ui_banksNotice("10 banks at most");
+            ui_banksNotice("32 banks at most");
         else
             _ui_bankEditStart(slot, true);
         return true;
@@ -6606,7 +6606,7 @@ static void _ui_channelBanksEvent(kbd_msg_t msg)
                                           (uint8_t)ui_bnk.chk_pos);
 
         if (slot < SCAN_BANK_MAX)
-            ui_bnk.ce_mask ^= (uint16_t)(1u << slot);
+            ui_bnk.ce_mask ^= 1ul << slot;
     }
     else if (msg.keys & KEY_ESC)
     {

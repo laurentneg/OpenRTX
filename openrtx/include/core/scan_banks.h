@@ -22,7 +22,7 @@ extern "C" {
  * 0 (channel 1 is 0), up to SCAN_BANK_CHANNELS.
  */
 
-#define SCAN_BANK_MAX       10
+#define SCAN_BANK_MAX       32     /* a mask of banks is 32 bits */
 #define SCAN_BANK_LABEL_LEN 10
 #define SCAN_BANK_CHANNELS  512
 
@@ -57,7 +57,7 @@ typedef struct
     uint8_t    flags;                         /**< SCAN_BANKS_VALID      */
     uint8_t    _spare[3];
 }
-__attribute__((packed)) scanBankTable_t;      /* 828 bytes */
+__attribute__((packed)) scanBankTable_t;      /* 2500 bytes */
 
 /** @return number of banks in use. */
 uint8_t scan_banks_count(const scanBankTable_t *t);
@@ -81,10 +81,10 @@ void scan_bank_set(scanBank_t *b, uint16_t ch, bool in);
 uint16_t scan_bank_size(const scanBank_t *b);
 
 /** @return the banks channel ch is in, bit n for slot n. */
-uint16_t scan_banks_of(const scanBankTable_t *t, uint16_t ch);
+uint32_t scan_banks_of(const scanBankTable_t *t, uint16_t ch);
 
 /** Put channel ch in exactly the banks of mask (bit n: slot n). */
-void scan_banks_set_of(scanBankTable_t *t, uint16_t ch, uint16_t mask);
+void scan_banks_set_of(scanBankTable_t *t, uint16_t ch, uint32_t mask);
 
 /** @return true when the scans leave channel ch out. */
 bool scan_skip(const scanBankTable_t *t, uint16_t ch);

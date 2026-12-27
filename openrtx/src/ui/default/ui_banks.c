@@ -243,7 +243,7 @@ void ui_drawChannelBanks(void)
             break;
         if (sel)
             fg = ui_drawSelection((int16_t)y, ROW_H, false);
-        box(4, (uint16_t)(y + 2), (ui_bnk.ce_mask & (1u << slot)) != 0, fg);
+        box(4, (uint16_t)(y + 2), (ui_bnk.ce_mask & (1ul << slot)) != 0, fg);
         scan_bank_label(&t->b[slot], buf, sizeof(buf));
         ui_fitText(buf, FONT_SIZE_8PT, CONFIG_SCREEN_WIDTH - 16 - 1);
         textAt(16, (uint16_t)(y + 1 + asc), FONT_SIZE_8PT, fg, buf);
@@ -251,14 +251,14 @@ void ui_drawChannelBanks(void)
     notice();
 }
 
-void ui_bankMaskText(uint16_t mask, char *buf, uint8_t len)
+void ui_bankMaskText(uint32_t mask, char *buf, uint8_t len)
 {
     const scanBankTable_t *t = &last_state.scan_banks;
     uint8_t n = 0;
     char first[12] = "";
 
     for (uint8_t i = 0; i < SCAN_BANK_MAX; i++) {
-        if (!(mask & (1u << i)) || !t->b[i].used)
+        if (!(mask & (1ul << i)) || !t->b[i].used)
             continue;
         if (n == 0)
             scan_bank_label(&t->b[i], first, sizeof(first));

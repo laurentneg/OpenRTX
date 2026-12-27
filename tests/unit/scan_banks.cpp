@@ -5,10 +5,12 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstring>
 
 extern "C" {
 #include "core/scan_banks.h"
+#include "../../platform/drivers/NVM/scan_area_c62.h"
 }
 
 static void make(scanBankTable_t *t, uint8_t slot, const char *label)
@@ -24,7 +26,7 @@ TEST_CASE("Scan banks: layout and slots", "[scan][banks]")
 
     /* In RAM: 512 channels. The C62 stores the first 128 as before. */
     REQUIRE(sizeof(scanBank_t) == 76);
-    REQUIRE(sizeof(scanBankTable_t) == 828);
+    REQUIRE(sizeof(scanBankTable_t) == 2500);
     std::memset(&t, 0, sizeof(t));
     REQUIRE(scan_banks_count(&t) == 0);
     REQUIRE(scan_banks_free_slot(&t) == 0);
@@ -35,6 +37,61 @@ TEST_CASE("Scan banks: layout and slots", "[scan][banks]")
     REQUIRE(scan_banks_slot_at(&t, 2) == SCAN_BANK_MAX);
     REQUIRE(scan_banks_row_of(&t, 2) == 1);
     REQUIRE(scan_banks_free_slot(&t) == 1);
+}
+
+TEST_CASE("Scan banks: 32 banks", "[scan][banks]")
+{
+    scanBankTable_t t;
+
+    REQUIRE(SCAN_BANK_MAX == 32);
+    std::memset(&t, 0, sizeof(t));
+    for (uint8_t i = 0; i < SCAN_BANK_MAX; i++)
+        make(&t, i, "Bank");
+    REQUIRE(scan_banks_count(&t) == 32);
+    REQUIRE(scan_banks_free_slot(&t) == SCAN_BANK_MAX);
+    scan_banks_set_of(&t, 12, 0x80010001u);
+    REQUIRE(scan_bank_has(&t.b[31], 12));
+    REQUIRE(scan_bank_has(&t.b[16], 12));
+    REQUIRE_FALSE(scan_bank_has(&t.b[15], 12));
+    REQUIRE(scan_banks_of(&t, 12) == 0x80010001u);
+}
+
+TEST_CASE("Scan banks: the area on the flash", "[scan][banks]")
+{
+    static slArea_t a;
+    scanBankTable_t t;
+    scanBankTable_t back;
+
+    /* The first ten banks where they always were. */
+    REQUIRE(offsetof(slArea_t, banks) == 388);
+    REQUIRE(offsetof(slArea_t, more) == 688);
+    REQUIRE(offsetof(slArea_t, more2) == 1216);
+    REQUIRE(sizeof(slArea_t) == 2888);
+
+    std::memset(&a, 0, sizeof(a));
+    std::memset(&t, 0, sizeof(t));
+    t.flags = SCAN_BANKS_VALID;
+    make(&t, 0, "Relais");
+    make(&t, 9, "Dix");
+    scan_bank_set(&t.b[9], 3, true);
+    scan_bank_set(&t.b[9], 500, true);
+    scan_bank_set_roam(&t.b[9], 1);
+    scan_set_skip(&t, 511, true);
+    sl_banks_to_flash(&t, &a);
+    /* Up to ten banks: the length an older firmware takes. */
+    REQUIRE(sl_length(&a) == 1216);
+    sl_banks_to_ram(&a, &back);
+    REQUIRE(std::memcmp(&t, &back, sizeof(t)) == 0);
+
+    make(&t, 10, "Onze");
+    make(&t, 31, "Dernier");
+    scan_bank_set(&t.b[31], 1, true);
+    scan_bank_set(&t.b[31], 499, true);
+    scan_bank_set_weak(&t.b[31], 2);
+    sl_banks_to_flash(&t, &a);
+    REQUIRE(sl_length(&a) == 2888);
+    sl_banks_to_ram(&a, &back);
+    REQUIRE(std::memcmp(&t, &back, sizeof(t)) == 0);
 }
 
 TEST_CASE("Scan banks: a channel in several banks", "[scan][banks]")

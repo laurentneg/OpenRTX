@@ -239,7 +239,7 @@ TEST_CASE("Roaming: banks made before it do not roam", "[roam][banks]")
     /* The byte is the one after "used", the layout is the same. */
     REQUIRE(sizeof(scanBank_t) == 76);
     REQUIRE(offsetof(scanBank_t, flags) == 11);
-    REQUIRE(sizeof(scanBankTable_t) == 828);
+    REQUIRE(sizeof(scanBankTable_t) == 32 * 76 + 68);
 }
 
 TEST_CASE("Roaming: bank settings and the bank of a channel",

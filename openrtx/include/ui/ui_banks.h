@@ -33,7 +33,7 @@ typedef struct
     uint16_t   chk_pos;         /**< Cursor of a checkbox list            */
     uint16_t   chk_n;           /**< Rows of the channel checkbox list    */
     uint16_t   chk_ch[SCAN_BANK_CHANNELS]; /**< Channel of each row      */
-    uint16_t   ce_mask;         /**< Channel editor: its banks (bit/slot) */
+    uint32_t   ce_mask;         /**< Channel editor: its banks (bit/slot) */
     uint8_t    ce_row;          /**< Channel editor row to go back to     */
     bool       ce_skip;         /**< Channel editor: Skip scan            */
     const char *notice;         /**< One-line message, or NULL            */
@@ -57,6 +57,6 @@ void ui_drawBankChannels(void);
 void ui_drawChannelBanks(void);
 
 /** "Relais, Locaux" or "None": the banks of a mask, for the editor. */
-void ui_bankMaskText(uint16_t mask, char *buf, uint8_t len);
+void ui_bankMaskText(uint32_t mask, char *buf, uint8_t len);
 
 #endif /* UI_BANKS_H */
