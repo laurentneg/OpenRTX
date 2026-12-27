@@ -169,6 +169,11 @@ typedef struct
      * saves read 0, sanitised to SPECTRUM_SQL_DEFAULT_DBM at boot.
      */
     int8_t   specSql;
+    /*
+     * Long press of the keypad digits, 6 bits a key (core/key_actions.h).
+     * Appended: older saves read 0, no action.
+     */
+    uint8_t  key_actions[6];
 }
 __attribute__((packed)) settings_t;
 
@@ -240,12 +245,15 @@ static const settings_t default_settings =
     0,                            // P25 show encrypted
     0,                            // P25 all talkgroups
     SPEC_VIEW_SPECTRUM,           // Spectrum bars only
+    0,                            // No spectrum squelch bar
     0,                            // not used
     0,                            // No TX frequency correction
     0,                            // VFO B not on a channel
     0,                            // VFO B channel index
     0,                            // Mic gain FM 0 dB, the radio's own level
     0,                            // Mic gain digital 0 dB, likewise
+    0,                            // Spectrum squelch, sanitised at boot
+    { 0 },                        // No long-press shortcuts
 };
 
 /* TX frequency correction limits, in 10 Hz steps: +-1250 Hz. */

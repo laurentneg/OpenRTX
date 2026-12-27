@@ -109,6 +109,8 @@ enum uiScreen
 #ifdef CONFIG_C62_CODEPLUG_LINK
     APP_CODEPLUG,
 #endif
+    SETTINGS_KEYS,    /* Long press of the digits, list of the keys */
+    SETTINGS_KEY_EDIT, /* ... and the action of one key */
     MENU_CHAN_PLANS,  /* Quick menu, long 5: the VFO's channel plan */
     MESSAGES_LIST,
     MESSAGES_DETAIL,
@@ -205,6 +207,7 @@ enum settingsItems
     S_FM,
     S_DIGITAL,
     S_ACCESSIBILITY,
+    S_KEYS,
     S_RESET2DEFAULTS,
 };
 
@@ -433,6 +436,7 @@ typedef struct ui_state_t
     char new_time_buf[9];
 #endif
     char new_callsign[10];
+    uint8_t key_digit;      /* Key Shortcuts: the key being set */
     char new_channel_name[CPS_STR_SIZE];
     char new_list_name[TETRA_LIST_NAME_SIZE];
     uint16_t save_channel_index;

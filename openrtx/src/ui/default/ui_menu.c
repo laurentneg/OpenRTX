@@ -14,6 +14,7 @@
 #include "ui/ui_default.h"
 #include "core/dual_watch.h"
 #include "core/freq_dir.h"
+#include "core/key_actions.h"
 #include "ui/ui_theme.h"
 #include "interfaces/nvmem.h"
 #include "interfaces/cps_io.h"
@@ -1160,6 +1161,74 @@ void _ui_drawMenuSettings(ui_state_t* ui_state)
               color_white, currentLanguage->settings);
     // Print menu entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getSettingsEntryName);
+}
+
+static int _ui_getKeyEntryName(char *buf, uint8_t max_len, uint16_t index)
+{
+    if (index >= KEY_ACT_KEYS)
+        return -1;
+    sniprintf(buf, max_len, "Key %u", (unsigned)key_action_digit(index));
+    return 0;
+}
+
+static int _ui_getKeyValueName(char *buf, uint8_t max_len, uint16_t index)
+{
+    if (index >= KEY_ACT_KEYS)
+        return -1;
+    sniprintf(buf, max_len, "%s",
+              key_action_name(key_action_get(&last_state.settings,
+                                             key_action_digit(index))));
+    return 0;
+}
+
+void _ui_drawSettingsKeys(ui_state_t* ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Key Shortcuts");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getKeyEntryName, _ui_getKeyValueName);
+}
+
+/*
+ * The action of one key, picked in a list that turns: the choice large
+ * in the middle, the two before and the two after it small.
+ */
+void _ui_drawSettingsKeyEdit(uint8_t digit, keyAction_t act)
+{
+    const uint16_t top = layout.top_h;
+    const uint16_t h = (uint16_t)(CONFIG_SCREEN_HEIGHT - top);
+    const uint16_t mid_h = (uint16_t)(h * 3 / 10);
+    const uint16_t row_h = (uint16_t)((h - mid_h) / 4);
+    uint16_t y = top;
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Key %u, long press", (unsigned)digit);
+
+    for (int i = -2; i <= 2; i++)
+    {
+        uint16_t rh = (i == 0) ? mid_h : row_h;
+        fontSize_t fs = (i == 0) ? FONT_SIZE_12PT
+                      : (i == -1 || i == 1) ? FONT_SIZE_8PT : FONT_SIZE_6PT;
+        color_t col = (i == -2 || i == 2) ? ui_theme()->text_dim
+                                          : ui_theme()->text_soft;
+        char buf[MAX_ENTRY_LEN];
+        uint8_t asc;
+
+        sniprintf(buf, sizeof(buf), "%s",
+                  key_action_name(key_action_step(act, i)));
+        if (i == 0)
+        {
+            col = ui_drawSelection((int16_t)y, rh, false);
+            announceMenuItemIfNeeded(buf, NULL, false);
+        }
+        ui_fitText(buf, fs, CONFIG_SCREEN_WIDTH - 8);
+        asc = gfx_getFontAscent(fs);
+        gfx_print((point_t){ 0, (int16_t)(y + (rh + asc) / 2 - 1) }, fs,
+                  TEXT_ALIGN_CENTER, col, "%s", buf);
+        y = (uint16_t)(y + rh);
+    }
 }
 
 void _ui_drawMenuBackupRestore(ui_state_t* ui_state)

@@ -68,6 +68,7 @@
 #include "core/beeps.h"
 #include "core/dual_watch.h"
 #include "core/freq_dir.h"
+#include "core/key_actions.h"
 #include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/mic_gain.h"
@@ -132,6 +133,8 @@ extern void _ui_drawSettingsTimeDate();
 extern void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state);
 #endif
 extern void _ui_drawSettingsDisplay(ui_state_t* ui_state);
+extern void _ui_drawSettingsKeys(ui_state_t* ui_state);
+extern void _ui_drawSettingsKeyEdit(uint8_t digit, keyAction_t act);
 extern void _ui_drawSettingsM17(ui_state_t* ui_state);
 extern void _ui_drawSettingsFM(ui_state_t* ui_state);
 extern void _ui_drawMenuScan(ui_state_t* ui_state);
@@ -219,6 +222,7 @@ const char *settings_items[] =
     "FM",
     "Digital",
     "Accessibility",
+    "Key Shortcuts",
     "Default Settings"
 };
 
@@ -4307,6 +4311,10 @@ static void _ui_openVfoDigit(uint8_t number)
     ui_state.new_rx_frequency = _ui_freq_add_digit(ui_state.new_rx_frequency,
                                                    ui_state.input_position,
                                                    ui_state.input_number);
+    /* A second digit may come before this one is drawn */
+    strcpy(ui_state.new_rx_freq_buf,
+           (_ui_freq_digits() >= 8) ? ">Rx:____.____" : ">Rx:___.____");
+    ui_state.new_rx_freq_buf[4] = (char)('0' + number);
 }
 
 /**
@@ -7038,6 +7046,276 @@ static void _ui_drawNumEntry(void)
               TEXT_ALIGN_CENTER, color_white, "%s", txt);
 }
 
+/**
+ * Set dual watch. Leaving it keeps the focused side: the receiver may be
+ * on the other VFO.
+ */
+static void _ui_dualWatchSet(uint8_t mode, bool *sync_rtx)
+{
+    if (mode == DW_OFF && state.dw_focus_b != state.dw_side_b)
+        dual_watch_swap(sync_rtx);
+    state.settings.dual_watch = mode;
+    state.dw_last_activity = getTick();
+    if (mode == DW_OFF)
+        *sync_rtx = true;
+}
+
+/* On or off, as the shortcut notices show it. */
+static const char *_ui_onOff(bool on)
+{
+    return on ? "ON" : "OFF";
+}
+
+/* Next value of the setting a key is given, shown for a moment. */
+static void _ui_keyActionRun(keyAction_t act, bool *sync_rtx)
+{
+    channel_t *ch = dual_watch_focus_channel();
+    settings_t *s = &state.settings;
+    char t[28] = { 0 };
+
+    switch (act)
+    {
+        case KEY_ACT_DUAL_WATCH:
+        {
+            uint8_t mode = dual_watch_next_mode(s->dual_watch, 1);
+
+            if (scan_is_on())
+            {
+                sniprintf(t, sizeof(t), "Scan is on");
+                break;
+            }
+            /* Turned on: the focus stays on the VFO in use. */
+            if (s->dual_watch == DW_OFF)
+                state.dw_focus_b = state.dw_side_b;
+            _ui_dualWatchSet(mode, sync_rtx);
+            state.ui_screen = _ui_focusIsMem() ? MAIN_MEM : MAIN_VFO;
+            state.tuner_mode = _ui_focusIsMem() ? CH : VFO;
+            sniprintf(t, sizeof(t), "Dual Watch %s",
+                      mode == DW_RECV ? "Recv" :
+                      mode == DW_DISP ? "Disp" : "OFF");
+            break;
+        }
+        case KEY_ACT_REVERSE:
+        case KEY_ACT_MONO:
+        {
+            freqDir_t dir = (act == KEY_ACT_REVERSE) ? FREQ_DIR_REVERSE
+                                                     : FREQ_DIR_MONO;
+            const char *no = _ui_freqDirToggle(dir, sync_rtx);
+
+            if (no != NULL)
+                sniprintf(t, sizeof(t), "%s", no);
+            else
+                sniprintf(t, sizeof(t), "%s %s", key_action_name(act),
+                          _ui_onOff(freq_dir_get(_ui_focusSideB()) == dir));
+            break;
+        }
+        case KEY_ACT_SQUELCH:
+            if (!ui_modeHasSquelch(ch->mode))
+            {
+                sniprintf(t, sizeof(t), "No squelch");
+                break;
+            }
+            s->sqlLevel = (s->sqlLevel >= SLEVEL_MAX) ? 0 : s->sqlLevel + 1;
+            *sync_rtx = true;
+            sniprintf(t, sizeof(t), "Squelch %u", (unsigned)s->sqlLevel);
+            break;
+        case KEY_ACT_STEP:
+        {
+            uint32_t hz;
+
+            state.step_index = (state.step_index + 1) % n_freq_steps;
+            hz = freq_steps[state.step_index];
+            sniprintf(t, sizeof(t), "Step %u.%02u kHz",
+                      (unsigned)(hz / 1000), (unsigned)(hz % 1000 / 10));
+            break;
+        }
+        case KEY_ACT_POWER:
+            ch->power = chanStep_power(ch->power, 1, false);
+            _ui_focusChannelChanged(ch, sync_rtx);
+            _ui_quickValue(ch, 6);
+            return;
+        case KEY_ACT_MODE:
+            chan_dst_prepare(ch);
+            _ui_cycle_mode(ch, true);
+            chan_dst_follow(ch);
+            _ui_focusChannelChanged(ch, sync_rtx);
+            _ui_quickValue(ch, 5);
+            return;
+        case KEY_ACT_BANDWIDTH:
+        case KEY_ACT_CTCSS:
+            if (ch->mode != OPMODE_FM)
+            {
+                sniprintf(t, sizeof(t), "FM only");
+                break;
+            }
+            if (act == KEY_ACT_BANDWIDTH)
+                ch->bandwidth = chanStep_bandwidth(ch->bandwidth, -1,
+                                                   FM_HAS_6_25);
+            else
+            {
+                uint8_t f = (uint8_t)((ch->fm.txToneEn << 1) |
+                                      ch->fm.rxToneEn);
+
+                f = (uint8_t)((f + 1) % 4);
+                ch->fm.txToneEn = f >> 1;
+                ch->fm.rxToneEn = f & 1;
+            }
+            _ui_focusChannelChanged(ch, sync_rtx);
+            _ui_quickValue(ch, act == KEY_ACT_BANDWIDTH ? 4 : 1);
+            return;
+        case KEY_ACT_TONE_BURST:
+            s->tone_burst = (s->tone_burst + 1) % TONE_BURST_COUNT;
+            sniprintf(t, sizeof(t), "Tone %u Hz",
+                      (unsigned)tone_burst_freq(s->tone_burst));
+            *sync_rtx = true;
+            break;
+        case KEY_ACT_DW_HOLD:
+        {
+            static const char *const hold[] = { "0.5 s", "1 s", "2 s" };
+
+            s->dw_hold = (s->dw_hold + 1) % 3;
+            sniprintf(t, sizeof(t), "DW Hold %s", hold[s->dw_hold]);
+            break;
+        }
+        case KEY_ACT_EXTENDED_RX:
+            s->extendedRx = !s->extendedRx;
+            sniprintf(t, sizeof(t), "Extended RX %s",
+                      _ui_onOff(s->extendedRx));
+            break;
+        case KEY_ACT_CH_DISPLAY:
+            s->ch_display = (s->ch_display + 1) % CH_DISPLAY_COUNT;
+            return;     /* the screen shows it */
+        case KEY_ACT_HEADER:
+            _ui_toggleHeader();
+            return;     /* likewise */
+        case KEY_ACT_BRIGHTNESS:
+#ifdef CONFIG_SCREEN_BRIGHTNESS
+            /* 20 to 100 by 20 */
+            if (s->brightness >= 100)
+                s->brightness = 20;
+            else
+                s->brightness = (uint8_t)((s->brightness / 20 + 1) * 20);
+            _ui_changeBrightness(0);
+            sniprintf(t, sizeof(t), "Brightness %u",
+                      (unsigned)s->brightness);
+            break;
+#else
+            return;
+#endif
+        default:
+            return;
+    }
+    _ui_mainNotice(t);
+}
+
+/* Digit with a long-press action, down on a main screen; 0 when none. */
+static uint8_t key_act_armed;
+
+/* The digit typed, as it would have been at the press. */
+static void _ui_keyActionDigit(uint8_t digit, bool *sync_rtx)
+{
+    kbd_msg_t m;
+
+    m.value = 0;
+    m.keys = 1u << digit;
+    if (!_ui_numMainKeys(m, sync_rtx) && !_ui_focusIsMem())
+        _ui_openVfoDigit(digit);
+}
+
+/**
+ * Long press of a digit on the main screens (Settings > Key Shortcuts).
+ * A digit with an action types its number when let go instead of at the
+ * press; the next digits, and those without an action, type at the press
+ * as before.
+ *
+ * @return true when the key was used.
+ */
+static bool _ui_keyActionKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    uint8_t digit;
+    keyAction_t act;
+
+    if (key_act_armed != 0)
+    {
+        uint32_t mask = 1u << key_act_armed;
+        uint32_t more = msg.keys & KBD_NUM_MASK & ~mask;
+
+        digit = key_act_armed;
+        if (msg.keys & mask)
+        {
+            if (input_isLongPressOf(msg, mask))
+            {
+                key_act_armed = 0;
+                if (!platform_getPttStatus())
+                    _ui_keyActionRun(key_action_get(&state.settings, digit),
+                                     sync_rtx);
+                return true;
+            }
+            if (more == 0 || msg.long_press)
+                return true;
+        }
+        key_act_armed = 0;
+        _ui_keyActionDigit(digit, sync_rtx);
+        /* Typed fast: the next digit is already down */
+        if (more != 0)
+        {
+            kbd_msg_t next;
+
+            next.value = 0;
+            next.keys = more & (~more + 1u);
+            if (state.ui_screen == MAIN_VFO_INPUT)
+                _ui_fsm_insertVFONumber(next, sync_rtx);
+            else
+                _ui_keyActionDigit(input_getPressedNumber(next), sync_rtx);
+        }
+        return true;
+    }
+
+    if (msg.long_press || ui_state.edit_mode || _ui_numShown() ||
+        !input_isNumberPressed(msg) || (msg.keys & ~KBD_NUM_MASK) != 0)
+        return false;
+    digit = input_getPressedNumber(msg);
+    act = key_action_get(&state.settings, digit);
+    if (act == KEY_ACT_NONE || msg.keys != (1u << digit))
+        return false;
+    key_act_armed = digit;
+    return true;
+}
+
+/* Settings > Key Shortcuts: the keys, then the action of one of them. */
+static keyAction_t key_act_pick;
+
+static void _ui_keysListEvent(kbd_msg_t msg)
+{
+    if (msg.keys & (KEY_UP | KNOB_LEFT))
+        _ui_menuUp(KEY_ACT_KEYS);
+    else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        _ui_menuDown(KEY_ACT_KEYS);
+    else if (msg.keys & KEY_ENTER)
+    {
+        ui_state.key_digit = key_action_digit(ui_state.menu_selected);
+        key_act_pick = key_action_get(&state.settings, ui_state.key_digit);
+        state.ui_screen = SETTINGS_KEY_EDIT;
+    }
+    else if (msg.keys & KEY_ESC)
+        _ui_menuBack(MENU_SETTINGS);
+}
+
+static void _ui_keyEditEvent(kbd_msg_t msg)
+{
+    if (msg.keys & (KEY_UP | KNOB_LEFT))
+        key_act_pick = key_action_step(key_act_pick, -1);
+    else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        key_act_pick = key_action_step(key_act_pick, 1);
+    else if (msg.keys & KEY_ENTER)
+    {
+        key_action_set(&state.settings, ui_state.key_digit, key_act_pick);
+        state.ui_screen = SETTINGS_KEYS;
+    }
+    else if (msg.keys & KEY_ESC)
+        state.ui_screen = SETTINGS_KEYS;
+}
+
 static void _ui_updateFSMEvent(bool *sync_rtx);
 
 void ui_updateFSM(bool *sync_rtx)
@@ -7170,6 +7448,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 }
             }
 
+            key_act_armed = 0;
             _ui_fsm_menuMacro(msg, sync_rtx);
             return;
         }
@@ -7209,6 +7488,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 if (ui_state.input_locked && _ui_lockedKeys(msg, sync_rtx))
                     break;
                 if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
+                    break;
+                if (_ui_keyActionKeys(msg, sync_rtx))
                     break;
                 if (_ui_numMainKeys(msg, sync_rtx))
                     break;
@@ -7449,6 +7730,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 if (ui_state.input_locked && _ui_lockedKeys(msg, sync_rtx))
                     break;
                 if (!ui_state.edit_mode && _ui_scanKeys(msg, sync_rtx))
+                    break;
+                if (_ui_keyActionKeys(msg, sync_rtx))
                     break;
                 if (_ui_numMainKeys(msg, sync_rtx))
                     break;
@@ -7925,6 +8208,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         case S_ACCESSIBILITY:
                             state.ui_screen = SETTINGS_ACCESSIBILITY;
                             break;
+                        case S_KEYS:
+                            state.ui_screen = SETTINGS_KEYS;
+                            break;
                         case S_RESET2DEFAULTS:
                             state.ui_screen = SETTINGS_RESET2DEFAULTS;
                             break;
@@ -8278,24 +8564,12 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                               : 1;
                                 uint8_t mode = dual_watch_next_mode(
                                     state.settings.dual_watch, dir);
-                                bool enable = mode != DW_OFF;
 
-                                /*
-                                 * Leaving dual watch keeps the focused side.
-                                 * The receiver may be on the other VFO.
-                                 */
-                                if (!enable &&
-                                    state.dw_focus_b != state.dw_side_b)
-                                    dual_watch_swap(sync_rtx);
-                                state.settings.dual_watch = mode;
-                                state.dw_last_activity = getTick();
-                                if (!enable)
-                                {
-                                    *sync_rtx = true;
+                                _ui_dualWatchSet(mode, sync_rtx);
+                                if (mode == DW_OFF)
                                     ui_state.last_main_state =
                                         state.channel_is_mem ? MAIN_MEM
                                                              : MAIN_VFO;
-                                }
                             }
                             break;
                         case R_DW_HOLD:
@@ -8654,6 +8928,12 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                 _ui_menuAppsEvent(msg, sync_rtx);
                 break;
 #endif
+            case SETTINGS_KEYS:
+                _ui_keysListEvent(msg);
+                break;
+            case SETTINGS_KEY_EDIT:
+                _ui_keyEditEvent(msg);
+                break;
             case MENU_CHAN_PLANS:
                 _ui_planListEvent(msg, sync_rtx);
                 break;
@@ -10578,6 +10858,12 @@ bool ui_updateGUI()
             _ui_drawMenuList(ui_state.menu_selected, ui_appsEntryName);
             break;
 #endif
+        case SETTINGS_KEYS:
+            _ui_drawSettingsKeys(&ui_state);
+            break;
+        case SETTINGS_KEY_EDIT:
+            _ui_drawSettingsKeyEdit(ui_state.key_digit, key_act_pick);
+            break;
         case MENU_CHAN_PLANS:
             gfx_clearScreen();
             gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,

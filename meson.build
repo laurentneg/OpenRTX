@@ -38,6 +38,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/freq_dir.c',
+               'openrtx/src/core/key_actions.c',
                'openrtx/src/core/vfo_store.c',
                'openrtx/src/core/chan_dst.c',
                'openrtx/src/core/spectrum.c',
@@ -1623,6 +1624,12 @@ freq_dir_test = executable('freq_dir_test',
                                       'tests/unit/freq_dir.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Long-press shortcuts (tests/unit/key_actions.cpp)
+key_actions_test = executable('key_actions_test',
+                              sources : ['openrtx/src/core/key_actions.c',
+                                         'tests/unit/key_actions.cpp'],
+                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Roaming decisions (tests/unit/roam_fsm.cpp)
 roam_fsm_test = executable('roam_fsm_test',
                            sources : ['openrtx/src/core/roam_fsm.c',
@@ -1816,6 +1823,7 @@ test('Scan Ranges Test',     scan_ranges_test)
 test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
 test('Reverse Mono Test',    freq_dir_test)
+test('Key Shortcuts Test',   key_actions_test)
 test('Roaming Test',         roam_fsm_test)
 test('Roaming Dual Watch Test', roam_dw_test)
 test('VFO Store Test',       vfo_store_test)

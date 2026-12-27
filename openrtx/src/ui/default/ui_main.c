@@ -769,6 +769,7 @@ void _ui_drawMainTop(ui_state_t * ui_state)
     {
         const char *flag[2] = { _ui_dirFlag(), _ui_dwFlag() };
 
+        icon_pos.x = (int16_t)(icon_pos.x + 6);
         for (int i = 0; i < 2; i++)
         {
             if (flag[i] == NULL)
