@@ -39,7 +39,7 @@ every operating mode. Build and flash steps are in
 | **Enter** | Open the menu; confirm | On a "last heard" line: create/open the contact |
 | **Esc** | Toggle the focused side between VFO and memory; back | |
 | **Up / Down** | Step frequency (VFO) or channel (memory) | In lists (Channels, Banks, Contacts): jump 15 lines, repeated while held |
-| **0-9** | VFO: direct frequency entry. Memory: channel number entry (`CH n_`, loads 1.5 s after the last digit or on Enter; Esc cancels) | **5** long: spectrum analyser |
+| **0-9** | VFO: direct frequency entry. Memory: channel number entry (`CH n_`, loads 1.5 s after the last digit or on Enter; Esc cancels) | **5** long: spectrum analyser. **1-4, 6-9** long: the shortcut of the key, none by default (section 4) |
 | **\*** | Change VFO: dual watch, move the PTT/edit focus A ↔ B; single watch, swap VFO 1 / VFO 2. During a scan: stop the scan, then change VFO | **Lock / unlock the keypad** (padlock, "Locked" / "Unlocked") |
 | **#** | FM: send the 1750 Hz tone while held. M17: edit destination (on release). During a scan: skip the current frequency or channel | **Start the scan** (VFO: range; memory: bank). During a scan: stop and return to the start |
 
@@ -60,6 +60,8 @@ the 1750 Hz tone: holding it neither starts a scan nor copies a VFO.
   S-meter (white up to S9, red above), the value (S0…S9, S9+10…), the
   squelch level as a yellow line under the bars, the lock and the battery.
   The frequency gets the freed space.
+  **DW** shows while dual watch receives both sides (*Recv*, not *Disp*),
+  **R** while the channel is reversed and **M** while it is mono.
 - **Full**: the original layout, S-meter at the bottom.
 
 Each mode has its colour (DMR purple, NXDN green, C4FM cyan, D-STAR
@@ -154,7 +156,7 @@ frequency is set in *Settings > Radio > Tone Burst*: 1750 Hz (default),
 
 | Entry | Contents |
 |---|---|
-| Banks | "All channels" then up to 10 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks |
+| Banks | "All channels" then up to 32 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks |
 | Channels | The 512 memory channels. Enter loads, edit, P2 deletes. Digits jump to a channel number |
 
 On a memory channel, **Up / Down** (and the knob) go to the next channel
@@ -180,7 +182,7 @@ spectrum, dual watch *Recv* or in the menus.
 | Contacts | Contact database (section 6) |
 | Identities | Named identities (section 7) |
 | GPS | If fitted |
-| Settings | Display, Radio, FM, Digital, M17, Accessibility, Default Settings |
+| Settings | Display, Radio, FM, Digital, M17, Accessibility, Key Shortcuts, Default Settings |
 | Spectrum | Spectrum analyser (section 8) |
 | Scan | Start scan and scan settings (section 9) |
 | Apps | PC link and the apps installed on the radio (section 10) |
@@ -208,6 +210,20 @@ real frequency (118.00833), not the channel name (118.010).
   louder, never clipped. A receiver with its own automatic gain, another
   C62 for one, hides most of the difference.
 
+**Reverse** and **Mono** (Settings > Radio), for every mode, when the RX
+and TX frequencies differ. *Reverse* swaps them, and the CTCSS tones in
+FM: you hear the stations on the repeater input. *Mono* uses the RX
+frequency for both. They last until the channel or the frequency
+changes, a roaming move or a scan included, and are never saved.
+
+**Settings > Key Shortcuts**: one setting for a long press on each of the keys 1 to 9
+but 5. The list shows the keys and the setting each one changes; Enter on
+a key opens the choice, the selected one large in the middle. Each long
+press then goes to the setting's next value: Dual Watch (OFF, Disp,
+Recv), Reverse, Mono, Squelch, Step, Power, Mode, Bandwidth, CTCSS, Tone
+Burst, DW Hold, Extended RX, Ch Display, Header, Brightness. A key with
+a shortcut types its digit when it is released.
+
 **Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Wide 25 /
 Narrow 12.5 / 6.25 kHz).
 
@@ -231,6 +247,19 @@ list), **Skip scan** (Yes / No), and Save.
 Text entry: the cursor starts after the last character. A key appends,
 P2 deletes one character. Frequencies: Enter accepts the digits typed so
 far and fills the missing zeros.
+
+**Roaming channels** (TETRA). Set *Roaming* to a bank and the channel no
+longer has a frequency of its own: it follows the TETRA channels of that
+bank as a roaming bank does, even when the bank's own roaming is Off,
+and keeps its name, its groups, its ISSI and its power. One bank of
+sites is enough for as many channels as there are groups to listen to.
+*Off* makes it a plain channel again. A bank with no TETRA channel is
+refused ("No TETRA in bank"). The memory scan and the spectrum skip
+these channels: they read the sites themselves.
+
+**GSSI** (TETRA) listens to one group typed there, without making a
+list; 0 goes back to the group list. It is also in *Settings > Digital >
+TETRA*.
 
 DMR, P25 and dPMR each keep their own talkgroup (or called ID) in a
 channel or a VFO: changing the mode brings back the one of the new mode.
@@ -600,12 +629,16 @@ Esc leaves an app.
   groups and lists, identities, banks and scan ranges. The contacts
   database is handled by `scripts/c62_contacts.py`.
 - Channels as CSV (CHIRP-like columns, plus `OpenMode`, `Identity`, `Skip`,
-  `Banks` separated by `;`):
+  `Banks` separated by `;`, `Roaming`: the bank a roaming channel follows,
+  `Gssi`):
   `scripts/c62_chirp.py export|import`, with `--from` to keep the rest of
   the dump.
 - 512 memory channels: CHIRP shows locations 1 to 512, and C62 Studio
   and the CSV tools read and write all of them. A radio on an older
   firmware keeps only channels 1 to 64.
+- 32 banks: an older firmware still reads the first ten as long as banks
+  11 to 32 are empty. Once one of them is used it finds neither the banks
+  nor the scan ranges. Older C62 Studio and CHIRP modules know ten.
 
 ## 12. Console
 

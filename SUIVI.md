@@ -2573,3 +2573,18 @@ ouvrait un menu, et le poste passait sur B.
   48 kHz (section du 23/12).
 - Il valide aussi le pas de 8,33 kHz, les accents, l'affichage de l'appel DMR
   et le retour du mode du canal après un balayage (26/12).
+
+## 2026-12-27 — Entête, raccourcis, 32 banques et canaux Roaming
+
+- Entête : DW en double veille *Recv*, R en inversé, M en mono.
+- Settings > Radio : Reverse et Mono, temporaires (tout changement de canal
+  ou de fréquence les annule).
+- Raccourcis : appui long sur 1 à 9 sauf 5, à choisir dans les réglages ;
+  rien par défaut.
+- 32 banques au lieu de 10. Un ancien firmware relit les 10 premières tant
+  que les suivantes sont vides.
+- Canal TETRA de type Roaming : il suit une banque et garde son nom, son
+  filtre et sa puissance. Le scan mémoire et le spectre l'ignorent.
+- GSSI saisi directement dans le canal TETRA, sans créer de liste.
+- Studio, module CHIRP et CSV à jour (colonnes Roaming et Gssi).
+- Testé sur le PC (tests, émulateur). À vérifier sur le poste.
