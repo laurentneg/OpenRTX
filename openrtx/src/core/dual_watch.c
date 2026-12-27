@@ -5,6 +5,7 @@
  */
 
 #include "core/dual_watch.h"
+#include "core/chan_dst.h"
 #include "core/freq_dir.h"
 #include "core/state.h"
 #include "interfaces/delays.h"
@@ -245,7 +246,8 @@ static bool dw_rtx_params_differ(const channel_t *a, const channel_t *b)
     if (a->mode == OPMODE_TETRA &&
         (a->tetra.issi != b->tetra.issi ||
          a->tetra.list_index != b->tetra.list_index ||
-         a->tetra.listen_all != b->tetra.listen_all))
+         a->tetra.listen_all != b->tetra.listen_all ||
+         chan_dst_tetraGssi(a) != chan_dst_tetraGssi(b)))
         return true;
 #endif
 

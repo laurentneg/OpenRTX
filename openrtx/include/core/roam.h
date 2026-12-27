@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "core/cps.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,6 +26,9 @@ extern "C" {
  * during a scan, the spectrum, nor in the menus. In dual watch each
  * VFO (A, B) roams over its own bank while the receiver is on it.
  * Decisions in core/roam_fsm.h.
+ *
+ * A roaming channel (core/roam_chan.h) roams over the bank it names in
+ * the same way, and keeps all but the frequency.
  */
 
 /**
@@ -43,6 +47,14 @@ bool roam_is_on(void);
  * @return true while the channel of that VFO roams (2 channels or more).
  */
 bool roam_side_is_on(bool side_b);
+
+/**
+ * Put a roaming channel on the first site of its bank, for the frequency
+ * stored with it.
+ *
+ * @return false when its bank has no channel of its mode.
+ */
+bool roam_first_site(channel_t *ch);
 
 /** @return true while the channels are being read. */
 bool roam_is_probing(void);

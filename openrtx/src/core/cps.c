@@ -49,6 +49,8 @@ channel_t cps_getDefaultChannel()
 
     memset(channel.name, 0, sizeof(channel.name));
     memset(channel.descr, 0, sizeof(channel.descr));
+    channel.scanList_index  = 0;
+    channel.groupList_index = 0;
     channel.tetra.issi       = 0;
     channel.tetra.listen_all = 1;
     channel.tetra.list_index = 0;

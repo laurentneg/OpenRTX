@@ -262,8 +262,9 @@ typedef struct
     uint32_t dmr;      //< DMR talkgroup or private ID, 24 bits
     uint32_t p25;      //< P25 talkgroup, 16 bits
     uint32_t dpmr;     //< dPMR called ID, 24 bits
+    uint32_t tetra;    //< TETRA: the only group listened to, 0 for none
 }
-__attribute__((packed)) chModeDst_t; // 16B
+__attribute__((packed)) chModeDst_t; // 20B
 
 /**
  * Global TETRA talkgroup directory entry (GSSI + label).
@@ -324,6 +325,7 @@ typedef struct
     freq_t  rx_frequency;          //< RX Frequency, in Hz
     freq_t  tx_frequency;          //< TX Frequency, in Hz
 
+    /* On the C62, the bank a roaming channel follows (core/roam_chan.h) */
     uint8_t scanList_index;        //< Scan List: None, ScanList1...250
     uint8_t groupList_index;       //< Group List: None, GroupList1...128
 

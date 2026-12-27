@@ -13,8 +13,10 @@
 #include "core/utils.h"
 #include "ui/ui_default.h"
 #include "core/dual_watch.h"
+#include "core/chan_dst.h"
 #include "core/freq_dir.h"
 #include "core/key_actions.h"
+#include "core/roam_chan.h"
 #include "ui/ui_theme.h"
 #include "interfaces/nvmem.h"
 #include "interfaces/cps_io.h"
@@ -2097,6 +2099,7 @@ static int _ui_getTetraEntryName(char *buf, uint8_t max_len, uint16_t index)
         currentLanguage->groups,
         currentLanguage->groupLists,
         "ISSI",
+        "GSSI",
     };
     if (index >= T_NUM)
         return -1;
@@ -2147,6 +2150,13 @@ static int _ui_getTetraValueName(char *buf, uint8_t max_len, uint16_t index)
         case T_ISSI:
             sniprintf(buf, max_len, "%lu",
                       (unsigned long)ch->tetra.issi);
+            break;
+        case T_GSSI:
+            if (chan_dst_tetraGssi(ch) == 0)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                sniprintf(buf, max_len, "%lu",
+                          (unsigned long)chan_dst_tetraGssi(ch));
             break;
 #ifdef CONFIG_TETRA_AFC
         case T_AFC:
@@ -2274,7 +2284,8 @@ void _ui_drawSettingsTetra(ui_state_t *ui_state)
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, currentLanguage->tetra);
-    if (ui_state->edit_mode && ui_state->menu_selected == T_ISSI)
+    if (ui_state->edit_mode && (ui_state->menu_selected == T_ISSI ||
+                                ui_state->menu_selected == T_GSSI))
     {
         gfx_print(layout.line3_large_pos, layout.input_font,
                   TEXT_ALIGN_CENTER, color_white, "%lu",
@@ -2753,9 +2764,19 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     uint8_t n = 0;
 
     fields[n++] = CE_LABEL;
-    fields[n++] = CE_RX_FREQ;
-    fields[n++] = CE_TX_FREQ;
+#ifdef UI_OWN_BANKS
+    /* A roaming channel takes its frequency from its bank. */
+    if (!roam_chan_is(ch))
+#endif
+    {
+        fields[n++] = CE_RX_FREQ;
+        fields[n++] = CE_TX_FREQ;
+    }
     fields[n++] = CE_MODE;
+#ifdef UI_OWN_BANKS
+    if (roam_chan_mode(ch->mode))
+        fields[n++] = CE_ROAM;
+#endif
     /* TX power, every mode: the levels of the quick menu (key 6). */
     fields[n++] = CE_POWER;
     if (ch->mode == OPMODE_FM)
@@ -2775,6 +2796,7 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     else if (ch->mode == OPMODE_TETRA)
     {
         fields[n++] = CE_TETRA_LIST;
+        fields[n++] = CE_TETRA_GSSI;
     }
 #endif
 #ifdef CONFIG_NXDN
@@ -2838,7 +2860,9 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
 #endif
 #ifdef UI_OWN_BANKS
     fields[n++] = CE_BANKS;
-    fields[n++] = CE_SKIP;
+    /* The scan has no use for a roaming channel. */
+    if (!roam_chan_is(ch))
+        fields[n++] = CE_SKIP;
 #endif
     fields[n++] = CE_SAVE;
     return n;
@@ -2917,6 +2941,12 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint16_t index)
             break;
         case CE_TETRA_LIST:
             sniprintf(buf, max_len, "%s", currentLanguage->activeList);
+            break;
+        case CE_TETRA_GSSI:
+            sniprintf(buf, max_len, "GSSI");
+            break;
+        case CE_ROAM:
+            sniprintf(buf, max_len, "Roaming");
             break;
         case CE_NXDN_RAN:
             sniprintf(buf, max_len, "%s", currentLanguage->ran);
@@ -3116,9 +3146,33 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint16_t index)
                 sniprintf(buf, max_len, "#All");
             break;
         }
+        case CE_ROAM:
+        {
+            uint8_t slot = roam_chan_slot(ch);
+
+            if (slot >= SCAN_BANK_MAX)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else if (!last_state.scan_banks.b[slot].used)
+                sniprintf(buf, max_len, "No bank");
+            else
+                scan_bank_label(&last_state.scan_banks.b[slot], buf, max_len);
+            break;
+        }
+        case CE_TETRA_GSSI:
+        {
+            unsigned long gssi = (unsigned long)chan_dst_tetraGssi(ch);
+
+            if (gssi == 0)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                sniprintf(buf, max_len, "%lu", gssi);
+            break;
+        }
         case CE_TETRA_LIST:
 #ifdef CONFIG_TETRA
-            if (ch->tetra.listen_all || ch->tetra.list_index == 0)
+            if (chan_dst_tetraGssi(ch) != 0)
+                sniprintf(buf, max_len, "GSSI only");
+            else if (ch->tetra.listen_all || ch->tetra.list_index == 0)
                 sniprintf(buf, max_len, "%s", currentLanguage->listenAll);
             else if (ch->tetra.list_index <= TETRA_LIST_MAX &&
                      last_state.tetra_lists[ch->tetra.list_index - 1].name[0])

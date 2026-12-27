@@ -5,6 +5,7 @@
  */
 
 #include "core/roam.h"
+#include "core/roam_chan.h"
 #include "core/roam_fsm.h"
 #include "core/dual_watch.h"
 #include "core/freq_limits.h"
@@ -60,6 +61,8 @@ typedef struct
     uint16_t  ctx_bank;
     uint16_t  ctx_ch;
     uint8_t   ctx_flags;
+    bool      ctx_chan;         /* a roaming channel, not a bank's */
+    freq_t    site_freq;        /* where a roaming channel was left */
 
     uint8_t   n_ch;
     uint16_t  ch_num[ROAM_MAX];
@@ -154,8 +157,12 @@ static int selection_of(uint16_t ch)
     return -1;
 }
 
-/* Channels of the bank, in their order; cur receives the tuned one. */
-static uint8_t build_list(uint8_t slot, uint16_t tuned, uint8_t *cur)
+/*
+ * Channels of the bank, in their order; cur receives the tuned one, by
+ * its number, or for a roaming channel rc by its frequency.
+ */
+static uint8_t build_list(uint8_t slot, uint16_t tuned,
+                          const channel_t *rc, freq_t at, uint8_t *cur)
 {
     const scanBank_t *b = &state.scan_banks.b[slot];
     channel_t c;
@@ -168,7 +175,9 @@ static uint8_t build_list(uint8_t slot, uint16_t tuned, uint8_t *cur)
             continue;
         if (!freq_rx_allowed(c.rx_frequency, state.settings.extendedRx))
             continue;
-        if (i == tuned)
+        if ((rc != NULL) ? !roam_chan_site(rc, &c) : roam_chan_is(&c))
+            continue;
+        if ((rc != NULL) ? (c.rx_frequency == at) : (i == tuned))
             *cur = n;
         rs->ch_num[n] = i;
         rs->ch_freq[n] = c.rx_frequency;
@@ -268,11 +277,41 @@ static uint8_t sync_losses(long long now)
     return k;
 }
 
+bool roam_first_site(channel_t *ch)
+{
+    uint8_t slot = roam_chan_slot(ch);
+    channel_t c;
+
+    if (slot >= SCAN_BANK_MAX)
+        return false;
+    for (uint16_t i = 0; i < SCAN_BANK_CHANNELS; i++)
+    {
+        if (!scan_bank_has(&state.scan_banks.b[slot], i) ||
+            cps_readChannel(&c, i) != 0 || !roam_chan_site(ch, &c))
+            continue;
+        roam_chan_take(ch, &c);
+        return true;
+    }
+    return false;
+}
+
 static void tune(uint8_t idx, bool *sync_rtx)
 {
     channel_t c;
-    int sel = selection_of(rs->ch_num[idx]);
+    int sel;
 
+    if (rs->ctx_chan)
+    {
+        /* A roaming channel stays selected: only its site changes. */
+        if (cps_readChannel(&c, rs->ch_num[idx]) != 0)
+            return;
+        roam_chan_take(&state.channel, &c);
+        rs->site_freq = c.rx_frequency;
+        rs->was_synced = false;
+        *sync_rtx = true;
+        return;
+    }
+    sel = selection_of(rs->ch_num[idx]);
     if (sel < 0 || cps_readChannel(&c, rs->ch_num[idx]) != 0)
         return;
     state.channel = c;
@@ -347,6 +386,7 @@ void roam_task(bool *sync_rtx)
     uint8_t sel_slot = SCAN_BANK_MAX;
     uint8_t side = state.dw_side_b ? 1 : 0;
     uint8_t slot;
+    bool chan;
     int ch;
 
     /* Others own the receiver: scan, spectrum, menus. */
@@ -388,6 +428,14 @@ void roam_task(bool *sync_rtx)
                                             state.bank_enabled
                                             ? sel_slot : SCAN_BANK_MAX)
                      : SCAN_BANK_MAX;
+    /* A roaming channel follows its own bank, whatever is selected. */
+    chan = (ch >= 0) && roam_chan_is(&state.channel);
+    if (chan)
+    {
+        slot = roam_chan_slot(&state.channel);
+        if (!state.scan_banks.b[slot].used)
+            slot = SCAN_BANK_MAX;
+    }
     if (slot >= SCAN_BANK_MAX)
     {
         leave_side(rs, sync_rtx);
@@ -397,7 +445,7 @@ void roam_task(bool *sync_rtx)
     /* A new bank, a channel picked by hand, the bank edited: start. */
     if (!rs->active || slot != rs->ctx_slot || (uint16_t)ch != rs->ctx_ch ||
         state.bank_enabled != rs->ctx_bank_enabled ||
-        state.bank != rs->ctx_bank ||
+        state.bank != rs->ctx_bank || chan != rs->ctx_chan ||
         state.scan_banks.b[slot].flags != rs->ctx_flags)
     {
         /* A bank just selected takes its strongest, not over a call. */
@@ -407,15 +455,34 @@ void roam_task(bool *sync_rtx)
                         !platform_getPttStatus() && !dual_watch_rx_active();
         roamCfg_t cfg;
         uint8_t cur;
+        freq_t at = state.channel.rx_frequency;
+
+        if (chan)
+        {
+            bool again = rs->ctx_chan && (uint16_t)ch == rs->ctx_ch &&
+                         slot == rs->ctx_slot;
+
+            /* Back from a menu: on the site it was left on. */
+            if (again && rs->site_freq != 0)
+                at = rs->site_freq;
+            launched = !again && !platform_getPttStatus() &&
+                       !dual_watch_rx_active();
+        }
 
         if (probing)
             probe_end(sync_rtx);
         roam_fsm_defaults(&cfg);
         cfg.check_ms = scan_bank_roam_ms(
                            scan_bank_roam(&state.scan_banks.b[slot]));
+        /* Roaming off on the bank: the default, for this channel only */
+        if (cfg.check_ms == 0)
+            cfg.check_ms = scan_bank_roam_ms(1);
         cfg.weak_dbm = scan_bank_weak_dbm(
                            scan_bank_weak(&state.scan_banks.b[slot]));
-        rs->n_ch = build_list(slot, (uint16_t)ch, &cur);
+        rs->n_ch = build_list(slot, (uint16_t)ch,
+                              chan ? &state.channel : NULL, at, &cur);
+        rs->ctx_chan = chan;
+        rs->site_freq = 0;
         rs->ctx_slot = slot;
         rs->ctx_ch = (uint16_t)ch;
         rs->ctx_bank_enabled = state.bank_enabled;
@@ -428,6 +495,17 @@ void roam_task(bool *sync_rtx)
             ROAM_ACT_PROBE)
             probe_start();
         return;
+    }
+
+    /*
+     * The channel was loaded again (edited, or picked in the list): back
+     * from the frequency stored with it to its site.
+     */
+    if (chan && !probing && rs->n_ch != 0 && !platform_getPttStatus())
+    {
+        if (state.channel.rx_frequency != rs->ch_freq[rs->fsm.cur])
+            tune(rs->fsm.cur, sync_rtx);
+        rs->site_freq = state.channel.rx_frequency;
     }
 
     if (rs->n_ch < 2)

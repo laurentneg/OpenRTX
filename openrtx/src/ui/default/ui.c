@@ -76,6 +76,8 @@
 #include "core/chan_plans.h"
 #include "core/chan_step.h"
 #include "core/chan_dst.h"
+#include "core/roam.h"
+#include "core/roam_chan.h"
 #include "ui/ui_contacts.h"
 #include "ui/ui_identities.h"
 #include "ui/ui_ranges.h"
@@ -1245,6 +1247,7 @@ static void _ui_cycle_mode(channel_t *ch, bool macro)
             ch->tetra.issi = 0;
         ch->tetra.listen_all = 1;
         ch->tetra.list_index = 0;
+        chan_dst_setTetraGssi(ch, 0);
         return;
     }
 #endif
@@ -1637,6 +1640,10 @@ static void _ui_startCreateChannelFromVfo(uint16_t index)
     /* An Auto VFO saves the mode it heard, ready to answer. */
     dv_link_auto_apply(&ui_state.edit_channel);
 #endif
+#ifdef UI_OWN_BANKS
+    /* What was captured is a frequency, not a bank to follow. */
+    roam_chan_set(&ui_state.edit_channel, SCAN_BANK_MAX);
+#endif
 
     _ui_textInputReset(ui_state.new_channel_name,
                        sizeof(ui_state.new_channel_name));
@@ -1789,6 +1796,8 @@ static void _ui_refreshShownChannel(const channel_t *ch, uint16_t index,
     }
 }
 
+static void _ui_notice(const char *text);
+
 static int _ui_commitEditChannel(bool *sync_rtx)
 {
     channel_t ch = ui_state.edit_channel;
@@ -1796,6 +1805,13 @@ static int _ui_commitEditChannel(bool *sync_rtx)
     if (ch.mode == OPMODE_TETRA && ch.tetra.listen_all == 0 &&
         ch.tetra.list_index == 0)
         ch.tetra.listen_all = 1;
+#endif
+#ifdef UI_OWN_BANKS
+    if (roam_chan_is(&ch) && !roam_first_site(&ch))
+    {
+        _ui_notice("No TETRA in bank");
+        return -1;
+    }
 #endif
     int result = cps_writeChannel(ch, ui_state.save_channel_index);
     if (result == 0)
@@ -3322,6 +3338,9 @@ static void _ui_menuBack(uint8_t prev_state)
     }
 }
 
+/* TETRA short subscriber identities: 24 bits */
+#define TETRA_SSI_MAX 16777215u
+
 static int _ui_ceIsDvText(uint8_t field)
 {
     return field == CE_DSTAR_UR || field == CE_DSTAR_RPT1 ||
@@ -3333,6 +3352,7 @@ static int _ui_ceIsList(uint8_t field)
 {
     return field == CE_MODE || field == CE_M17_CAN ||
            field == CE_M17_DEST || field == CE_TETRA_LIST ||
+           field == CE_TETRA_GSSI || field == CE_ROAM ||
            field == CE_NXDN_RAN || field == CE_NXDN_SRC ||
            field == CE_NXDN_DST ||
            field == CE_YSF_RX || field == CE_YSF_TX ||
@@ -3395,6 +3415,10 @@ static bool _ui_ceNumField(const channel_t *ch, uint8_t field, uint32_t *v,
             *v = ch->m17.txCan;
             *max = 15;
             return true;
+        case CE_TETRA_GSSI:
+            *v = chan_dst_tetraGssi(ch);
+            *max = TETRA_SSI_MAX;
+            return true;
 #ifdef CONFIG_DMR
         case CE_DMR_CC:
             *v = _ui_dmrFlags(ch) & 15u;
@@ -3410,6 +3434,22 @@ static bool _ui_ceNumField(const channel_t *ch, uint8_t field, uint32_t *v,
             return false;
     }
 }
+
+#ifdef CONFIG_TETRA
+/* TETRA menu: the own ISSI, or the one group listened to. */
+static uint32_t _ui_tetraId(const channel_t *ch, uint8_t item)
+{
+    return (item == T_GSSI) ? chan_dst_tetraGssi(ch) : ch->tetra.issi;
+}
+
+static void _ui_tetraSetId(channel_t *ch, uint8_t item, uint32_t v)
+{
+    if (item == T_GSSI)
+        chan_dst_setTetraGssi(ch, v);
+    else
+        ch->tetra.issi = v;
+}
+#endif
 
 static void _ui_ceSetNum(channel_t *ch, uint8_t field, uint32_t v)
 {
@@ -3436,6 +3476,9 @@ static void _ui_ceSetNum(channel_t *ch, uint8_t field, uint32_t v)
         case CE_M17_CAN:
             ch->m17.txCan = (uint8_t) v;
             ch->m17.rxCan = (uint8_t) v;
+            break;
+        case CE_TETRA_GSSI:
+            chan_dst_setTetraGssi(ch, v);
             break;
 #ifdef CONFIG_DMR
         case CE_DMR_CC:
@@ -3521,6 +3564,24 @@ static void _ui_textInputResume(char *buf)
     ui_state.last_keypress = 1;
 }
 
+#ifdef UI_OWN_BANKS
+/* Roaming of a channel: Off, then each bank in use, round. */
+static void _ui_ceRoamStep(channel_t *ch, int dir)
+{
+    uint8_t n = scan_banks_count(&state.scan_banks);
+    uint8_t slot = roam_chan_slot(ch);
+    int row = 0;                        /* 0: Off */
+
+    if (slot < SCAN_BANK_MAX && state.scan_banks.b[slot].used)
+        row = scan_banks_row_of(&state.scan_banks, slot) + 1;
+    row = (row + (dir > 0 ? 1 : n)) % (n + 1);
+    slot = (row == 0) ? SCAN_BANK_MAX
+                      : scan_banks_slot_at(&state.scan_banks,
+                                           (uint8_t)(row - 1));
+    roam_chan_set(ch, slot);
+}
+#endif
+
 static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
 {
     int v;
@@ -3595,8 +3656,26 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
             ch->m17_mod = (uint8_t) ((ch->m17_mod +
                                       (dir > 0 ? 1 : 26)) % 27);
             break;
+#ifdef UI_OWN_BANKS
+        case CE_ROAM:
+            _ui_ceRoamStep(ch, dir);
+            break;
+#endif
+        case CE_TETRA_GSSI:
+        {
+            int64_t t = (int64_t) chan_dst_tetraGssi(ch) + dir;
+
+            if (t < 0)
+                t = 0;
+            if (t > (int64_t) TETRA_SSI_MAX)
+                t = TETRA_SSI_MAX;
+            chan_dst_setTetraGssi(ch, (uint32_t) t);
+            break;
+        }
         case CE_TETRA_LIST:
 #ifdef CONFIG_TETRA
+            /* A list picked takes over from the single group */
+            chan_dst_setTetraGssi(ch, 0);
             if (dir > 0)
                 ch->tetra.list_index =
                     (uint8_t) ((ch->tetra.list_index + 1) %
@@ -9155,6 +9234,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         if (n > max)
                             n = 0;
                         tch->tetra.list_index = (uint8_t) n;
+                        chan_dst_setTetraGssi(tch, 0);
                         if (tch->tetra.list_index != 0)
                             tch->tetra.listen_all = 0;
                         _ui_focusChannelChanged(tch, sync_rtx);
@@ -9179,7 +9259,10 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         case T_LISTEN_ALL:
                             tch->tetra.listen_all = !tch->tetra.listen_all;
                             if (tch->tetra.listen_all)
+                            {
                                 tch->tetra.list_index = 0;
+                                chan_dst_setTetraGssi(tch, 0);
+                            }
                             _ui_focusChannelChanged(tch, sync_rtx);
                             break;
                         case T_LIST:
@@ -9194,23 +9277,28 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             state.ui_screen = SETTINGS_TETRA_LISTS;
                             break;
                         case T_ISSI:
+                        case T_GSSI:
                             ui_state.edit_mode = !ui_state.edit_mode;
                             if (ui_state.edit_mode)
                             {
-                                ui_state.new_offset = tch->tetra.issi;
+                                ui_state.new_offset =
+                                    _ui_tetraId(tch, ui_state.menu_selected);
                                 ui_state.input_position = 0;
-                                _ui_numEditBegin(tch->tetra.issi);
+                                _ui_numEditBegin(ui_state.new_offset);
                             }
                             else
                             {
-                                tch->tetra.issi = ui_state.new_offset;
+                                _ui_tetraSetId(tch, ui_state.menu_selected,
+                                               ui_state.new_offset);
+                                _ui_focusChannelChanged(tch, sync_rtx);
                                 *sync_rtx = true;
                             }
                             break;
                     }
                 }
                 else if (ui_state.edit_mode &&
-                         ui_state.menu_selected == T_ISSI)
+                         (ui_state.menu_selected == T_ISSI ||
+                          ui_state.menu_selected == T_GSSI))
                 {
                     channel_t *tch = dual_watch_focus_channel();
                     if (msg.keys & KEY_ESC)
@@ -9255,7 +9343,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     }
                     else if (msg.keys & KEY_ENTER)
                     {
-                        tch->tetra.issi = ui_state.new_offset;
+                        _ui_tetraSetId(tch, ui_state.menu_selected,
+                                       ui_state.new_offset);
                         ui_state.edit_mode = false;
                         *sync_rtx = true;
                     }
@@ -9996,7 +10085,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     if (msg.long_press && num &&
                         (field == CE_NXDN_RAN || field == CE_NXDN_SRC ||
                          field == CE_NXDN_DST || field == CE_YSF_RX ||
-                         field == CE_YSF_TX || field == CE_DPMR_CALLED))
+                         field == CE_YSF_TX || field == CE_DPMR_CALLED ||
+                         field == CE_TETRA_GSSI))
                         step = NUM_LONG_STEP;
                     if (num)
                     {
@@ -10020,7 +10110,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                      * Another mode, another list of rows: stay on the field
                      * being edited.
                      */
-                    if (field == CE_MODE)
+                    if (field == CE_MODE || field == CE_ROAM)
                         ui_state.menu_selected =
                             _ui_channelEditFieldRow(ech, field);
                 }

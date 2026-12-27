@@ -5,6 +5,7 @@
  */
 
 #include "core/mem_list.h"
+#include "core/roam_chan.h"
 #include "core/state.h"
 #include "interfaces/cps_io.h"
 #include <string.h>
@@ -157,7 +158,8 @@ uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
 
             if (idx < 0 || cps_readChannel(&ch, (uint16_t)idx) == -1)
                 continue;
-            if (scan_skip(&state.scan_banks, (uint16_t)idx))
+            if (scan_skip(&state.scan_banks, (uint16_t)idx) ||
+                roam_chan_is(&ch))
                 continue;
             if (keep != NULL && !keep(&ch))
                 continue;
@@ -175,7 +177,7 @@ uint16_t mem_list_build(memList_t *list, bool bank_enabled, uint16_t bank,
                 continue;
             break;
         }
-        if (scan_skip(&state.scan_banks, i))
+        if (scan_skip(&state.scan_banks, i) || roam_chan_is(&ch))
             continue;
         if (keep != NULL && !keep(&ch))
             continue;
@@ -200,6 +202,9 @@ uint16_t mem_list_all(memList_t *list)
                 continue;
             break;
         }
+        /* Its frequency is that of a channel of its bank */
+        if (roam_chan_is(&ch))
+            continue;
         add(list, i, &ch, 0xffff, &pos);
     }
     return list->count;

@@ -119,6 +119,7 @@ target_sources(app
     openrtx/src/core/scan_fsm.c
     openrtx/src/core/roam_fsm.c
     openrtx/src/core/roam.c
+    openrtx/src/core/roam_chan.c
     openrtx/src/core/scan_ranges.c
     openrtx/src/core/scan_banks.c
     openrtx/src/core/scan.c

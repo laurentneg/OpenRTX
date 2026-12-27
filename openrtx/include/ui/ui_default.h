@@ -137,6 +137,8 @@ enum channelEditItems
     CE_M17_CAN,
     CE_M17_DEST,
     CE_TETRA_LIST,
+    CE_TETRA_GSSI,
+    CE_ROAM,
     CE_NXDN_RAN,
     CE_NXDN_SRC,
     CE_NXDN_DST,
@@ -220,6 +222,7 @@ enum settingsTetraItems
     T_GROUPS,
     T_LISTS,
     T_ISSI,
+    T_GSSI,
 #ifdef CONFIG_TETRA_AFC
     T_AFC,
 #endif

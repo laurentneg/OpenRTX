@@ -73,6 +73,15 @@ void chan_dst_setMode(channel_t *ch, uint8_t mode);
  */
 uint32_t chan_dst_get(const channel_t *ch, uint8_t mode);
 
+/**
+ * @return the one TETRA group (GSSI) the channel listens to, 0 when it
+ * uses its list or listens to all.
+ */
+uint32_t chan_dst_tetraGssi(const channel_t *ch);
+
+/** Listen to that TETRA group alone, 0 to use the list again. */
+void chan_dst_setTetraGssi(channel_t *ch, uint32_t gssi);
+
 #ifdef __cplusplus
 }
 #endif

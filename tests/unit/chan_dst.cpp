@@ -66,7 +66,8 @@ TEST_CASE("Mode talkgroups: the stored channel keeps its layout",
     REQUIRE(offsetof(channel_t, mode_dst) == offsetof(channel_t, descr));
     REQUIRE(offsetof(channel_t, mode_dst) + sizeof(chModeDst_t) <=
             offsetof(channel_t, ch_location));
-    REQUIRE(sizeof(chModeDst_t) == 16);
+    REQUIRE(sizeof(chModeDst_t) == 20);
+    REQUIRE(offsetof(chModeDst_t, tetra) == 16);
 }
 
 TEST_CASE("Mode talkgroups: changing one mode leaves the others",
@@ -230,4 +231,27 @@ TEST_CASE("Mode talkgroups: kept across a save and a reload", "[chan_dst]")
     REQUIRE(back.dpmr_called == 10200);
     chan_dst_setMode(&back, OPMODE_DPMR);
     REQUIRE(back.dpmr_called == 99);
+}
+
+TEST_CASE("Single TETRA group of a channel", "[chan_dst][tetra]")
+{
+    channel_t ch;
+
+    std::memset(&ch, 0, sizeof(ch));
+    ch.mode = OPMODE_TETRA;
+    REQUIRE(chan_dst_tetraGssi(&ch) == 0);
+    /* A description, from before the destinations: not a group */
+    std::memset(ch.descr, 'A', sizeof(ch.descr));
+    REQUIRE(chan_dst_tetraGssi(&ch) == 0);
+
+    chan_dst_setTetraGssi(&ch, 1234567);
+    REQUIRE(chan_dst_tetraGssi(&ch) == 1234567);
+    /* The other modes keep theirs, and it comes back with TETRA */
+    chan_dst_setMode(&ch, OPMODE_DMR);
+    ch.dpmr_called = 2080;
+    chan_dst_setMode(&ch, OPMODE_TETRA);
+    REQUIRE(chan_dst_tetraGssi(&ch) == 1234567);
+    REQUIRE(chan_dst_get(&ch, OPMODE_DMR) == 2080);
+    chan_dst_setTetraGssi(&ch, 0);
+    REQUIRE(chan_dst_tetraGssi(&ch) == 0);
 }

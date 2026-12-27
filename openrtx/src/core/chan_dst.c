@@ -82,6 +82,7 @@ void chan_dst_prepare(channel_t *ch)
     ch->mode_dst.holder = ch->mode;
     ch->mode_dst._spare[0] = 0;
     ch->mode_dst._spare[1] = 0;
+    ch->mode_dst.tetra = 0;
     ch->mode_dst.magic = CHAN_DST_MAGIC;
 }
 
@@ -124,4 +125,20 @@ uint32_t chan_dst_get(const channel_t *ch, uint8_t mode)
     if (mode == c.mode_dst.holder)
         return c.dpmr_called;
     return slotGet(&c, mode);
+}
+
+uint32_t chan_dst_tetraGssi(const channel_t *ch)
+{
+    if (ch == NULL || ch->mode_dst.magic != CHAN_DST_MAGIC ||
+        ch->mode_dst.tetra > ID24_MAX)
+        return 0;
+    return ch->mode_dst.tetra;
+}
+
+void chan_dst_setTetraGssi(channel_t *ch, uint32_t gssi)
+{
+    if (ch == NULL)
+        return;
+    chan_dst_prepare(ch);
+    ch->mode_dst.tetra = gssi & ID24_MAX;
 }

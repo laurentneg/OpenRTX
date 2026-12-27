@@ -5,6 +5,7 @@
  */
 
 #include "core/scan.h"
+#include "core/chan_dst.h"
 #include "core/roam.h"
 #include "hwconfig.h"
 #include <pthread.h>
@@ -594,7 +595,16 @@ void *ui_threadFunc(void *arg)
                     li <= TETRA_LIST_MAX)
                     mask = ui_list_snap[li - 1].mask;
 
-                if (ch_snap.tetra.listen_all || mask == 0)
+                uint32_t gssi = chan_dst_tetraGssi(&ch_snap);
+
+                if (gssi != 0)
+                {
+                    /* One group typed on the channel, no list */
+                    rtx_cfg.tetra_promiscuous = false;
+                    rtx_cfg.tetra_groups[0] = gssi;
+                    rtx_cfg.tetra_ngroups = 1;
+                }
+                else if (ch_snap.tetra.listen_all || mask == 0)
                 {
                     rtx_cfg.tetra_promiscuous = true;
                 }
