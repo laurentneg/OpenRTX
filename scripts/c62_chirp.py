@@ -59,18 +59,22 @@ SL_OFF = 0xE000
 SL_MAGIC = b"OSL1"
 RANGES_SIZE = 388
 BANK_REC = 28
-BANK_MAX = 10
+BANK_MAX = 32
+BANK_OLD = 10               # where they always were; 11 to 32 after
 BANK_LABEL = 10
 BANKS_OFF = RANGES_SIZE
-SKIP_OFF = BANKS_OFF + BANK_REC * BANK_MAX
+SKIP_OFF = BANKS_OFF + BANK_REC * BANK_OLD
 BANKS_FLAGS = SKIP_OFF + 16
-SL_AREA_V1 = RANGES_SIZE + BANK_REC * BANK_MAX + 20
+SL_AREA_V1 = RANGES_SIZE + BANK_REC * BANK_OLD + 20
 # Banks of channels 129-512 and their Skip, appended (scan_ranges_c62.c)
 BANK_FIRST = 128
 BANK_MORE = (CH_MAX - BANK_FIRST) // 8
 MORE_OFF = SL_AREA_V1
-MORE_SKIP = MORE_OFF + BANK_MORE * BANK_MAX
-SL_AREA = MORE_SKIP + BANK_MORE
+MORE_SKIP = MORE_OFF + BANK_MORE * BANK_OLD
+# Banks 11 to 32, each with its 512 channels (scan_area_c62.h)
+MORE2_OFF = MORE_SKIP + BANK_MORE
+BANK_REC2 = 12 + CH_MAX // 8
+SL_AREA = MORE2_OFF + BANK_REC2 * (BANK_MAX - BANK_OLD)
 # Channel area (c62_chan_area.h): groups of 26 channels, two pages each
 CH_AREA_OFF = 0x78000
 CH_PER_PAGE = 26
@@ -131,7 +135,7 @@ TONES = [
 COLUMNS = [
     "Location", "Name", "Frequency", "Duplex", "Offset", "Tone",
     "rToneFreq", "cToneFreq", "Mode", "Power", "OpenMode", "Can",
-    "Module", "Identity", "Skip", "Banks", "Bandwidth",
+    "Module", "Identity", "Skip", "Banks", "Bandwidth", "Roaming", "Gssi",
 ]
 
 
@@ -284,17 +288,26 @@ def read_scan_lists(part):
 
 
 def write_scan_lists(part, area, seq):
-    """Write the area in page 0, page 1 erased: it is the live one."""
-    hdr = SL_MAGIC + struct.pack("<IHHI", seq, SL_AREA, crc_ccitt(area), 0)
+    """
+    Write the area in page 0, page 1 erased: it is the live one. Banks
+    11 to 32 are left out while they are empty, as the radio does: an
+    older firmware refuses the longer area.
+    """
+    if not any(area[MORE2_OFF:]):
+        area = area[:MORE2_OFF]
+    hdr = SL_MAGIC + struct.pack("<IHHI", seq, len(area), crc_ccitt(area), 0)
     page = bytearray(b"\xff" * PAGE)
     page[0:HDR_SIZE] = hdr
-    page[HDR_SIZE:HDR_SIZE + SL_AREA] = area
+    page[HDR_SIZE:HDR_SIZE + len(area)] = area
     part[SL_OFF:SL_OFF + PAGE] = page
     part[SL_OFF + PAGE:SL_OFF + 2 * PAGE] = b"\xff" * PAGE
 
 
 def bank_rec(area, slot):
-    return BANKS_OFF + slot * BANK_REC
+    """Offset of a bank: label, used, roaming, then its channels."""
+    if slot < BANK_OLD:
+        return BANKS_OFF + slot * BANK_REC
+    return MORE2_OFF + (slot - BANK_OLD) * BANK_REC2
 
 
 def bank_label(area, slot):
@@ -308,7 +321,7 @@ def bank_used(area, slot):
 
 def bank_bits(slot, ch):
     """(offset of the byte, channel bit) of channel ch in bank slot."""
-    if ch < BANK_FIRST:
+    if ch < BANK_FIRST or slot >= BANK_OLD:
         return bank_rec(None, slot) + 12 + ch // 8, ch % 8
     ch -= BANK_FIRST
     return MORE_OFF + slot * BANK_MORE + ch // 8, ch % 8
@@ -520,9 +533,12 @@ def bank_slot(area, label):
     for b in range(BANK_MAX):
         if not bank_used(area, b):
             off = bank_rec(area, b)
-            area[off:off + BANK_REC] = bytes(BANK_REC)
-            more = MORE_OFF + b * BANK_MORE
-            area[more:more + BANK_MORE] = bytes(BANK_MORE)
+            if b < BANK_OLD:
+                area[off:off + BANK_REC] = bytes(BANK_REC)
+                more = MORE_OFF + b * BANK_MORE
+                area[more:more + BANK_MORE] = bytes(BANK_MORE)
+            else:
+                area[off:off + BANK_REC2] = bytes(BANK_REC2)
             put_cstr(area, off, BANK_LABEL, label)
             area[off + BANK_LABEL] = 1
             return b
@@ -620,7 +636,76 @@ def channel_row(img, index, ids=None, sl=None):
         # CHIRP has no mode for 6.25 kHz: NFM, and the width here
         "Bandwidth": ("6.25" if open_mode == "FM" and bw == BW_625
                       else ""),
+        "Roaming": roam_label(img, index, sl),
+        "Gssi": (gssi_get(img, index) or "") if mode == OP_TETRA else "",
     }
+
+
+# Roaming channel (core/roam_chan.h): the bank it follows, in bytes 14
+# and 15 of the record
+ROAM_CHAN_MARK = 0xB5
+ROAM_CHAN_MODES = (OP_TETRA,)
+CHAN_DST_MAGIC = 0xD5
+
+
+def roam_get(img, index):
+    """Slot of the bank channel index follows, -1 for a plain channel."""
+    p = ch_off(index)
+    if (img[p + 15] != ROAM_CHAN_MARK or not 1 <= img[p + 14] <= BANK_MAX or
+            img[p] not in ROAM_CHAN_MODES):
+        return -1
+    return img[p + 14] - 1
+
+
+def roam_set(img, index, slot):
+    if roam_get(img, index) == slot:
+        return
+    p = ch_off(index)
+    img[p + 14] = 0 if slot < 0 else slot + 1
+    img[p + 15] = 0 if slot < 0 else ROAM_CHAN_MARK
+
+
+def roam_label(img, index, sl):
+    slot = roam_get(img, index)
+    if slot < 0 or sl is None or not bank_used(sl, slot):
+        return ""
+    return bank_label(sl, slot)
+
+
+def chan_dst_prepare(img, index):
+    """As core/chan_dst.c: a channel saved before the destinations."""
+    dst = ch_off(index) + 48            # the description's first bytes
+    mode = img[ch_off(index)]
+    if img[dst] == CHAN_DST_MAGIC:
+        return
+    called = struct.unpack_from("<I", img, dv_off(index) + 48)[0]
+    slots = {OPEN_MODES["DMR"]: 4, OPEN_MODES["P25"]: 8,
+             OPEN_MODES["DPMR"]: 12}
+    for m, off in slots.items():
+        value = 1 if mode in slots and m != mode else called & 0xFFFFFF
+        if m == OPEN_MODES["P25"] and (value == 0 or called > 0xFFFF):
+            value = 1
+        struct.pack_into("<I", img, dst + off, value)
+    struct.pack_into("<I", img, dst + 16, 0)
+    img[dst:dst + 4] = bytes((CHAN_DST_MAGIC, mode, 0, 0))
+
+
+def gssi_get(img, index):
+    """The one group a TETRA channel listens to, 0 for its list."""
+    dst = ch_off(index) + 48
+    if img[dst] != CHAN_DST_MAGIC:
+        return 0
+    value = struct.unpack_from("<I", img, dst + 16)[0]
+    return value if value <= 0xFFFFFF else 0
+
+
+def gssi_set(img, index, value):
+    if not 0 <= value <= 0xFFFFFF:
+        raise ValueError("GSSI is 0-16777215: %s" % value)
+    if gssi_get(img, index) == value:
+        return
+    chan_dst_prepare(img, index)
+    struct.pack_into("<I", img, ch_off(index) + 64, value)
 
 
 def blank_image():
@@ -713,6 +798,9 @@ def apply_row(img, row):
         can &= 0x0F
         img[base + 89] = can | (can << 4)
     img[base + 98] = 1
+    gssi = str(row.get("Gssi") or "").strip()
+    if mode == OP_TETRA and gssi:
+        gssi_set(img, index, int(gssi))
     img[used_off(index)] = 1
 
 
@@ -799,6 +887,7 @@ def cmd_import(csv_path, dst, base):
     img[WORK_EXT:] = bytes(WORK_SIZE - WORK_EXT)
     chan_skip = {}
     chan_banks = {}
+    chan_roam = {}
     with open(csv_path, newline="") as inp:
         text = inp.read()
     lines = []
@@ -821,6 +910,9 @@ def cmd_import(csv_path, dst, base):
         chan_banks[index] = [b.strip() for b in
                              (row.get("Banks") or "").split(";")
                              if b.strip()]
+        roam = (row.get("Roaming") or "").strip()
+        if roam and img[ch_off(index)] in ROAM_CHAN_MODES:
+            chan_roam[index] = roam
 
     if part is None:
         part = bytearray(b"\xff" * PART_SIZE)
@@ -841,7 +933,7 @@ def cmd_import(csv_path, dst, base):
     # channel not in the file leaves its banks.
     has_skip = "Skip" in fields
     has_banks = "Banks" in fields
-    if lists is not None or has_skip or has_banks:
+    if lists is not None or has_skip or has_banks or chan_roam:
         sl_seq = lists[0] + 1 if lists is not None else 1
         area = lists[1] if lists is not None else bytearray(SL_AREA)
         area[BANKS_FLAGS] |= 1
@@ -856,6 +948,8 @@ def cmd_import(csv_path, dst, base):
             for ch, labels in chan_banks.items():
                 for label in labels:
                     set_bank(area, bank_slot(area, label), ch, True)
+        for ch, label in chan_roam.items():
+            roam_set(img, ch, bank_slot(area, label))
         write_scan_lists(part, area, sl_seq)
     write_partition(img, seq, dst, part, chan_seqs)
 

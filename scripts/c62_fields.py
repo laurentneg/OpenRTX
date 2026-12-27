@@ -42,7 +42,7 @@ DMR_CONTACT_MAX = 32
 DMR_LIST_MAX = 8
 IDENTITY_MAX = 8
 SCAN_RANGE_MAX = 16
-BANK_MAX = 10
+BANK_MAX = 32
 BANKS_OFF = 388             # in the scan lists area
 BANK_REC = 28
 
@@ -377,7 +377,8 @@ def range_default_field():
 
 def bank_fields(i):
     F = Field
-    off = BANKS_OFF + BANK_REC * i
+    # Banks 11 to 32 are after the rest of the area (scan_area_c62.h)
+    off = BANKS_OFF + BANK_REC * i if i < 10 else 1216 + 76 * (i - 10)
     n = i + 1
     return [
         F("bk%d_used" % n, "%d In use" % n, "sl", off + 10, "bool"),

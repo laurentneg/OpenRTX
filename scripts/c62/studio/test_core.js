@@ -301,6 +301,47 @@ ok(cp2.exportCsv() === csv, "CSV after seal");
 const n = cp2.importCsv(csv);
 ok(cp2.exportCsv() === csv, "CSV import then export (" + n + " rows)");
 
+// 32 banks: the first ten where they were, the others at the end, left
+// out of the area while empty; roaming channels and the single GSSI
+{
+    const t = C.Codeplug.blank();
+    const len = (p) => C.u16(p, C.SL_OFF + 8);
+    t.create(0, 390000000); t.setMode(0, "T"); t.setFreqs(0, 390e6, 380e6);
+    t.create(1, 391000000); t.setMode(1, "T"); t.setName(1, "Groupe");
+    t.create(2, 145500000);
+    t.setBanks(0, "B1;B2;B3;B4;B5;B6;B7;B8;B9;B10");
+    ok(len(t.seal()) === 1216, "ten banks: the area older firmware reads");
+    t.setBanks(499, "");
+    t.create(499, 145000000);
+    t.setBanks(499, "B32");
+    t.setBanks(0, "B1;B11");
+    t.setBanks(2, "B1");
+    const p = t.seal();
+    ok(len(p) === 2888 && C.bankOff(10) === 1216, "banks past the tenth");
+    const u = new C.Codeplug(p);
+    ok(u.channel(499).banks === "B32" && u.channel(0).banks === "B1;B11",
+       "read back");
+    const b11 = u.bankSlot("B11");
+    ok(!u.setRoam(1, u.bankSlot("B32")), "no TETRA channel in the bank");
+    ok(u.setRoam(1, b11) && u.channel(1).roam === b11 &&
+       u.channel(1).rx === 390e6 && u.channel(1).tx === 380e6 &&
+       u.channel(1).name === "Groupe", "roaming channel on its first site");
+    ok(C.gssiSet(u.ch, 1, 1234567) && u.channel(1).gssi === 1234567 &&
+       u.ch[C.chOff(1) + 14] === b11 + 1 && u.ch[C.chOff(1) + 15] === 0xB5 &&
+       C.u32(u.ch, C.chOff(1) + 64) === 1234567, "single GSSI, bytes");
+    const csv = u.exportCsv();
+    const v = new C.Codeplug(u.seal());
+    v.importCsv(csv);
+    ok(v.exportCsv() === csv && v.roamLabel(1) === "B11" &&
+       v.channel(1).gssi === 1234567, "both in the CSV");
+    u.setMode(1, "FM");
+    ok(u.channel(1).roam === -1, "not in FM");
+    let threw = false;
+    try { for (let k = 0; k < 40; k++) t.bankSlot("N" + k); }
+    catch (e) { threw = true; }
+    ok(threw && t.bankLabels().length === 32, "32 banks at most");
+}
+
 // 512 channels: past the 64 of the storage image, in the channel area;
 // channels 1-64 also in the image for older firmware; banks and Skip of
 // channels past 128 in the "more" bits of the scan lists area

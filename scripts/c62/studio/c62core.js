@@ -38,19 +38,26 @@ const SL_OFF = 0xE000;
 const SL_MAGIC = [0x4F, 0x53, 0x4C, 0x31];   // "OSL1"
 const RANGES_SIZE = 388;
 const BANK_REC = 28;
-const BANK_MAX = 10;
+const BANK_MAX = 32;
+const BANK_OLD = 10;            // where they always were; 11 to 32 after
 const BANK_LABEL = 10;
 const BANKS_OFF = RANGES_SIZE;
-const SKIP_OFF = BANKS_OFF + BANK_REC * BANK_MAX;
+const SKIP_OFF = BANKS_OFF + BANK_REC * BANK_OLD;
 const BANKS_FLAGS = SKIP_OFF + 16;
 // The first 128 channels of each bank and of Skip there, as an older
 // firmware wrote them; channels 128-511 after (scan_ranges_c62.c)
-const SL_AREA_V1 = RANGES_SIZE + BANK_REC * BANK_MAX + 20;
+const SL_AREA_V1 = RANGES_SIZE + BANK_REC * BANK_OLD + 20;
 const BANK_FIRST = 128;
 const BANK_MORE = (CH_MAX - BANK_FIRST) / 8;
 const MORE_OFF = SL_AREA_V1;
-const MORE_SKIP = MORE_OFF + BANK_MORE * BANK_MAX;
-const SL_AREA = MORE_SKIP + BANK_MORE;
+const MORE_SKIP = MORE_OFF + BANK_MORE * BANK_OLD;
+// Banks 11 to 32, each with its 512 channels (scan_area_c62.h)
+const MORE2_OFF = MORE_SKIP + BANK_MORE;
+const BANK_REC2 = 12 + CH_MAX / 8;
+const SL_AREA = MORE2_OFF + BANK_REC2 * (BANK_MAX - BANK_OLD);
+/* Where the record of a bank starts: label, used, roaming, channels */
+const bankOff = (slot) => slot < BANK_OLD ? BANKS_OFF + slot * BANK_REC
+    : MORE2_OFF + (slot - BANK_OLD) * BANK_REC2;
 // Channel area (platform/drivers/NVM/c62_chan_area.h): two 4 KiB pages
 // for each group of 26 channels
 const CH_AREA_OFF = 0x78000;
@@ -124,7 +131,7 @@ const TIMERS = ["Off", "5 s", "10 s", "15 s", "20 s", "25 s", "30 s",
 const CSV_COLUMNS = ["Location", "Name", "Frequency", "Duplex", "Offset",
                      "Tone", "rToneFreq", "cToneFreq", "Mode", "Power",
                      "OpenMode", "Can", "Module", "Identity", "Skip",
-                     "Banks", "Bandwidth"];
+                     "Banks", "Bandwidth", "Roaming", "Gssi"];
 // FM bandwidth values of a channel; 3 is read as 25 kHz, as the radio does
 const BW_NARROW = 0, BW_WIDE = 1, BW_625 = 2;
 
@@ -512,7 +519,7 @@ const TABLES = [
                                         "8"]})]},
     {key: "banks", title: "Banques", area: "sl", count: BANK_MAX,
      cols: (i) => {
-        const o = BANKS_OFF + BANK_REC * i;
+        const o = bankOff(i);
         return [
             new Field("used", "Active", "sl", o + 10, "bool"),
             new Field("label", "Nom", "sl", o, "str", {size: 10}),
@@ -614,6 +621,60 @@ function chanDstFollow(img, index) {
     if (CHAN_DST_SLOT[mode] !== undefined)
         put32(img, called, u32(img, dst + CHAN_DST_SLOT[mode]));
     img[dst + 1] = mode;
+}
+
+/* As chan_dst_prepare(): a channel saved before the destinations. */
+function chanDstPrepare(img, index) {
+    const dst = chOff(index) + 48, mode = img[chOff(index)];
+    if (img[dst] === CHAN_DST_MAGIC) return;
+    const called = u32(img, dvOff(index) + 48);
+    const own = CHAN_DST_SLOT[mode] !== undefined;
+    for (const m of [2, 15, 8]) {
+        let v = own && m !== mode ? 1 : called & 0xFFFFFF;
+        if (m === 15 && (v === 0 || called > 0xFFFF)) v = 1;
+        put32(img, dst + CHAN_DST_SLOT[m], v);
+    }
+    put32(img, dst + 16, 0);
+    img[dst + 1] = mode;
+    img[dst + 2] = img[dst + 3] = 0;
+    img[dst] = CHAN_DST_MAGIC;
+}
+
+/* The one group a TETRA channel listens to, 0 for its list. */
+function gssiGet(img, index) {
+    const dst = chOff(index) + 48;
+    const v = img[dst] === CHAN_DST_MAGIC ? u32(img, dst + 16) : 0;
+    return v <= 0xFFFFFF ? v : 0;
+}
+
+function gssiSet(img, index, value) {
+    if (!Number.isInteger(value) || value < 0 || value > 0xFFFFFF)
+        throw new Error("GSSI 0-16777215");
+    if (gssiGet(img, index) === value) return false;
+    chanDstPrepare(img, index);
+    put32(img, chOff(index) + 64, value);
+    return true;
+}
+
+/* Roaming channel (core/roam_chan.h): the bank it follows, -1 when it
+ * is a plain channel. Bytes 14 and 15 of the record. */
+const ROAM_CHAN_MARK = 0xB5;
+const ROAM_CHAN_MODES = [4];
+
+function roamGet(img, index) {
+    const p = chOff(index);
+    if (img[p + 15] !== ROAM_CHAN_MARK || img[p + 14] < 1 ||
+        img[p + 14] > BANK_MAX || !ROAM_CHAN_MODES.includes(img[p]))
+        return -1;
+    return img[p + 14] - 1;
+}
+
+function roamSet(img, index, slot) {
+    if (roamGet(img, index) === slot) return false;
+    const p = chOff(index);
+    img[p + 14] = slot < 0 ? 0 : slot + 1;
+    img[p + 15] = slot < 0 ? 0 : ROAM_CHAN_MARK;
+    return true;
 }
 
 function dmrFlagsGet(img, index) {
@@ -856,8 +917,26 @@ function mirrorLegacy(ch, img, ids) {
 }
 
 function bankBits(slot, ch) {
-    if (ch < BANK_FIRST) return [BANKS_OFF + slot * BANK_REC + 12, ch];
+    if (ch < BANK_FIRST || slot >= BANK_OLD) return [bankOff(slot) + 12, ch];
     return [MORE_OFF + slot * BANK_MORE, ch - BANK_FIRST];
+}
+
+function clearBank(sl, slot) {
+    const o = bankOff(slot);
+    if (slot >= BANK_OLD) {
+        sl.fill(0, o, o + BANK_REC2);
+        return;
+    }
+    const m = MORE_OFF + slot * BANK_MORE;
+    sl.fill(0, o, o + BANK_REC);
+    sl.fill(0, m, m + BANK_MORE);
+}
+
+/* The area to write, as sl_length() of the firmware: without banks 11
+ * to 32 while they are empty, so that an older firmware still reads it. */
+function slStored(sl) {
+    return sl.subarray(MORE2_OFF).some((x) => x) ? sl
+        : sl.subarray(0, MORE2_OFF);
 }
 
 function skipBits(ch) {
@@ -867,7 +946,7 @@ function skipBits(ch) {
 
 function bankHas(sl, slot, ch) {
     const [o, b] = bankBits(slot, ch);
-    return sl[BANKS_OFF + slot * BANK_REC + BANK_LABEL] === 1 &&
+    return sl[bankOff(slot) + BANK_LABEL] === 1 &&
         bitOf(sl, o, b);
 }
 
@@ -971,7 +1050,7 @@ class Codeplug {
         mirrorLegacy(this.ch, this.img, this.ids);
         if (this.ids) writeArea(part, ID_OFF, ID_MAGIC, this.ids,
                                 this.idSeq + 1);
-        if (this.sl) writeArea(part, SL_OFF, SL_MAGIC, this.sl,
+        if (this.sl) writeArea(part, SL_OFF, SL_MAGIC, slStored(this.sl),
                                this.slSeq + 1);
         writeChanArea(part, this.ch, this.chSeqs);
         const img = this.img;
@@ -1037,6 +1116,8 @@ class Codeplug {
             identity: ch[idOff(i)] <= ID_MAX ? ch[idOff(i)] : 0,
             skip: this.skip(i),
             banks: this.banks(i),
+            roam: roamGet(ch, i),
+            gssi: mode === "T" ? gssiGet(ch, i) : 0,
         };
     }
 
@@ -1258,8 +1339,8 @@ class Codeplug {
         const out = [];
         if (!this.sl) return out;
         for (let k = 0; k < BANK_MAX; k++)
-            if (this.sl[BANKS_OFF + k * BANK_REC + BANK_LABEL] === 1)
-                out.push(cstr(this.sl, BANKS_OFF + k * BANK_REC, BANK_LABEL));
+            if (this.sl[bankOff(k) + BANK_LABEL] === 1)
+                out.push(cstr(this.sl, bankOff(k), BANK_LABEL));
         return out;
     }
 
@@ -1268,7 +1349,7 @@ class Codeplug {
         const out = [];
         for (let k = 0; k < BANK_MAX; k++)
             if (bankHas(this.sl, k, i))
-                out.push(cstr(this.sl, BANKS_OFF + k * BANK_REC, BANK_LABEL));
+                out.push(cstr(this.sl, bankOff(k), BANK_LABEL));
         return out.join(";");
     }
 
@@ -1281,20 +1362,56 @@ class Codeplug {
         for (const l of labels) setBank(sl, this.bankSlot(l), i, true);
     }
 
+    /* Follow a bank (its slot), -1 for a plain channel. The channel
+     * takes the frequency of its first site, as the radio does; false
+     * when the bank has no channel of its mode. */
+    setRoam(i, slot) {
+        if (slot >= 0) {
+            const b = chOff(i);
+            let site = -1;
+            for (let k = 0; k < CH_MAX && site < 0; k++)
+                if (k !== i && this.used(k) && this.sl &&
+                    bankHas(this.sl, slot, k) &&
+                    this.ch[chOff(k)] === this.ch[b] &&
+                    roamGet(this.ch, k) < 0) site = k;
+            if (site < 0) return false;
+            const s = chOff(site);
+            this.ch.copyWithin(b + 6, s + 6, s + 14);
+        }
+        roamSet(this.ch, i, slot);
+        return true;
+    }
+
+    /* Label of the bank channel i follows, "" for a plain channel. */
+    roamLabel(i) {
+        const slot = this.used(i) ? roamGet(this.ch, i) : -1;
+        if (slot < 0 || !this.sl || this.sl[bankOff(slot) + BANK_LABEL] !== 1)
+            return "";
+        return cstr(this.sl, bankOff(slot), BANK_LABEL);
+    }
+
+    /* [{slot, label}] of the banks in use. */
+    bankList() {
+        const out = [];
+        for (let k = 0; this.sl && k < BANK_MAX; k++)
+            if (this.sl[bankOff(k) + BANK_LABEL] === 1)
+                out.push({slot: k, label: cstr(this.sl, bankOff(k),
+                                               BANK_LABEL)});
+        return out;
+    }
+
     bankSlot(label) {
         const sl = this.ensureSl();
         label = radioText(label).slice(0, BANK_LABEL);
         for (let k = 0; k < BANK_MAX; k++) {
-            const o = BANKS_OFF + k * BANK_REC;
+            const o = bankOff(k);
             if (sl[o + BANK_LABEL] === 1 && cstr(sl, o, BANK_LABEL) === label)
                 return k;
         }
         for (let k = 0; k < BANK_MAX; k++) {
-            const o = BANKS_OFF + k * BANK_REC;
+            const o = bankOff(k);
             if (sl[o + BANK_LABEL] !== 1) {
-                sl.fill(0, o, o + BANK_REC);
-                const m = MORE_OFF + k * BANK_MORE;
-                sl.fill(0, m, m + BANK_MORE);
+                clearBank(sl, k);
                 putCstr(sl, o, BANK_LABEL, label);
                 sl[o + BANK_LABEL] = 1;
                 return k;
@@ -1340,6 +1457,8 @@ class Codeplug {
             Banks: c.banks,
             // CHIRP has no mode for 6.25 kHz: NFM, and the width here
             Bandwidth: c.mode === "FM" && c.bw === BW_625 ? "6.25" : "",
+            Roaming: this.roamLabel(i),
+            Gssi: c.gssi || "",
         };
     }
 
@@ -1406,6 +1525,9 @@ class Codeplug {
                             String(row.Skip || "").trim().toUpperCase() === "S");
                 if (hasBanks) this.setBanks(i, row.Banks || "");
             }
+            const roam = String(row.Roaming || "").trim();
+            if (roam && ROAM_CHAN_MODES.includes(this.ch[chOff(i)]))
+                roamSet(this.ch, i, this.bankSlot(roam));
         }
         for (let i = 0; i < CH_MAX; i++) this.ch[idOff(i)] = chanIds[i];
         if (chanIds.some((x) => x)) this.ensureIds();
@@ -1496,6 +1618,8 @@ function applyRow(img, row) {
         img[b + 89] = can | (can << 4);
     }
     img[b + 98] = 1;
+    const gssi = Number(row.Gssi || 0);
+    if (mode === OPEN_MODES.T && gssi) gssiSet(img, i, gssi);
     img[usedOff(i)] = 1;
     return i;
 }
@@ -2179,7 +2303,8 @@ const api = {
     TETRA_LIST_MAX, CODEPLUG_SPAN, VERSION_SIZES, TONES, TIMERS, MODE_LIST,
     MODE_LABEL, OPEN_MODES, CSV_COLUMNS, TABLES,
     crcCcitt, frame, Field, radioFields, digitalFields, channelFields,
-    dmrFlagsGet, dmrFlagsSet, tetraListGet, tetraListSet, partitionBytes,
+    dmrFlagsGet, dmrFlagsSet, gssiGet, gssiSet, roamGet, bankOff,
+    ROAM_CHAN_MODES, tetraListGet, tetraListSet, partitionBytes,
     parseSlot, bestImage, Codeplug, Ocpl, LinkError, parseCsv, u16, u32,
     put16, put32, ContactsDb, crc32, DB_MODES, DB_JOURNAL_OFF,
     DB_JOURNAL_SIZE, DB_IMAGE_OFF, DB_HDR, NAC_DEFAULT,

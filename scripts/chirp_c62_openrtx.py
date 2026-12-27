@@ -207,7 +207,7 @@ def _numbered(count, names, zero):
 
 
 class C62Bank(chirp_common.NamedBank):
-    """One of the radio's 10 banks (scan lists area)."""
+    """One of the radio's 32 banks (scan lists area)."""
 
     def get_name(self):
         sl = self._model._radio._sl
@@ -571,9 +571,19 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         if open_mode == "T" and "tetra_list" in extras:
             cf.tetra_list_set(self._img, index,
                               int(extras["tetra_list"].value))
+        if open_mode == "T" and "tetra_gssi" in extras:
+            c62.gssi_set(self._img, index, int(extras["tetra_gssi"].value))
+        if open_mode == "T" and "roam_bank" in extras:
+            c62.roam_set(self._img, index,
+                         int(extras["roam_bank"].value) - 1)
 
     def get_bank_model(self):
         return C62BankModel(self)
+
+    def _bank_name(self, slot):
+        if self._sl is not None and c62.bank_used(self._sl, slot):
+            return c62.bank_label(self._sl, slot)
+        return "(empty)"
 
     def _bank_area(self):
         """The scan lists area, made when the radio has none yet."""
@@ -774,6 +784,14 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                           "0 listen to all"),
                 current_index=cf.tetra_list_get(self._img, index)),
             ("T",))
+        add("tetra_gssi", "TETRA single GSSI (0: the list)",
+            RadioSettingValueInteger(0, 16777215,
+                                     c62.gssi_get(self._img, index)), ("T",))
+        add("roam_bank", "Roaming over the bank",
+            RadioSettingValueList(
+                ["Off"] + ["%d %s" % (b + 1, self._bank_name(b))
+                           for b in range(c62.BANK_MAX)],
+                current_index=c62.roam_get(self._img, index) + 1), ("T",))
         mem.extra = extra
         return mem
 

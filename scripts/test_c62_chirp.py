@@ -253,6 +253,42 @@ class ChirpTest(unittest.TestCase):
         self.assertEqual(seqs2, [2] * cc.CH_GROUPS)
         self.assertEqual(recs2, recs)
 
+    def test_32_banks_roaming_gssi(self):
+        head = ("Location,Name,Frequency,Duplex,Offset,Mode,Power,OpenMode,"
+                "Banks,Roaming,Gssi\n")
+
+        def area(path):
+            with open(path, "rb") as f:
+                part = f.read()
+            size = struct.unpack_from("<H", part, cc.SL_OFF + 8)[0]
+            return size, cc.read_scan_lists(part)[1], part
+
+        ten = ";".join("B%d" % n for n in range(1, 11))
+        text = head + "1,Site,390.000000,-,10.000000,DIG,1,T,%s,,\n" % ten
+        cc.cmd_import(write(self.dir, "a.csv", text), self.path("p.bin"),
+                      None)
+        self.assertEqual(area(self.path("p.bin"))[0], 1216)
+
+        full = ";".join("B%d" % n for n in range(1, 33))
+        text = head + (
+            "1,Site,390.000000,-,10.000000,DIG,1,T,%s,,\n"
+            "2,Groupe,390.000000,,0,DIG,1,T,,B32,1234567\n"
+            "3,FM,145.000000,,0,FM,1,FM,,B32,5\n" % full)
+        cc.cmd_import(write(self.dir, "b.csv", text), self.path("p.bin"),
+                      None)
+        size, sl, part = area(self.path("p.bin"))
+        self.assertEqual(size, 2888)
+        self.assertEqual(cc.channel_banks(sl, 0), full)
+        rec = cc.read_chan_area(part)[0][1]
+        self.assertEqual((rec[14], rec[15]), (32, 0xB5))
+        self.assertEqual(struct.unpack_from("<I", rec, 64)[0], 1234567)
+        cc.cmd_export(self.path("p.bin"), self.path("out.csv"))
+        out = read_rows(self.path("out.csv"))
+        self.assertEqual([(r["Roaming"], r["Gssi"]) for r in out],
+                         [("", ""), ("B32", "1234567"), ("", "")])
+        with self.assertRaises(ValueError):
+            cc.bank_slot(sl, "B33")
+
     def test_location_past_512(self):
         bad = OLD_CSV.replace("2,M17,", "513,M17,")
         with self.assertRaises(ValueError):

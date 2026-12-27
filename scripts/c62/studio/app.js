@@ -584,7 +584,7 @@ function channelRow(i) {
     const dup = dupOf(i, c), off = Math.abs(c.tx - c.rx);
     const offText = dup === "split" ? mhzText(c.tx)
         : dup ? mhzText(off) : "";
-    const dupBox = h("select", {onchange: (e) => {
+    const dupBox = h("select", {disabled: c.roam >= 0, onchange: (e) => {
         const d = e.target.value;
         upd(() => {
             let tx = c.rx;
@@ -618,6 +618,8 @@ function channelRow(i) {
                                 onchange: upd((e) =>
                                     cp.setName(i, e.target.value))})),
         h("td", {}, h("input", {class: "w-freq", value: mhzText(c.rx),
+            // The bank it follows gives its frequencies
+            disabled: c.roam >= 0,
             onchange: upd((e) => {
                 const rx = parseMhz(e.target.value);
                 if (!(rx > 0)) throw new Error("fréquence invalide");
@@ -626,6 +628,7 @@ function channelRow(i) {
             })})),
         h("td", {}, dupBox),
         h("td", {}, dup ? h("input", {class: "w-freq w-tx", value: offText,
+            disabled: c.roam >= 0,
             title: dup === "split" ? "Fréquence d'émission (MHz)"
                 : "Décalage (MHz)",
             onchange: upd((e) => {
@@ -1134,6 +1137,28 @@ function renderDetail() {
     const i = selected, c = cp.channel(i);
     const form = h("div", {class: "form"});
     const row = (label, input) => form.append(h("label", {}, label), input);
+    if (C.ROAM_CHAN_MODES.includes(C.OPEN_MODES[c.mode])) {
+        const banks = cp.bankList();
+        const s = h("select", {title: "Le canal suit les canaux de cette " +
+                "banque et garde son nom, son filtre et sa puissance",
+            onchange: (e) => {
+                const slot = Number(e.target.value);
+                if (!cp.setRoam(i, slot)) {
+                    log("canal " + (i + 1) + " : aucun canal " +
+                        C.MODE_LABEL[c.mode] + " dans cette banque");
+                    e.target.value = c.roam;
+                    return;
+                }
+                touch();
+                refreshRow(i);
+                renderDetail();
+            }}, h("option", {value: -1}, "Non"),
+            banks.map((b) => h("option", {value: b.slot}, b.label)));
+        if (c.roam >= 0 && !banks.some((b) => b.slot === c.roam))
+            s.append(h("option", {value: c.roam}, "(banque supprimée)"));
+        s.value = c.roam;
+        row("Roaming sur la banque", s);
+    }
     if (c.mode === "M17") {
         row("CAN", numInput(c.can, 0, 15, (v) => cp.setCan(i, v)));
         const s = h("select", {onchange: (e) => {
@@ -1175,6 +1200,8 @@ function renderDetail() {
             }));
         s.value = C.tetraListGet(cp.ch, i);
         row("Liste de groupes", s);
+        row("Un seul GSSI (0 = la liste)",
+            numInput(c.gssi, 0, 16777215, (v) => C.gssiSet(cp.ch, i, v)));
     }
     if (!form.children.length)
         form.append(h("span", {class: "hint"},

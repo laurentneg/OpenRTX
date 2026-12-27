@@ -718,6 +718,21 @@ class DriverTest(unittest.TestCase):
         # set_memory leaves the banks alone
         r.set_memory(r.get_memory(3))
         self.assertEqual(c62.channel_banks(r._sl, 2), "Simplex2")
+        # A bank past the tenth, a roaming channel over it, one group
+        model.add_memory_to_mapping(r.get_memory(3), banks[31])
+        self.assertIn("Bank 32", c62.channel_banks(r._sl, 2))
+        t = cf.OPEN_MODES.index("T") + 1
+        mem = r.get_memory(t)
+        self.assertEqual(str(extra(mem, "roam_bank").value), "Off")
+        extra(mem, "roam_bank").value.set_value("32 Bank 32")
+        extra(mem, "tetra_gssi").value.set_value(1234567)
+        r.set_memory(mem)
+        again = radio_from(bytes(r._seal_part()))
+        mem = again.get_memory(t)
+        self.assertEqual(str(extra(mem, "roam_bank").value), "32 Bank 32")
+        self.assertEqual(int(extra(mem, "tetra_gssi").value), 1234567)
+        self.assertEqual(c62.roam_label(again._img, t - 1, again._sl),
+                         "Bank 32")
         # Identities and module are lists
         mem = r.get_memory(1)
         self.assertIn("0 default", extra(mem, "identity").value.options)
