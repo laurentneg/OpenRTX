@@ -2566,3 +2566,10 @@ ouvrait un menu, et le poste passait sur B.
   mode du canal revient toujours à la fin, même si seul le verrou d'émission
   a changé entre-temps.
 - Test PC « Dual Watch Menu Test ». Validé par Laurent sur le poste.
+
+## 2026-12-27 — P25 à 48 kHz en Auto sur la base
+
+- Laurent a donné son accord pour porter sur la base la recherche de P25 à
+  48 kHz (section du 23/12).
+- Il valide aussi le pas de 8,33 kHz, les accents, l'affichage de l'appel DMR
+  et le retour du mode du canal après un balayage (26/12).
