@@ -8,6 +8,8 @@
 #include "core/chan_dst.h"
 #include "core/fm_tone.h"
 #include "core/freq_dir.h"
+#include "core/dw_dwell.h"
+#include "core/scan.h"
 #include "core/state.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
@@ -32,14 +34,8 @@ static bool dw_was_ptt;
 static long long dw_heard_at;
 /* Tick the RX side's receiver locked to a digital signal, 0 when not */
 static long long dw_lock_since;
-
-/*
- * A digital receiver needs time from its frame lock to the header that
- * names the call (DMR's link control, late entry: a 360 ms superframe,
- * after the receiver has settled; P25's LDU1). Until then a locked side
- * is held, or dual watch left a call before it could be taken.
- */
-#define DW_LOCK_GRACE_MS 2000
+/* Tick of the last swap: the side's status is read DW_SETTLE_MS later */
+static long long dw_arrived_at;
 
 uint32_t dual_watch_hold_ms(void)
 {
@@ -207,10 +203,70 @@ static bool dw_rx_locked(void)
         struct tetraStatus ts;
 
         tetra_getStatus(&ts);
-        return ts.sync && ts.dmo;
+        /* A TMO cell as well: then its voice is waited for */
+        return ts.sync;
     }
 #endif
     return false;
+}
+
+/*
+ * Modes with a frame sync: dual watch waits for it, then for the call
+ * to be named, as the scan does. The others are left as soon as their
+ * squelch or header had the time to show.
+ */
+static bool dw_sync_mode(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_DMR:
+        case OPMODE_P25:
+        case OPMODE_DSTAR:
+        case OPMODE_NXDN:
+        case OPMODE_DPMR:
+        case OPMODE_YSF:
+        case OPMODE_TETRA:
+        case OPMODE_AUTO:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* Without a sync: the scan's listening time of the mode. */
+static uint32_t dw_listen_ms(const channel_t *ch)
+{
+    switch (ch->mode)
+    {
+        case OPMODE_FM:
+            if (fm_tone_type(&ch->fm, false) != FM_TONE_OFF)
+                return SCAN_CONFIRM_ANALOG_MS + SCAN_CONFIRM_TONE_MS;
+            return SCAN_CONFIRM_ANALOG_MS;
+        case OPMODE_M17:
+            return SCAN_CONFIRM_M17_MS;
+        case OPMODE_AM:
+        case OPMODE_USB:
+        case OPMODE_LSB:
+            return SCAN_CONFIRM_ANALOG_MS;
+        default:
+            return SCAN_CONFIRM_DV_MS;
+    }
+}
+
+/* With a sync: the time from the lock to the call named, as the scan. */
+static uint32_t dw_confirm_ms(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_TETRA:
+            return SCAN_CONFIRM_TETRA_MS;
+        case OPMODE_DMR:
+            return SCAN_CONFIRM_DMR_MS;
+        case OPMODE_P25:
+            return SCAN_CONFIRM_P25_MS;
+        default:
+            return SCAN_CONFIRM_DV_MS;
+    }
 }
 
 /**
@@ -321,6 +377,7 @@ void dual_watch_swap(bool *sync_rtx)
     state.dw_bank = bank_tmp;
     state.dw_side_b = !state.dw_side_b;
     state.dw_last_activity = getTick();
+    dw_arrived_at = state.dw_last_activity;
     dw_lock_since = 0;
     dw_heard_at = 0;
 
@@ -408,35 +465,39 @@ void dual_watch_task(bool *sync_rtx)
         return;
     }
 
-    if (dw_has_activity())
+    long long now = getTick();
+    bool settled = (now - dw_arrived_at) >= DW_SETTLE_MS;
+
+    /* Just after a swap the status may still be the side left's. */
+    if (settled && dw_has_activity())
     {
-        dw_heard_at = getTick();
+        dw_heard_at = now;
         dual_watch_note_activity();
         dw_lock_since = 0;
         return;
     }
 
-    long long now = getTick();
+    bool sync_mode = dw_sync_mode(state.channel.mode);
 
-    /*
-     * Locked, the call not known yet: held for DW_LOCK_GRACE_MS. A
-     * signal still not taken by then (another talkgroup, colour code,
-     * NAC...) is left.
-     */
-    if (dw_rx_locked())
+    if (settled && sync_mode && dw_rx_locked())
     {
         if (dw_lock_since == 0)
             dw_lock_since = now;
-        if (now - dw_lock_since < DW_LOCK_GRACE_MS)
-            return;
     }
     else
         dw_lock_since = 0;
-    if (state.dw_last_activity == 0)
-        state.dw_last_activity = now;
 
-    if ((now - state.dw_last_activity) < (long long)dual_watch_hold_ms())
-        return;
+    dwDwell_t d = {
+        .now        = now,
+        .arrived    = dw_arrived_at,
+        .heard      = dw_heard_at,
+        .lock_since = dw_lock_since,
+        .sync_mode  = sync_mode,
+        .listen_ms  = dw_listen_ms(&state.channel),
+        .confirm_ms = dw_confirm_ms(state.channel.mode),
+        .timeout_ms = dual_watch_hold_ms(),
+    };
 
-    dual_watch_swap(sync_rtx);
+    if (dw_dwell_leave(&d))
+        dual_watch_swap(sync_rtx);
 }

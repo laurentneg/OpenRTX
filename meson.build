@@ -40,6 +40,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/freq_dir.c',
                'openrtx/src/core/fm_tone.c',
                'openrtx/src/core/key_actions.c',
+               'openrtx/src/core/dw_dwell.c',
                'openrtx/src/core/vfo_store.c',
                'openrtx/src/core/chan_dst.c',
                'openrtx/src/core/close_call.c',
@@ -1665,12 +1666,19 @@ roam_dw_test = executable('roam_dw_test',
                                      'tests/unit/roam_dw.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Dual watch dwell per mode (tests/unit/dw_dwell.cpp)
+dw_dwell_test = executable('dw_dwell_test',
+                           sources : ['openrtx/src/core/dw_dwell.c',
+                                      'tests/unit/dw_dwell.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Dual watch with a menu open (tests/unit/dw_menu.cpp)
 dw_menu_test = executable('dw_menu_test',
                           sources : ['openrtx/src/core/dual_watch.c',
                                      'openrtx/src/core/chan_dst.c',
                                      'openrtx/src/core/freq_dir.c',
                                      'openrtx/src/core/fm_tone.c',
+                                     'openrtx/src/core/dw_dwell.c',
                                      'tests/unit/dw_menu.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
@@ -1852,6 +1860,7 @@ test('Roaming Test',         roam_fsm_test)
 test('Roaming Dual Watch Test', roam_dw_test)
 test('VFO Store Test',       vfo_store_test)
 test('Dual Watch Menu Test', dw_menu_test)
+test('Dual Watch Dwell Test', dw_dwell_test)
 test('Mode Talkgroup Test',   chan_dst_test)
 test('DMR Filter Test',      dmr_filter_test)
 test('DMR Slot Test',        dmr_slot_test)

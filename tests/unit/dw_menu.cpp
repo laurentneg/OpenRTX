@@ -47,6 +47,11 @@ static void setup()
     now_ms = 1000;
     squelch_open = false;
     menu_open = false;
+
+    /* Clear the dwell times kept from the test before (net: no swap). */
+    bool sync = false;
+    dual_watch_swap(&sync);
+    dual_watch_swap(&sync);
 }
 
 /* Run the UI loop for ms, one dual watch step every 25 ms. */
@@ -100,5 +105,30 @@ TEST_CASE("Disp mode still follows the focus at once", "[dual_watch]")
     state.settings.dual_watch = DW_DISP;
     squelch_open = true;
     run(50);
+    REQUIRE_FALSE(rx_on_a());
+}
+
+TEST_CASE("A silent FM side is left at the scan's pace", "[dual_watch]")
+{
+    setup();
+    state.settings.dw_hold = DW_HOLD_2S;
+    run(300);
+    REQUIRE(rx_on_a());
+    /* 400 ms, not the 2 s of the setting */
+    run(200);
+    REQUIRE_FALSE(rx_on_a());
+}
+
+TEST_CASE("FM signal on a side holds it, then the setting's time after",
+          "[dual_watch]")
+{
+    setup();
+    squelch_open = true;
+    run(5000);
+    REQUIRE(rx_on_a());
+    squelch_open = false;
+    run(900);
+    REQUIRE(rx_on_a());
+    run(200);
     REQUIRE_FALSE(rx_on_a());
 }
