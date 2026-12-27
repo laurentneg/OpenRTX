@@ -13,6 +13,7 @@
 #include "core/utils.h"
 #include "ui/ui_default.h"
 #include "core/dual_watch.h"
+#include "core/freq_dir.h"
 #include "ui/ui_theme.h"
 #include "interfaces/nvmem.h"
 #include "interfaces/cps_io.h"
@@ -648,6 +649,20 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint16_t index)
             sniprintf(buf, max_len, "%+ld Hz",
                       (long) tx_freq_corr_hz(last_state.settings.txFreqCorr));
             return 0;
+        case R_REVERSE:
+        case R_MONO:
+        {
+            bool side_b = last_state.settings.dual_watch
+                              ? last_state.dw_focus_b
+                              : last_state.dw_side_b;
+            bool on = freq_dir_get(side_b) ==
+                      (index == R_REVERSE ? FREQ_DIR_REVERSE
+                                          : FREQ_DIR_MONO);
+
+            sniprintf(buf, max_len, "%s",
+                      on ? currentLanguage->on : currentLanguage->off);
+            return 0;
+        }
         case R_MIC_GAIN:
         case R_MIC_GAIN_DIG:
         {

@@ -314,6 +314,8 @@ enum settingsRadioItems
     R_TX_CORR,
     R_MIC_GAIN,
     R_MIC_GAIN_DIG,
+    R_REVERSE,
+    R_MONO,
 };
 
 enum dvMenuKind

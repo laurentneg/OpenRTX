@@ -25,6 +25,7 @@
 #include "core/gps.h"
 #include "core/voicePrompts.h"
 #include "core/dual_watch.h"
+#include "core/freq_dir.h"
 #include "core/spectrum.h"
 #include "core/mic_gain.h"
 #include "core/freq_limits.h"
@@ -213,6 +214,14 @@ void *ui_threadFunc(void *arg)
 
         pthread_mutex_lock(&state_mutex);   // Lock r/w access to radio state
         ui_updateFSM(&sync_rtx);            // Update UI FSM
+        /* Reverse and mono end with the channel they were set on. */
+        if (freq_dir_track(state.dw_side_b, &state.channel,
+                           state.channel_is_mem ? (int) state.channel_index
+                                                : FREQ_DIR_VFO))
+            sync_rtx = true;
+        freq_dir_track(!state.dw_side_b, &state.dw_channel,
+                       state.dw_is_mem ? (int) state.dw_channel_index
+                                       : FREQ_DIR_VFO);
         ui_saveState();                     // Save local state copy
         pthread_mutex_unlock(&state_mutex); // Unlock r/w access to radio state
 
@@ -304,11 +313,17 @@ void *ui_threadFunc(void *arg)
             {
                 ch_snap = state.dw_channel;
                 snap_mem = state.dw_is_mem;
+                freq_dir_apply(!state.dw_side_b, &ch_snap,
+                               snap_mem ? (int) state.dw_channel_index
+                                        : FREQ_DIR_VFO);
             }
             else
             {
                 ch_snap = state.channel;
                 snap_mem = state.channel_is_mem;
+                freq_dir_apply(state.dw_side_b, &ch_snap,
+                               snap_mem ? (int) state.channel_index
+                                        : FREQ_DIR_VFO);
             }
             /*
              * Own callsign and IDs: a memory channel's identity, the

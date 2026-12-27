@@ -37,6 +37,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/state.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
+               'openrtx/src/core/freq_dir.c',
                'openrtx/src/core/vfo_store.c',
                'openrtx/src/core/chan_dst.c',
                'openrtx/src/core/spectrum.c',
@@ -1616,6 +1617,12 @@ num_edit_test = executable('num_edit_test',
                                       'tests/unit/num_edit.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Reverse and mono (tests/unit/freq_dir.cpp)
+freq_dir_test = executable('freq_dir_test',
+                           sources : ['openrtx/src/core/freq_dir.c',
+                                      'tests/unit/freq_dir.cpp'],
+                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Roaming decisions (tests/unit/roam_fsm.cpp)
 roam_fsm_test = executable('roam_fsm_test',
                            sources : ['openrtx/src/core/roam_fsm.c',
@@ -1634,6 +1641,7 @@ roam_dw_test = executable('roam_dw_test',
 # Dual watch with a menu open (tests/unit/dw_menu.cpp)
 dw_menu_test = executable('dw_menu_test',
                           sources : ['openrtx/src/core/dual_watch.c',
+                                     'openrtx/src/core/freq_dir.c',
                                      'tests/unit/dw_menu.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
@@ -1807,6 +1815,7 @@ test('Scan Test',            scan_fsm_test)
 test('Scan Ranges Test',     scan_ranges_test)
 test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
+test('Reverse Mono Test',    freq_dir_test)
 test('Roaming Test',         roam_fsm_test)
 test('Roaming Dual Watch Test', roam_dw_test)
 test('VFO Store Test',       vfo_store_test)

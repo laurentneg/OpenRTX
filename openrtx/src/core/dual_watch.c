@@ -5,6 +5,7 @@
  */
 
 #include "core/dual_watch.h"
+#include "core/freq_dir.h"
 #include "core/state.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
@@ -295,7 +296,9 @@ void dual_watch_swap(bool *sync_rtx)
         return;
 
     channel_t tmp = state.channel;
-    bool need_sync = dw_rtx_params_differ(&state.channel, &state.dw_channel);
+    /* Same channel on A and B, one of them in reverse or mono: differs */
+    bool need_sync = dw_rtx_params_differ(&state.channel, &state.dw_channel) ||
+                     freq_dir_get(false) != freq_dir_get(true);
 
     state.channel = state.dw_channel;
     state.dw_channel = tmp;

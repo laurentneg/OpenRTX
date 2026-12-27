@@ -67,6 +67,7 @@
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
 #include "core/dual_watch.h"
+#include "core/freq_dir.h"
 #include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/mic_gain.h"
@@ -264,6 +265,8 @@ const char *settings_radio_items[] =
     "TX Freq Corr",
     "Mic Gain FM",
     "Mic Gain Dig",
+    "Reverse",
+    "Mono",
 };
 
 const char * settings_m17_items[] =
@@ -4181,6 +4184,17 @@ void ui_saveState()
 {
     last_state = state;
 
+    /* Reverse, mono: the main screens show the frequencies in use. */
+    if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
+    {
+        freq_dir_apply(state.dw_side_b, &last_state.channel,
+                       state.channel_is_mem ? (int)state.channel_index
+                                            : FREQ_DIR_VFO);
+        freq_dir_apply(!state.dw_side_b, &last_state.dw_channel,
+                       state.dw_is_mem ? (int)state.dw_channel_index
+                                       : FREQ_DIR_VFO);
+    }
+
     /* Sweeping: show the frequency or the channel going by. */
     if (scan_is_on())
     {
@@ -5223,6 +5237,43 @@ static void _ui_spectrumMove(int cols)
 }
 
 /* 0 and the menu: spectrum, waterfall, both, kept in the settings. */
+/* A short notice, on any screen. */
+static void _ui_notice(const char *text)
+{
+    sniprintf(num_bubble, sizeof(num_bubble), "%s", text);
+    num_bubble_end = getTick() + NUM_BUBBLE_MS;
+}
+
+/* The VFO the operator works on, A or B. */
+static bool _ui_focusSideB(void)
+{
+    return state.settings.dual_watch ? state.dw_focus_b : state.dw_side_b;
+}
+
+/**
+ * Reverse or mono of the focused VFO, on or off (core/freq_dir.h).
+ *
+ * @return NULL when done, else why it cannot be.
+ */
+static const char *_ui_freqDirToggle(freqDir_t dir, bool *sync_rtx)
+{
+    channel_t *ch = dual_watch_focus_channel();
+    bool side_b = _ui_focusSideB();
+
+    if (platform_getPttStatus())
+        return "Transmitting";
+    if (freq_dir_get(side_b) == dir)
+        dir = FREQ_DIR_NORMAL;
+    if (dir == FREQ_DIR_REVERSE && !_ui_freq_check_limits(ch->tx_frequency))
+        return "No RX on TX freq";
+    if (!freq_dir_set(side_b, dir, ch,
+                      _ui_focusIsMem() ? (int)_ui_focusMemIndex()
+                                       : FREQ_DIR_VFO))
+        return "TX = RX";
+    *sync_rtx = true;
+    return NULL;
+}
+
 static void _ui_spectrumView(bool next)
 {
     uint8_t v = state.settings.spectrum_view;
@@ -8351,6 +8402,22 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             }
                             break;
                         }
+                        case R_REVERSE:
+                        case R_MONO:
+                            if (msg.keys & (KEY_LEFT | KEY_RIGHT | KEY_UP |
+                                            KEY_DOWN | KNOB_LEFT |
+                                            KNOB_RIGHT))
+                            {
+                                const char *no = _ui_freqDirToggle(
+                                    ui_state.menu_selected == R_REVERSE
+                                        ? FREQ_DIR_REVERSE
+                                        : FREQ_DIR_MONO,
+                                    sync_rtx);
+
+                                if (no != NULL)
+                                    _ui_notice(no);
+                            }
+                            break;
                         case R_MIC_GAIN:
                         case R_MIC_GAIN_DIG:
                         {

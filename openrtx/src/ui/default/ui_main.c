@@ -22,6 +22,7 @@
 #include "ui/ui_strings.h"
 #include "core/utils.h"
 #include "core/dual_watch.h"
+#include "core/freq_dir.h"
 #include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/freq_limits.h"
@@ -480,12 +481,13 @@ bool ui_modeHasSquelch(uint8_t mode)
 /*
  * Compact S-meter: eight rising bars, white up to S9 and red above,
  * then the S value. In FM-type modes a yellow line under the bars
- * shows the squelch level, as the bar of the full meter does.
+ * shows the squelch level, as the bar of the full meter does. The S
+ * value is left out when the line has no room for it.
  *
  * @return x after the meter text.
  */
 static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
-                                   bool show_sql)
+                                   bool show_sql, bool show_value)
 {
     /* S-level that lights each bar. */
     static const uint8_t lit_at[8] = { 1, 3, 5, 7, 8, 9, 10, 11 };
@@ -519,6 +521,8 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
     }
 
     x = (uint16_t)(x + 8 * (bar_w + gap) + 2);
+    if (!show_value)
+        return x;
     _ui_formatSlevel(txt, sizeof(txt), rssi);
     gfx_print((point_t){ (int16_t)x,
                          (int16_t)(1 + gfx_getFontAscent(FONT_SIZE_6PT)) },
@@ -554,7 +558,38 @@ static uint16_t _ui_drawChargeBolt(uint16_t right, uint16_t top, uint16_t h)
 }
 
 /*
- * One line on top: mode badge, small S-meter, lock, battery. The
+ * Flags of the top line: DW while dual watch alternates the receiver
+ * (Recv, not Disp), R or M while the focused VFO is in reverse or mono
+ * (core/freq_dir.h). The spectrum uses neither.
+ */
+static const char *_ui_dwFlag(void)
+{
+    if (last_state.ui_screen == MAIN_SPECTRUM ||
+        last_state.settings.dual_watch != DW_RECV)
+        return NULL;
+    return "DW";
+}
+
+static const char *_ui_dirFlag(void)
+{
+    bool side_b = last_state.settings.dual_watch ? last_state.dw_focus_b
+                                                 : last_state.dw_side_b;
+
+    if (last_state.ui_screen == MAIN_SPECTRUM)
+        return NULL;
+    switch (freq_dir_get(side_b))
+    {
+        case FREQ_DIR_REVERSE:
+            return "R";
+        case FREQ_DIR_MONO:
+            return "M";
+        default:
+            return NULL;
+    }
+}
+
+/*
+ * One line on top: mode badge, small S-meter, flags, lock, battery. The
  * badge follows the VFO being edited; in dual watch it takes the colour
  * of that side.
  */
@@ -655,10 +690,25 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
                        SYMBOL_LOCK);
     }
 
+    /* Reverse or mono, then dual watch, left of the lock */
+    {
+        const char *flag[2] = { _ui_dirFlag(), _ui_dwFlag() };
+
+        for (int i = 0; i < 2; i++)
+        {
+            if (flag[i] == NULL)
+                continue;
+            right = (uint16_t)(right - gfx_getTextWidth(fs, flag[i]) - 4);
+            gfx_print((point_t){ (int16_t)right, (int16_t)base }, fs,
+                      TEXT_ALIGN_LEFT, (i == 0) ? th->focus : color_white,
+                      "%s", flag[i]);
+        }
+    }
+
     /* S-meter in what is left between the badge and the icons */
     fm_like = ui_modeHasSquelch(last_state.channel.mode);
-    if (right > x + 60)
-        _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like);
+    if (right > x + 34)
+        _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like, right > x + 60);
 
     gfx_drawHLine(h, 1, th->divider);
 }
@@ -713,9 +763,23 @@ void _ui_drawMainTop(ui_state_t * ui_state)
                                 TEXT_ALIGN_LEFT, color_white, SYMBOL_LOCK);
 #ifdef CONFIG_MESSAGES
     if (messages_countUnread() > 0)
-      gfx_drawSymbol(icon_pos, layout.top_symbol_size, TEXT_ALIGN_LEFT,
-                     color_white, SYMBOL_MAIL);
+      icon_pos = gfx_drawSymbol(icon_pos, layout.top_symbol_size,
+                                TEXT_ALIGN_LEFT, color_white, SYMBOL_MAIL);
 #endif
+    {
+        const char *flag[2] = { _ui_dirFlag(), _ui_dwFlag() };
+
+        for (int i = 0; i < 2; i++)
+        {
+            if (flag[i] == NULL)
+                continue;
+            gfx_print(icon_pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      (i == 0) ? ui_theme()->focus : color_white, "%s",
+                      flag[i]);
+            icon_pos.x = (int16_t)(icon_pos.x + 4 +
+                                   gfx_getTextWidth(FONT_SIZE_6PT, flag[i]));
+        }
+    }
 }
 
 void _ui_drawFrequency(void);
