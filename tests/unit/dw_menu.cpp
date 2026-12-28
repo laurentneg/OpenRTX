@@ -31,6 +31,21 @@ bool rtx_rxSquelchOpen() { return squelch_open; }
 bool dual_watch_paused(void) { return menu_open; }
 static rtxStatus_t rtx_st;
 const rtxStatus_t *rtx_getStatus() { return &rtx_st; }
+
+/* Raw RSSI readings of the side the receiver is on, 0 = none yet */
+static rssi_t fresh_dbm;
+static uint8_t rtx_fresh_n;
+static long long fresh_since;
+uint8_t rtx_freshRssi(rssi_t *buf, uint8_t max, long long *since)
+{
+    uint8_t n = rtx_fresh_n < max ? rtx_fresh_n : max;
+
+    for (uint8_t i = 0; i < n; i++)
+        buf[i] = fresh_dbm;
+    *since = fresh_since;
+    return n;
+}
+rssi_t sLevelToRssi(const uint8_t slevel) { return -127 + 6 * slevel; }
 }
 
 /* A on 145.500 (RX side), B on 433.500 with the focus, both FM. */
@@ -47,6 +62,8 @@ static void setup()
     now_ms = 1000;
     squelch_open = false;
     menu_open = false;
+    rtx_fresh_n = 0;
+    fresh_since = 0;
 
     /* Clear the dwell times kept from the test before (net: no swap). */
     bool sync = false;
@@ -130,5 +147,38 @@ TEST_CASE("FM signal on a side holds it, then the setting's time after",
     run(900);
     REQUIRE(rx_on_a());
     run(200);
+    REQUIRE_FALSE(rx_on_a());
+}
+
+TEST_CASE("A side with nothing but noise is left at once", "[dual_watch]")
+{
+    setup();
+    state.settings.dw_hold = DW_HOLD_2S;
+    state.channel.mode = OPMODE_DMR;
+    state.dw_channel.mode = OPMODE_DMR;
+    /* The receiver set on A 25 ms after the swap, readings every 10 ms */
+    fresh_since = now_ms + 25;
+    fresh_dbm = -125;
+    run(50);
+    rtx_fresh_n = 3;
+    REQUIRE(rx_on_a());
+    /* The readings cover a DMR frame: noise, on to B */
+    run(75);
+    REQUIRE_FALSE(rx_on_a());
+}
+
+TEST_CASE("A side with a signal waits for its sync", "[dual_watch]")
+{
+    setup();
+    state.settings.dw_hold = DW_HOLD_1S;
+    state.channel.mode = OPMODE_DMR;
+    state.dw_channel.mode = OPMODE_DMR;
+    fresh_since = now_ms + 25;
+    fresh_dbm = -100;
+    rtx_fresh_n = 8;
+    run(500);
+    REQUIRE(rx_on_a());
+    /* No sync came: the setting's time is the limit */
+    run(600);
     REQUIRE_FALSE(rx_on_a());
 }

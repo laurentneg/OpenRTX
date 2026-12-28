@@ -56,6 +56,12 @@ static rtxStatus_t rtxStatus;     // RTX driver status
 static rssi_t rssi;               // Current RSSI in dBm
 static bool reinitFilter;         // Flag for RSSI filter re-initialisation
 
+/* Raw RSSI readings since the last configuration (dual watch). */
+static rssi_t    freshRssi[RTX_FRESH_RSSI_MAX];
+static volatile uint8_t   freshN;
+static volatile long long freshSince;
+static bool      freshSkip;
+
 static OpMode  *currMode;               // Pointer to currently active opMode handler
 static bool     spectrumScanning;       // FM squelch reset while sweeping
 static OpMode     noMode;               // Empty opMode handler for opmode::NONE
@@ -639,18 +645,33 @@ void rtx_task()
      * switched back from TX/OFF to RX. This provides a workaround for some
      * radios reporting a full-scale RSSI value when transmitting.
      */
+    if (reconfigure) {
+        /* New channel: the readings start again (first one skipped, the
+         * receiver may still be settling on the new frequency) */
+        freshN = 0;
+        freshSkip = true;
+        freshSince = getTick();
+    }
     if (rtxStatus.opStatus == RX) {
         if (!reconfigure) {
+            rssi_t raw = radio_getRssi();
+
+            if (freshSkip)
+                freshSkip = false;
+            else if (freshN < RTX_FRESH_RSSI_MAX) {
+                freshRssi[freshN] = raw;
+                freshN = freshN + 1;
+            }
             if (!reinitFilter) {
                 /*
                  * Filter RSSI value using 15.16 fixed point math. Equivalent
                  * floating point code is: rssi = 0.74*radio_getRssi() + 0.26*rssi
                  */
-                int32_t filt_rssi = (radio_getRssi() * 0xBD70)
+                int32_t filt_rssi = (raw * 0xBD70)
                                   + (rssi * 0x428F);
                 rssi = (filt_rssi + 32768) >> 16; // Round to nearest
             } else {
-                rssi = radio_getRssi();
+                rssi = raw;
                 reinitFilter = false;
             }
             spectrum_hold_sample(rssi);
@@ -747,6 +768,18 @@ void rtx_task()
 rssi_t rtx_getRssi()
 {
     return rssi;
+}
+
+uint8_t rtx_freshRssi(rssi_t *buf, uint8_t max, long long *since)
+{
+    uint8_t n = freshN;
+
+    if (n > max)
+        n = max;
+    for (uint8_t i = 0; i < n; i++)
+        buf[i] = freshRssi[i];
+    *since = freshSince;
+    return n;
 }
 
 bool rtx_rxSquelchOpen()

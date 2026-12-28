@@ -10,6 +10,7 @@
 #include "core/freq_dir.h"
 #include "core/dw_dwell.h"
 #include "core/scan.h"
+#include "core/utils.h"
 #include "core/state.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
@@ -36,6 +37,17 @@ static long long dw_heard_at;
 static long long dw_lock_since;
 /* Tick of the last swap: the side's status is read DW_SETTLE_MS later */
 static long long dw_arrived_at;
+/* The visit of the RX side saw a frame sync */
+static bool dw_visit_locked;
+/* Noise floor of each side (A, B) and the frequency it belongs to */
+static int16_t  dw_floor[2];
+static bool     dw_floor_known[2];
+static freq_t   dw_floor_freq[2];
+
+/* Readings of a side must cover a frame of its TDMA mobiles */
+#define DW_WINDOW_MS         40
+#define DW_WINDOW_DMR_MS     70
+#define DW_WINDOW_TETRA_MS  120
 
 uint32_t dual_watch_hold_ms(void)
 {
@@ -272,6 +284,108 @@ static uint32_t dw_confirm_ms(uint8_t mode)
 /**
  * Hold dual watch only on real voice / open squelch — not mere sync.
  */
+static uint32_t dw_window_ms(uint8_t mode)
+{
+    switch (mode)
+    {
+        case OPMODE_DMR:
+        case OPMODE_AUTO:
+            return DW_WINDOW_DMR_MS;
+        case OPMODE_TETRA:
+            return DW_WINDOW_TETRA_MS;
+        default:
+            return DW_WINDOW_MS;
+    }
+}
+
+static bool dw_analog(uint8_t mode)
+{
+    return mode == OPMODE_FM || mode == OPMODE_AM ||
+           mode == OPMODE_USB || mode == OPMODE_LSB;
+}
+
+/* Floor of the RX side, forgotten when its frequency changed. */
+static uint8_t dw_floor_side(void)
+{
+    uint8_t s = state.dw_side_b ? 1 : 0;
+
+    if (dw_floor_freq[s] != state.channel.rx_frequency)
+    {
+        dw_floor_freq[s] = state.channel.rx_frequency;
+        dw_floor_known[s] = false;
+    }
+    return s;
+}
+
+/*
+ * Signal threshold of the RX side: a few dB over its noise floor. An
+ * analog side must also open its squelch.
+ */
+static int16_t dw_threshold(uint8_t s)
+{
+    int16_t t = dw_dv_threshold(dw_floor[s], dw_floor_known[s]);
+
+    if (dw_analog(state.channel.mode))
+    {
+        int16_t sq = (int16_t)(sLevelToRssi(state.settings.sqlLevel) + 1);
+
+        if (sq > t)
+            t = sq;
+    }
+    return t;
+}
+
+/* Raw readings of the RX side since the receiver was set on it. */
+static uint8_t dw_readings(int16_t *dbm, long long *age)
+{
+    rssi_t raw[RTX_FRESH_RSSI_MAX];
+    long long since;
+    uint8_t n = rtx_freshRssi(raw, RTX_FRESH_RSSI_MAX, &since);
+
+    /* Still the side left's: the new configuration is not applied */
+    if (since < dw_arrived_at)
+        return 0;
+    for (uint8_t i = 0; i < n; i++)
+        dbm[i] = (int16_t)raw[i];
+    *age = getTick() - since;
+    return n;
+}
+
+/* End of a visit: the side's floor learns from its lowest reading. */
+static void dw_visit_end(void)
+{
+    int16_t dbm[RTX_FRESH_RSSI_MAX];
+    long long age = 0;
+    uint8_t n = dw_readings(dbm, &age);
+    uint8_t s;
+    int16_t lowest;
+
+    if (n < DW_CARRIER_MIN_READINGS)
+        return;
+    lowest = dbm[0];
+    for (uint8_t i = 1; i < n; i++)
+    {
+        if (dbm[i] < lowest)
+            lowest = dbm[i];
+    }
+    s = dw_floor_side();
+    dw_floor_update(&dw_floor[s], &dw_floor_known[s], lowest,
+                    !dw_visit_locked && dw_heard_at == 0);
+}
+
+/* The RX side carries nothing but noise. */
+static bool dw_quiet(void)
+{
+    int16_t dbm[RTX_FRESH_RSSI_MAX];
+    long long age = 0;
+    uint8_t n = dw_readings(dbm, &age);
+
+    if (n == 0)
+        return false;
+    return dw_carrier(dbm, n, age, dw_threshold(dw_floor_side()),
+                      dw_window_ms(state.channel.mode)) == DW_CARRIER_NONE;
+}
+
 static bool dw_has_activity(void)
 {
     if (platform_getPttStatus())
@@ -350,6 +464,8 @@ void dual_watch_swap(bool *sync_rtx)
     if (sync_rtx == NULL)
         return;
 
+    dw_visit_end();
+
     channel_t tmp = state.channel;
     /* Same channel on A and B, one of them in reverse or mono: differs */
     bool need_sync = dw_rtx_params_differ(&state.channel, &state.dw_channel) ||
@@ -380,6 +496,7 @@ void dual_watch_swap(bool *sync_rtx)
     dw_arrived_at = state.dw_last_activity;
     dw_lock_since = 0;
     dw_heard_at = 0;
+    dw_visit_locked = false;
 
     /*
      * Identical A/B VFOs must not thrash rtx_configure every dwell —
@@ -483,6 +600,7 @@ void dual_watch_task(bool *sync_rtx)
     {
         if (dw_lock_since == 0)
             dw_lock_since = now;
+        dw_visit_locked = true;
     }
     else
         dw_lock_since = 0;
@@ -496,6 +614,7 @@ void dual_watch_task(bool *sync_rtx)
         .listen_ms  = dw_listen_ms(&state.channel),
         .confirm_ms = dw_confirm_ms(state.channel.mode),
         .timeout_ms = dual_watch_hold_ms(),
+        .quiet      = dw_lock_since == 0 && dw_quiet(),
     };
 
     if (dw_dwell_leave(&d))

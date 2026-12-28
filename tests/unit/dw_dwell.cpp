@@ -100,3 +100,56 @@ TEST_CASE("Nothing decided while the receiver settles",
     d.now = d.arrived + DW_SETTLE_MS - 1;
     REQUIRE_FALSE(dw_dwell_leave(&d));
 }
+
+TEST_CASE("A quiet side is left without waiting", "[dual_watch][dwell]")
+{
+    dwDwell_t d = side(true);
+
+    d.quiet = true;
+    d.now = d.arrived + 100;
+    REQUIRE(dw_dwell_leave(&d));
+    /* A call heard keeps its time, quiet or not */
+    d.heard = d.now - 10;
+    REQUIRE_FALSE(dw_dwell_leave(&d));
+}
+
+TEST_CASE("Two readings over the threshold are a signal, one is a spike",
+          "[dual_watch][dwell]")
+{
+    int16_t noise[4] = { -125, -124, -126, -125 };
+    int16_t spike[4] = { -125, -90, -126, -125 };
+    int16_t burst[6] = { -95, -124, -96, -125, -94, -126 };
+
+    REQUIRE(dw_carrier(noise, 2, 100, -118, 40) == DW_CARRIER_UNKNOWN);
+    REQUIRE(dw_carrier(noise, 4, 30, -118, 40) == DW_CARRIER_UNKNOWN);
+    REQUIRE(dw_carrier(noise, 4, 40, -118, 40) == DW_CARRIER_NONE);
+    REQUIRE(dw_carrier(spike, 4, 40, -118, 40) == DW_CARRIER_UNKNOWN);
+    REQUIRE(dw_carrier(spike, 4, 80, -118, 40) == DW_CARRIER_NONE);
+    /* A DMR mobile, one slot in two */
+    REQUIRE(dw_carrier(burst, 3, 30, -118, 70) == DW_CARRIER_PRESENT);
+}
+
+TEST_CASE("The noise floor falls at once and rises slowly",
+          "[dual_watch][dwell]")
+{
+    int16_t f = 0;
+    bool known = false;
+
+    /* A busy first visit teaches nothing */
+    dw_floor_update(&f, &known, -100, false);
+    REQUIRE_FALSE(known);
+    REQUIRE(dw_dv_threshold(f, known) == DW_UNKNOWN_DBM);
+    dw_floor_update(&f, &known, -115, true);
+    REQUIRE(known);
+    REQUIRE(f == -115);
+    REQUIRE(dw_dv_threshold(f, known) == -109);
+    dw_floor_update(&f, &known, -124, false);
+    REQUIRE(f == -124);
+    REQUIRE(dw_dv_threshold(f, known) == -118);
+    REQUIRE(dw_dv_threshold(-130, true) == DW_LOWEST_DBM);
+    dw_floor_update(&f, &known, -110, true);
+    REQUIRE(f == -123);
+    /* A control channel always on is not noise */
+    dw_floor_update(&f, &known, -90, true);
+    REQUIRE(f == -123);
+}

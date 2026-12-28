@@ -211,6 +211,21 @@ void rtx_task();
  */
 rssi_t rtx_getRssi();
 
+/** Raw RSSI readings kept after a configuration is applied. */
+#define RTX_FRESH_RSSI_MAX 32
+
+/**
+ * Raw RSSI readings taken since the last configuration was applied (a
+ * new frequency or mode), oldest first, up to RTX_FRESH_RSSI_MAX.
+ * Dual watch reads them to tell a quiet side at once.
+ *
+ * @param buf: where to copy the readings, in dBm.
+ * @param max: size of buf.
+ * @param since: tick at which that configuration was applied.
+ * @return number of readings copied.
+ */
+uint8_t rtx_freshRssi(rssi_t *buf, uint8_t max, long long *since);
+
 /**
  * Get current status of the RX squelch. This function is thread-safe and can
  * be called also from threads other than the one running the RTX task.
