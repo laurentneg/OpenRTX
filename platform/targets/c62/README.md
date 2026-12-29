@@ -124,7 +124,7 @@ burn mode (power off, hold lower side key, power on, screen dark). Put
 `cskburn` / `cskburn.exe` on `PATH`.
 
 OpenRTX extras (M17 / TETRA, CAN, Module, Identity, Banks) are under
-each memory’s Extra settings. FM / NFM / AM and CTCSS use the normal
+each memory’s Extra settings. FM / NFM / AM, CTCSS and DCS use the normal
 CHIRP columns.
 
 ### CSV helper (no CHIRP UI)

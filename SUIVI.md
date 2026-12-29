@@ -2605,3 +2605,22 @@ Demandes de Laurent :
 - Au passage : au démarrage, un canal choisi dans une banque était relu par
   son rang et non par son numéro ; charger un canal depuis la liste avec une
   banque active prenait aussi le rang.
+
+## 2026-12-29 — DCS en FM, réception et émission
+
+Demande de Laurent : le DCS manquait. Choisir d'abord le mode, puis la valeur
+de la tonalité, en RX et en TX.
+
+- Éditeur de canal et Settings > FM : *RX Tone* et *TX Tone* (Off, CTCSS,
+  DCS N, DCS I), puis *RX Value* et *TX Value*. RX et TX sont indépendants.
+- 104 codes standard, de 023 à 754, polarité normale (N) ou inversée (I).
+- Menu rapide, touche 1 : après les trois positions CTCSS viennent les trois
+  positions DCS ; 2 et 3 changent la valeur.
+- Le format des canaux ne change pas : le DCS est dans trois octets libres
+  des canaux FM. Un ancien firmware lit ces canaux sans tonalité.
+- Studio, module CHIRP et CSV à jour (colonnes DtcsCode, DtcsPolarity,
+  RxDtcsCode, CrossMode, comme CHIRP).
+- Trouvé au passage : le mot CTCSS envoyé à la puce débordait à partir de
+  107,2 Hz, en RX et en TX. Corrigé.
+- Testé sur le PC (tests, émulateur). À vérifier sur le poste avec une radio
+  DCS : décodage, émission, polarité et excursion.

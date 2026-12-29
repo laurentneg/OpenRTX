@@ -129,9 +129,9 @@ focused side.
 
 | Key | FM | NXDN | C4FM | DMR | dPMR | Others |
 |---|---|---|---|---|---|---|
-| 1 | CTCSS: off → RX → TX → both | RAN +1 | Data type V/D1 → DN → VW | Group / Private | | |
-| 2 | CTCSS tone − | Destination +1 | DG-ID − (RX and TX) | Colour code − | Called ID +1 | |
-| 3 | CTCSS tone + | | DG-ID + | Colour code + | | |
+| 1 | Tone: off → CTCSS on RX → TX → both → DCS on RX → TX → both | RAN +1 | Data type V/D1 → DN → VW | Group / Private | | |
+| 2 | CTCSS tone or DCS code − (RX and TX) | Destination +1 | DG-ID − (RX and TX) | Colour code − | Called ID +1 | |
+| 3 | CTCSS tone or DCS code + (RX and TX) | | DG-ID + | Colour code + | | |
 | 4 | Wide 25 / narrow 12.5 / 6.25 kHz | 6.25 / 12.5 kHz | Wide / narrow (TX deviation) | Timeslot 1 / 2 | | |
 | 5 | Next mode | Next mode | Next mode | Next mode | Next mode | Next mode |
 | 6 | Power 0.5 / 1 / 2.5 / 5 W; held: the next of all levels | same | same | same | same | |
@@ -214,7 +214,7 @@ real frequency (118.00833), not the channel name (118.010).
   C62 for one, hides most of the difference.
 
 **Reverse** and **Mono** (Settings > Radio), for every mode, when the RX
-and TX frequencies differ. *Reverse* swaps them, and the CTCSS tones in
+and TX frequencies differ. *Reverse* swaps them, and the CTCSS/DCS tones in
 FM: you hear the stations on the repeater input. *Mono* uses the RX
 frequency for both. They last until the channel or the frequency
 changes, a roaming move or a scan included, and are never saved.
@@ -223,12 +223,12 @@ changes, a roaming move or a scan included, and are never saved.
 but 5. The list shows the keys and the setting each one changes; Enter on
 a key opens the choice, the selected one large in the middle. Each long
 press then goes to the setting's next value: Dual Watch (OFF, Disp,
-Recv), Reverse, Mono, Squelch, Step, Power, Mode, Bandwidth, CTCSS, Tone
+Recv), Reverse, Mono, Squelch, Step, Power, Mode, Bandwidth, CTCSS/DCS, Tone
 Burst, DW Hold, Extended RX, Ch Display, Header, Brightness, Flashlight
 (the lamp next to the volume knob, off when the radio starts). A key with
 a shortcut types its digit when it is released.
 
-**Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Wide 25 /
+**Settings > FM**: RX Tone, RX Value, TX Tone, TX Value, Bandwidth (Wide 25 /
 Narrow 12.5 / 6.25 kHz).
 
 **Settings > Digital**: per-mode defaults: D-STAR (UR, RPT1, RPT2), NXDN
@@ -283,9 +283,16 @@ settings.
 
 ### FM
 
-Wide (25 kHz), narrow (12.5 kHz) or 6.25 kHz, CTCSS encode/decode, repeater
+Wide (25 kHz), narrow (12.5 kHz) or 6.25 kHz, CTCSS and DCS, repeater
 offset (*Settings > Radio > Offset / Direction*). Tone burst with PTT + MONI, or
 hold `#`.
+
+**CTCSS and DCS**, in the channel editor and *Settings > FM*: choose the
+kind first (*RX Tone*, *TX Tone*: Off, CTCSS, DCS N or DCS I), then the
+tone or the code (*RX Value*, *TX Value*). RX and TX are set apart, and may
+be of different kinds. DCS N is the normal polarity, DCS I the inverted
+one; there are 104 codes, 023 to 754. With a tone on RX the squelch opens
+only on that tone.
 
 **6.25 kHz** (badge `FM6.25`) receives through a narrower filter and sends
 with half the deviation of the two others, voice, CTCSS and tone burst

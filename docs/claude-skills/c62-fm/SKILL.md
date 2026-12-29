@@ -15,6 +15,7 @@ Load `c62-workflow` too.
 | 8 Dec 2026 | | Tone burst (PTT + MONI) present, frequency setting OK |
 | 9 Dec 2026 | | Opening a real repeater with the tone burst: **to test** |
 | 24 Dec 2026 | feat/power-bw625 | FM 6.25 kHz, power 0.5 to 5 W on the radio: bench only, **to test on the air** |
+| 29 Dec 2026 | tp-dcs-20261229 | DCS RX/TX added, CTCSS word fixed from 107.2 Hz up: bench only, **to test on the air** |
 
 ## Files
 
@@ -35,6 +36,11 @@ Load `c62-workflow` too.
   REG_43 bit 2 (+6 dB) is not used: never measured. The chip's 6.25 kHz
   mode (<5:4> = 1) is avoided: discriminator at the rails on this radio.
 - Power: `c62_apcDuty()` (`c62_tx_power.h`), quadratic, never measured.
+
+- CTCSS/DCS: `core/fm_tone.c` (kind and value of each side, stored bytes
+  89 to 93 of the channel: always go through its functions). DCS is
+  decoded and sent by the BK4819 (`bk4819_enable_cdcss()`); the TX gain is
+  the UV-K5 firmware's, the deviation was never measured here.
 
 ## Test procedure
 
