@@ -2588,3 +2588,20 @@ ouvrait un menu, et le poste passait sur B.
 - GSSI saisi directement dans le canal TETRA, sans créer de liste.
 - Studio, module CHIRP et CSV à jour (colonnes Roaming et Gssi).
 - Testé sur le PC (tests, émulateur). À vérifier sur le poste.
+
+## 2026-12-29 — Une banque par VFO, listes rapides, lampe
+
+Demandes de Laurent :
+
+- Haut ou bas maintenu défile dans toutes les listes : 15 lignes à la fois
+  pour les canaux, les contacts et les canaux à cocher d'une banque ; ligne
+  par ligne, vite, dans les autres (banques, plages, identités, réglages...).
+- Chaque VFO a sa banque. La choisir dans le menu ne change que le VFO actif ;
+  les deux sont gardées à l'extinction (`settings.dwMem`, bits 1 à 6 pour B).
+- Banque affichée avec le canal : son nom en bas à droite du panneau en
+  double veille (`Bk3`, la troisième, s'il manque de place), `Bk3` à côté du
+  numéro sur l'écran simple.
+- Raccourci *Flashlight* : la lampe à côté du bouton de volume.
+- Au passage : au démarrage, un canal choisi dans une banque était relu par
+  son rang et non par son numéro ; charger un canal depuis la liste avec une
+  banque active prenait aussi le rang.

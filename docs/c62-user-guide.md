@@ -38,7 +38,7 @@ every operating mode. Build and flash steps are in
 | **P2** (F2) | Delete character; in lists: delete | |
 | **Enter** | Open the menu; confirm | On a "last heard" line: create/open the contact |
 | **Esc** | Toggle the focused side between VFO and memory; back | |
-| **Up / Down** | Step frequency (VFO) or channel (memory) | In lists (Channels, Banks, Contacts): jump 15 lines, repeated while held |
+| **Up / Down** | Step frequency (VFO) or channel (memory) | Channels, Contacts, the channels of a bank: jump 15 lines, repeated while held. Other lists: go on line by line, fast, up to the end |
 | **0-9** | VFO: direct frequency entry. Memory: channel number entry (`CH n_`, loads 1.5 s after the last digit or on Enter; Esc cancels) | **5** long: spectrum analyser. **1-4, 6-9** long: the shortcut of the key, none by default (section 4) |
 | **\*** | Change VFO: dual watch, move the PTT/edit focus A ↔ B; single watch, swap VFO 1 / VFO 2. During a scan: stop the scan, then change VFO | **Lock / unlock the keypad** (padlock, "Locked" / "Unlocked") |
 | **#** | FM: send the 1750 Hz tone while held. M17: edit destination (on release). During a scan: skip the current frequency or channel | **Start the scan** (VFO: range; memory: bank). During a scan: stop and return to the start |
@@ -156,12 +156,15 @@ frequency is set in *Settings > Radio > Tone Burst*: 1750 Hz (default),
 
 | Entry | Contents |
 |---|---|
-| Banks | "All channels" then up to 32 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks |
+| Banks | "All channels" then up to 32 named banks. Enter uses the bank, `#` edits it (label, then tick its channels), P1 creates, P2 deletes (channels stay). A channel can be in several banks. VFO A and VFO B each have their own bank: Enter sets the one of the side being edited |
 | Channels | The 512 memory channels. Enter loads, edit, P2 deletes. Digits jump to a channel number |
 
 On a memory channel, **Up / Down** (and the knob) go to the next channel
 there is, skipping empty slots and wrapping from the last to the first;
-in a bank, to the bank's next channel. A typed number that names an empty
+in a bank, to the bank's next channel. The bank of a VFO is shown with
+its channel: in dual watch its name at the bottom right of the panel, or
+`Bk3` (the third bank of the list) when there is no room; on the single
+screen `Bk3` after the channel number. Nothing with All channels. A typed number that names an empty
 slot shows `CH n empty` and the channel stays.
 
 **Roaming banks** (trunked networks: TETRA, DMR... with one
@@ -221,7 +224,8 @@ but 5. The list shows the keys and the setting each one changes; Enter on
 a key opens the choice, the selected one large in the middle. Each long
 press then goes to the setting's next value: Dual Watch (OFF, Disp,
 Recv), Reverse, Mono, Squelch, Step, Power, Mode, Bandwidth, CTCSS, Tone
-Burst, DW Hold, Extended RX, Ch Display, Header, Brightness. A key with
+Burst, DW Hold, Extended RX, Ch Display, Header, Brightness, Flashlight
+(the lamp next to the volume knob, off when the radio starts). A key with
 a shortcut types its digit when it is released.
 
 **Settings > FM**: CTCSS tone, CTCSS enable, Bandwidth (Wide 25 /
@@ -561,7 +565,7 @@ current bank, every mode included.
 | Enter | Stop and keep the current frequency or channel |
 | Up / Down | Next / previous |
 | P1 / P2 (VFO scan) | Previous / next range (None included), name shown 1.5 s |
-| P1 (memory scan) | Next bank (All channels included); it becomes the bank of Menu > Banks |
+| P1 (memory scan) | Next bank (All channels included); it becomes the bank of the VFO being scanned |
 | P2 (memory scan) | Exclude the channel held |
 | * short | Stop the scan and change VFO |
 | PTT | Back to the starting channel (or the stopped one), transmit, resume 5 s after |
