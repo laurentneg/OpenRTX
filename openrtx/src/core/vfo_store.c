@@ -43,6 +43,10 @@ void vfo_store_get(const state_t *s, const channel_t *scan_ch, bool scan_mem,
         out->mem_a = other_mem;
         out->index_b = main_idx;
         out->mem_b = main_mem;
+        out->bank_en_a = s->dw_bank_enabled;
+        out->bank_a = s->dw_bank;
+        out->bank_en_b = s->bank_enabled;
+        out->bank_b = s->bank;
     }
     else
     {
@@ -52,5 +56,9 @@ void vfo_store_get(const state_t *s, const channel_t *scan_ch, bool scan_mem,
         out->mem_a = main_mem;
         out->index_b = other_idx;
         out->mem_b = other_mem;
+        out->bank_en_a = s->bank_enabled;
+        out->bank_a = s->bank;
+        out->bank_en_b = s->dw_bank_enabled;
+        out->bank_b = s->dw_bank;
     }
 }

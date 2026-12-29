@@ -152,7 +152,9 @@ typedef struct
     /*
      * VFO B on a memory channel, kept across power off (side A has
      * nvm_writeUiChannelState()). Bit 7 set once written, bit 0 on a
-     * channel; dwMemIndex its index. Appended: older saves read 0.
+     * channel, bits 1 to 6 its bank + 1 (0: all the channels);
+     * dwMemIndex its index, a rank in that bank if any. Appended: older
+     * saves read 0.
      */
     uint8_t  dwMem;
     uint16_t dwMemIndex;

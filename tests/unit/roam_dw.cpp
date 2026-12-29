@@ -90,8 +90,10 @@ int cps_readChannel(channel_t *c, uint16_t pos)
 
 int mem_bankChannel(uint16_t bank, uint16_t pos)
 {
-    (void)bank;
-    return (pos < NCH) ? (int)pos : -1;
+    for (uint16_t ch = 0; ch < NCH; ch++)
+        if (scan_bank_has(&state.scan_banks.b[bank], ch) && pos-- == 0)
+            return ch;
+    return -1;
 }
 
 bool freq_rx_allowed(freq_t freq, bool extended)
@@ -172,7 +174,13 @@ static void swap_sides(void)
     channel_t c = state.channel;
     uint16_t i = state.channel_index;
     bool m = state.channel_is_mem;
+    bool be = state.bank_enabled;
+    uint16_t b = state.bank;
 
+    state.bank_enabled = state.dw_bank_enabled;
+    state.dw_bank_enabled = be;
+    state.bank = state.dw_bank;
+    state.dw_bank = b;
     state.channel = state.dw_channel;
     state.dw_channel = c;
     state.channel_index = state.dw_channel_index;
@@ -259,6 +267,27 @@ TEST_CASE("Roaming in dual watch: each VFO roams over its own bank",
     REQUIRE(index_of_side(true) == 3);
     REQUIRE(roam_side_is_on(false));
     REQUIRE(roam_side_is_on(true));
+}
+
+TEST_CASE("Roaming in dual watch: a bank selected on each VFO",
+          "[roam][dual_watch]")
+{
+    setup(DW_RECV);
+    /* The indexes are ranks in the bank of their VFO. */
+    state.bank_enabled = true;
+    state.bank = 0;
+    state.dw_bank_enabled = true;
+    state.dw_bank = 1;
+    state.dw_channel_index = 0;
+    run(60000, true);
+
+    REQUIRE(index_of_side(false) == 1);
+    REQUIRE(index_of_side(true) == 1);
+    REQUIRE(state.channel.rx_frequency ==
+            t_freq[state.dw_side_b ? 3 : 1]);
+    REQUIRE(state.dw_channel.rx_frequency ==
+            t_freq[state.dw_side_b ? 1 : 3]);
+    REQUIRE(state.bank == (state.dw_side_b ? 1 : 0));
 }
 
 TEST_CASE("Roaming in dual watch: a stronger channel later is taken",

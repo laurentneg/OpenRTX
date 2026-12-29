@@ -16,6 +16,7 @@
 #include "core/freq_step.h"
 #include "core/spectrum.h"
 #include "core/identity.h"
+#include "core/mem_list.h"
 #include "core/vfo_store.h"
 #include "hwconfig.h"
 #include "interfaces/platform.h"
@@ -45,8 +46,27 @@ static uint8_t _state_screenA(const vfoStore_t *st)
 /* VFO B's memory channel, saved with the settings (settings.dwMem). */
 static void _state_keepDwMem(const vfoStore_t *st)
 {
-    state.settings.dwMem = (uint8_t) (0x80u | (st->mem_b ? 1u : 0u));
+    unsigned bank = st->bank_en_b ? st->bank_b + 1u : 0u;
+
+    if (bank > 0x3Fu)
+        bank = 0;
+    state.settings.dwMem = (uint8_t) (0x80u | (bank << 1) |
+                                      (st->mem_b ? 1u : 0u));
     state.settings.dwMemIndex = st->index_b;
+}
+
+/*
+ * Channel number of a saved memory index: with a bank, the index is a
+ * rank in it. A bank that is gone is dropped.
+ */
+static int _state_savedChannel(uint16_t index, bool *bank_enabled,
+                               uint16_t bank)
+{
+    bankHdr_t hdr;
+
+    if (*bank_enabled && mem_bankHeader(&hdr, bank) == -1)
+        *bank_enabled = false;
+    return *bank_enabled ? mem_bankChannel(bank, index) : (int) index;
 }
 
 // Commonly used frequency steps, expressed in Hz
@@ -165,6 +185,9 @@ void state_init()
     state.channel_is_mem = false;
     state.dw_is_mem = false;
     state.bank_enabled = false;
+    state.bank = 0;
+    state.dw_bank_enabled = false;
+    state.dw_bank = 0;
     state.rtxStatus = RTX_OFF;
     state.emergency = false;
     state.pttDisable = false;
@@ -188,7 +211,9 @@ void state_init()
         /* MAIN_MEM == 2 in the default UI */
         if (saved_screen == 2) {
             channel_t ch;
-            if (cps_readChannel(&ch, state.channel_index) == 0) {
+            int num = _state_savedChannel(state.channel_index,
+                                          &state.bank_enabled, state.bank);
+            if (num >= 0 && cps_readChannel(&ch, (uint16_t) num) == 0) {
                 state.channel        = ch;
                 state.channel_is_mem = true;
                 state.ui_screen      = saved_screen;
@@ -201,9 +226,17 @@ void state_init()
      * VFO B was on a memory channel: load it again, its VFO snapshot is
      * what was read into dw_channel. It came back as a frequency before.
      */
+    if ((state.settings.dwMem & 0x80u) != 0) {
+        uint8_t bank = (state.settings.dwMem >> 1) & 0x3Fu;
+
+        state.dw_bank_enabled = bank != 0;
+        state.dw_bank = (bank != 0) ? bank - 1u : 0u;
+    }
     if ((state.settings.dwMem & 0x81u) == 0x81u) {
         channel_t ch;
-        if (cps_readChannel(&ch, state.settings.dwMemIndex) == 0) {
+        int num = _state_savedChannel(state.settings.dwMemIndex,
+                                      &state.dw_bank_enabled, state.dw_bank);
+        if (num >= 0 && cps_readChannel(&ch, (uint16_t) num) == 0) {
             state.dw_vfo_channel   = state.dw_channel;
             state.dw_channel       = ch;
             state.dw_channel_index = state.settings.dwMemIndex;
@@ -237,7 +270,7 @@ void state_terminate()
     nvm_writeTetraGroups(state.tetra_groups);
     nvm_writeTetraLists(state.tetra_lists);
     nvm_writeUiChannelState(st.index_a, _state_screenA(&st),
-                            state.bank_enabled, state.bank);
+                            st.bank_en_a, st.bank_a);
     nvm_flush();
     pthread_mutex_destroy(&state_mutex);
 }
@@ -367,7 +400,7 @@ void state_task()
         nvm_writeDvConfig(&state.dv);
         nvm_writeDmrConfig(&state.dmr);
         nvm_writeUiChannelState(st.index_a, _state_screenA(&st),
-                                state.bank_enabled, state.bank);
+                                st.bank_en_a, st.bank_a);
     }
 #endif
 

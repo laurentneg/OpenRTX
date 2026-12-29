@@ -108,6 +108,17 @@ uint16_t mem_list_all(memList_t *list);
 bool mem_bankHas(bool bank_enabled, uint16_t bank, uint16_t ch);
 
 /**
+ * Where a channel is in a selection.
+ *
+ * @param bank_enabled: false for all the channels.
+ * @param bank: bank, 0-based.
+ * @param ch: channel number.
+ * @return its rank in the bank, its number with all channels, -1 when it
+ * is not in the bank.
+ */
+int mem_bankIndex(bool bank_enabled, uint16_t bank, uint16_t ch);
+
+/**
  * Read the channel at a list position.
  *
  * @param list: the list.

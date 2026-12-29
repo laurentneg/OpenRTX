@@ -305,10 +305,12 @@ void dual_watch_swap(bool *sync_rtx)
     state.channel = state.dw_channel;
     state.dw_channel = tmp;
 
-    /* Memory index and VFO snapshot follow the channel they belong to. */
+    /* Memory index, bank and VFO snapshot follow their channel. */
     channel_t vfo_tmp = state.vfo_channel;
     uint16_t index_tmp = state.channel_index;
     bool mem_tmp = state.channel_is_mem;
+    bool bank_en_tmp = state.bank_enabled;
+    uint16_t bank_tmp = state.bank;
 
     state.vfo_channel = state.dw_vfo_channel;
     state.dw_vfo_channel = vfo_tmp;
@@ -316,6 +318,10 @@ void dual_watch_swap(bool *sync_rtx)
     state.dw_channel_index = index_tmp;
     state.channel_is_mem = state.dw_is_mem;
     state.dw_is_mem = mem_tmp;
+    state.bank_enabled = state.dw_bank_enabled;
+    state.dw_bank_enabled = bank_en_tmp;
+    state.bank = state.dw_bank;
+    state.dw_bank = bank_tmp;
     state.dw_side_b = !state.dw_side_b;
     state.dw_last_activity = getTick();
     dw_lock_since = 0;

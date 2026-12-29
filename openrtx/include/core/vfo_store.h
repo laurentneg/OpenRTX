@@ -28,6 +28,10 @@ typedef struct
     bool mem_a;              /**< side A on a memory channel              */
     uint16_t index_b;        /**< memory channel index of side B          */
     bool mem_b;              /**< side B on a memory channel              */
+    bool bank_en_a;          /**< side A uses a bank                      */
+    uint16_t bank_a;         /**< its bank                                */
+    bool bank_en_b;          /**< side B uses a bank                      */
+    uint16_t bank_b;         /**< its bank                                */
 } vfoStore_t;
 
 /**

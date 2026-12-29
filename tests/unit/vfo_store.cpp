@@ -37,6 +37,13 @@ static void swap()
     channel_t v = s.vfo_channel;
     uint16_t i = s.channel_index;
     bool m = s.channel_is_mem;
+    bool be = s.bank_enabled;
+    uint16_t b = s.bank;
+
+    s.bank_enabled = s.dw_bank_enabled;
+    s.dw_bank_enabled = be;
+    s.bank = s.dw_bank;
+    s.dw_bank = b;
 
     s.channel = s.dw_channel;
     s.dw_channel = c;
@@ -106,6 +113,24 @@ TEST_CASE("Side B on a memory channel, either receiver side", "[vfo_store]")
     REQUIRE(st.mem_b);
     REQUIRE(st.index_b == 12);
     REQUIRE_FALSE(st.mem_a);
+}
+
+TEST_CASE("Each side keeps its own bank, either receiver side",
+          "[vfo_store]")
+{
+    vfoStore_t st;
+
+    setup();
+    s.dw_bank_enabled = true;
+    s.dw_bank = 4;
+    for (int i = 0; i < 2; i++)
+    {
+        vfo_store_get(&s, NULL, false, 0, true, &st);
+        REQUIRE_FALSE(st.bank_en_a);
+        REQUIRE(st.bank_en_b);
+        REQUIRE(st.bank_b == 4);
+        swap();
+    }
 }
 
 TEST_CASE("Scan of side A while the receiver is on B", "[vfo_store]")

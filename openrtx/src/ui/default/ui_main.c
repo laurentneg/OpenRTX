@@ -1783,24 +1783,52 @@ static bool _ui_scanQuiet(bool scanned)
     return v.phase == SCAN_SWEEP || v.phase == SCAN_CONFIRM;
 }
 
+/*
+ * Channel number of a memory index, from 1. A VFO that uses a bank holds
+ * a rank in it. dw: the index is that of last_state.dw_channel.
+ */
+static unsigned _ui_memNumber(bool dw, uint16_t index)
+{
+    bool in_bank = dw ? last_state.dw_bank_enabled : last_state.bank_enabled;
+
+    if (in_bank)
+    {
+        int ch = mem_bankChannel(dw ? last_state.dw_bank : last_state.bank,
+                                 index);
+
+        if (ch >= 0)
+            index = (uint16_t)ch;
+    }
+    return (unsigned)index + 1u;
+}
+
+/* " Bk3": the VFO uses bank 3, by its row in Menu > Banks; else "". */
+#define BANK_TAG_LEN 6
+static void _ui_bankTag(char *buf, size_t len, bool dw)
+{
+    bool in_bank = dw ? last_state.dw_bank_enabled : last_state.bank_enabled;
+
+    buf[0] = '\0';
+    if (in_bank)
+        sniprintf(buf, len, " Bk%u",
+                  (unsigned)(dw ? last_state.dw_bank : last_state.bank) + 1u);
+}
+
+/* Room for "512 Bk32 R" */
+#define SIDE_MARK_LEN 12
 static void _ui_sideMark(char *buf, size_t len, bool mem, uint16_t index,
                           int side)
 {
     if (mem)
     {
-        /* In a bank the index is a position: show the channel number. */
-        if (last_state.bank_enabled)
-        {
-            int ch = mem_bankChannel(last_state.bank, index);
+        bool dw = side >= 0 && (side == 1) != last_state.dw_side_b;
+        char bank[BANK_TAG_LEN];
 
-            if (ch >= 0)
-                index = (uint16_t)ch;
-        }
+        _ui_bankTag(bank, sizeof(bank), dw);
         /* R: the channel roams over its bank (core/roam.h). */
-        if (side < 0 ? roam_is_on() : roam_side_is_on(side == 1))
-            sniprintf(buf, len, "%u R", (unsigned)(index + 1));
-        else
-            sniprintf(buf, len, "%u", (unsigned)(index + 1));
+        sniprintf(buf, len, "%u%s%s", _ui_memNumber(dw, index), bank,
+                  (side < 0 ? roam_is_on() : roam_side_is_on(side == 1))
+                      ? " R" : "");
     }
     else if (side == 1 || (side < 0 && last_state.dw_side_b))
         sniprintf(buf, len, "VFO B");
@@ -2108,16 +2136,8 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
     }
     if (want_num)
     {
-        uint16_t shown = index;
-
-        if (last_state.bank_enabled)
-        {
-            int chn = mem_bankChannel(last_state.bank, index);
-
-            if (chn >= 0)
-                shown = (uint16_t)chn;
-        }
-        sniprintf(num, sizeof(num), "%u", (unsigned)(shown + 1));
+        sniprintf(num, sizeof(num), "%u",
+                  _ui_memNumber(ch == &last_state.dw_channel, index));
         kind[n] = INFO_NUM;
         text[n] = num;
         is_freq[n] = false;
@@ -3547,16 +3567,26 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     char mode[8];
     const char *rest;
     char info[32];
-    char name[CPS_STR_SIZE + 6];
-    char fit[CPS_STR_SIZE + 6];
+    char name[CPS_STR_SIZE + 12];
+    char fit[CPS_STR_SIZE + 12];
     uint16_t x = x0;
     uint16_t right = CONFIG_SCREEN_WIDTH - 4;
     bool with_info;
     ch_display_t disp;
     bool label_big;
     bool label_only = false;
+    bool dw = ch == &last_state.dw_channel;
+    unsigned number = _ui_memNumber(dw, index);
+    char bank[BANK_TAG_LEN];
 
     bool quiet = _ui_scanQuiet(_ui_scanSide(is_a));
+
+    /* The bank goes on the last line, or after the number without one. */
+    bank[0] = '\0';
+    if (mem && !quiet)
+        _ui_bankTag(bank, sizeof(bank), dw);
+    bool bank_low = bank[0] != '\0' && h >= (uint16_t)(3 * line_h + 16);
+    const char *bank_top = bank_low ? "" : bank;
 
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
     _ui_splitModeTag(mode_tag, mode, sizeof(mode), &rest);
@@ -3589,15 +3619,16 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
 
         _ui_mhzParts(ptt && focused ? ch->tx_frequency : ch->rx_frequency,
                      body, sizeof(body), extra, sizeof(extra));
-        sniprintf(name, sizeof(name), "%u  %s%s", (unsigned)(index + 1),
-                  body, extra);
+        sniprintf(name, sizeof(name), "%u%s  %s%s", number, bank_top, body,
+                  extra);
         label_big = true;
         label_only = true;
     }
     else if (mem && disp == CH_DISPLAY_FREQ)
-        sniprintf(name, sizeof(name), "%u", (unsigned)(index + 1));
+        sniprintf(name, sizeof(name), "%u%s", number, bank_top);
     else if (mem)
-        name[0] = '\0';
+        sniprintf(name, sizeof(name), "%s",
+                  (bank_top[0] != '\0') ? bank_top + 1 : "");
     else
         sniprintf(name, sizeof(name), "VFO");
 
@@ -3634,14 +3665,33 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     _ui_drawPanelStatus(y, ch, focused, rx_here, ptt, _ui_scanSide(is_a));
 
     /* Line 3 only when the frequency keeps a readable size. */
-    with_info = !quiet && info[0] != '\0' &&
+    with_info = !quiet && (info[0] != '\0' || bank_low) &&
                 h >= (uint16_t)(3 * line_h + 16);
     if (with_info)
     {
         uint16_t base3 = (uint16_t)(y + h - desc - 2);
+        uint16_t room = (uint16_t)(CONFIG_SCREEN_WIDTH - x0 - 4);
 
-        _ui_truncateToWidth(fit, sizeof(fit), fs, info,
-                            (uint16_t)(CONFIG_SCREEN_WIDTH - x0 - 4));
+        /* On the right, the bank's name, or Bk3 when it has no room */
+        if (bank_low)
+        {
+            const char *text = bank + 1;
+            uint16_t used = gfx_getTextWidth(fs, info);
+            uint16_t bw;
+            bankHdr_t hdr;
+
+            if (mem_bankHeader(&hdr, dw ? last_state.dw_bank
+                                        : last_state.bank) != -1 &&
+                hdr.name[0] != '\0' &&
+                used + 6 + gfx_getTextWidth(fs, hdr.name) <= room)
+                text = hdr.name;
+            bw = gfx_getTextWidth(fs, text);
+            gfx_print((point_t){ (int16_t)(x0 + room - bw),
+                                 (int16_t)base3 }, fs, TEXT_ALIGN_LEFT,
+                      yellow_fab413, "%s", text);
+            room = (uint16_t)(room - bw - 6);
+        }
+        _ui_truncateToWidth(fit, sizeof(fit), fs, info, room);
         gfx_print((point_t){ (int16_t)x0, (int16_t)base3 }, fs,
                   TEXT_ALIGN_LEFT, dw_idle_letter, "%s", fit);
     }
@@ -3711,7 +3761,7 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
     if (!_ui_scanQuiet(_ui_scanSide(is_a)))
     {
         char mode_tag[36];
-        char mark[8];
+        char mark[SIDE_MARK_LEN];
         uint16_t by = (uint16_t)(y + gfx_getFontAscent(FONT_SIZE_6PT));
         uint16_t side_w;
         uint16_t tag_x;
@@ -3838,7 +3888,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
     const uint16_t pad = 4;
     uint16_t y = (uint16_t)(_ui_mainAreaTop() + 3);
     char mode_tag[20] = { 0 };
-    char mark[8];
+    char mark[SIDE_MARK_LEN];
     bool ptt = platform_getPttStatus();
     bool receiving = !ptt && dual_watch_rx_active();
     uint16_t x = pad;
@@ -3930,7 +3980,7 @@ static void _ui_drawSingleVfoBody(bool mem_mode, const ui_state_t *ui)
 /* Same chip as the other modes: "VFO A/B" or the channel number. */
 static void _ui_drawTetraMark(bool mem_mode)
 {
-    char mark[8];
+    char mark[SIDE_MARK_LEN];
 
     uint16_t x = layout.horizontal_pad;
     uint16_t y = (uint16_t)(layout.top_h + 1);

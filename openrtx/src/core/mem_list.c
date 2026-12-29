@@ -87,6 +87,21 @@ bool mem_bankHas(bool bank_enabled, uint16_t bank, uint16_t ch)
         return true;
     return b != NULL && scan_bank_has(b, ch);
 }
+
+int mem_bankIndex(bool bank_enabled, uint16_t bank, uint16_t ch)
+{
+    const scanBank_t *b = bank_at(bank);
+    int rank = 0;
+
+    if (!bank_enabled)
+        return (int)ch;
+    if (b == NULL || !scan_bank_has(b, ch) || !channel_exists(ch))
+        return -1;
+    for (uint16_t i = 0; i < ch; i++)
+        if (scan_bank_has(b, i) && channel_exists(i))
+            rank++;
+    return rank;
+}
 #else
 int mem_bankHeader(bankHdr_t *hdr, uint16_t pos)
 {
@@ -110,6 +125,20 @@ bool mem_bankHas(bool bank_enabled, uint16_t bank, uint16_t ch)
         if (cps_readBankData(bank, i) == (int)ch)
             return true;
     return false;
+}
+
+int mem_bankIndex(bool bank_enabled, uint16_t bank, uint16_t ch)
+{
+    bankHdr_t hdr;
+
+    if (!bank_enabled)
+        return (int)ch;
+    if (cps_readBankHeader(&hdr, bank) == -1)
+        return -1;
+    for (uint16_t i = 0; i < hdr.ch_count; i++)
+        if (cps_readBankData(bank, i) == (int)ch)
+            return (int)i;
+    return -1;
 }
 #endif
 

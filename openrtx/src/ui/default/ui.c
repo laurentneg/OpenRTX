@@ -1297,16 +1297,64 @@ static uint16_t _ui_focusMemIndex(void)
     return state.channel_index;
 }
 
+/**
+ * Bank of the edit-focus side: A and B each have their own.
+ *
+ * @param bank: receives the bank, may be NULL.
+ * @return true when the side uses a bank, false for all the channels.
+ */
+static bool _ui_focusBank(uint16_t *bank)
+{
+    bool dw = dual_watch_focus_channel() == &state.dw_channel;
+
+    if (bank != NULL)
+        *bank = dw ? state.dw_bank : state.bank;
+    return dw ? state.dw_bank_enabled : state.bank_enabled;
+}
+
+static void _ui_setFocusBank(bool enabled, uint16_t bank)
+{
+    if (dual_watch_focus_channel() == &state.dw_channel)
+    {
+        state.dw_bank_enabled = enabled;
+        state.dw_bank = enabled ? bank : 0;
+    }
+    else
+    {
+        state.bank_enabled = enabled;
+        state.bank = enabled ? bank : 0;
+    }
+}
+
 /* Channel number of the focus memory: in a bank, its index is a position. */
 static uint16_t _ui_focusMemSlot(void)
 {
     uint16_t idx = _ui_focusMemIndex();
+    uint16_t bank;
     int ch;
 
-    if (!state.bank_enabled)
+    if (!_ui_focusBank(&bank))
         return idx;
-    ch = mem_bankChannel(state.bank, idx);
+    ch = mem_bankChannel(bank, idx);
     return (ch < 0) ? idx : (uint16_t)ch;
+}
+
+/*
+ * Memory index of a channel, by its number, on the edit-focus side. A
+ * channel that is not in the side's bank puts it back on all of them.
+ */
+static uint16_t _ui_focusIndexOf(uint16_t ch)
+{
+    uint16_t bank;
+    int idx;
+
+    if (!_ui_focusBank(&bank))
+        return ch;
+    idx = mem_bankIndex(true, bank, ch);
+    if (idx >= 0)
+        return (uint16_t)idx;
+    _ui_setFocusBank(false, 0);
+    return ch;
 }
 
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx);
@@ -1320,11 +1368,13 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx);
 /* Positions there are: the bank's channels, or every channel. */
 static uint16_t _ui_memCount(void)
 {
-    if (state.bank_enabled)
+    uint16_t sel;
+
+    if (_ui_focusBank(&sel))
     {
         bankHdr_t bank = { 0 };
 
-        if (mem_bankHeader(&bank, state.bank) == -1)
+        if (mem_bankHeader(&bank, sel) == -1)
             return 0;
         return bank.ch_count;
     }
@@ -1389,14 +1439,15 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
     int32_t selected_channel = channel_index;
-    // If a bank is active, get index from current bank
-    if(state.bank_enabled)
+    uint16_t sel;
+    // If the side being edited uses a bank, get index from it
+    if(_ui_focusBank(&sel))
     {
         bankHdr_t bank = { 0 };
-        mem_bankHeader(&bank, state.bank);
+        mem_bankHeader(&bank, sel);
         if((channel_index < 0) || (channel_index >= bank.ch_count))
             return -1;
-        channel_index = mem_bankChannel(state.bank, channel_index);
+        channel_index = mem_bankChannel(sel, channel_index);
     }
 
     int result = cps_readChannel(&channel, channel_index);
@@ -1435,6 +1486,16 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
     return result;
 }
 
+/* Load a channel of the channel list, by its number. */
+static int _ui_loadListChannel(uint16_t ch, bool *sync_rtx)
+{
+    channel_t c;
+
+    if (cps_readChannel(&c, ch) == -1 || !_ui_channel_valid(&c))
+        return -1;
+    return _ui_fsm_loadChannel((int16_t)_ui_focusIndexOf(ch), sync_rtx);
+}
+
 void _ui_textInputReset(char *buf, size_t bufSize);
 static void _ui_textInputResume(char *buf);
 static unsigned long _ui_parseU(const char *s, unsigned long maxv);
@@ -1470,10 +1531,15 @@ enum { NUM_KEY_OTHER = 0, NUM_KEY_CHANGED, NUM_KEY_DONE, NUM_KEY_CANCEL };
  * every KEY_REPEAT_MS until the key is let go or the screen changes.
  */
 #define KEY_REPEAT_MS 250
+/* A list held: one row at a time */
+#define ROW_REPEAT_MS 100
 static uint32_t  key_rep_msg = 0;
 static uint32_t  key_rep_keys = 0;
 static long long key_rep_tick = 0;
 static uint8_t   key_rep_screen = 0;
+static uint16_t  key_rep_ms = KEY_REPEAT_MS;
+/* The key event being handled, 0 for the others */
+static kbd_msg_t key_now;
 
 static void _ui_keyRepeatArm(kbd_msg_t msg)
 {
@@ -1483,6 +1549,40 @@ static void _ui_keyRepeatArm(kbd_msg_t msg)
     key_rep_keys = msg.keys;
     key_rep_tick = getTick();
     key_rep_screen = state.ui_screen;
+    key_rep_ms = KEY_REPEAT_MS;
+}
+
+/*
+ * Up/Down held in a list: it goes on row by row, fast, until the key is
+ * let go. @return true when the move is such a repeat, which stops at
+ * the ends of the list instead of wrapping.
+ */
+static bool _ui_rowRepeat(void)
+{
+    if (!key_now.long_press ||
+        (key_now.keys != KEY_UP && key_now.keys != KEY_DOWN))
+        return false;
+    _ui_keyRepeatArm(key_now);
+    key_rep_ms = ROW_REPEAT_MS;
+    return true;
+}
+
+/* One row up or down (dir -1 or 1) in a list of n rows. */
+static uint16_t _ui_rowStep(uint16_t row, uint16_t n, int dir)
+{
+    bool held = _ui_rowRepeat();
+
+    if (n == 0)
+        return 0;
+    if (dir < 0)
+        return (row > 0) ? row - 1 : (held ? 0 : (uint16_t)(n - 1));
+    return (row + 1 < n) ? row + 1 : (held ? (uint16_t)(n - 1) : 0);
+}
+
+/* A long press that is not Up or Down: the lists ignore it. */
+static bool _ui_otherLongPress(kbd_msg_t msg)
+{
+    return msg.long_press && msg.keys != KEY_UP && msg.keys != KEY_DOWN;
 }
 
 static numEdit_t num_edit;
@@ -1707,7 +1807,8 @@ static int _ui_commitSaveChannel(void)
                 state.dw_vfo_channel = state.dw_channel;
             state.dw_channel = ch;
             state.dw_is_mem = true;
-            state.dw_channel_index = ui_state.save_channel_index;
+            state.dw_channel_index =
+                _ui_focusIndexOf(ui_state.save_channel_index);
         }
         else
         {
@@ -1715,7 +1816,8 @@ static int _ui_commitSaveChannel(void)
                 state.vfo_channel = state.channel;
             state.channel = ch;
             state.channel_is_mem = true;
-            state.channel_index = ui_state.save_channel_index;
+            state.channel_index =
+                _ui_focusIndexOf(ui_state.save_channel_index);
         }
         _ui_focusChannelChanged(fch, NULL);
         ui_state.creating_channel = false;
@@ -1766,9 +1868,12 @@ static void _ui_startDeleteChannel(uint16_t index)
 static void _ui_refreshShownChannel(const channel_t *ch, uint16_t index,
                                     bool *sync_rtx)
 {
-    bool on_rx = state.channel_is_mem && state.channel_index == index;
+    /* A side in a bank holds the rank of its channel */
+    int rx_index = mem_bankIndex(state.bank_enabled, state.bank, index);
+    int dw_index = mem_bankIndex(state.dw_bank_enabled, state.dw_bank, index);
+    bool on_rx = state.channel_is_mem && state.channel_index == rx_index;
     bool on_dw = state.settings.dual_watch && state.dw_is_mem &&
-                 state.dw_channel_index == index;
+                 state.dw_channel_index == dw_index;
 
     /*
      * Memory screen without dual watch: the slot on screen is
@@ -1776,14 +1881,13 @@ static void _ui_refreshShownChannel(const channel_t *ch, uint16_t index,
      */
     if (!state.settings.dual_watch &&
         ui_state.last_main_state == MAIN_MEM &&
-        state.channel_index == index)
+        state.channel_index == rx_index)
         on_rx = true;
 
     if (on_rx)
     {
         state.channel = *ch;
         state.channel_is_mem = true;
-        state.channel_index = index;
         if (sync_rtx != NULL)
             *sync_rtx = true;
     }
@@ -1791,12 +1895,71 @@ static void _ui_refreshShownChannel(const channel_t *ch, uint16_t index,
     {
         state.dw_channel = *ch;
         state.dw_is_mem = true;
-        state.dw_channel_index = index;
         nvm_writeDwChannelData(&state.dw_channel);
     }
 }
 
 static void _ui_notice(const char *text);
+
+#ifdef UI_OWN_BANKS
+/*
+ * The banks change: a side that uses one keeps its bank and its channel,
+ * though the bank's row in the table and the channel's rank may move.
+ * Index 0 is state.channel's side, 1 state.dw_channel's.
+ */
+typedef struct
+{
+    uint8_t slot;       /* the bank's place in the table */
+    int     ch;         /* the channel's number, -1 for none */
+}
+bankKeep_t;
+
+static void _ui_banksKeep(bankKeep_t keep[2])
+{
+    for (int i = 0; i < 2; i++)
+    {
+        bool     en   = i ? state.dw_bank_enabled : state.bank_enabled;
+        uint16_t bank = i ? state.dw_bank : state.bank;
+        uint16_t idx  = i ? state.dw_channel_index : state.channel_index;
+
+        keep[i].slot = en ? scan_banks_slot_at(&state.scan_banks,
+                                               (uint8_t)bank)
+                          : SCAN_BANK_MAX;
+        keep[i].ch = en ? mem_bankChannel(bank, idx) : (int)idx;
+    }
+}
+
+static void _ui_banksBack(const bankKeep_t keep[2])
+{
+    for (int i = 0; i < 2; i++)
+    {
+        bool     *en   = i ? &state.dw_bank_enabled : &state.bank_enabled;
+        uint16_t *bank = i ? &state.dw_bank : &state.bank;
+        uint16_t *idx  = i ? &state.dw_channel_index : &state.channel_index;
+        int       at   = -1;
+        bool      mem  = i ? state.dw_is_mem : state.channel_is_mem;
+        bool      used = keep[i].slot < SCAN_BANK_MAX &&
+                         state.scan_banks.b[keep[i].slot].used;
+
+        if (!*en)
+            continue;
+        if (used)
+        {
+            *bank = scan_banks_row_of(&state.scan_banks, keep[i].slot);
+            if (keep[i].ch >= 0)
+                at = mem_bankIndex(true, *bank, (uint16_t)keep[i].ch);
+        }
+        /* The bank is gone, or its channel left it: all the channels */
+        if (at < 0 && (mem || !used))
+        {
+            *en = false;
+            *bank = 0;
+            at = keep[i].ch;
+        }
+        *idx = (at >= 0) ? (uint16_t)at : 0;
+    }
+}
+#endif
 
 static int _ui_commitEditChannel(bool *sync_rtx)
 {
@@ -1817,8 +1980,12 @@ static int _ui_commitEditChannel(bool *sync_rtx)
     if (result == 0)
     {
 #ifdef UI_OWN_BANKS
+        bankKeep_t keep[2];
+
+        _ui_banksKeep(keep);
         scan_banks_set_of(&state.scan_banks, ui_state.save_channel_index,
                           ui_bnk.ce_mask);
+        _ui_banksBack(keep);
         scan_set_skip(&state.scan_banks, ui_state.save_channel_index,
                       ui_bnk.ce_skip);
         nvm_writeScanBanks(&state.scan_banks);
@@ -3308,19 +3475,15 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 
 static void _ui_menuUp(uint16_t menu_entries)
 {
-    if(ui_state.menu_selected > 0)
-        ui_state.menu_selected -= 1;
-    else
-        ui_state.menu_selected = menu_entries - 1;
+    ui_state.menu_selected = _ui_rowStep(ui_state.menu_selected,
+                                         menu_entries, -1);
     vp_playMenuBeepIfNeeded(ui_state.menu_selected==0);
 }
 
 static void _ui_menuDown(uint16_t menu_entries)
 {
-    if(ui_state.menu_selected < menu_entries - 1)
-        ui_state.menu_selected += 1;
-    else
-        ui_state.menu_selected = 0;
+    ui_state.menu_selected = _ui_rowStep(ui_state.menu_selected,
+                                         menu_entries, 1);
     vp_playMenuBeepIfNeeded(ui_state.menu_selected==0);
 }
 
@@ -5095,8 +5258,10 @@ static void _ui_enterSpectrum(void)
     if (_ui_focusIsMem())
     {
         uint16_t pos;
-        uint16_t n = mem_list_build(&mem_list, state.bank_enabled,
-                                    state.bank, _ui_focusMemIndex(), &pos,
+        uint16_t bank;
+        bool in_bank = _ui_focusBank(&bank);
+        uint16_t n = mem_list_build(&mem_list, in_bank, bank,
+                                    _ui_focusMemIndex(), &pos,
                                     _ui_channelValidConst);
 
         if (n > 0)
@@ -5736,7 +5901,7 @@ static void _ui_contactEditEvent(kbd_msg_t msg, bool *f1Handled)
     char *b = ui_state.new_channel_name;
 
     (void)f1Handled;
-    if (msg.keys == 0 || msg.long_press)
+    if (msg.keys == 0 || _ui_otherLongPress(msg))
         return;
 
     if (ui_contacts.typing)
@@ -5759,10 +5924,11 @@ static void _ui_contactEditEvent(kbd_msg_t msg, bool *f1Handled)
     }
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_contacts.row = (ui_contacts.row > 0) ? ui_contacts.row - 1
-                                                : CED_ROWS - 1;
+        ui_contacts.row = (uint8_t)_ui_rowStep(ui_contacts.row, CED_ROWS,
+                                               -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_contacts.row = (uint8_t)((ui_contacts.row + 1) % CED_ROWS);
+        ui_contacts.row = (uint8_t)_ui_rowStep(ui_contacts.row, CED_ROWS,
+                                               1);
     else if (msg.keys & KEY_ENTER)
     {
         switch (ui_contacts.row)
@@ -5909,7 +6075,7 @@ static void _ui_identitiesListEvent(kbd_msg_t msg, bool *f1Handled,
     uint8_t count = identity_count(t);
     uint8_t slot = ui_identitySlotAt(t, ui_ids.pos);
 
-    if (msg.keys == 0 || msg.long_press)
+    if (msg.keys == 0 || _ui_otherLongPress(msg))
         return;
 
     if (ui_ids.confirm_delete)
@@ -5922,10 +6088,9 @@ static void _ui_identitiesListEvent(kbd_msg_t msg, bool *f1Handled,
     }
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_ids.pos = (ui_ids.pos > 0) ? ui_ids.pos - 1
-                                      : (uint8_t) (count - 1);
+        ui_ids.pos = (uint8_t) _ui_rowStep(ui_ids.pos, count, -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_ids.pos = (uint8_t) ((ui_ids.pos + 1) % (count ? count : 1));
+        ui_ids.pos = (uint8_t) _ui_rowStep(ui_ids.pos, count, 1);
     else if (msg.keys & KEY_ENTER)
     {
         if (slot < IDENTITY_MAX)
@@ -6120,7 +6285,7 @@ static void _ui_identityEditEvent(kbd_msg_t msg, bool *sync_rtx)
 {
     char *b = ui_state.new_channel_name;
 
-    if (msg.keys == 0 || msg.long_press)
+    if (msg.keys == 0 || _ui_otherLongPress(msg))
         return;
 
     if (ui_ids.typing)
@@ -6144,9 +6309,9 @@ static void _ui_identityEditEvent(kbd_msg_t msg, bool *sync_rtx)
     }
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_ids.row = (ui_ids.row > 0) ? ui_ids.row - 1 : IDE_ROWS - 1;
+        ui_ids.row = (uint8_t) _ui_rowStep(ui_ids.row, IDE_ROWS, -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_ids.row = (uint8_t) ((ui_ids.row + 1) % IDE_ROWS);
+        ui_ids.row = (uint8_t) _ui_rowStep(ui_ids.row, IDE_ROWS, 1);
     else if (msg.keys & KEY_ENTER)
     {
         if (ui_ids.row == IDE_SAVE)
@@ -6199,7 +6364,7 @@ static void _ui_rangesListEvent(kbd_msg_t msg, bool *f1Handled)
     uint8_t count = scan_ranges_count(t);
     uint8_t slot = scan_ranges_slot_at(t, ui_rng.pos);
 
-    if (msg.keys == 0 || msg.long_press)
+    if (msg.keys == 0 || _ui_otherLongPress(msg))
         return;
 
     if (ui_rng.confirm_delete)
@@ -6220,10 +6385,9 @@ static void _ui_rangesListEvent(kbd_msg_t msg, bool *f1Handled)
     }
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_rng.pos = (ui_rng.pos > 0) ? ui_rng.pos - 1
-                                      : (uint8_t)(count ? count - 1 : 0);
+        ui_rng.pos = (uint8_t)_ui_rowStep(ui_rng.pos, count, -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_rng.pos = (uint8_t)((ui_rng.pos + 1) % (count ? count : 1));
+        ui_rng.pos = (uint8_t)_ui_rowStep(ui_rng.pos, count, 1);
     else if (msg.keys & KEY_ENTER)
     {
         if (slot < SCAN_RANGE_MAX)
@@ -6389,7 +6553,7 @@ static void _ui_rangeEditEvent(kbd_msg_t msg)
 {
     char *b = ui_state.new_channel_name;
 
-    if (msg.keys == 0 || msg.long_press)
+    if (msg.keys == 0 || _ui_otherLongPress(msg))
         return;
 
     if (ui_rng.typing)
@@ -6427,9 +6591,9 @@ static void _ui_rangeEditEvent(kbd_msg_t msg)
     }
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_rng.row = (ui_rng.row > 0) ? ui_rng.row - 1 : RGE_ROWS - 1;
+        ui_rng.row = (uint8_t)_ui_rowStep(ui_rng.row, RGE_ROWS, -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_rng.row = (uint8_t)((ui_rng.row + 1) % RGE_ROWS);
+        ui_rng.row = (uint8_t)_ui_rowStep(ui_rng.row, RGE_ROWS, 1);
     else if (msg.keys & KEY_ENTER)
     {
         if (ui_rng.row == RGE_SAVE)
@@ -6472,19 +6636,14 @@ static void _ui_bankEditStart(uint8_t slot, bool is_new)
 static void _ui_bankDelete(uint8_t pos)
 {
     uint8_t slot = scan_banks_slot_at(&state.scan_banks, pos);
+    bankKeep_t keep[2];
 
     if (slot >= SCAN_BANK_MAX)
         return;
+    _ui_banksKeep(keep);
     memset(&state.scan_banks.b[slot], 0, sizeof(state.scan_banks.b[slot]));
     nvm_writeScanBanks(&state.scan_banks);
-    /* The bank in use moves up, or goes for all the channels. */
-    if (state.bank_enabled && state.bank == pos)
-    {
-        state.bank_enabled = false;
-        state.bank = 0;
-    }
-    else if (state.bank_enabled && state.bank > pos)
-        state.bank--;
+    _ui_banksBack(keep);
     if (ui_state.menu_selected > scan_banks_count(&state.scan_banks))
         ui_state.menu_selected--;
     ui_banksNotice("Deleted");
@@ -6546,6 +6705,7 @@ static void _ui_bankChannelsOpen(void)
 static void _ui_bankSave(void)
 {
     scanBank_t *c = &ui_bnk.cur;
+    bankKeep_t keep[2];
 
     if (c->label[0] == '\0' || c->label[0] == ' ')
     {
@@ -6553,7 +6713,9 @@ static void _ui_bankSave(void)
         return;
     }
     c->used = 1;
+    _ui_banksKeep(keep);
     state.scan_banks.b[ui_bnk.slot] = *c;
+    _ui_banksBack(keep);
     nvm_writeScanBanks(&state.scan_banks);
     ui_bnk.is_new = false;
     ui_banksNotice("Saved");
@@ -6566,7 +6728,7 @@ static void _ui_bankEditEvent(kbd_msg_t msg)
 {
     char *b = ui_state.new_channel_name;
 
-    if (msg.keys == 0 || msg.long_press)
+    if (msg.keys == 0 || _ui_otherLongPress(msg))
         return;
 
     if (ui_bnk.typing)
@@ -6591,9 +6753,9 @@ static void _ui_bankEditEvent(kbd_msg_t msg)
     }
 
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_bnk.row = (ui_bnk.row > 0) ? ui_bnk.row - 1 : BKE_ROWS - 1;
+        ui_bnk.row = (uint8_t)_ui_rowStep(ui_bnk.row, BKE_ROWS, -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_bnk.row = (uint8_t)((ui_bnk.row + 1) % BKE_ROWS);
+        ui_bnk.row = (uint8_t)_ui_rowStep(ui_bnk.row, BKE_ROWS, 1);
     else if (msg.keys & KEY_ENTER)
     {
         if (ui_bnk.row == BKE_SAVE)
@@ -6644,15 +6806,15 @@ static void _ui_checkMove(kbd_msg_t msg, uint16_t n)
     if (n == 0)
         return;
     if (msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
-        ui_bnk.chk_pos = (ui_bnk.chk_pos > 0) ? ui_bnk.chk_pos - 1
-                                              : (uint16_t)(n - 1);
+        ui_bnk.chk_pos = _ui_rowStep(ui_bnk.chk_pos, n, -1);
     else if (msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
-        ui_bnk.chk_pos = (uint16_t)((ui_bnk.chk_pos + 1) % n);
+        ui_bnk.chk_pos = _ui_rowStep(ui_bnk.chk_pos, n, 1);
 }
 
 static void _ui_bankChannelsEvent(kbd_msg_t msg)
 {
-    if (msg.keys == 0)
+    /* Up/Down held: as in the channel list */
+    if (msg.keys == 0 || _ui_listLongKeys(msg))
         return;
     _ui_checkMove(msg, ui_bnk.chk_n);
     if (msg.long_press)
@@ -6749,7 +6911,8 @@ static void _ui_menuTransition(uint8_t old, uint16_t old_sel, bool back)
 
 /*
  * Fast moves in long lists (H): a long press on Up/Down jumps 15 rows,
- * again every LIST_REPEAT_MS while the key is held.
+ * again every LIST_REPEAT_MS while the key is held. The other lists go
+ * row by row, see _ui_rowRepeat().
  */
 #define LIST_JUMP       15
 #define LIST_REPEAT_MS  400
@@ -6796,6 +6959,11 @@ static uint16_t _ui_listCount(uint8_t screen)
             break;
         }
 #endif
+#ifdef UI_OWN_BANKS
+        case MENU_BANK_CHANNELS:
+            n = ui_bnk.chk_n;
+            break;
+#endif
         default:
             break;
     }
@@ -6804,7 +6972,7 @@ static uint16_t _ui_listCount(uint8_t screen)
 
 static bool _ui_listScreen(uint8_t screen)
 {
-    return screen == MENU_CHANNEL || screen == MENU_BANK ||
+    return screen == MENU_CHANNEL || screen == MENU_BANK_CHANNELS ||
            screen == MENU_CONTACTS;
 }
 
@@ -6827,7 +6995,14 @@ static void _ui_listJump(int dir)
     }
 #endif
     uint16_t n = _ui_listCount(state.ui_screen);
-    int v = (int)ui_state.menu_selected + dir * LIST_JUMP;
+    uint16_t *row = &ui_state.menu_selected;
+    int v;
+
+#ifdef UI_OWN_BANKS
+    if (state.ui_screen == MENU_BANK_CHANNELS)
+        row = &ui_bnk.chk_pos;
+#endif
+    v = (int)*row + dir * LIST_JUMP;
 
     if (n == 0)
         return;
@@ -6835,7 +7010,7 @@ static void _ui_listJump(int dir)
         v = 0;
     if (v > (int)n - 1)
         v = (int)n - 1;
-    ui_state.menu_selected = (uint16_t)v;
+    *row = (uint16_t)v;
 }
 
 /* Long Up/Down in a list: first jump, then repeated from the tick. */
@@ -6936,17 +7111,18 @@ static bool _ui_memLoadable(int32_t idx)
 {
     channel_t ch;
     int32_t at = idx;
+    uint16_t sel;
 
     if (idx < 0 || idx >= MEM_CHANNELS)
         return false;
-    if (state.bank_enabled)
+    if (_ui_focusBank(&sel))
     {
         bankHdr_t bank = { 0 };
 
-        if (mem_bankHeader(&bank, state.bank) == -1 ||
+        if (mem_bankHeader(&bank, sel) == -1 ||
             idx >= bank.ch_count)
             return false;
-        at = mem_bankChannel(state.bank, (uint16_t)idx);
+        at = mem_bankChannel(sel, (uint16_t)idx);
         if (at < 0)
             return false;
     }
@@ -7281,6 +7457,18 @@ static void _ui_keyActionRun(keyAction_t act, bool *sync_rtx)
 #else
             return;
 #endif
+        case KEY_ACT_FLASHLIGHT:
+        {
+            static bool lamp;       /* off when the radio starts */
+
+            lamp = !lamp;
+            if (lamp)
+                platform_ledOn(WHITE);
+            else
+                platform_ledOff(WHITE);
+            sniprintf(t, sizeof(t), "Flashlight %s", _ui_onOff(lamp));
+            break;
+        }
         default:
             return;
     }
@@ -7383,9 +7571,11 @@ static void _ui_keysListEvent(kbd_msg_t msg)
 static void _ui_keyEditEvent(kbd_msg_t msg)
 {
     if (msg.keys & (KEY_UP | KNOB_LEFT))
-        key_act_pick = key_action_step(key_act_pick, -1);
+        key_act_pick = (keyAction_t)_ui_rowStep(key_act_pick,
+                                                KEY_ACT_COUNT, -1);
     else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
-        key_act_pick = key_action_step(key_act_pick, 1);
+        key_act_pick = (keyAction_t)_ui_rowStep(key_act_pick,
+                                                KEY_ACT_COUNT, 1);
     else if (msg.keys & KEY_ENTER)
     {
         key_action_set(&state.settings, ui_state.key_digit, key_act_pick);
@@ -7413,6 +7603,7 @@ void ui_updateFSM(bool *sync_rtx)
 
         m.value = evQueue[evQueue_rdPos].payload;
         back = (m.keys & KEY_ESC) != 0;
+        key_now = m;
         /* A key let go ends the repeat of a long Up/Down. */
         if (list_rep_key != 0 && !(m.keys & list_rep_key))
             list_rep_key = 0;
@@ -7420,6 +7611,8 @@ void ui_updateFSM(bool *sync_rtx)
         if (key_rep_keys != 0 && m.value != key_rep_msg)
             key_rep_keys = 0;
     }
+    else
+        key_now.value = 0;
     _ui_updateFSMEvent(sync_rtx);
     _ui_menuTransition(old, old_sel, back);
 }
@@ -8117,6 +8310,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     _ui_listDigit(input_getPressedNumber(msg));
                     break;
                 }
+                if (state.ui_screen == MENU_BANK)
+                    (void) _ui_rowRepeat();
                 if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
                     // Using 1 as parameter disables menu wrap around
                     _ui_menuUp(1);
@@ -8155,24 +8350,32 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     if(state.ui_screen == MENU_BANK)
                     {
                         bankHdr_t newbank;
-                        int result = 0;
-                        // If "All channels" is selected, load default bank
-                        if(ui_state.menu_selected == 0)
-                            state.bank_enabled = false;
-                        else
+                        uint16_t row = ui_state.menu_selected;
+
+                        // Row 0 is "All channels", then the banks
+                        if(row == 0 ||
+                           mem_bankHeader(&newbank, row - 1) != -1)
                         {
-                            state.bank_enabled = true;
-                            result = mem_bankHeader(&newbank, ui_state.menu_selected - 1);
-                        }
-                        if(result != -1)
-                        {
-                            state.bank = ui_state.menu_selected - 1;
+                            uint16_t was;
+                            bool had = _ui_focusBank(&was);
+
+                            // The VFO being edited only
+                            _ui_setFocusBank(row != 0,
+                                             (row != 0) ? row - 1 : 0);
                             // If we were in VFO mode, save focus VFO
                             if(ui_state.last_main_state == MAIN_VFO)
                                 _ui_snapshotFocusToVfo();
                             // Load bank first channel, or the first there is
-                            if (_ui_fsm_loadChannel(0, sync_rtx) == -1)
-                                _ui_loadNearestChannel(0, sync_rtx);
+                            if ((_ui_memLoadable(0)
+                                     ? _ui_fsm_loadChannel(0, sync_rtx)
+                                     : _ui_loadNearestChannel(0, sync_rtx))
+                                == -1)
+                            {
+                                // Nothing in it: the VFO keeps its bank
+                                _ui_setFocusBank(had, was);
+                                _ui_notice("No channel in bank");
+                                break;
+                            }
                             // Switch to MEM screen
                             state.ui_screen = MAIN_MEM;
                         }
@@ -8187,7 +8390,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         {
                             if (ui_state.last_main_state == MAIN_VFO)
                                 _ui_snapshotFocusToVfo();
-                            if (_ui_fsm_loadChannel(ui_state.menu_selected,
+                            if (_ui_loadListChannel(ui_state.menu_selected,
                                                     sync_rtx) != -1)
                             {
                                 state.ui_screen  = MAIN_MEM;
@@ -8216,7 +8419,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     f1Handled = true;
                     if (ui_state.last_main_state == MAIN_VFO)
                         _ui_snapshotFocusToVfo();
-                    if (_ui_fsm_loadChannel(ui_state.menu_selected,
+                    if (_ui_loadListChannel(ui_state.menu_selected,
                                             sync_rtx) != -1)
                     {
                         state.ui_screen  = MAIN_MEM;
@@ -10618,6 +10821,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 #ifdef CONFIG_MESSAGES
             // Messages inbox list, detail view and compose form
             case MESSAGES_LIST:
+                (void) _ui_rowRepeat();
                 _ui_fsmMessagesList(&ui_state, msg);
                 break;
             case MESSAGES_DETAIL:
@@ -10730,7 +10934,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
         {
             if (state.ui_screen != key_rep_screen)
                 key_rep_keys = 0;
-            else if ((now - key_rep_tick) >= KEY_REPEAT_MS &&
+            else if ((now - key_rep_tick) >= key_rep_ms &&
                      evQueue_wrPos == evQueue_rdPos)
             {
                 key_rep_tick = now;

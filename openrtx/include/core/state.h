@@ -47,8 +47,14 @@ typedef struct {
     channel_t dw_channel;       // Dual-watch secondary channel (B)
     bool channel_is_mem;        // state.channel is a loaded memory
     bool dw_is_mem;             // dw_channel is a loaded memory
+    /*
+     * Bank in use, one per VFO: this pair goes with channel, the dw_ pair
+     * with dw_channel. They follow the A/B swap as the memory index does.
+     */
     bool bank_enabled;
     uint16_t bank;
+    bool dw_bank_enabled;
+    uint16_t dw_bank;
     uint8_t rtxStatus;
     bool tone_enabled;
 
