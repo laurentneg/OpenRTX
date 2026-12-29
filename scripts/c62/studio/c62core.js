@@ -75,8 +75,9 @@ const CALLSIGN = SETTINGS + 6;
 const CODEPLUG_SPAN = 0x10000;
 // Channels the VFOs were left on (c62_storage.h; settings.dwMem)
 const UI_INDEX = 298;           // side A, u16
-const UI_BANK_ON = 301;         // the indexes are then ranks in a bank
-const DW_MEM = 106;             // settings_t: side B, bit 7 written
+const UI_BANK_ON = 301;         // side A's index is then a rank in a bank
+const DW_MEM = 106;             // settings_t: side B, bit 7 written,
+                                // bits 1-6 its bank + 1, 0 for none
 const DW_MEM_INDEX = 107;       // u16
 
 // The channels of a Codeplug (cp.ch): used flags, identities, prefixes
@@ -1213,13 +1214,14 @@ class Codeplug {
     }
 
     /* The channels the two VFOs were left on, after a move (old slot ->
-     * new slot). With a bank on, the radio saves ranks: left alone. */
+     * new slot). Each VFO has its own bank: with one, the radio saves a
+     * rank in it, left alone. */
     followVfos(map) {
         const img = this.img;
-        if (img[UI_BANK_ON]) return;
-        const at = [UI_INDEX];
+        const at = img[UI_BANK_ON] ? [] : [UI_INDEX];
         const o = SETTINGS_TAIL - SETTINGS_PREFIX;
-        if (img.length >= o + DW_MEM_INDEX + 2 && (img[o + DW_MEM] & 0x80))
+        if (img.length >= o + DW_MEM_INDEX + 2 &&
+            (img[o + DW_MEM] & 0xFE) === 0x80)
             at.push(o + DW_MEM_INDEX);
         for (const k of at) {
             const to = map.get(u16(img, k));
