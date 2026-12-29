@@ -651,6 +651,14 @@ void rtx_task()
         freshN = 0;
         freshSkip = true;
         freshSince = getTick();
+        /*
+         * A new channel (dual watch, a memory, a VFO) starts the filter
+         * from its own level: the next reading kept a quarter of the
+         * other channel's level, and a strong DMR or digital
+         * signal there opened the FM squelch here.
+         */
+        if (newChannel)
+            reinitFilter = true;
     }
     if (rtxStatus.opStatus == RX) {
         if (!reconfigure) {
