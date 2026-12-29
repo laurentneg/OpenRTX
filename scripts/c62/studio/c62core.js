@@ -126,13 +126,32 @@ const TONES = [
     173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5,
     206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
 ];
+// DCS codes in the order the radio numbers them (core/fm_tone.c)
+const DCS_CODES = [
+    "023", "025", "026", "031", "032", "036", "043", "047", "051", "053",
+    "054", "065", "071", "072", "073", "074", "114", "115", "116", "122",
+    "125", "131", "132", "134", "143", "145", "152", "155", "156", "162",
+    "165", "172", "174", "205", "212", "223", "225", "226", "243", "244",
+    "245", "246", "251", "252", "255", "261", "263", "265", "266", "271",
+    "274", "306", "311", "315", "325", "331", "332", "343", "346", "351",
+    "356", "364", "365", "371", "411", "412", "413", "423", "431", "432",
+    "445", "446", "452", "454", "455", "462", "464", "465", "466", "503",
+    "506", "516", "523", "526", "532", "546", "565", "606", "612", "624",
+    "627", "631", "632", "654", "662", "664", "703", "712", "723", "731",
+    "732", "734", "743", "754",
+];
+// Bytes of the channel: CTCSS RX and TX, DCS RX and TX (bit 7: inverted),
+// then a mark with one bit per side
+const TONE_CTCSS = 89, TONE_DCS = 91, TONE_FLAGS = 93;
+const DCS_MARK = 0xB4, DCS_MARK_MASK = 0xFC;
 const TIMERS = ["Off", "5 s", "10 s", "15 s", "20 s", "25 s", "30 s",
                 "1 min", "2 min", "3 min", "4 min", "5 min", "15 min",
                 "30 min", "45 min", "1 h"];
 const CSV_COLUMNS = ["Location", "Name", "Frequency", "Duplex", "Offset",
                      "Tone", "rToneFreq", "cToneFreq", "Mode", "Power",
                      "OpenMode", "Can", "Module", "Identity", "Skip",
-                     "Banks", "Bandwidth", "Roaming", "Gssi"];
+                     "Banks", "Bandwidth", "Roaming", "Gssi", "DtcsCode",
+                     "DtcsPolarity", "RxDtcsCode", "CrossMode"];
 // FM bandwidth values of a channel; 3 is read as 25 kHz, as the radio does
 const BW_NARROW = 0, BW_WIDE = 1, BW_625 = 2;
 
@@ -1100,7 +1119,13 @@ class Codeplug {
         const flags = ch[b + 1];
         const rx = u32(ch, b + 6), tx = u32(ch, b + 10);
         const mode = OPEN_NAME[ch[b]] || "FM";
-        const t = (v) => ((v & 1) && (v >> 1) < TONES.length) ? (v >> 1) : -1;
+        // CTCSS: index in TONES or -1; DCS: "023N", "023I" or ""
+        const t = (tx) => {
+            const v = mode === "FM" ? toneGet(ch, b, tx) : null;
+            return {ctcss: v && v.hz ? TONES.indexOf(v.hz) : -1,
+                    dcs: v && v.code ? v.code + (v.inv ? "I" : "N") : ""};
+        };
+        const rxT = t(false), txT = t(true);
         const mod = (flags >> 3) & 0x1F;
         return {
             index: i,
@@ -1109,8 +1134,8 @@ class Codeplug {
             mode: mode,
             bw: (flags & 3) === 3 ? BW_WIDE : flags & 3,
             power: u32(ch, b + 2),
-            rxTone: mode === "FM" ? t(ch[b + 89]) : -1,
-            txTone: mode === "FM" ? t(ch[b + 90]) : -1,
+            rxTone: rxT.ctcss, txTone: txT.ctcss,
+            rxDcs: rxT.dcs, txDcs: txT.dcs,
             can: ch[b + 89] & 0x0F,
             module: (mod >= 1 && mod <= 26) ? String.fromCharCode(64 + mod)
                 : "",
@@ -1277,17 +1302,16 @@ class Codeplug {
     setMode(i, mode) {
         const ch = this.ch, b = chOff(i);
         if (ch[b] === OPEN_MODES[mode]) return;
+        const fromM17 = ch[b] === OPEN_MODES.M17;
         ch[b] = OPEN_MODES[mode];
         chanDstFollow(ch, i);
         // The byte shared by tones and the CAN: no stale tone or CAN
         if (mode === "M17") {
             const can = ch[b + 89] & 0x0F;
-            ch[b + 89] = 0;
-            ch[b + 90] = 0;
+            ch.fill(0, b + TONE_CTCSS, b + TONE_FLAGS + 1);
             this.setCan(i, can);
-        } else if (mode !== "FM") {
-            ch[b + 89] = 0;
-            ch[b + 90] = 0;
+        } else if (mode !== "FM" || fromM17) {
+            ch.fill(0, b + TONE_CTCSS, b + TONE_FLAGS + 1);
         }
         // P25 keeps its NAC where NXDN keeps its source ID: a channel
         // that becomes P25 starts on the default (0: any NAC, sends
@@ -1304,9 +1328,20 @@ class Codeplug {
 
     setPower(i, mw) { put32(this.ch, chOff(i) + 2, mw); }
 
+    /* CTCSS by its index in TONES, -1 for no tone at all */
     setTone(i, which, idx) {
-        const o = chOff(i) + (which === "rx" ? 89 : 90);
-        this.ch[o] = idx < 0 ? 0 : ((idx << 1) | 1);
+        toneSet(this.ch, chOff(i), which === "tx",
+                idx < 0 ? null : {hz: TONES[idx]});
+    }
+
+    /* DCS as "023N" or "023I" (inverted), "" for no tone at all */
+    setDcs(i, which, text) {
+        const code = text.slice(0, 3);
+        if (text && (!DCS_CODES.includes(code) ||
+                     !["N", "I"].includes(text.slice(3))))
+            throw new Error("code DCS inconnu : " + text);
+        toneSet(this.ch, chOff(i), which === "tx",
+                text ? {code: code, inv: text[3] === "I"} : null);
     }
 
     setCan(i, can) {
@@ -1427,17 +1462,14 @@ class Codeplug {
     csvRow(i) {
         const c = this.channel(i);
         if (!c) return null;
-        const hz = (v) => v <= 0 ? "" :
-            String(Number(v.toFixed(1)));
         let duplex = "", offset = 0;
         if (c.rx && c.tx && c.tx !== c.rx) {
             duplex = c.tx > c.rx ? "+" : "-";
             offset = Math.abs(c.tx - c.rx) / 1e6;
         }
-        let tone = "";
-        if (c.mode === "FM" && c.txTone >= 0 && c.rxTone >= 0) tone = "TSQL";
-        else if (c.mode === "FM" && c.txTone >= 0) tone = "Tone";
-        else if (c.mode === "FM" && c.rxTone >= 0) tone = "RX";
+        const fm = c.mode === "FM", b = chOff(i);
+        const tones = toneColumns(fm ? toneGet(this.ch, b, true) : null,
+                                  fm ? toneGet(this.ch, b, false) : null);
         const chirp = c.mode === "FM" ? (c.bw === BW_WIDE ? "FM" : "NFM")
             : CHIRP_MODE[c.mode];
         return {
@@ -1446,9 +1478,7 @@ class Codeplug {
             Frequency: (c.rx / 1e6).toFixed(6),
             Duplex: duplex,
             Offset: offset.toFixed(6),
-            Tone: tone,
-            rToneFreq: hz(c.txTone >= 0 ? TONES[c.txTone] : 0),
-            cToneFreq: hz(c.rxTone >= 0 ? TONES[c.rxTone] : 0),
+            ...tones,
             Mode: chirp,
             Power: (c.power / 1000).toFixed(3),
             OpenMode: c.mode,
@@ -1562,6 +1592,92 @@ function toneIndex(hz) {
     return best;
 }
 
+/* Tone of one side of an FM channel: null, {hz} or {code, inv}, as
+ * core/fm_tone.c reads it. */
+function toneGet(buf, b, tx) {
+    const side = tx ? 1 : 0, ctcss = buf[b + TONE_CTCSS + side];
+    if (ctcss & 1)
+        return (ctcss >> 1) < TONES.length ? {hz: TONES[ctcss >> 1]} : null;
+    const flags = buf[b + TONE_FLAGS], dcs = buf[b + TONE_DCS + side];
+    if ((flags & DCS_MARK_MASK) !== DCS_MARK || !(flags & (1 << side)) ||
+        (dcs & 0x7F) >= DCS_CODES.length)
+        return null;
+    return {code: DCS_CODES[dcs & 0x7F], inv: (dcs & 0x80) !== 0};
+}
+
+/* One side, as fm_tone_set(); the other side is not changed. */
+function toneSet(buf, b, tx, tone) {
+    const side = tx ? 1 : 0, o = b + TONE_CTCSS + side;
+    if (tone && tone.hz) buf[o] = (toneIndex(tone.hz) << 1) | 1;
+    else buf[o] &= 0xFE;
+    const dcs = tone && tone.code;
+    if ((buf[b + TONE_FLAGS] & DCS_MARK_MASK) !== DCS_MARK) {
+        if (!dcs) return;
+        buf[b + TONE_DCS] = 0;
+        buf[b + TONE_DCS + 1] = 0;
+        buf[b + TONE_FLAGS] = DCS_MARK;
+    }
+    if (!dcs) {
+        buf[b + TONE_FLAGS] &= ~(1 << side) & 0xFF;
+        return;
+    }
+    buf[b + TONE_DCS + side] = DCS_CODES.indexOf(tone.code) |
+        (tone.inv ? 0x80 : 0);
+    buf[b + TONE_FLAGS] |= 1 << side;
+}
+
+/* c62_chirp.tone_columns */
+function toneColumns(tx, rx) {
+    const kind = (t) => !t ? "" : t.hz ? "Tone" : "DTCS";
+    const hz = (t) => t && t.hz ? String(Number(t.hz.toFixed(1))) : "";
+    const code = (t) => t && t.code ? t.code : "";
+    const pol = (t) => t && t.inv ? "R" : "N";
+    const k = kind(tx) + "->" + kind(rx);
+    let tone = {"->": "", "Tone->Tone": "TSQL", "Tone->": "Tone",
+                "->Tone": "RX"}[k];
+    if (k === "DTCS->DTCS" && tx.code === rx.code) tone = "DTCS";
+    if (tone === undefined) tone = "Cross";
+    return {
+        Tone: tone,
+        rToneFreq: hz(tx), cToneFreq: hz(rx),
+        DtcsCode: code(tx),
+        DtcsPolarity: k.includes("DTCS") ? pol(tx) + pol(rx) : "",
+        RxDtcsCode: code(rx),
+        CrossMode: tone === "Cross" ? k : "",
+    };
+}
+
+/* c62_chirp.row_tones: [TX, RX] */
+function rowTones(row) {
+    const text = (k) => String(row[k] || "").trim();
+    const mode = text("Tone");
+    let kinds = {Tone: ["Tone", ""], TSQL: ["Tone", "Tone"],
+                 RX: ["", "Tone"], DTCS: ["DTCS", "DTCS"]}[mode] || ["", ""];
+    if (mode === "Cross") {
+        kinds = text("CrossMode").split("->");
+        if (kinds.length !== 2 ||
+            kinds.some((k) => !["", "Tone", "DTCS"].includes(k)))
+            throw new Error("CrossMode inconnu : " + text("CrossMode"));
+    }
+    const pol = (text("DtcsPolarity").toUpperCase() + "NN").slice(0, 2);
+    const one = (kind, hzKey, code, p) => {
+        if (kind === "Tone") {
+            const hz = parseFloat(text(hzKey) || "0");
+            return hz > 0 ? {hz: TONES[toneIndex(hz)]} : null;
+        }
+        if (kind !== "DTCS") return null;
+        code = code.padStart(3, "0");
+        if (!DCS_CODES.includes(code))
+            throw new Error("code DCS inconnu : " + code);
+        return {code: code, inv: p === "R" || p === "I"};
+    };
+    // CHIRP's DTCS has one code for both sides
+    const rxCode = mode === "DTCS" ? text("DtcsCode")
+        : text("RxDtcsCode") || text("DtcsCode");
+    return [one(kinds[0], "rToneFreq", text("DtcsCode"), pol[0]),
+            one(kinds[1], "cToneFreq", rxCode, pol[1])];
+}
+
 function mhz(text) {
     text = String(text || "").trim();
     if (!text) return 0;
@@ -1606,13 +1722,13 @@ function applyRow(img, row) {
     put32(img, b + 10, tx);
     putCstr(img, b + 16, 32, radioText(row.Name || "").slice(0, 16));
     if (mode === OPEN_MODES.FM) {
-        const tone = String(row.Tone || "").trim();
-        const txHz = row.rToneFreq ? parseFloat(row.rToneFreq) : 0;
-        const rxHz = row.cToneFreq ? parseFloat(row.cToneFreq) : 0;
-        const txEn = (tone === "Tone" || tone === "TSQL") && txHz > 0;
-        const rxEn = (tone === "TSQL" || tone === "RX") && rxHz > 0;
-        img[b + 89] = (toneIndex(rxHz) << 1) | (rxEn ? 1 : 0);
-        img[b + 90] = (toneIndex(txHz) << 1) | (txEn ? 1 : 0);
+        const [txTone, rxTone] = rowTones(row);
+        // Off: the CTCSS of the row is kept for when it is turned on
+        const kept = (k) => toneIndex(parseFloat(row[k] || "0")) << 1;
+        img[b + TONE_CTCSS] = kept("cToneFreq");
+        img[b + TONE_CTCSS + 1] = kept("rToneFreq");
+        toneSet(img, b, true, txTone);
+        toneSet(img, b, false, rxTone);
     } else if (mode === OPEN_MODES.M17) {
         let can = parseInt(row.Can || "0", 10);
         if (isNaN(can)) can = 0;
@@ -2302,7 +2418,7 @@ const api = {
     CH_DV, CH_DV_SIZE, CH_AREA_OFF, CH_AREA_SIZE, SL_AREA, chOff, dvOff,
     idOff, readChanArea, bankHas, isSkip, DB_IMAGE_MAX, ID_OFF, SL_OFF,
     SLOTS_OFF, ID_TABLE, ID_MAX, BANK_MAX,
-    TETRA_LIST_MAX, CODEPLUG_SPAN, VERSION_SIZES, TONES, TIMERS, MODE_LIST,
+    TETRA_LIST_MAX, CODEPLUG_SPAN, VERSION_SIZES, TONES, DCS_CODES, TIMERS, MODE_LIST,
     MODE_LABEL, OPEN_MODES, CSV_COLUMNS, TABLES,
     crcCcitt, frame, Field, radioFields, digitalFields, channelFields,
     dmrFlagsGet, dmrFlagsSet, gssiGet, gssiSet, roamGet, bankOff,

@@ -329,5 +329,56 @@ class ChirpTest(unittest.TestCase):
         self.assertFalse(cc.is_skip(got, 400))
 
 
+class ToneTest(unittest.TestCase):
+    """CTCSS and DCS of an FM channel (core/fm_tone.c)."""
+
+    SIDES = (None, ("Tone", 88.5), ("Tone", 254.1), ("DTCS", "023", "N"),
+             ("DTCS", "023", "R"), ("DTCS", "754", "N"))
+
+    def test_firmware_table(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "openrtx", "src", "core", "fm_tone.c")
+        with open(path) as f:
+            text = f.read().split("DCS_CODE_NUM] =")[1].split("};")[0]
+        self.assertEqual([c[1:] for c in
+                          text.replace("{", "").replace(",", " ").split()],
+                         cc.DCS_CODES)
+
+    def test_csv_round_trip(self):
+        for tx in self.SIDES:
+            for rx in self.SIDES:
+                row = {"Location": "7", "Frequency": "145.5", "Mode": "FM"}
+                row.update(cc.tone_columns(tx, rx))
+                img = cc.work_image(cc.blank_image())
+                index = 6
+                cc.apply_row(img, row)
+                base = cc.ch_off(index)
+                self.assertEqual(cc.tone_get(img, base, True), tx)
+                self.assertEqual(cc.tone_get(img, base, False), rx)
+                out = cc.channel_row(img, index)
+                self.assertEqual({k: out[k] for k in cc.tone_columns(tx, rx)},
+                                 cc.tone_columns(tx, rx))
+
+    def test_bytes(self):
+        img = cc.work_image(cc.blank_image())
+        base = cc.ch_off(0)
+        cc.tone_set(img, base, True, ("DTCS", "025", "R"))
+        # Older firmware: no CTCSS there, so no tone
+        self.assertEqual(bytes(img[base + 89:base + 94]).hex(), "00000081b6")
+        cc.tone_set(img, base, True, None)
+        self.assertEqual(bytes(img[base + 89:base + 94]).hex(), "00000081b4")
+
+    def test_old_bytes_are_no_dcs(self):
+        img = cc.work_image(cc.blank_image())
+        base = cc.ch_off(0)
+        img[base + 89:base + 94] = bytes.fromhex("2424000f00")
+        self.assertIsNone(cc.tone_get(img, base, True))
+        self.assertIsNone(cc.tone_get(img, base, False))
+
+    def test_unknown_code(self):
+        with self.assertRaises(ValueError):
+            cc.row_tones({"Tone": "DTCS", "DtcsCode": "024"})
+
+
 if __name__ == "__main__":
     unittest.main()

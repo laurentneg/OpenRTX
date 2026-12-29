@@ -513,12 +513,34 @@ function welcome() {
 
 // ------------------------------------------------------------ channels
 
-function toneSelect(value, onchange) {
-    const s = h("select", {onchange: (e) => onchange(Number(e.target.value))},
-                h("option", {value: -1}, "—"),
-                C.TONES.map((t, k) => h("option", {value: k}, t.toFixed(1))));
-    s.value = value;
-    return s;
+/* The kind of tone, then its value, for one side of an FM channel */
+function toneSelect(c, which) {
+    const i = c.index;
+    const ctcss = which === "tx" ? c.txTone : c.rxTone;
+    const dcs = which === "tx" ? c.txDcs : c.rxDcs;
+    const changed = () => { touch(); refreshRow(i); };
+    const kind = h("select", {title: which.toUpperCase() + " : type",
+        onchange: (e) => {
+            const v = e.target.value;
+            if (v === "CTCSS") cp.setTone(i, which, C.TONES.indexOf(88.5));
+            else cp.setDcs(i, which, v && (dcs.slice(0, 3) || "023") + v);
+            changed();
+        }},
+        [["", "—"], ["CTCSS", "CTCSS"], ["N", "DCS N"], ["I", "DCS I"]].map(
+            ([v, t]) => h("option", {value: v}, t)));
+    kind.value = ctcss >= 0 ? "CTCSS" : dcs.slice(3);
+    if (!kind.value) return kind;
+    const value = h("select", {title: which.toUpperCase() + " : valeur",
+        onchange: (e) => {
+            if (ctcss >= 0) cp.setTone(i, which, Number(e.target.value));
+            else cp.setDcs(i, which, e.target.value + dcs.slice(3));
+            changed();
+        }},
+        ctcss >= 0
+            ? C.TONES.map((t, k) => h("option", {value: k}, t.toFixed(1)))
+            : C.DCS_CODES.map((t) => h("option", {value: t}, t)));
+    value.value = ctcss >= 0 ? String(ctcss) : dcs.slice(0, 3);
+    return [kind, value];
 }
 
 function modeSelect(value, onchange) {
@@ -661,12 +683,8 @@ function channelRow(i) {
                 if (!(w >= 0 && w <= 5)) throw new Error("puissance 0-5 W");
                 cp.setPower(i, Math.round(w * 1000));
             })}), " W"),
-        h("td", {}, fm ? toneSelect(c.txTone, (k) => {
-            cp.setTone(i, "tx", k); touch(); refreshRow(i);
-        }) : ""),
-        h("td", {}, fm ? toneSelect(c.rxTone, (k) => {
-            cp.setTone(i, "rx", k); touch(); refreshRow(i);
-        }) : ""),
+        h("td", {}, fm ? toneSelect(c, "rx") : ""),
+        h("td", {}, fm ? toneSelect(c, "tx") : ""),
         h("td", {}, (() => {
             const s = h("select", {onchange: upd((e) =>
                 cp.setIdentity(i, Number(e.target.value)))},
@@ -946,8 +964,8 @@ function channelsPage() {
           "+ Nouveau au n°…"));
     const table = h("table", {},
         h("thead", {}, h("tr", {}, ["#", "Nom", "RX (MHz)", "Duplex",
-            "Décalage / TX", "Mode", "Largeur", "Puissance", "CTCSS TX",
-            "CTCSS RX", "Identité", "Skip", "Banques"].map((t) =>
+            "Décalage / TX", "Mode", "Largeur", "Puissance", "Tone RX",
+            "Tone TX", "Identité", "Skip", "Banques"].map((t) =>
                 h("th", {}, t)))));
     const body = h("tbody", {});
     for (let i = 0; i < C.CH_MAX; i++)

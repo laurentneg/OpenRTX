@@ -124,6 +124,40 @@ c = cp.channel(61);
 ok(c.txTone === 8 && c.rxTone === 8 && c.bw === 0, "FM tones");
 ok(c.identity === 2 && c.skip === "S" && c.banks === "Relais;Local",
    "identity, skip, banks");
+{
+    const t = C.Codeplug.blank();
+    const p = C.chOff(0);
+    const hex = () => Buffer.from(t.ch.slice(p + 89, p + 94)).toString("hex");
+    t.create(0, 145500000);
+    t.setDcs(0, "tx", "025I");
+    ok(hex() === "00000081b6" && t.channel(0).txDcs === "025I" &&
+       t.channel(0).txTone === -1 && t.channel(0).rxDcs === "",
+       "DCS on TX: the bytes of core/fm_tone.c");
+    t.setTone(0, "rx", 8);
+    let r = t.csvRow(0);
+    ok(r.Tone === "Cross" && r.CrossMode === "DTCS->Tone" &&
+       r.DtcsCode === "025" && r.DtcsPolarity === "RN" &&
+       r.cToneFreq === "88.5", "DCS on TX, CTCSS on RX in the CSV");
+    t.setDcs(0, "rx", "025N");
+    r = t.csvRow(0);
+    ok(r.Tone === "DTCS" && r.CrossMode === "" && r.DtcsPolarity === "RN",
+       "DCS on both sides in the CSV");
+    let bad = false;
+    try { t.setDcs(0, "rx", "024N"); } catch (e) { bad = true; }
+    ok(bad && t.channel(0).rxDcs === "025N", "unknown DCS code refused");
+    t.setTone(0, "tx", 8);
+    ok(t.channel(0).txTone === 8 && t.channel(0).txDcs === "",
+       "CTCSS takes the place of DCS");
+    t.setTone(0, "tx", -1);
+    ok(t.channel(0).txTone === -1 && t.channel(0).txDcs === "", "no tone");
+    t.setMode(0, "M17");
+    t.setMode(0, "FM");
+    ok(t.channel(0).rxDcs === "" && hex() === "0000000000",
+       "M17 and back: no stale DCS");
+    t.ch.set([0x24, 0x24, 0x00, 0x0f, 0x00], p + 89);
+    ok(t.channel(0).rxDcs === "" && t.channel(0).txDcs === "",
+       "bytes of older firmware are no DCS");
+}
 cp.setBandwidth(61, 2);
 cp.setPower(61, 500);
 

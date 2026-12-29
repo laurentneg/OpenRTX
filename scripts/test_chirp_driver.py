@@ -63,6 +63,9 @@ def fake_chirp():
             self.rtone = 88.5
             self.ctone = 88.5
             self.cross_mode = "Tone->Tone"
+            self.dtcs = 23
+            self.rx_dtcs = 23
+            self.dtcs_polarity = "NN"
             self.extra = None
 
     class PowerLevel:
@@ -769,6 +772,37 @@ class DriverTest(unittest.TestCase):
         # Area sequences go up on each upload
         seqs = c62.read_chan_area(third._seal_part())[1]
         self.assertTrue(all(q >= 2 for q in seqs))
+
+    def test_dcs(self):
+        """CHIRP's tone fields to the radio's bytes and back."""
+        r = radio_from(bytes(synthetic_part()))
+        n = 1 + next(i for i in range(c62.CH_COUNT)
+                     if r._img[c62.used_off(i)] and
+                     r._img[c62.ch_off(i)] == c62.OP_FM)
+        base = c62.ch_off(n - 1)
+        cases = (("DTCS", "", 31, 23, "NR", ("031", "N"), ("031", "R")),
+                 ("Cross", "DTCS->DTCS", 31, 754, "RN", ("031", "R"),
+                  ("754", "N")),
+                 ("Cross", "->DTCS", 23, 47, "NN", None, ("047", "N")),
+                 ("Cross", "DTCS->", 47, 23, "NN", ("047", "N"), None))
+        for tmode, cross, code, rx, pol, want_tx, want_rx in cases:
+            mem = r.get_memory(n)
+            mem.tmode, mem.cross_mode = tmode, cross
+            mem.dtcs, mem.rx_dtcs, mem.dtcs_polarity = code, rx, pol
+            r.set_memory(mem)
+            for tx, want in ((True, want_tx), (False, want_rx)):
+                self.assertEqual(c62.tone_get(r._img, base, tx),
+                                 want and ("DTCS",) + want)
+            back = r.get_memory(n)
+            self.assertEqual(back.tmode, tmode)
+            before = state(r)
+            r.set_memory(back)
+            self.assertEqual(state(r), before)
+        mem = r.get_memory(n)
+        mem.tmode = "TSQL"
+        r.set_memory(mem)
+        self.assertEqual(c62.tone_get(r._img, base, True)[0], "Tone")
+        self.assertEqual(c62.tone_get(r._img, base, False)[0], "Tone")
 
     def test_junk_bytes_kept(self):
         """Bytes no mode or setting uses as they are: still written back

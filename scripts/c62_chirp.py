@@ -132,10 +132,33 @@ TONES = [
     206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
 ]
 
+# DCS codes in the order the radio numbers them (core/fm_tone.c)
+DCS_CODES = [
+    "023", "025", "026", "031", "032", "036", "043", "047", "051", "053",
+    "054", "065", "071", "072", "073", "074", "114", "115", "116", "122",
+    "125", "131", "132", "134", "143", "145", "152", "155", "156", "162",
+    "165", "172", "174", "205", "212", "223", "225", "226", "243", "244",
+    "245", "246", "251", "252", "255", "261", "263", "265", "266", "271",
+    "274", "306", "311", "315", "325", "331", "332", "343", "346", "351",
+    "356", "364", "365", "371", "411", "412", "413", "423", "431", "432",
+    "445", "446", "452", "454", "455", "462", "464", "465", "466", "503",
+    "506", "516", "523", "526", "532", "546", "565", "606", "612", "624",
+    "627", "631", "632", "654", "662", "664", "703", "712", "723", "731",
+    "732", "734", "743", "754",
+]
+# Bytes of the channel: CTCSS RX and TX, DCS RX and TX (bit 7: inverted),
+# then a mark with one bit per side
+TONE_CTCSS = 89
+TONE_DCS = 91
+TONE_FLAGS = 93
+DCS_MARK = 0xB4
+DCS_MARK_MASK = 0xFC
+
 COLUMNS = [
     "Location", "Name", "Frequency", "Duplex", "Offset", "Tone",
     "rToneFreq", "cToneFreq", "Mode", "Power", "OpenMode", "Can",
     "Module", "Identity", "Skip", "Banks", "Bandwidth", "Roaming", "Gssi",
+    "DtcsCode", "DtcsPolarity", "RxDtcsCode", "CrossMode",
 ]
 
 
@@ -561,6 +584,110 @@ def tone_index(hz):
     return best
 
 
+def tone_get(buf, base, tx):
+    """
+    Tone of one side of an FM channel: None, ("Tone", hz) or
+    ("DTCS", "023", "N" or "R"), as core/fm_tone.c reads it.
+    """
+    side = 1 if tx else 0
+    ctcss = buf[base + TONE_CTCSS + side]
+    # A tone index past the table is no tone
+    if ctcss & 1:
+        return (("Tone", TONES[ctcss >> 1]) if (ctcss >> 1) < len(TONES)
+                else None)
+    flags = buf[base + TONE_FLAGS]
+    dcs = buf[base + TONE_DCS + side]
+    if flags & DCS_MARK_MASK != DCS_MARK or not flags & (1 << side) or \
+            (dcs & 0x7F) >= len(DCS_CODES):
+        return None
+    return ("DTCS", DCS_CODES[dcs & 0x7F], "R" if dcs & 0x80 else "N")
+
+
+def tone_set(buf, base, tx, tone):
+    """Set one side, as fm_tone_set(); the other side is not changed."""
+    side = 1 if tx else 0
+    if tone is not None and tone[0] == "Tone":
+        buf[base + TONE_CTCSS + side] = (tone_index(tone[1]) << 1) | 1
+    else:
+        buf[base + TONE_CTCSS + side] &= 0xFE
+    dcs = tone is not None and tone[0] == "DTCS"
+    if buf[base + TONE_FLAGS] & DCS_MARK_MASK != DCS_MARK:
+        if not dcs:
+            return
+        buf[base + TONE_DCS:base + TONE_FLAGS + 1] = bytes([0, 0, DCS_MARK])
+    if not dcs:
+        buf[base + TONE_FLAGS] &= ~(1 << side) & 0xFF
+        return
+    buf[base + TONE_DCS + side] = (DCS_CODES.index(tone[1]) |
+                                   (0x80 if tone[2] == "R" else 0))
+    buf[base + TONE_FLAGS] |= 1 << side
+
+
+def tone_columns(tx, rx):
+    """The tone columns of a CSV row, named as CHIRP's own CSV does."""
+    kinds = (tx[0] if tx else "", rx[0] if rx else "")
+    cross = ""
+    if kinds == ("Tone", "Tone"):
+        tone = "TSQL"
+    elif kinds == ("Tone", ""):
+        tone = "Tone"
+    elif kinds == ("", "Tone"):
+        tone = "RX"
+    elif kinds == ("", ""):
+        tone = ""
+    elif kinds == ("DTCS", "DTCS") and tx[1] == rx[1]:
+        tone = "DTCS"
+    else:
+        tone = "Cross"
+        cross = "%s->%s" % kinds
+    return {
+        "Tone": tone,
+        "rToneFreq": hz_text(tx[1]) if kinds[0] == "Tone" else "",
+        "cToneFreq": hz_text(rx[1]) if kinds[1] == "Tone" else "",
+        "DtcsCode": tx[1] if kinds[0] == "DTCS" else "",
+        "DtcsPolarity": ((tx[2] if kinds[0] == "DTCS" else "N") +
+                         (rx[2] if kinds[1] == "DTCS" else "N")
+                         if "DTCS" in kinds else ""),
+        "RxDtcsCode": rx[1] if kinds[1] == "DTCS" else "",
+        "CrossMode": cross,
+    }
+
+
+def row_tones(row):
+    """(TX, RX) tones of a CSV row, as tone_get() gives them."""
+    def text(key):
+        return str(row.get(key) or "").strip()
+
+    mode = text("Tone")
+    if mode == "Cross":
+        kinds = text("CrossMode").split("->")
+        if len(kinds) != 2 or set(kinds) - {"", "Tone", "DTCS"}:
+            raise ValueError("unknown CrossMode: %s" % text("CrossMode"))
+    else:
+        kinds = {"Tone": ("Tone", ""), "TSQL": ("Tone", "Tone"),
+                 "RX": ("", "Tone"), "DTCS": ("DTCS", "DTCS")}.get(
+                     mode, ("", ""))
+    pol = (text("DtcsPolarity").upper() + "NN")[:2]
+
+    def one(kind, hz_key, code, polarity):
+        if kind == "Tone":
+            hz = float(text(hz_key) or 0)
+            return ("Tone", TONES[tone_index(hz)]) if hz > 0 else None
+        if kind == "DTCS":
+            code = code.zfill(3)
+            if code not in DCS_CODES:
+                raise ValueError("unknown DCS code: %s" % code)
+            return ("DTCS", code, "R" if polarity in "RI" else "N")
+        return None
+
+    # CHIRP's DTCS has one code for both sides
+    rx_code = text("RxDtcsCode")
+    if mode == "DTCS" or not rx_code:
+        rx_code = text("DtcsCode")
+    return (one(kinds[0], "rToneFreq", text("DtcsCode"), pol[0]),
+            one(kinds[1], "cToneFreq", rx_code, pol[1]))
+
+
 def mhz(text):
     text = (text or "").strip()
     if not text:
@@ -587,12 +714,6 @@ def channel_row(img, index, ids=None, sl=None):
     rx = struct.unpack_from("<I", img, base + 6)[0]
     tx = struct.unpack_from("<I", img, base + 10)[0]
     name = cstr(bytes(img[base + 16:base + 48]))[:16]
-    fm = img[base + 89:base + 91]
-    rx_tone = (fm[0] >> 1) & 0x7F
-    tx_tone = (fm[1] >> 1) & 0x7F
-    # A tone index past the table is no tone
-    rx_en = fm[0] & 1 and rx_tone < len(TONES)
-    tx_en = fm[1] & 1 and tx_tone < len(TONES)
     can = img[base + 89] & 0x0F
     open_mode = OPEN_NAME.get(mode, "FM")
     if open_mode == "FM":
@@ -604,16 +725,9 @@ def channel_row(img, index, ids=None, sl=None):
     if rx and tx and tx != rx:
         duplex = "+" if tx > rx else "-"
         offset = abs(tx - rx) / 1_000_000
-    if mode == OP_FM and tx_en and rx_en:
-        tone = "TSQL"
-    elif mode == OP_FM and tx_en:
-        tone = "Tone"
-    elif mode == OP_FM and rx_en:
-        tone = "RX"
-    else:
-        tone = ""
-        tx_en = False
-        rx_en = False
+    tones = tone_columns(
+        tone_get(img, base, True) if mode == OP_FM else None,
+        tone_get(img, base, False) if mode == OP_FM else None)
     letter = chr(ord("A") + module - 1) if 1 <= module <= 26 else ""
     return {
         "Location": index + 1,
@@ -621,9 +735,7 @@ def channel_row(img, index, ids=None, sl=None):
         "Frequency": "%.6f" % (rx / 1_000_000),
         "Duplex": duplex,
         "Offset": "%.6f" % offset,
-        "Tone": tone,
-        "rToneFreq": hz_text(TONES[tx_tone] if tx_en else 0),
-        "cToneFreq": hz_text(TONES[rx_tone] if rx_en else 0),
+        **tones,
         "Mode": chirp_mode,
         "Power": "%.3f" % (power / 1000.0),
         "OpenMode": open_mode,
@@ -783,13 +895,13 @@ def apply_row(img, row):
     struct.pack_into("<I", img, base + 10, tx & 0xFFFFFFFF)
     put_cstr(img, base + 16, 32, (row.get("Name") or "")[:16])
     if mode == OP_FM:
-        tone = (row.get("Tone") or "").strip()
-        tx_hz = float(row["rToneFreq"]) if row.get("rToneFreq") else 0
-        rx_hz = float(row["cToneFreq"]) if row.get("cToneFreq") else 0
-        tx_en = tone in ("Tone", "TSQL") and tx_hz > 0
-        rx_en = tone in ("TSQL", "RX") and rx_hz > 0
-        img[base + 89] = (tone_index(rx_hz) << 1) | (1 if rx_en else 0)
-        img[base + 90] = (tone_index(tx_hz) << 1) | (1 if tx_en else 0)
+        tx_tone, rx_tone = row_tones(row)
+        # Off: the CTCSS of the row is kept for when it is turned on
+        for key, off in (("cToneFreq", 0), ("rToneFreq", 1)):
+            hz = float(row[key]) if row.get(key) else 0
+            img[base + TONE_CTCSS + off] = tone_index(hz) << 1
+        tone_set(img, base, True, tx_tone)
+        tone_set(img, base, False, rx_tone)
     elif mode == OP_M17:
         try:
             can = int(row.get("Can") or "0")

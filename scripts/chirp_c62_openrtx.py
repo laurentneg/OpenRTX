@@ -368,9 +368,10 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         rf.has_tuning_step = False
         rf.has_name = True
         rf.has_offset = True
-        rf.has_dtcs = False
-        rf.has_rx_dtcs = False
-        rf.has_dtcs_polarity = False
+        rf.has_dtcs = True
+        rf.has_rx_dtcs = True
+        rf.has_dtcs_polarity = True
+        rf.valid_dtcs_codes = [int(c) for c in c62.DCS_CODES]
         rf.has_ctone = True
         rf.has_cross = True
         rf.has_settings = True
@@ -379,8 +380,10 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         rf.memory_bounds = (1, c62.CH_MAX)
         rf.valid_bands = VALID_BANDS
         rf.valid_modes = list(CHIRP_MODES)
-        rf.valid_tmodes = ["", "Tone", "TSQL", "Cross"]
-        rf.valid_cross_modes = ["Tone->Tone", "Tone->", "->Tone"]
+        rf.valid_tmodes = ["", "Tone", "TSQL", "DTCS", "Cross"]
+        rf.valid_cross_modes = ["Tone->Tone", "Tone->", "->Tone",
+                                "DTCS->", "->DTCS", "Tone->DTCS",
+                                "DTCS->Tone", "DTCS->DTCS"]
         rf.valid_duplexes = ["", "+", "-", "split", "off"]
         rf.valid_power_levels = POWER_LEVELS
         rf.valid_name_length = 16
@@ -496,14 +499,10 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         if c62.cstr(old[16:48])[:16] != c62.cstr(new[16:48]):
             out[16:48] = new[16:48]
         if open_mode == "FM":
-            def tone(v):
-                # The tone when enabled and in the table, else none
-                ok = (v & 1) and (v >> 1) < len(c62.TONES)
-                return (v >> 1) if ok else None
-
-            for b in (89, 90):
-                if tone(old[b]) != tone(new[b]):
-                    out[b] = new[b]
+            for tx in (False, True):
+                tone = c62.tone_get(new, 0, tx)
+                if c62.tone_get(old, 0, tx) != tone:
+                    c62.tone_set(out, 0, tx, tone)
         if open_mode == "M17" and (old[89] & 0x0F) != (new[89] & 0x0F):
             out[89] = new[89]
         self._img[base:base + c62.CH_SIZE] = out
@@ -705,6 +704,15 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         elif tone == "RX":
             mem.tmode = "Cross"
             mem.cross_mode = "->Tone"
+        elif tone in ("DTCS", "Cross"):
+            mem.tmode = tone
+            if tone == "Cross":
+                mem.cross_mode = row["CrossMode"]
+            if row["DtcsCode"]:
+                mem.dtcs = int(row["DtcsCode"])
+            if row["RxDtcsCode"]:
+                mem.rx_dtcs = int(row["RxDtcsCode"])
+            mem.dtcs_polarity = row["DtcsPolarity"]
         else:
             mem.tmode = ""
 
@@ -856,6 +864,8 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             tone = "TSQL"
         elif mem.tmode == "Cross" and getattr(mem, "cross_mode", "") == "->Tone":
             tone = "RX"
+        elif mem.tmode in ("DTCS", "Cross"):
+            tone = mem.tmode
         else:
             tone = ""
 
@@ -897,6 +907,10 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             "Tone": tone,
             "rToneFreq": "%.1f" % mem.rtone,
             "cToneFreq": "%.1f" % mem.ctone,
+            "DtcsCode": "%03d" % mem.dtcs,
+            "DtcsPolarity": mem.dtcs_polarity,
+            "RxDtcsCode": "%03d" % mem.rx_dtcs,
+            "CrossMode": mem.cross_mode if tone == "Cross" else "",
             "Mode": fm_mode,
             "Bandwidth": "6.25" if fm_625 else "",
             "Power": "%.3f" % power,
