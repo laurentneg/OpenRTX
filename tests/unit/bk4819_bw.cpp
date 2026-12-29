@@ -19,6 +19,7 @@ static uint16_t regs[128];
 static uint8_t addr;
 static bool haveAddr;
 static int writes;
+static uint16_t dcsLow, dcsHigh;    // REG_08 is two registers in one
 
 static int transfer(const struct spiDevice *, const void *tx, void *rx,
                     const size_t size)
@@ -34,6 +35,8 @@ static int transfer(const struct spiDevice *, const void *tx, void *rx,
         r[1] = regs[addr & 0x7f] & 0xff;
     } else {
         regs[addr & 0x7f] = (uint16_t) ((t[0] << 8) | t[1]);
+        if ((addr & 0x7f) == 0x08)
+            ((t[0] & 0x80) ? dcsHigh : dcsLow) = regs[0x08] & 0xfff;
         writes++;
     }
     return 0;
@@ -132,4 +135,34 @@ TEST_CASE("AM between two FM channels keeps the FM registers", "[bk4819]")
     bk4819_SetFilterBandwidth(&chip, 0);
     REQUIRE(regs[0x43] == FM_43);
     REQUIRE(regs[0x40] == FM_40);
+}
+
+TEST_CASE("CTCSS and DCS words", "[bk4819]")
+{
+    regs[0x51] = 0x0033;                    // A made-up reset value
+    bk4819_init(&chip);
+
+    bk4819_enable_tx_ctcss(&chip, 885);
+    REQUIRE(regs[0x07] == 1827);
+    REQUIRE(regs[0x51] == 0x9033);
+    bk4819_enable_rx_ctcss(&chip, 2541);    // Used to overflow
+    REQUIRE(regs[0x07] == 5246);
+    REQUIRE(regs[0x51] == 0x1033);
+
+    bk4819_enable_cdcss(&chip, 0x763813);
+    REQUIRE(regs[0x07] == (0x4000 | 0x0ad7));
+    REQUIRE(regs[0x51] == 0x8033);
+    REQUIRE(dcsLow == 0x813);
+    REQUIRE(dcsHigh == 0x763);
+
+    regs[0x0c] = 1 << 10;                   // CTCSS found is not DCS found
+    REQUIRE_FALSE(bk4819_get_cdcss(&chip));
+    regs[0x0c] = 1 << 14;
+    REQUIRE(bk4819_get_cdcss(&chip));
+    REQUIRE(bk4819_get_ctcss(&chip) == 0);
+
+    bk4819_disable_ctdcss(&chip);
+    REQUIRE((regs[0x51] & 0x8000) == 0);
+    bk4819_enable_tx_ctcss(&chip, 885);     // Nothing left of the DCS
+    REQUIRE(regs[0x51] == 0x9033);
 }

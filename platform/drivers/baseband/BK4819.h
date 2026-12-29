@@ -342,15 +342,13 @@ void bk4819_enable_rx_ctcss(const struct BK4819 *dev, uint16_t frequency);
 void bk4819_enable_ctcss2(const struct BK4819 *dev, uint16_t frequency);
 
 /**
- * @brief Disable all and enable CDCSS
+ * @brief Disable CTCSS and enable CDCSS (DCS), to send it or to detect it
  *
  * @param dev: pointer to device data.
- * @param code_type 0:positive code   1:negative code
- * @param bit_sel 0: 23bit          1:24bit
- * @param cdcss_code cdcss code
+ * @param codeword the 23 bits of the code (dcs_codeword()), already
+ *        inverted for an inverted code
  */
-void bk4819_enable_tx_cdcss(const struct BK4819 *dev, uint8_t code_type,
-                            uint8_t bit_sel, uint32_t cdcss_code);
+void bk4819_enable_cdcss(const struct BK4819 *dev, uint32_t codeword);
 
 /**
  * @brief Disable CTCSS/CDCSS
@@ -366,6 +364,13 @@ void bk4819_disable_ctdcss(const struct BK4819 *dev);
  * @return uint8_t
  */
 uint16_t bk4819_get_ctcss(const struct BK4819 *dev);
+
+/**
+ * @brief Check whether the code of bk4819_enable_cdcss() is received
+ *
+ * @param dev: pointer to device data.
+ */
+bool bk4819_get_cdcss(const struct BK4819 *dev);
 
 /**
  * @brief Set the FM bandwidth: channel filter, and TX deviation at 6.25 kHz

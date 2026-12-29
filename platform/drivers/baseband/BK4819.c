@@ -53,6 +53,14 @@ static uint16_t bk4819_if_normal;
 /* FM at 6.25 kHz set, see bk4819_SetFilterBandwidth() */
 static bool bk4819_fm625;
 
+/* REG_51 after reset without the tone bits: the CTCSS gain is in it */
+static uint16_t bk4819_reg51_reset;
+
+/* REG_51 bits that pick the sub-audio tone */
+#define BK4819_REG51_TONE_BITS                                           \
+    (BK4819_REG51_TX_CTCDSS_ENABLE | BK4819_REG51_TRANSMIT_NEG_CDCSS_CODE \
+     | BK4819_REG51_CTCSCSS_MODE_SEL | BK4819_REG51_CDCSS_BIT_SEL)
+
 void bk4819_init(const struct BK4819 *dev)
 {
     /* Configure CS as output, idle high */
@@ -64,6 +72,8 @@ void bk4819_init(const struct BK4819 *dev)
     BK4819_writeReg(dev, BK4819_REG_00, 0);       // Normal operation
     BK4819_writeReg(dev, BK4819_REG_37, 0x1d0f);  // Power mode
     bk4819_fm625 = false;
+    bk4819_reg51_reset = BK4819_readReg(dev, BK4819_REG_51)
+                       & (uint16_t) ~BK4819_REG51_TONE_BITS;
 
     /* Rx AGC Gain */
     BK4819_writeReg(dev, BK4819_REG_13, 0x3be);
@@ -340,28 +350,32 @@ void bk4819_SetFilterBandwidth(const struct BK4819 *dev, uint8_t bandwidth)
     }
 }
 
+/*
+ * TX gain of a DCS code, the value of the UV-K5 firmware for the same
+ * chip. CTCSS keeps the gain REG_51 has after a reset, as it always did.
+ */
+#define BK4819_CDCSS_TX_GAIN 51u
+
+/* REG_07 for a CTCSS tone in 0.1 Hz: f x 20.64888 with the 26 MHz crystal */
+static uint16_t bk4819_ctcss_word(uint16_t frequency)
+{
+    /* 64 bits: from 104 Hz up the product does not fit in 32 */
+    return (uint16_t) ((uint64_t) frequency * 2064888u / 1000000u);
+}
+
 void bk4819_enable_tx_ctcss(const struct BK4819 *dev, uint16_t frequency)
 {
-    /* frequency is in .1 Hz units */
-    uint32_t ctcss_reg_value = frequency * 2064888 / 100000
-                             / 10; /* Register value for 26MHz XTAL */
-
-    uint16_t reg = BK4819_readReg(dev, BK4819_REG_51);
-    reg |= BK4819_REG51_TX_CTCDSS_ENABLE | BK4819_REG51_CTCSCSS_MODE_SEL;
-    BK4819_writeReg(dev, BK4819_REG_51, reg);
-    BK4819_writeReg(dev, BK4819_REG_07, (uint16_t)ctcss_reg_value);
+    BK4819_writeReg(dev, BK4819_REG_51,
+                    bk4819_reg51_reset | BK4819_REG51_TX_CTCDSS_ENABLE
+                        | BK4819_REG51_CTCSCSS_MODE_SEL);
+    BK4819_writeReg(dev, BK4819_REG_07, bk4819_ctcss_word(frequency));
 }
 
 void bk4819_enable_rx_ctcss(const struct BK4819 *dev, uint16_t frequency)
 {
-    /* frequency is in .1 Hz units */
-    uint32_t ctcss_reg_value = frequency * 2064888 / 100000
-                             / 10; /* Register value for 26MHz XTAL */
-
-    uint16_t reg = BK4819_readReg(dev, BK4819_REG_51);
-    reg |= BK4819_REG51_CTCSCSS_MODE_SEL;
-    BK4819_writeReg(dev, BK4819_REG_51, reg);
-    BK4819_writeReg(dev, BK4819_REG_07, (uint16_t)ctcss_reg_value);
+    BK4819_writeReg(dev, BK4819_REG_51,
+                    bk4819_reg51_reset | BK4819_REG51_CTCSCSS_MODE_SEL);
+    BK4819_writeReg(dev, BK4819_REG_07, bk4819_ctcss_word(frequency));
 }
 
 void bk4819_enable_ctcss2(const struct BK4819 *dev, uint16_t frequency)
@@ -371,15 +385,21 @@ void bk4819_enable_ctcss2(const struct BK4819 *dev, uint16_t frequency)
     BK4819_writeReg(dev, BK4819_REG_07, frequency | BIT(13));
 }
 
-void bk4819_enable_tx_cdcss(const struct BK4819 *dev, uint8_t code_type,
-                            uint8_t bit_sel, uint32_t cdcss_code)
+void bk4819_enable_cdcss(const struct BK4819 *dev, uint32_t codeword)
 {
+    /*
+     * CDCSS, 23 bits, positive: an inverted code is loaded inverted, so
+     * it is sent as such and received as a positive one. The enable bit
+     * is set for RX too. This whole word is the one of the UV-K5
+     * firmware, which decodes and sends DCS with the same chip.
+     */
     BK4819_writeReg(dev, BK4819_REG_51,
-                    BK4819_REG51_TX_CTCDSS_ENABLE | BITV(code_type, 13)
-                        | BITV(bit_sel, 11));
+                    BK4819_REG51_TX_CTCDSS_ENABLE
+                        | BK4819_REG51_CTCDCSS_TX_GAIN1T(BK4819_CDCSS_TX_GAIN));
+    /* 134.4 bit/s */
     BK4819_writeReg(dev, BK4819_REG_07, BITV(2, 13) | 0x0AD7);
-    BK4819_writeReg(dev, BK4819_REG_08, BIT(15) | ((cdcss_code >> 12) & 0XFFF));
-    BK4819_writeReg(dev, BK4819_REG_08, cdcss_code & 0XFFF);
+    BK4819_writeReg(dev, BK4819_REG_08, codeword & 0xFFF);
+    BK4819_writeReg(dev, BK4819_REG_08, BIT(15) | ((codeword >> 12) & 0xFFF));
 }
 
 void bk4819_disable_ctdcss(const struct BK4819 *dev)
@@ -387,6 +407,11 @@ void bk4819_disable_ctdcss(const struct BK4819 *dev)
     uint16_t reg = BK4819_readReg(dev, BK4819_REG_51);
     reg &= ~BK4819_REG51_TX_CTCDSS_ENABLE;
     BK4819_writeReg(dev, BK4819_REG_51, reg);
+}
+
+bool bk4819_get_cdcss(const struct BK4819 *dev)
+{
+    return (BK4819_readReg(dev, BK4819_REG_0C) & BK4819_FLAG_CDCSS_PCR) != 0;
 }
 
 uint16_t bk4819_get_ctcss(const struct BK4819 *dev)
