@@ -39,6 +39,9 @@ void _setVolume()
 }
 #endif
 
+/** DCS hold in ticks of 30 ms: a little more than one code word. */
+static constexpr uint8_t DCS_HOLD_TICKS = 7;
+
 OpMode_FM::OpMode_FM(enum opmode id)
     : rfSqlOpen(false)
     , sqlOpen(false)
@@ -46,6 +49,7 @@ OpMode_FM::OpMode_FM(enum opmode id)
     , modeId(id)
     , txDenied(false)
     , denyTicks(0)
+    , dcsHold(0)
 {
 }
 
@@ -55,6 +59,7 @@ OpMode_FM::~OpMode_FM()
 
 void OpMode_FM::enable()
 {
+    dcsHold = 0;
     // When starting, close squelch and prepare for entering in RX mode.
     rfSqlOpen = false;
     sqlOpen   = false;
@@ -82,7 +87,9 @@ void OpMode_FM::disable()
 
 void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void) newCfg;
+    // A new channel or tone: no hold left from the one before
+    if(newCfg)
+        dcsHold = 0;
 
     #if defined(PLATFORM_TTWRPLUS)
     // Set output volume by changing the HR_C6000 DAC gain
@@ -105,6 +112,22 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         // Local flags for current RF and tone squelch status
         bool rfSql   = ((status->rxToneEn == 0) && (rfSqlOpen == true));
         bool toneSql = ((status->rxToneEn == 1) && radio_checkRxDigitalSquelch());
+
+        /*
+         * DCS: a bit lost on a weak signal drops the code until the next
+         * whole word (170 ms). Keep an open squelch that long as long as
+         * the carrier is there.
+         */
+        if(toneSql && status->rxDcs)
+            dcsHold = DCS_HOLD_TICKS;
+        else if((dcsHold > 0) && status->rxDcs && status->rxToneEn &&
+                rfSqlOpen)
+        {
+            dcsHold--;
+            toneSql = true;
+        }
+        else
+            dcsHold = 0;
 
         // Audio control
         if((sqlOpen == false) && (rfSql || toneSql))

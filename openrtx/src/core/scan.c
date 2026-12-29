@@ -8,6 +8,7 @@
 #include "core/scan.h"
 #include "core/chan_plans.h"
 #include "core/dual_watch.h"
+#include "core/fm_tone.h"
 #include "core/freq_limits.h"
 #include "core/mem_list.h"
 #include "core/freq_step.h"
@@ -165,7 +166,7 @@ static uint32_t confirm_ms(const channel_t *ch)
     {
         case OPMODE_FM:
             /* Tone squelch: the decoder needs its own time */
-            if (ch->fm.rxToneEn)
+            if (fm_tone_type(&ch->fm, false) != FM_TONE_OFF)
                 return SCAN_CONFIRM_ANALOG_MS + SCAN_CONFIRM_TONE_MS;
             return SCAN_CONFIRM_ANALOG_MS;
         case OPMODE_AM:

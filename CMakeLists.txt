@@ -108,6 +108,7 @@ target_sources(app
     openrtx/src/core/threads.c
     openrtx/src/core/dual_watch.c
     openrtx/src/core/freq_dir.c
+    openrtx/src/core/fm_tone.c
     openrtx/src/core/key_actions.c
     openrtx/src/core/vfo_store.c
     openrtx/src/core/chan_dst.c

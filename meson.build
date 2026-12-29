@@ -38,6 +38,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/freq_dir.c',
+               'openrtx/src/core/fm_tone.c',
                'openrtx/src/core/key_actions.c',
                'openrtx/src/core/vfo_store.c',
                'openrtx/src/core/chan_dst.c',
@@ -1622,8 +1623,15 @@ num_edit_test = executable('num_edit_test',
 # Reverse and mono (tests/unit/freq_dir.cpp)
 freq_dir_test = executable('freq_dir_test',
                            sources : ['openrtx/src/core/freq_dir.c',
+                                      'openrtx/src/core/fm_tone.c',
                                       'tests/unit/freq_dir.cpp'],
                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
+# CTCSS and DCS of an FM channel (tests/unit/fm_tone.cpp)
+fm_tone_test = executable('fm_tone_test',
+                          sources : ['openrtx/src/core/fm_tone.c',
+                                     'tests/unit/fm_tone.cpp'],
+                          kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
 # Long-press shortcuts (tests/unit/key_actions.cpp)
 key_actions_test = executable('key_actions_test',
@@ -1652,6 +1660,7 @@ dw_menu_test = executable('dw_menu_test',
                           sources : ['openrtx/src/core/dual_watch.c',
                                      'openrtx/src/core/chan_dst.c',
                                      'openrtx/src/core/freq_dir.c',
+                                     'openrtx/src/core/fm_tone.c',
                                      'tests/unit/dw_menu.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
@@ -1826,6 +1835,7 @@ test('Scan Ranges Test',     scan_ranges_test)
 test('Num Edit Test',        num_edit_test)
 test('Scan Banks Test',      scan_banks_test)
 test('Reverse Mono Test',    freq_dir_test)
+test('FM Tone Test',         fm_tone_test)
 test('Key Shortcuts Test',   key_actions_test)
 test('Roaming Test',         roam_fsm_test)
 test('Roaming Dual Watch Test', roam_dw_test)

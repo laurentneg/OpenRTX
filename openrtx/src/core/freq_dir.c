@@ -5,6 +5,7 @@
  */
 
 #include "core/freq_dir.h"
+#include "core/fm_tone.h"
 
 typedef struct
 {
@@ -66,12 +67,5 @@ void freq_dir_apply(bool side_b, channel_t *ch, int mem)
     ch->rx_frequency = s->tx;
     ch->tx_frequency = s->rx;
     if (ch->mode == OPMODE_FM)
-    {
-        fmInfo_t fm = ch->fm;
-
-        ch->fm.rxToneEn = fm.txToneEn;
-        ch->fm.rxTone = fm.txTone;
-        ch->fm.txToneEn = fm.rxToneEn;
-        ch->fm.txTone = fm.rxTone;
-    }
+        fm_tone_swap(&ch->fm);
 }

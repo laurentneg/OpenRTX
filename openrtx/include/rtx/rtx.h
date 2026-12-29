@@ -39,13 +39,16 @@ typedef struct {
 
     uint16_t txToneEn : 1;  /**< TX CTC/DCS tone enable        */
     uint16_t txTone   : 15; /**< TX CTC/DCS tone               */
+                            /*   0.1 Hz, or fm_tone_value() for DCS */
 
     bool     toneEn;
     uint16_t toneHz;        /**< Tone burst frequency, in Hz   */
 
     uint8_t can     : 4; /**< M17 Channel Access Number     */
     uint8_t canRxEn : 1; /**< M17 Check CAN on RX           */
-    uint8_t         : 3;
+    uint8_t rxDcs   : 1; /**< The RX tone is a DCS code     */
+    uint8_t txDcs   : 1; /**< The TX tone is a DCS code     */
+    uint8_t         : 1;
 
     char     source_address[10];       /**< M17 call source address    */
     char     destination_address[10];  /**< M17 call routing address   */

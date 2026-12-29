@@ -27,6 +27,7 @@
 #include "core/voicePrompts.h"
 #include "core/dual_watch.h"
 #include "core/freq_dir.h"
+#include "core/fm_tone.h"
 #include "core/spectrum.h"
 #include "core/mic_gain.h"
 #include "core/freq_limits.h"
@@ -487,10 +488,15 @@ void *ui_threadFunc(void *arg)
 
             if (ch_snap.mode == OPMODE_FM)
             {
-                rtx_cfg.rxToneEn = ch_snap.fm.rxToneEn;
-                rtx_cfg.rxTone   = ctcss_tone[ch_snap.fm.rxTone];
-                rtx_cfg.txToneEn = ch_snap.fm.txToneEn;
-                rtx_cfg.txTone   = ctcss_tone[ch_snap.fm.txTone];
+                fmToneType_t rx_type = fm_tone_type(&ch_snap.fm, false);
+                fmToneType_t tx_type = fm_tone_type(&ch_snap.fm, true);
+
+                rtx_cfg.rxToneEn = (rx_type != FM_TONE_OFF);
+                rtx_cfg.rxTone   = fm_tone_value(&ch_snap.fm, false);
+                rtx_cfg.rxDcs    = (rx_type >= FM_TONE_DCS_N);
+                rtx_cfg.txToneEn = (tx_type != FM_TONE_OFF);
+                rtx_cfg.txTone   = fm_tone_value(&ch_snap.fm, true);
+                rtx_cfg.txDcs    = (tx_type >= FM_TONE_DCS_N);
                 rtx_cfg.toneEn   = tone_en;
                 rtx_cfg.toneHz   =
                     tone_burst_freq(set_snap.tone_burst);
@@ -501,6 +507,8 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.rxTone   = 0;
                 rtx_cfg.txToneEn = 0;
                 rtx_cfg.txTone   = 0;
+                rtx_cfg.rxDcs    = 0;
+                rtx_cfg.txDcs    = 0;
                 rtx_cfg.toneEn   = false;
             }
 

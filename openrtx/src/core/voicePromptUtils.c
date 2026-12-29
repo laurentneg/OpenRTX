@@ -10,6 +10,7 @@
  */
 
 #include "core/chan_step.h"
+#include "core/fm_tone.h"
 #include "core/mem_list.h"
 #include "core/voicePromptUtils.h"
 
@@ -248,7 +249,15 @@ void vp_announceChannelSummary(const channel_t *channel,
                 vp_announceBandwidth(channel->bandwidth, localFlags);
                 addSilenceIfNeeded(localFlags);
 
-                if (channel->fm.rxToneEn || channel->fm.txToneEn) {
+                if (fm_tone_type(&channel->fm, false) >= FM_TONE_DCS_N
+                    || fm_tone_type(&channel->fm, true) >= FM_TONE_DCS_N) {
+                    char rx[8], tx[8], text[24];
+
+                    fm_tone_text(rx, sizeof(rx), &channel->fm, false);
+                    fm_tone_text(tx, sizeof(tx), &channel->fm, true);
+                    sniprintf(text, sizeof(text), "R %s T %s", rx, tx);
+                    vp_queueString(text, vpAnnounceCommonSymbols);
+                } else if (channel->fm.rxToneEn || channel->fm.txToneEn) {
                     vp_announceCTCSS(channel->fm.rxToneEn, channel->fm.rxTone,
                                      channel->fm.txToneEn, channel->fm.txTone,
                                      localFlags);

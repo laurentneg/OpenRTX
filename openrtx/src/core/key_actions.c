@@ -12,7 +12,7 @@
 static const char *const names[] = {
     "None",      "Dual Watch",  "Reverse",    "Mono",
     "Squelch",   "Step",        "Power",      "Mode",
-    "Bandwidth", "CTCSS En.",   "Tone Burst", "DW Hold",
+    "Bandwidth", "CTCSS/DCS",   "Tone Burst", "DW Hold",
     "Extended RX", "Ch Display", "Header",    "Brightness",
     "Flashlight",
 };

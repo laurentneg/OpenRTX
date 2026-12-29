@@ -17,6 +17,7 @@
 #include "drivers/baseband/BK4819.h"
 #include "drivers/baseband/c62_tx_power.h"
 #include "radioUtils.h"
+#include "core/fm_tone.h"
 #include "core/freq_limits.h"
 #ifdef C62_BASEBAND_DUMP
 #include "../audio/baseband_dump_c62.h"
@@ -437,8 +438,16 @@ void radio_setOpmode(const enum opmode mode)
     setFmWidth(); // Off when leaving FM, before any audio of the new mode
 }
 
+/* The 23 bits of a DCS code given as fm_tone_value() */
+static uint32_t dcsWord(uint16_t tone)
+{
+    return dcs_codeword(tone & 0777u, (tone & FM_DCS_INVERTED) != 0);
+}
+
 bool radio_checkRxDigitalSquelch()
 {
+    if (config->rxToneEn && config->rxDcs)
+        return bk4819_get_cdcss(&c62_bk4819);
     return bk4819_get_ctcss(&c62_bk4819);
 }
 
@@ -533,7 +542,9 @@ void radio_enableRx()
     } else {
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
         setFmWidth();
-        if (config->rxToneEn)
+        if (config->rxToneEn && config->rxDcs)
+            bk4819_enable_cdcss(&c62_bk4819, dcsWord(config->rxTone));
+        else if (config->rxToneEn)
             bk4819_enable_rx_ctcss(&c62_bk4819, config->rxTone);
     }
 
@@ -669,7 +680,9 @@ void radio_enableTx()
         /* FM: the receiver may have been on a channel of another width */
         bk4819_SetFilterBandwidth(&c62_bk4819, config->bandwidth);
         setFmWidth();
-        if (config->txToneEn)
+        if (config->txToneEn && config->txDcs)
+            bk4819_enable_cdcss(&c62_bk4819, dcsWord(config->txTone));
+        else if (config->txToneEn)
             bk4819_enable_tx_ctcss(&c62_bk4819, config->txTone);
     }
 

@@ -98,12 +98,19 @@ extern const uint16_t ctcss_tone[];
  */
 typedef struct
 {
-    uint8_t rxToneEn : 1,   //< RX CTC/DCS tone enable
-            rxTone   : 7;   //< RX CTC/DCS tone index
-    uint8_t txToneEn : 1,   //< TX CTC/DCS tone enable
-            txTone   : 7;   //< TX CTC/DCS tone index
+    uint8_t rxToneEn : 1,   //< RX CTCSS tone enable
+            rxTone   : 7;   //< RX CTCSS tone index
+    uint8_t txToneEn : 1,   //< TX CTCSS tone enable
+            txTone   : 7;   //< TX CTCSS tone index
+
+    /* DCS (core/fm_tone.h): use its functions, not these fields */
+    uint8_t rxDcs    : 7,   //< RX DCS code index
+            rxDcsInv : 1;   //< RX DCS code inverted
+    uint8_t txDcs    : 7,   //< TX DCS code index
+            txDcsInv : 1;   //< TX DCS code inverted
+    uint8_t dcsFlags;       //< Mark of valid DCS fields, RX and TX enable
 }
-__attribute__((packed)) fmInfo_t; // 2B
+__attribute__((packed)) fmInfo_t; // 5B, as m17Info_t: the union is the same
 
 
 

@@ -85,6 +85,7 @@ private:
     enum opmode modeId; ///< FM or AM. AM never transmits.
     bool txDenied;      ///< PTT refused, beep already started.
     uint8_t denyTicks;  ///< Ticks since the refused-PTT beep.
+    uint8_t dcsHold;    ///< Ticks an open DCS squelch is kept
 };
 
 #endif /* OPMODE_FM_H */

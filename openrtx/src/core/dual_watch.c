@@ -6,6 +6,7 @@
 
 #include "core/dual_watch.h"
 #include "core/chan_dst.h"
+#include "core/fm_tone.h"
 #include "core/freq_dir.h"
 #include "core/state.h"
 #include "interfaces/delays.h"
@@ -235,11 +236,7 @@ static bool dw_rtx_params_differ(const channel_t *a, const channel_t *b)
         a->power != b->power)
         return true;
 
-    if (a->mode == OPMODE_FM &&
-        (a->fm.rxToneEn != b->fm.rxToneEn ||
-         a->fm.rxTone != b->fm.rxTone ||
-         a->fm.txToneEn != b->fm.txToneEn ||
-         a->fm.txTone != b->fm.txTone))
+    if (a->mode == OPMODE_FM && !fm_tone_same(&a->fm, &b->fm))
         return true;
 
 #ifdef CONFIG_TETRA
