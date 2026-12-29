@@ -15,6 +15,7 @@
 #include "core/dual_watch.h"
 #include "core/chan_dst.h"
 #include "core/freq_dir.h"
+#include "core/fm_tone.h"
 #include "core/key_actions.h"
 #include "core/roam_chan.h"
 #include "ui/ui_theme.h"
@@ -797,6 +798,15 @@ static const char *_ui_bandwidthName(uint8_t bw)
     return (bw == BW_6_25) ? "6.25 kHz" : currentLanguage->bwWide;
 }
 
+/* "Off" in the language of the UI, "CTCSS", "DCS N" or "DCS I" */
+static const char *_ui_toneTypeName(const fmInfo_t *fm, bool tx)
+{
+    fmToneType_t type = fm_tone_type(fm, tx);
+
+    return (type == FM_TONE_OFF) ? currentLanguage->off
+                                 : fm_tone_typeName(type);
+}
+
 int _ui_getFMEntryName(char* buf, uint8_t max_len, uint16_t index)
 {
     if (index >= settings_fm_num)
@@ -815,22 +825,18 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint16_t index)
         return -1;
 
     switch (index) {
-        case CTCSS_Tone: {
-            const channel_t *fch = _ui_focusChannel();
-            uint16_t tone = ctcss_tone[fch->fm.txTone];
-            sniprintf(buf, max_len, "%d.%d", (tone / 10), (tone % 10));
-            break;
-        }
-
-        case CTCSS_Enabled:
-        {
-            const channel_t *fch = _ui_focusChannel();
+        case FM_RxToneType:
+        case FM_TxToneType:
             sniprintf(buf, max_len, "%s",
-                    _ui_getToneEnabledString(fch->fm.txToneEn,
-                                             fch->fm.rxToneEn,
-                                             false));
+                      _ui_toneTypeName(&_ui_focusChannel()->fm,
+                                       index == FM_TxToneType));
             break;
-        }
+
+        case FM_RxToneCode:
+        case FM_TxToneCode:
+            fm_tone_text(buf, max_len, &_ui_focusChannel()->fm,
+                         index == FM_TxToneCode);
+            break;
 
         case FM_Bandwidth:
         {
@@ -1781,15 +1787,19 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
         {
             char encdec_str[9]  = {0};
             sniprintf(encdec_str, 9, "  %s",
-                    _ui_getToneEnabledString(ch->fm.txToneEn,
-                                             ch->fm.rxToneEn,
-                                             true));
+                    _ui_getToneEnabledString(
+                        fm_tone_type(&ch->fm, true) != FM_TONE_OFF,
+                        fm_tone_type(&ch->fm, false) != FM_TONE_OFF,
+                        true));
 
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
                       color_white, encdec_str);
-            uint16_t tone = ctcss_tone[ch->fm.txTone];
+            char tone_str[8];
+
+            fm_tone_text(tone_str, sizeof(tone_str), &ch->fm,
+                         fm_tone_mainSide(&ch->fm));
             gfx_print(layout.line1_pos, layout.top_font, TEXT_ALIGN_LEFT,
-                      color_white, "       %d.%d", (tone / 10), (tone % 10));
+                      color_white, "       %s", tone_str);
 #if defined(CONFIG_UI_NO_KEYBOARD)
         if (ui_state->macro_menu_selected == 1)
 #endif // CONFIG_UI_NO_KEYBOARD
@@ -2781,8 +2791,13 @@ static uint8_t _ui_ceFields(const channel_t *ch, uint8_t *fields)
     fields[n++] = CE_POWER;
     if (ch->mode == OPMODE_FM)
     {
-        fields[n++] = CE_FM_CTCSS;
-        fields[n++] = CE_FM_CTCSS_EN;
+        /* The kind of tone, then its value once there is one */
+        fields[n++] = CE_FM_RX_TYPE;
+        if (fm_tone_type(&ch->fm, false) != FM_TONE_OFF)
+            fields[n++] = CE_FM_RX_TONE;
+        fields[n++] = CE_FM_TX_TYPE;
+        if (fm_tone_type(&ch->fm, true) != FM_TONE_OFF)
+            fields[n++] = CE_FM_TX_TONE;
         fields[n++] = CE_FM_BW;
     }
 #ifdef CONFIG_M17
@@ -2927,11 +2942,17 @@ static int _ui_getCeEntryName(char *buf, uint8_t max_len, uint16_t index)
         case CE_MODE:
             sniprintf(buf, max_len, "%s", currentLanguage->mode);
             break;
-        case CE_FM_CTCSS:
-            sniprintf(buf, max_len, "CTCSS TX");
+        case CE_FM_RX_TYPE:
+            sniprintf(buf, max_len, "RX Tone");
             break;
-        case CE_FM_CTCSS_EN:
-            sniprintf(buf, max_len, "CTCSS RX");
+        case CE_FM_RX_TONE:
+            sniprintf(buf, max_len, "RX Value");
+            break;
+        case CE_FM_TX_TYPE:
+            sniprintf(buf, max_len, "TX Tone");
+            break;
+        case CE_FM_TX_TONE:
+            sniprintf(buf, max_len, "TX Value");
             break;
         case CE_M17_CAN:
             sniprintf(buf, max_len, "%s", currentLanguage->CAN);
@@ -3119,20 +3140,17 @@ static int _ui_getCeValueName(char *buf, uint8_t max_len, uint16_t index)
             else
                 sniprintf(buf, max_len, "?");
             break;
-        case CE_FM_CTCSS:
-        case CE_FM_CTCSS_EN:
-        {
-            bool tx = (_ui_ceFieldAt(ch, index) == CE_FM_CTCSS);
-            bool en = tx ? ch->fm.txToneEn : ch->fm.rxToneEn;
-            uint8_t i = tx ? ch->fm.txTone : ch->fm.rxTone;
-            uint16_t tone = ctcss_tone[(i < CTCSS_FREQ_NUM) ? i : 0];
-
-            if (!en)
-                sniprintf(buf, max_len, "%s", currentLanguage->off);
-            else
-                sniprintf(buf, max_len, "%u.%u", tone / 10, tone % 10);
+        case CE_FM_RX_TYPE:
+        case CE_FM_TX_TYPE:
+            sniprintf(buf, max_len, "%s",
+                      _ui_toneTypeName(&ch->fm, _ui_ceFieldAt(ch, index) ==
+                                                    CE_FM_TX_TYPE));
             break;
-        }
+        case CE_FM_RX_TONE:
+        case CE_FM_TX_TONE:
+            fm_tone_text(buf, max_len, &ch->fm,
+                         _ui_ceFieldAt(ch, index) == CE_FM_TX_TONE);
+            break;
         case CE_M17_CAN:
             sniprintf(buf, max_len, "%u", ch->m17.txCan);
             break;

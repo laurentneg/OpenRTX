@@ -131,8 +131,10 @@ enum channelEditItems
     CE_RX_FREQ,
     CE_TX_FREQ,
     CE_MODE,
-    CE_FM_CTCSS,
-    CE_FM_CTCSS_EN,
+    CE_FM_RX_TYPE,
+    CE_FM_RX_TONE,
+    CE_FM_TX_TYPE,
+    CE_FM_TX_TONE,
     CE_FM_BW,
     CE_M17_CAN,
     CE_M17_DEST,
@@ -346,8 +348,10 @@ enum settingsM17Items
 
 enum settingsFMItems
 {
-    CTCSS_Tone,
-    CTCSS_Enabled,
+    FM_RxToneType = 0,
+    FM_RxToneCode,
+    FM_TxToneType,
+    FM_TxToneCode,
     FM_Bandwidth
 };
 

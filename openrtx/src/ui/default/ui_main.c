@@ -5,6 +5,7 @@
  */
 
 #include "core/chan_plans.h"
+#include "core/fm_tone.h"
 #include "core/mem_list.h"
 #include "core/scan.h"
 #include "core/roam.h"
@@ -972,15 +973,17 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                       _ui_fmName(last_state.channel.bandwidth));
 
             // Get encdec string
-            bool tone_tx_enable = last_state.channel.fm.txToneEn;
-            bool tone_rx_enable = last_state.channel.fm.rxToneEn;
+            const fmInfo_t *fm = &last_state.channel.fm;
+            bool tone_tx_enable = fm_tone_type(fm, true) != FM_TONE_OFF;
+            bool tone_rx_enable = fm_tone_type(fm, false) != FM_TONE_OFF;
             // Print Bandwidth, Tone and encdec info
             if (tone_tx_enable || tone_rx_enable)
             {
-                uint16_t tone = ctcss_tone[last_state.channel.fm.txTone];
+                char tone[8];
+
+                fm_tone_text(tone, sizeof(tone), fm, fm_tone_mainSide(fm));
                 gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
-                          color_white, "%s %d.%d %s", bw_str, (tone / 10),
-                          (tone % 10), _ui_getToneEnabledString(tone_tx_enable, tone_rx_enable, true));
+                          color_white, "%s %s %s", bw_str, tone, _ui_getToneEnabledString(tone_tx_enable, tone_rx_enable, true));
             }
             else
             {
@@ -1311,7 +1314,8 @@ static uint16_t _ui_drawModeChip(uint16_t x, uint16_t y, uint8_t mode,
 }
 
 /**
- * Short mode line. FM adds CTCSS ("FM CT T 79.1"), M17 adds this
+ * Short mode line. FM adds its tone ("FM CT T 79.1", "FM DCS B 023N"),
+ * M17 adds this
  * channel's CAN and its own module ("M17 CAN 0 B").
  */
 static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
@@ -1329,17 +1333,19 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
             break;
         case OPMODE_FM:
         {
-            bool tx = ch->fm.txToneEn;
-            bool rx = ch->fm.rxToneEn;
+            bool tx = fm_tone_type(&ch->fm, true) != FM_TONE_OFF;
+            bool rx = fm_tone_type(&ch->fm, false) != FM_TONE_OFF;
             const char *name = _ui_fmName(ch->bandwidth);
-            uint8_t idx = tx ? ch->fm.txTone : ch->fm.rxTone;
 
-            if ((tx || rx) && idx < CTCSS_FREQ_NUM)
+            if (tx || rx)
             {
-                uint16_t tone = ctcss_tone[idx];
-                sniprintf(buf, len, "%s CT %s %u.%u", name,
-                          _ui_getToneEnabledString(tx, rx, true),
-                          (unsigned)(tone / 10), (unsigned)(tone % 10));
+                char tone[8];
+
+                fm_tone_text(tone, sizeof(tone), &ch->fm, tx);
+                sniprintf(buf, len, "%s %s %s %s", name,
+                          fm_tone_type(&ch->fm, tx) >= FM_TONE_DCS_N
+                              ? "DCS" : "CT",
+                          _ui_getToneEnabledString(tx, rx, true), tone);
             }
             else
             {

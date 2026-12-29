@@ -60,6 +60,7 @@
 #include "interfaces/delays.h"
 #include <string.h>
 #include "core/battery.h"
+#include "core/fm_tone.h"
 #include "core/mem_step.h"
 #include "core/input.h"
 #include "core/utils.h"
@@ -291,8 +292,10 @@ const char *settings_tetra_items[] =
 
 const char* settings_fm_items[] =
 {
-    "CTCSS Tone",
-    "CTCSS En.",
+    "RX Tone",
+    "RX Value",
+    "TX Tone",
+    "TX Value",
     "Bandwidth"
 };
 
@@ -2348,26 +2351,22 @@ static bool _ui_exitStandby(long long now)
     return true;
 }
 
-// TODO: find a better home for this function
-int _ui_handleToneSelectScroll(bool direction_up)
+/* The tones of an FM channel, spoken: CTCSS, or the DCS codes spelled */
+static void _ui_announceTone(const channel_t *ch, enum vpQueueFlags flags)
 {
-    channel_t *ch = dual_watch_focus_channel();
-    bool tone_tx_enable = ch->fm.txToneEn;
-    bool tone_rx_enable = ch->fm.rxToneEn;
-    uint8_t tone_flags = tone_tx_enable << 1 | tone_rx_enable;
+    char text[24], rx[8], tx[8];
 
-    if(direction_up)
-        tone_flags++;
-    else
-        tone_flags--;
-
-    tone_flags %= 4;
-    tone_tx_enable = tone_flags >> 1;
-    tone_rx_enable = tone_flags & 1;
-    ch->fm.txToneEn = tone_tx_enable;
-    ch->fm.rxToneEn = tone_rx_enable;
-
-    return 1;
+    if (fm_tone_type(&ch->fm, false) < FM_TONE_DCS_N &&
+        fm_tone_type(&ch->fm, true) < FM_TONE_DCS_N)
+    {
+        vp_announceCTCSS(ch->fm.rxToneEn, ch->fm.rxTone, ch->fm.txToneEn,
+                         ch->fm.txTone, flags);
+        return;
+    }
+    fm_tone_text(rx, sizeof(rx), &ch->fm, false);
+    fm_tone_text(tx, sizeof(tx), &ch->fm, true);
+    sniprintf(text, sizeof(text), "R %s T %s", rx, tx);
+    vp_announceText(text, flags);
 }
 
 static void _ui_dvApplyText(ui_state_t *ui)
@@ -2923,19 +2922,32 @@ static void _ui_quickValue(const channel_t *ch, uint8_t key)
 #endif
         case OPMODE_FM:
         {
-            uint16_t tone = ctcss_tone[ch->fm.txTone];
+            bool side = fm_tone_mainSide(&ch->fm);
+            bool rx = fm_tone_type(&ch->fm, false) != FM_TONE_OFF;
+            bool tx = fm_tone_type(&ch->fm, true) != FM_TONE_OFF;
+            const char *kind =
+                fm_tone_type(&ch->fm, side) >= FM_TONE_DCS_N ? "DCS"
+                                                             : "CTCSS";
 
-            if (key == 1)
+            if (key == 1 && !rx && !tx)
+                sniprintf(t, sizeof(t), "Tone off");
+            else if (key == 1)
+                sniprintf(t, sizeof(t), "%s %s", kind,
+                          (rx && tx) ? "TX+RX" : tx ? "TX" : "RX");
+            else if ((key == 2 || key == 3) && !rx && !tx)
             {
-                static const char *tm[] = { "Tone off", "Tone RX",
-                                            "Tone TX", "Tone TX+RX" };
+                uint16_t tone = ctcss_tone[fm_tone_index(&ch->fm, true)];
 
-                sniprintf(t, sizeof(t), "%s",
-                          tm[(ch->fm.txToneEn << 1) | ch->fm.rxToneEn]);
-            }
-            else if (key == 2 || key == 3)
                 sniprintf(t, sizeof(t), "CTCSS %u.%u", tone / 10,
                           tone % 10);
+            }
+            else if (key == 2 || key == 3)
+            {
+                char v[8];
+
+                fm_tone_text(v, sizeof(v), &ch->fm, side);
+                sniprintf(t, sizeof(t), "%s %s", kind, v);
+            }
             else if (key == 4)
                 sniprintf(t, sizeof(t), "BW %s kHz",
                           chanStep_bandwidthKhz(ch->bandwidth));
@@ -3019,8 +3031,8 @@ static void _ui_planSet(uint8_t plan, bool *sync_rtx)
             chan = _ui_planHome(plan);
         ch->mode = OPMODE_FM;
         ch->bandwidth = chanPlan_bandwidth(plan);
-        ch->fm.rxToneEn = 0;
-        ch->fm.txToneEn = 0;
+        fm_tone_set(&ch->fm, false, FM_TONE_OFF, 0);
+        fm_tone_set(&ch->fm, true, FM_TONE_OFF, 0);
         plan_vfo[side].plan = plan;
         _ui_planTune(ch, chan);
     }
@@ -3196,16 +3208,9 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif
             if(mch->mode == OPMODE_FM)
             {
-                uint8_t tone_flags =
-                    (mch->fm.txToneEn << 1) | mch->fm.rxToneEn;
-                tone_flags = (tone_flags + 1) % 4;
-                mch->fm.txToneEn = tone_flags >> 1;
-                mch->fm.rxToneEn = tone_flags & 1;
+                fm_tone_quickMode(&mch->fm, FM_HAS_DCS);
                 _ui_focusChannelChanged(mch, sync_rtx);
-                vp_announceCTCSS(
-                    mch->fm.rxToneEn, mch->fm.rxTone,
-                    mch->fm.txToneEn, mch->fm.txTone,
-                    queueFlags | vpqIncludeDescriptions);
+                _ui_announceTone(mch, queueFlags | vpqIncludeDescriptions);
             }
             break;
         case 2:
@@ -3250,23 +3255,9 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif
             if (mch->mode == OPMODE_FM)
             {
-                if (mch->fm.txTone == 0)
-                {
-                    mch->fm.txTone = CTCSS_FREQ_NUM-1;
-                }
-                else
-                {
-                    mch->fm.txTone--;
-                }
-
-                mch->fm.txTone %= CTCSS_FREQ_NUM;
-                mch->fm.rxTone = mch->fm.txTone;
+                fm_tone_quickValue(&mch->fm, -1);
                 _ui_focusChannelChanged(mch, sync_rtx);
-                vp_announceCTCSS(mch->fm.rxToneEn,
-                                 mch->fm.rxTone,
-                                 mch->fm.txToneEn,
-                                 mch->fm.txTone,
-                                 queueFlags);
+                _ui_announceTone(mch, queueFlags);
             }
             break;
 
@@ -3311,15 +3302,9 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 #endif
             if(mch->mode == OPMODE_FM)
             {
-                mch->fm.txTone++;
-                mch->fm.txTone %= CTCSS_FREQ_NUM;
-                mch->fm.rxTone = mch->fm.txTone;
+                fm_tone_quickValue(&mch->fm, 1);
                 _ui_focusChannelChanged(mch, sync_rtx);
-                vp_announceCTCSS(mch->fm.rxToneEn,
-                                 mch->fm.rxTone,
-                                 mch->fm.txToneEn,
-                                 mch->fm.txTone,
-                                 queueFlags |vpqIncludeDescriptions);
+                _ui_announceTone(mch, queueFlags | vpqIncludeDescriptions);
             }
             break;
         case 4:
@@ -3526,7 +3511,8 @@ static int _ui_ceIsList(uint8_t field)
            field == CE_DMR_TG || field == CE_DMR_LIST ||
            field == CE_DPMR_CALLED ||
            field == CE_IDENTITY || field == CE_POWER ||
-           field == CE_FM_CTCSS || field == CE_FM_CTCSS_EN;
+           field == CE_FM_RX_TYPE || field == CE_FM_RX_TONE ||
+           field == CE_FM_TX_TYPE || field == CE_FM_TX_TONE;
 }
 
 /*
@@ -3655,23 +3641,6 @@ static void _ui_ceSetNum(channel_t *ch, uint8_t field, uint32_t v)
             break;
     }
 }
-
-/*
- * CTCSS TX (CE_FM_CTCSS) or RX (CE_FM_CTCSS_EN) of a channel: Off, then
- * each tone, round. RX and TX are set apart (a repeater that sends no
- * tone, or another one, is heard).
- */
-static void _ui_ceToneStep(bool *en, uint8_t *tone, int dir)
-{
-    int v = *en ? (int)*tone + 1 : 0;   /* 0: Off */
-
-    v += (dir > 0) ? 1 : CTCSS_FREQ_NUM;
-    v %= CTCSS_FREQ_NUM + 1;
-    *en = (v != 0);
-    if (v != 0)
-        *tone = (uint8_t)(v - 1);
-}
-
 
 static unsigned long _ui_parseU(const char *s, unsigned long maxv)
 {
@@ -3973,37 +3942,14 @@ static void _ui_ceListStep(channel_t *ch, uint8_t field, int dir)
         case CE_IDENTITY:
             _ui_identityStep(ch, dir);
             break;
-        case CE_FM_CTCSS:
-        case CE_FM_CTCSS_EN:
-        {
-            bool    en;
-            uint8_t tone;
-
-            if (field == CE_FM_CTCSS)
-            {
-                en = ch->fm.txToneEn;
-                tone = ch->fm.txTone;
-            }
-            else
-            {
-                en = ch->fm.rxToneEn;
-                tone = ch->fm.rxTone;
-            }
-            if (tone >= CTCSS_FREQ_NUM)
-                tone = 0;
-            _ui_ceToneStep(&en, &tone, dir);
-            if (field == CE_FM_CTCSS)
-            {
-                ch->fm.txToneEn = en;
-                ch->fm.txTone = tone;
-            }
-            else
-            {
-                ch->fm.rxToneEn = en;
-                ch->fm.rxTone = tone;
-            }
+        case CE_FM_RX_TYPE:
+        case CE_FM_TX_TYPE:
+            fm_tone_stepType(&ch->fm, field == CE_FM_TX_TYPE, dir, FM_HAS_DCS);
             break;
-        }
+        case CE_FM_RX_TONE:
+        case CE_FM_TX_TONE:
+            fm_tone_stepValue(&ch->fm, field == CE_FM_TX_TONE, dir);
+            break;
         case CE_POWER:
             /* A power between two levels goes to the next one */
             ch->power = chanStep_power(ch->power, dir, true);
@@ -7407,14 +7353,7 @@ static void _ui_keyActionRun(keyAction_t act, bool *sync_rtx)
                 ch->bandwidth = chanStep_bandwidth(ch->bandwidth, -1,
                                                    FM_HAS_6_25);
             else
-            {
-                uint8_t f = (uint8_t)((ch->fm.txToneEn << 1) |
-                                      ch->fm.rxToneEn);
-
-                f = (uint8_t)((f + 1) % 4);
-                ch->fm.txToneEn = f >> 1;
-                ch->fm.rxToneEn = f & 1;
-            }
+                fm_tone_quickMode(&ch->fm, FM_HAS_DCS);
             _ui_focusChannelChanged(ch, sync_rtx);
             _ui_quickValue(ch, act == KEY_ACT_BANDWIDTH ? 4 : 1);
             return;
@@ -9240,42 +9179,31 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 
                     switch (ui_state.menu_selected)
                     {
-                        case CTCSS_Tone:
-                            if (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
-                            {
-                                if (fch->fm.txTone == 0)
-                                {
-                                    fch->fm.txTone =
-                                        CTCSS_FREQ_NUM - 1;
-                                }
-                                else
-                                {
-                                    fch->fm.txTone--;
-                                }
-                            }
-                            else if (msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
-                            {
-                                fch->fm.txTone++;
-                            } else if (msg.keys & KEY_ENTER) {
-                                ui_state.edit_mode = false;
-                            }
-                            fch->fm.txTone %= CTCSS_FREQ_NUM;
-                            fch->fm.rxTone = fch->fm.txTone;
-                            _ui_focusChannelChanged(fch, sync_rtx);
-                            break;
-                        case CTCSS_Enabled:
-                            if (msg.keys & KEY_DOWN || msg.keys & KNOB_LEFT)
-                            {
-                                _ui_handleToneSelectScroll(true);
-                            } else if (msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
-                            {
-                                _ui_handleToneSelectScroll(false);
-                            } else if (msg.keys & KEY_ENTER) {
-                                ui_state.edit_mode = false;
-                            }
+                        case FM_RxToneType:
+                        case FM_RxToneCode:
+                        case FM_TxToneType:
+                        case FM_TxToneCode:
+                        {
+                            uint8_t row = ui_state.menu_selected;
+                            bool tx = row >= FM_TxToneType;
+                            int dir = 0;
 
+                            if (msg.keys & (KEY_UP | KNOB_RIGHT))
+                                dir = 1;
+                            else if (msg.keys & (KEY_DOWN | KNOB_LEFT))
+                                dir = -1;
+                            else if (msg.keys & KEY_ENTER)
+                                ui_state.edit_mode = false;
+                            if (dir == 0)
+                                break;
+                            if (row == FM_RxToneType || row == FM_TxToneType)
+                                fm_tone_stepType(&fch->fm, tx, dir,
+                                                 FM_HAS_DCS);
+                            else
+                                fm_tone_stepValue(&fch->fm, tx, dir);
                             _ui_focusChannelChanged(fch, sync_rtx);
                             break;
+                        }
                         case FM_Bandwidth:
                             /* Wide 25, narrow 12.5, C62: 6.25 kHz */
                             if (msg.keys & (KEY_UP | KEY_DOWN |
