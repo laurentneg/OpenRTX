@@ -2643,3 +2643,13 @@ le premier emplacement libre, sans le valider.
 - Code : `core/close_call.c`, test « Close Call Test ».
 - Testé sur le PC (tests, émulateur). À vérifier sur le poste : le compteur
   n'a jamais tourné sur un C62 ; portée, seuil de 20 dB et durée d'un tour.
+
+## 2026-12-30 — Validé par Laurent, porté sur la base
+
+- Validé sur le poste : DCS et CTCSS, canaux Roaming, Reverse et Mono, lampe,
+  banque par VFO et défilement des listes. Close Call aussi, en attendant ses
+  essais en extérieur : sensibilité inchangée d'ici là.
+- Pas porté, faute de confirmation : la double veille plus rapide (départ
+  d'un côté dès qu'il n'a pas de signal) et la remise à zéro du filtre RSSI au
+  changement de canal, faite pour les trames DMR entendues en FM. La base
+  garde donc la double veille d'avant.

@@ -25,7 +25,7 @@ C62 Studio web page.
 | dPMR | yes | yes | Untested |
 | M17 | yes | yes | Working |
 | TETRA (TMO and DMO, clear speech) | yes | no | Working |
-| Auto (D-STAR, NXDN, C4FM, DMR detect) | yes | in the detected mode | Validated |
+| Auto (D-STAR, NXDN, C4FM, DMR, P25, M17 detect) | yes | in the detected mode | Validated |
 
 Status details, per mode, are in the [user guide](docs/c62-user-guide.md).
 
@@ -34,8 +34,13 @@ Status details, per mode, are in the [user guide](docs/c62-user-guide.md).
 - Interface: compact header with S-meter, one colour per mode, dual watch
   (Disp / Recv), caller card and last heard line, quick menu (MONI + key),
   keypad entry of every ID, talkgroup and code.
-- Contacts database (up to 13,032 entries, with edits on the radio) and
+- Contacts database (up to 9,308 entries, with edits on the radio) and
   up to 8 named identities (callsign, DMR ID, NXDN, dPMR, TETRA ISSI).
+- 512 channels in up to 32 banks, a bank for each VFO. TETRA roaming
+  channels: they follow the sites of a bank and keep their own groups.
+- FM with CTCSS or DCS, set apart for RX and TX; 25, 12.5 and 6.25 kHz.
+- Reverse and mono (TX on the RX frequency), 8.33 kHz airband step, and
+  shortcuts to choose for a long press on the digit keys.
 - Scan of VFO ranges and memory banks, with Skip scan; spectrum analyser
   (long press on 5) with waterfall and a squelch bar that stops on a signal.
 - Close Call: finds a strong transmitter near by, without its frequency.

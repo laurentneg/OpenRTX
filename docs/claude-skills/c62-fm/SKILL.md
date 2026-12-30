@@ -15,7 +15,7 @@ Load `c62-workflow` too.
 | 8 Dec 2026 | | Tone burst (PTT + MONI) present, frequency setting OK |
 | 9 Dec 2026 | | Opening a real repeater with the tone burst: **to test** |
 | 24 Dec 2026 | feat/power-bw625 | FM 6.25 kHz, power 0.5 to 5 W on the radio: bench only, **to test on the air** |
-| 29 Dec 2026 | tp-dcs-20261229 | DCS RX/TX added, CTCSS word fixed from 107.2 Hz up: bench only, **to test on the air** |
+| 29 Dec 2026 | c62_full_modes | DCS RX/TX added, CTCSS word fixed from 107.2 Hz up. **Validated by Laurent on the radio 30 Dec** (codes, polarity and deviation not detailed) |
 
 ## Files
 
