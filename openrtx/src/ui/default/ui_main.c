@@ -484,12 +484,11 @@ bool ui_modeHasSquelch(uint8_t mode)
  * Compact S-meter: eight rising bars, white up to S9 and red above,
  * then the S value. In FM-type modes a yellow line under the bars
  * shows the squelch level, as the bar of the full meter does. The S
- * value is left out when the line has no room for it.
- *
- * @return x after the meter text.
+ * value ends before right: S9+20 becomes +20 when the room is short,
+ * and nothing is written when that does not fit either.
  */
-static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
-                                   bool show_sql, bool show_value)
+static void _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
+                               bool show_sql, uint16_t right)
 {
     /* S-level that lights each bar. */
     static const uint8_t lit_at[8] = { 1, 3, 5, 7, 8, 9, 10, 11 };
@@ -498,6 +497,7 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
     const uint16_t bars_h = (uint16_t)(h - 2);
     uint8_t s = rssiToSlevel(rssi);
     char txt[8];
+    const char *val = txt;
 
     for (uint8_t i = 0; i < 8; i++)
     {
@@ -523,14 +523,16 @@ static uint16_t _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
     }
 
     x = (uint16_t)(x + 8 * (bar_w + gap) + 2);
-    if (!show_value)
-        return x;
     _ui_formatSlevel(txt, sizeof(txt), rssi);
+    if (x + gfx_getTextWidth(FONT_SIZE_6PT, val) > right &&
+        strchr(txt, '+') != NULL)
+        val = strchr(txt, '+');
+    if (x + gfx_getTextWidth(FONT_SIZE_6PT, val) > right)
+        return;
     gfx_print((point_t){ (int16_t)x,
                          (int16_t)(1 + gfx_getFontAscent(FONT_SIZE_6PT)) },
               FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-              (s > 9) ? ui_theme()->meter_hot : color_white, "%s", txt);
-    return (uint16_t)(x + gfx_getTextWidth(FONT_SIZE_6PT, txt));
+              (s > 9) ? ui_theme()->meter_hot : color_white, "%s", val);
 }
 
 /*
@@ -564,12 +566,35 @@ static uint16_t _ui_drawChargeBolt(uint16_t right, uint16_t top, uint16_t h)
  * (Recv, not Disp), R or M while the focused VFO is in reverse or mono
  * (core/freq_dir.h). The spectrum uses neither.
  */
-static const char *_ui_dwFlag(void)
+static bool _ui_dwFlag(void)
 {
-    if (last_state.ui_screen == MAIN_SPECTRUM ||
-        last_state.settings.dual_watch != DW_RECV)
-        return NULL;
-    return "DW";
+    return last_state.ui_screen != MAIN_SPECTRUM &&
+           last_state.settings.dual_watch == DW_RECV;
+}
+
+/* DW, narrow letters cut out of a small box with rounded corners. */
+#define DW_ICON_W 11
+#define DW_ICON_H 9
+static void _ui_drawDwIcon(int16_t x, int16_t y)
+{
+    /* One row a word, bit 10 the left column */
+    static const uint16_t rows[DW_ICON_H] = {
+        0x3FE, // .#########.
+        0x4DD, // #..##.###.#
+        0x55D, // #.#.#.###.#
+        0x55D, // #.#.#.###.#
+        0x555, // #.#.#.#.#.#
+        0x555, // #.#.#.#.#.#
+        0x549, // #.#.#..#..#
+        0x4DD, // #..##.###.#
+        0x3FE, // .#########.
+    };
+
+    for (int16_t r = 0; r < DW_ICON_H; r++)
+        for (int16_t c = 0; c < DW_ICON_W; c++)
+            if (rows[r] & (1u << (DW_ICON_W - 1 - c)))
+                gfx_setPixel((point_t){ (int16_t)(x + c), (int16_t)(y + r) },
+                             color_white);
 }
 
 static const char *_ui_dirFlag(void)
@@ -694,23 +719,26 @@ static void _ui_drawCompactTop(ui_state_t *ui_state)
 
     /* Reverse or mono, then dual watch, left of the lock */
     {
-        const char *flag[2] = { _ui_dirFlag(), _ui_dwFlag() };
+        const char *dir = _ui_dirFlag();
 
-        for (int i = 0; i < 2; i++)
+        if (dir != NULL)
         {
-            if (flag[i] == NULL)
-                continue;
-            right = (uint16_t)(right - gfx_getTextWidth(fs, flag[i]) - 4);
+            right = (uint16_t)(right - gfx_getTextWidth(fs, dir) - 4);
             gfx_print((point_t){ (int16_t)right, (int16_t)base }, fs,
-                      TEXT_ALIGN_LEFT, (i == 0) ? th->focus : color_white,
-                      "%s", flag[i]);
+                      TEXT_ALIGN_LEFT, th->focus, "%s", dir);
+        }
+        if (_ui_dwFlag())
+        {
+            right = (uint16_t)(right - DW_ICON_W - 3);
+            _ui_drawDwIcon((int16_t)right, 1);
         }
     }
 
     /* S-meter in what is left between the badge and the icons */
     fm_like = ui_modeHasSquelch(last_state.channel.mode);
     if (right > x + 34)
-        _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like, right > x + 60);
+        _ui_drawMiniSmeter(x, h, last_state.rssi, fm_like,
+                           (uint16_t)(right - 2));
 
     gfx_drawHLine(h, 1, th->divider);
 }
@@ -769,19 +797,19 @@ void _ui_drawMainTop(ui_state_t * ui_state)
                                 TEXT_ALIGN_LEFT, color_white, SYMBOL_MAIL);
 #endif
     {
-        const char *flag[2] = { _ui_dirFlag(), _ui_dwFlag() };
+        const char *dir = _ui_dirFlag();
 
         icon_pos.x = (int16_t)(icon_pos.x + 6);
-        for (int i = 0; i < 2; i++)
+        if (dir != NULL)
         {
-            if (flag[i] == NULL)
-                continue;
             gfx_print(icon_pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                      (i == 0) ? ui_theme()->focus : color_white, "%s",
-                      flag[i]);
+                      ui_theme()->focus, "%s", dir);
             icon_pos.x = (int16_t)(icon_pos.x + 4 +
-                                   gfx_getTextWidth(FONT_SIZE_6PT, flag[i]));
+                                   gfx_getTextWidth(FONT_SIZE_6PT, dir));
         }
+        if (_ui_dwFlag())
+            _ui_drawDwIcon(icon_pos.x,
+                           (int16_t)(icon_pos.y - DW_ICON_H + 1));
     }
 }
 
