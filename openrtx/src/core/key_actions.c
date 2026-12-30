@@ -14,7 +14,7 @@ static const char *const names[] = {
     "Squelch",   "Step",        "Power",      "Mode",
     "Bandwidth", "CTCSS/DCS",   "Tone Burst", "DW Hold",
     "Extended RX", "Ch Display", "Header",    "Brightness",
-    "Flashlight",
+    "Flashlight", "Close Call",
 };
 
 #ifndef __cplusplus

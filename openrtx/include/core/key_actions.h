@@ -40,6 +40,7 @@ typedef enum
     KEY_ACT_HEADER,
     KEY_ACT_BRIGHTNESS,
     KEY_ACT_FLASHLIGHT,
+    KEY_ACT_CLOSE_CALL,
     KEY_ACT_COUNT
 }
 keyAction_t;

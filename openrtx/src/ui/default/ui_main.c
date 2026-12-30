@@ -26,6 +26,7 @@
 #include "core/freq_dir.h"
 #include "core/freq_step.h"
 #include "core/spectrum.h"
+#include "core/close_call.h"
 #include "core/freq_limits.h"
 #include "rtx/rtx.h"
 #include "ui/utils.h"
@@ -4953,4 +4954,81 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
                       "%s", cols);
         }
     }
+}
+
+/*
+ * Close call: the captures, the strongest first, the one listened to
+ * selected with the mode heard and its level now; the keys at the bottom.
+ */
+void _ui_drawCloseCall(void)
+{
+    static const char *const band[] = { "VHF+UHF", "VHF", "UHF" };
+    static ccView_t v;
+    const fontSize_t small = FONT_SIZE_6PT;
+    const uint16_t small_h = gfx_getFontHeight(small);
+    const uint16_t keys_y = (uint16_t)(CONFIG_SCREEN_HEIGHT - 2);
+    const uint16_t info_y = (uint16_t)(keys_y - small_h);
+    point_t pos = layout.line1_pos;
+    uint8_t rows;
+    uint8_t first = 0;
+    int sel;
+    char txt[24];
+
+    close_call_view(&v);
+    sel = cc_list_find(&v.list, v.heard);
+    rows = (uint8_t)((info_y - small_h - pos.y) / layout.menu_h + 1);
+    if (sel >= rows)
+        first = (uint8_t)(sel - rows + 1);
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Close Call");
+
+    if (v.list.n == 0)
+        gfx_print((point_t){ 0, (int16_t)(CONFIG_SCREEN_HEIGHT / 2) },
+                  layout.menu_font, TEXT_ALIGN_CENTER, color_white,
+                  "Searching...");
+    for (uint8_t i = first; i < v.list.n && i < first + rows; i++)
+    {
+        const ccHit_t *h = &v.list.hit[i];
+        color_t col = color_white;
+        int dbm = h->dbm;
+        const char *mode = "";
+
+        if (i == sel)
+        {
+            col = ui_drawSelection(pos.y - layout.menu_h + 3, layout.menu_h,
+                                   false);
+            dbm = v.heard_dbm;
+#ifdef CONFIG_DVAUTO
+            mode = _ui_autoHeard();
+            if (mode == NULL)
+                mode = "";
+#endif
+        }
+        /* 446.00625: the last digits tell PMR446 and 6.25 kHz channels */
+        gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, col, "%u.%05u",
+                  (unsigned)(h->freq / 1000000),
+                  (unsigned)(h->freq % 1000000 / 10));
+        sniprintf(txt, sizeof(txt), "%s %d", mode, dbm);
+        gfx_print(pos, layout.menu_font, TEXT_ALIGN_RIGHT, col, "%s", txt);
+        pos.y += layout.menu_h;
+    }
+
+    if (v.heard != 0)
+        sniprintf(txt, sizeof(txt), "Listening");
+    else if (v.counting)
+        sniprintf(txt, sizeof(txt), "Counter");
+    else
+        sniprintf(txt, sizeof(txt), "%u.%02u MHz",
+                  (unsigned)(v.at / 1000000),
+                  (unsigned)(v.at % 1000000 / 10000));
+    gfx_print((point_t){ 2, (int16_t)info_y }, small, TEXT_ALIGN_LEFT,
+              ui_theme()->text_soft, "%s", txt);
+    sniprintf(txt, sizeof(txt), "0:%s", band[v.band]);
+    gfx_print((point_t){ 2, (int16_t)info_y }, small, TEXT_ALIGN_RIGHT,
+              ui_theme()->text_soft, "%s", txt);
+    gfx_print((point_t){ 0, (int16_t)keys_y }, small, TEXT_ALIGN_CENTER,
+              ui_theme()->text_soft, "%s",
+              (v.heard != 0) ? "OK:VFO  *:Save  #:Next" : "Esc:Quit");
 }

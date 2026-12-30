@@ -72,6 +72,7 @@
 #include "core/key_actions.h"
 #include "core/freq_step.h"
 #include "core/spectrum.h"
+#include "core/close_call.h"
 #include "core/mic_gain.h"
 #include "core/freq_limits.h"
 #include "core/chan_plans.h"
@@ -115,6 +116,7 @@ extern void _ui_drawMainVFOInput(ui_state_t* ui_state);
 extern void _ui_drawMainMEM(ui_state_t* ui_state);
 extern void _ui_drawSpectrum(ui_state_t* ui_state);
 extern void _ui_spectrumNamesReset(void);
+extern void _ui_drawCloseCall(void);
 /* UI menu functions, their implementation is in "ui_menu.c" */
 extern void _ui_drawMenuTop(ui_state_t* ui_state);
 extern void _ui_drawMenuBank(ui_state_t* ui_state);
@@ -204,6 +206,7 @@ const char *menu_items[] =
 #endif
     "Settings",
     "Spectrum",
+    "Close Call",
     "Scan",
 #ifdef UI_APPS
     "Apps",
@@ -1724,6 +1727,12 @@ static void _ui_storeFocusM17(channel_t *fch, bool *sync_rtx)
     _ui_focusChannelChanged(fch, sync_rtx);
 }
 
+/* The row was chosen for the screen opening, even if it did not change. */
+static bool menu_pos_set;
+
+/* The close call capture to be saved in the channel picked in the list. */
+static channel_t cc_channel;
+
 /**
  * Start label editor after capturing VFO into a free slot (create flow).
  */
@@ -1735,7 +1744,9 @@ static void _ui_startCreateChannelFromVfo(uint16_t index)
      * Always capture the edit-focus VFO (A/B), not the silent RX side.
      * In MEM mode fall back to the last VFO snapshot.
      */
-    if (state.tuner_mode == VFO)
+    if (close_call_is_active())
+        ui_state.edit_channel = cc_channel;
+    else if (state.tuner_mode == VFO)
         ui_state.edit_channel = *dual_watch_focus_channel();
     else
         ui_state.edit_channel = state.vfo_channel;
@@ -5472,6 +5483,148 @@ static const char *_ui_freqDirToggle(freqDir_t dir, bool *sync_rtx)
     return NULL;
 }
 
+/*
+ * Close call (core/close_call.h). The search and the receiver run while
+ * the screen, or the channel list opened from it, is there.
+ */
+static ccBand_t cc_band;        /* kept until the radio is switched off */
+
+static void _ui_enterCloseCall(void)
+{
+    if (scan_is_on())
+    {
+        _ui_notice("Scan is on");
+        return;
+    }
+    if (platform_getPttStatus())
+        return;
+    _ui_numCancel();
+    if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
+        ui_state.last_main_state = state.ui_screen;
+    close_call_start(cc_band);
+    state.ui_screen = MAIN_CLOSE_CALL;
+}
+
+/* Channel of a capture, in the mode Auto heard, else in Auto. */
+static channel_t _ui_closeCallChannel(freq_t freq)
+{
+    channel_t *fch = _ui_spectrum_vfo();
+    channel_t ch = cps_getDefaultChannel();
+
+    ch.rx_frequency = freq;
+    ch.tx_frequency = freq;
+    ch.power = fch->power;
+    ch.bandwidth = (fch->bandwidth == BW_25) ? BW_25 : BW_12_5;
+#ifdef CONFIG_DVAUTO
+    ch.mode = OPMODE_AUTO;
+    dv_link_auto_apply(&ch);
+#endif
+    return ch;
+}
+
+/* Out of the search on the VFO of the focused side, on that capture. */
+static void _ui_closeCallKeep(freq_t freq, bool *sync_rtx)
+{
+    channel_t ch = _ui_closeCallChannel(freq);
+
+    if (dual_watch_focus_channel() == &state.dw_channel)
+    {
+        state.dw_vfo_channel = ch;
+    }
+    else
+    {
+        state.vfo_channel = ch;
+    }
+    _ui_restoreFocusVfo(sync_rtx);
+    freq_dir_set(_ui_focusSideB(), FREQ_DIR_NORMAL,
+                 dual_watch_focus_channel(), FREQ_DIR_VFO);
+    state.ui_screen = MAIN_VFO;
+    state.tuner_mode = VFO;
+}
+
+/* The channel list, on the first free channel: nothing is written yet. */
+static void _ui_closeCallSave(freq_t freq)
+{
+    uint16_t n = _ui_listCount(MENU_CHANNEL);
+    channel_t used;
+    uint16_t at = 0;
+
+    while (at < n && cps_readChannel(&used, at) == 0)
+        at++;
+    if (at >= n)
+    {
+        _ui_notice("No free channel");
+        return;
+    }
+    cc_channel = _ui_closeCallChannel(freq);
+    ui_state.menu_selected = at;
+    menu_pos_set = true;
+    state.ui_screen = MENU_CHANNEL;
+}
+
+static void _ui_closeCallEvent(kbd_msg_t msg, bool *sync_rtx)
+{
+    static ccView_t v;
+    int at;
+
+    if (msg.keys == 0 || msg.long_press)
+        return;
+    close_call_view(&v);
+    at = cc_list_find(&v.list, v.heard);
+
+    if (msg.keys & KEY_ESC)
+        state.ui_screen = (ui_state.last_main_state == MAIN_MEM) ? MAIN_MEM
+                                                                 : MAIN_VFO;
+    else if (msg.keys & KEY_0)
+    {
+        cc_band = (ccBand_t)((cc_band + 1) % CC_BAND_COUNT);
+        close_call_set_band(cc_band);
+    }
+    else if (msg.keys & KEY_HASH)
+        close_call_next();
+    else if (msg.keys & (KEY_UP | KNOB_LEFT | KEY_DOWN | KNOB_RIGHT))
+    {
+        if (v.list.n == 0)
+            return;
+        if (msg.keys & (KEY_UP | KNOB_LEFT))
+            at = (at > 0) ? at - 1 : v.list.n - 1;
+        else
+            at = (at + 1) % v.list.n;
+        close_call_listen(v.list.hit[at].freq);
+    }
+    else if (msg.keys & (KEY_ENTER | KEY_STAR))
+    {
+        /* Still searching: nothing was heard to keep */
+        if (v.heard == 0)
+            _ui_notice("Nothing found yet");
+        else if (msg.keys & KEY_ENTER)
+            _ui_closeCallKeep(v.heard, sync_rtx);
+        else
+            _ui_closeCallSave(v.heard);
+    }
+}
+
+/* Any other screen than its own ends the close call. */
+static void _ui_closeCallGuard(bool *sync_rtx)
+{
+    if (!close_call_is_active())
+        return;
+    switch (state.ui_screen)
+    {
+        case MAIN_CLOSE_CALL:
+        case MENU_CHANNEL:
+        case MENU_CHANNEL_SAVE:
+        case MENU_CHANNEL_DELETE:
+            return;
+        default:
+            break;
+    }
+    close_call_stop();
+    if (state.ui_screen == MAIN_VFO || state.ui_screen == MAIN_MEM)
+        state.pttDisable = false;
+    *sync_rtx = true;
+}
+
 static void _ui_spectrumView(bool next)
 {
     uint8_t v = state.settings.spectrum_view;
@@ -6824,7 +6977,9 @@ static bool _ui_isMainScreen(uint8_t s)
 static void _ui_menuTransition(uint8_t old, uint16_t old_sel, bool back)
 {
     uint8_t now = state.ui_screen;
-    bool same = (ui_state.menu_selected == old_sel);
+    bool same = (ui_state.menu_selected == old_sel) && !menu_pos_set;
+
+    menu_pos_set = false;
 
     if (now == old || now >= UI_SCREEN_SLOTS || old >= UI_SCREEN_SLOTS)
         return;
@@ -7396,6 +7551,9 @@ static void _ui_keyActionRun(keyAction_t act, bool *sync_rtx)
 #else
             return;
 #endif
+        case KEY_ACT_CLOSE_CALL:
+            _ui_enterCloseCall();
+            return;
         case KEY_ACT_FLASHLIGHT:
         {
             static bool lamp;       /* off when the radio starts */
@@ -7554,6 +7712,7 @@ void ui_updateFSM(bool *sync_rtx)
         key_now.value = 0;
     _ui_updateFSMEvent(sync_rtx);
     _ui_menuTransition(old, old_sel, back);
+    _ui_closeCallGuard(sync_rtx);
 }
 
 static void _ui_updateFSMEvent(bool *sync_rtx)
@@ -8176,6 +8335,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         case M_SPECTRUM:
                             _ui_enterSpectrum();
                             break;
+                        case M_CLOSE_CALL:
+                            _ui_enterCloseCall();
+                            break;
                         case M_SCAN:
                             state.ui_screen = MENU_SCAN;
                             break;
@@ -8342,6 +8504,12 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         if (cps_readChannel(&existing,
                                             ui_state.menu_selected) == 0)
                         {
+                            /* A capture never replaces a channel */
+                            if (close_call_is_active())
+                            {
+                                _ui_notice("Channel in use");
+                                break;
+                            }
                             _ui_startEditChannel(ui_state.menu_selected);
                         }
                         else
@@ -8374,7 +8542,8 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                         _ui_startDeleteChannel(ui_state.menu_selected);
                 }
                 else if(msg.keys & KEY_ESC)
-                    _ui_menuBack(MENU_TOP);
+                    _ui_menuBack(close_call_is_active() ? MAIN_CLOSE_CALL
+                                                        : MENU_TOP);
                 break;
 #ifdef CONFIG_GPS
             // GPS menu screen
@@ -10578,6 +10747,9 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                     }
                 }
                 break;
+            case MAIN_CLOSE_CALL:
+                _ui_closeCallEvent(msg, sync_rtx);
+                break;
             case MAIN_SPECTRUM:
                 /*
                  * Menu/OK leaves on the centre, Esc where it started,
@@ -10845,6 +11017,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
             _ui_exitStandby(now);
         }
         else if (state.ui_screen != MAIN_SPECTRUM &&
+                 state.ui_screen != MAIN_CLOSE_CALL &&
                  _ui_checkStandby(now - last_event_tick))
         {
             _ui_enterStandby();
@@ -11199,6 +11372,9 @@ bool ui_updateGUI()
         case MAIN_SPECTRUM:
             _ui_drawSpectrum(&ui_state);
             break;
+        case MAIN_CLOSE_CALL:
+            _ui_drawCloseCall();
+            break;
 #ifdef CONFIG_MESSAGES
         // Messages inbox list view
         case MESSAGES_LIST:
@@ -11255,7 +11431,8 @@ bool ui_updateGUI()
     }
 
     redraw_needed = false;
-    if (last_state.ui_screen == MAIN_SPECTRUM)
+    if (last_state.ui_screen == MAIN_SPECTRUM ||
+        last_state.ui_screen == MAIN_CLOSE_CALL)
         redraw_needed = true;
     if (ui_state.tx_prohibit_until != 0)
         redraw_needed = true;

@@ -86,6 +86,7 @@ enum uiScreen
 #endif
     LOW_BAT,
     MAIN_SPECTRUM,
+    MAIN_CLOSE_CALL,
 #ifdef CONFIG_CONTACTS_DB
     MENU_CONTACT_CARD,
     MENU_CONTACT_EDIT,
@@ -190,6 +191,7 @@ enum menuItems
 #endif
     M_SETTINGS,
     M_SPECTRUM,
+    M_CLOSE_CALL,
     M_SCAN,
 #ifdef UI_APPS
     M_APPS,
