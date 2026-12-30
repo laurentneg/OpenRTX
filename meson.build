@@ -42,6 +42,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/key_actions.c',
                'openrtx/src/core/vfo_store.c',
                'openrtx/src/core/chan_dst.c',
+               'openrtx/src/core/close_call.c',
                'openrtx/src/core/spectrum.c',
                'openrtx/src/core/mem_list.c',
                'openrtx/src/core/scan_fsm.c',
@@ -1373,6 +1374,15 @@ spectrum_sweep_test = executable('spectrum_sweep_test',
                                      'c_args'       : linux_c_args + ['-DSPECTRUM_TUNES_RADIO'],
                                      'dependencies' : [catch2_dep, threads_dep]})
 
+# The close call search on that sweep (tests/unit/close_call.cpp)
+close_call_test = executable('close_call_test',
+                             sources : ['openrtx/src/core/close_call.c',
+                                        'openrtx/src/core/spectrum.c',
+                                        'tests/unit/close_call.cpp'],
+                             kwargs  : unit_test_opts + {
+                                 'c_args'       : linux_c_args + ['-DSPECTRUM_TUNES_RADIO'],
+                                 'dependencies' : [catch2_dep, threads_dep]})
+
 # The microphone's 48 to 8 kHz decimator (tests/unit/mic_decim.cpp)
 mic_decim_test = executable('mic_decim_test',
                             sources : ['openrtx/src/core/mic_decim.c',
@@ -1820,6 +1830,7 @@ test('DSP DC Block Test',    dsp_dcblock_test)
 test('GFX Text Test',        gfx_text_test)
 test('Spectrum Bin Test',    spectrum_test)
 test('Spectrum Sweep Test',  spectrum_sweep_test)
+test('Close Call Test',      close_call_test)
 test('Mic Decimator Test',   mic_decim_test)
 test('Frequency Limits Test', freq_limits_test)
 test('Channel Plans Test',    chan_plans_test)

@@ -100,6 +100,9 @@ openrtx/src/core/openrtx.c
 openrtx/src/core/queue.c
 openrtx/src/core/threads.c
 openrtx/src/core/dual_watch.c
+openrtx/src/core/close_call.c
+openrtx/include/core/close_call.h
+tests/unit/close_call.cpp
 openrtx/src/core/spectrum.c
 openrtx/include/core/spectrum.h
 tests/unit/spectrum.cpp

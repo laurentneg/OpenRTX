@@ -301,6 +301,27 @@ static rssi_t demo_offset(freq_t freq)
         return 20;
     return (rssi_t)((d % 5) - 2);
 }
+
+/* Transmitters that stay in place, for the close call search. */
+static rssi_t demo_level(freq_t freq)
+{
+    static const struct
+    {
+        freq_t freq;
+        rssi_t dbm;
+    }
+    tx[] = { { 145500000, -62 }, { 137100000, -84 }, { 401000000, -48 } };
+
+    for (size_t i = 0; i < sizeof(tx) / sizeof(tx[0]); i++)
+    {
+        freq_t d = (freq > tx[i].freq) ? freq - tx[i].freq
+                                       : tx[i].freq - freq;
+
+        if (d <= 12500)
+            return tx[i].dbm;
+    }
+    return -118 + (rssi_t)((freq / 6250) % 3);
+}
 #endif
 
 freq_t spectrum_bin_freq(freq_t center, freq_t step, uint8_t n,
@@ -774,63 +795,12 @@ static rssi_t settled_rssi(void)
 #endif
 
 /*
- * One bin measured. Returns false when the sweep must give the RTX
- * thread back: stopped, held, nothing to probe.
+ * Level on st->rxFrequency once the receiver is there: a retune alone, or
+ * the receiver tuned in full.
  */
-static bool hop_one(rtxStatus_t *st)
+static rssi_t tune_and_read(rtxStatus_t *st, bool mute, bool full)
 {
-    freq_t freq;
-    uint8_t index;
-    uint32_t seen;
-    bool mute;
-    bool full;
-    bool wide;
-    rssi_t sample = SPECTRUM_FLOOR_DBM;
-
-    pthread_mutex_lock(&lock);
-    if (!active || holding || count == 0)
-    {
-        pthread_mutex_unlock(&lock);
-        return false;
-    }
-    index = scan_index;
-    seen = epoch;
-    mute = !af_muted;
-    freq = list_mode ? list_freq[index]
-                     : spectrum_bin_freq(center_freq, step_hz, count, index);
-    wide = list_mode && list_wide;
-    if (wide && st->bandwidth == BW_6_25)
-    {
-        st->bandwidth = BW_12_5;
-        width_kept = true;
-        tuned_valid = false;
-    }
-    else if (!wide && width_kept)
-    {
-        st->bandwidth = BW_6_25;
-        width_kept = false;
-        tuned_valid = false;
-    }
-    full = !tuned_valid;
-    pthread_mutex_unlock(&lock);
-
-    if (freq == 0 || !freq_in_band(freq))
-    {
-        write_sample(seen, index, SPECTRUM_FLOOR_DBM);
-        /*
-         * Let the other threads run: a list with nothing to probe (all
-         * excluded) would else spin the RTX thread and hang the radio.
-         */
-        delayMs(1);
-        return false;
-    }
-
-    st->rxFrequency = freq;
-    st->txDisable = 1;
-    st->rxToneEn = 0;
-    st->txToneEn = 0;
-    st->toneEn = false;
-    st->opMode = OPMODE_FM;
+    rssi_t sample;
 
     /*
      * Linux logs every enableRx(). A sweep would flood the console and
@@ -878,9 +848,92 @@ static bool hop_one(rtxStatus_t *st)
     (void)full;
     delayMs(SPECTRUM_SETTLE_MS);
     sample = radio_getRssi();
-    sample += demo_offset(freq);
+    sample += demo_offset(st->rxFrequency);
 #endif
 
+    return sample;
+}
+
+rssi_t spectrum_probe(rtxStatus_t *st)
+{
+    bool mute;
+    bool full;
+
+    ensure_lock();
+    pthread_mutex_lock(&lock);
+    mute = !af_muted;
+    full = !tuned_valid;
+    pthread_mutex_unlock(&lock);
+#ifdef SPECTRUM_TUNES_RADIO
+    return tune_and_read(st, mute, full);
+#else
+    (void)mute;
+    (void)full;
+    delayMs(SPECTRUM_SETTLE_MS);
+    return demo_level(st->rxFrequency);
+#endif
+}
+
+/*
+ * One bin measured. Returns false when the sweep must give the RTX
+ * thread back: stopped, held, nothing to probe.
+ */
+static bool hop_one(rtxStatus_t *st)
+{
+    freq_t freq;
+    uint8_t index;
+    uint32_t seen;
+    bool mute;
+    bool full;
+    bool wide;
+    rssi_t sample;
+
+    pthread_mutex_lock(&lock);
+    if (!active || holding || count == 0)
+    {
+        pthread_mutex_unlock(&lock);
+        return false;
+    }
+    index = scan_index;
+    seen = epoch;
+    mute = !af_muted;
+    freq = list_mode ? list_freq[index]
+                     : spectrum_bin_freq(center_freq, step_hz, count, index);
+    wide = list_mode && list_wide;
+    if (wide && st->bandwidth == BW_6_25)
+    {
+        st->bandwidth = BW_12_5;
+        width_kept = true;
+        tuned_valid = false;
+    }
+    else if (!wide && width_kept)
+    {
+        st->bandwidth = BW_6_25;
+        width_kept = false;
+        tuned_valid = false;
+    }
+    full = !tuned_valid;
+    pthread_mutex_unlock(&lock);
+
+    if (freq == 0 || !freq_in_band(freq))
+    {
+        write_sample(seen, index, SPECTRUM_FLOOR_DBM);
+        /*
+         * Let the other threads run: a list with nothing to probe (all
+         * excluded) would else spin the RTX thread and hang the radio.
+         */
+        delayMs(1);
+        return false;
+    }
+
+    st->rxFrequency = freq;
+    st->txDisable = 1;
+    st->rxToneEn = 0;
+    st->txToneEn = 0;
+    st->toneEn = false;
+    st->opMode = OPMODE_FM;
+
+    sample = tune_and_read(st, mute, full);
     write_sample(seen, index, sample);
     return true;
 }
@@ -1105,6 +1158,9 @@ void spectrum_rx_restarted(bool new_channel)
     /* The configuration has its channel's own width again. */
     if (new_channel)
         width_kept = false;
+    /* ... and its frequency: go back to the one listened to. */
+    if (new_channel && active && holding && list_mode)
+        park_due = true;
     pthread_mutex_unlock(&lock);
 }
 

@@ -288,6 +288,16 @@ bool spectrum_wf_row(uint8_t age, uint8_t *dst, uint8_t n);
 void spectrum_hop(rtxStatus_t *st);
 
 /**
+ * Level on one frequency, measured as the sweep does, for another search
+ * that borrows the receiver (core/close_call.h). Nothing is stored. Called
+ * only from the RTX thread, while the spectrum is active and not holding.
+ *
+ * @param st: RTX status, rxFrequency already written.
+ * @return the level in dBm.
+ */
+rssi_t spectrum_probe(rtxStatus_t *st);
+
+/**
  * Tune the centre once when listening. Called only from the RTX thread.
  *
  * @param st: RTX status whose rxFrequency is written for the driver.

@@ -8,6 +8,7 @@
 #include "interfaces/platform.h"
 #include "hwconfig.h"
 #include <string.h>
+#include "core/close_call.h"
 #include "core/spectrum.h"
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
@@ -416,6 +417,10 @@ void rtx_task()
      */
     if(spectrum_is_active())
     {
+        /* Its search writes the filter and the frequency too. */
+        if(close_call_is_active())
+            cnfOverridden = true;
+
         uint8_t want = spectrum_rx_mode();
         uint8_t have = currMode->getID();
 
@@ -474,6 +479,10 @@ void rtx_task()
             autoP25 = false;
     }
 #endif
+
+    /* The frequency counter goes before the receiver is used again. */
+    if(reconfigure || !close_call_is_searching())
+        close_call_release();
 
     if(reconfigure)
     {
@@ -582,7 +591,10 @@ void rtx_task()
                 currMode->enable();
             }
             spectrumScanning = true;
-            spectrum_hop(&rtxStatus);
+            if (close_call_is_searching())
+                close_call_hop(&rtxStatus);
+            else
+                spectrum_hop(&rtxStatus);
             return;
         }
 

@@ -112,6 +112,7 @@ target_sources(app
     openrtx/src/core/key_actions.c
     openrtx/src/core/vfo_store.c
     openrtx/src/core/chan_dst.c
+    openrtx/src/core/close_call.c
     openrtx/src/core/spectrum.c
     openrtx/src/core/mic_decim.c
     openrtx/src/core/mic_gain.c
