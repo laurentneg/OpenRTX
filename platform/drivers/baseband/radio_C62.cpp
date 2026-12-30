@@ -593,6 +593,41 @@ bool radio_tuneRxFast(void)
 }
 
 /*
+ * Frequency counter, for the close call search. Only the front end is
+ * switched: its amplifier chooses the band the counter hears. The UV-K5
+ * firmware counts with both amplifiers off, for a radio held against it.
+ */
+bool radio_freqCounterStart(bool uhf)
+{
+    if (radioStatus != RX)
+        return false;
+    if (uhf) {
+        gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
+        gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
+    } else {
+        gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
+        gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
+    }
+    bk4819_enable_freq_scan(&c62_bk4819, 0);
+    return true;
+}
+
+bool radio_freqCounterRead(freq_t *freq)
+{
+    uint32_t hz;
+
+    if (!bk4819_get_scan_freq(&c62_bk4819, &hz))
+        return false;
+    *freq = hz;
+    return true;
+}
+
+void radio_freqCounterStop(void)
+{
+    bk4819_disable_freq_scan(&c62_bk4819);
+}
+
+/*
  * FM tone burst (repeater opening, 1750 Hz by default). The BK4819
  * tone generator 1 is summed into the TX modulation, as the Quansheng
  * firmware does for its 1750 Hz key: REG_70 enables it with its gain,

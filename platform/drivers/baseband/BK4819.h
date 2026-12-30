@@ -537,38 +537,28 @@ void bk4819_set_ssb_agc(const struct BK4819 *dev);
 uint16_t bk4819_get_mic_level(const struct BK4819 *dev);
 
 /**
- * @brief Scna frequency
+ * @brief Start the frequency counter.
  *
  * @param dev: pointer to device data.
- * @param scna_time BK4819_SCAN_FRE_TIME_2  0.2s
- *                     BK4819_SCAN_FRE_TIME_4  0.4s
- *                     BK4819_SCAN_FRE_TIME_8  0.8s
- *                     BK4819_SCAN_FRE_TIME_16 1.6s
+ * @param scan_time: gate time, 0 = 0.2 s, 1 = 0.4 s, 2 = 0.8 s, 3 = 1.6 s.
  */
-void bk4819_enable_freq_scan(const struct BK4819 *dev, uint8_t scna_time);
+void bk4819_enable_freq_scan(const struct BK4819 *dev, uint8_t scan_time);
 
 /**
- * @brief Disable scanning frequcny
+ * @brief Stop the frequency counter.
  *
  * @param dev: pointer to device data.
  */
 void bk4819_disable_freq_scan(const struct BK4819 *dev);
 
 /**
- * @brief Get scanning freqency flag
+ * @brief Get the frequency counted.
  *
  * @param dev: pointer to device data.
- * @return uint8_t
+ * @param freq: frequency in Hz, written only when the count is over.
+ * @return false while counting.
  */
-uint8_t bk4819_get_scan_freq_flag(const struct BK4819 *dev);
-
-/**
- * @brief Get frequency
- *
- * @param dev: pointer to device data.
- * @return uint32_t
- */
-uint32_t bk4819_get_scan_freq(const struct BK4819 *dev);
+bool bk4819_get_scan_freq(const struct BK4819 *dev, uint32_t *freq);
 
 /**
  * Start the beeper.

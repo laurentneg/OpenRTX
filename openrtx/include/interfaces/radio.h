@@ -84,6 +84,31 @@ void radio_enableRx();
 bool radio_tuneRxFast(void);
 
 /**
+ * Start the frequency counter of the radio chip: it finds the frequency of
+ * a strong signal near by, whatever the receiver is tuned to. The receiver
+ * must be on. It hears nothing until radio_freqCounterStop().
+ *
+ * @param uhf: true to count behind the UHF front end, false the VHF one.
+ * @return false when the radio has no counter.
+ */
+bool radio_freqCounterStart(bool uhf);
+
+/**
+ * Result of the frequency counter. Without a strong signal it may be
+ * anything: check the level on that frequency.
+ *
+ * @param freq: the frequency counted, in Hz.
+ * @return false while the count is not over.
+ */
+bool radio_freqCounterRead(freq_t *freq);
+
+/**
+ * Stop the frequency counter. The receiver must then be tuned again with
+ * radio_enableRx().
+ */
+void radio_freqCounterStop(void);
+
+/**
  * Enable the TX stage.
  */
 void radio_enableTx();

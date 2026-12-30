@@ -716,30 +716,31 @@ uint16_t bk4819_get_mic_level(const struct BK4819 *dev)
     return (BK4819_readReg(dev, 0x6f) & 0x7f) * 2;
 }
 
-void bk4819_enable_freq_scan(const struct BK4819 *dev, uint8_t scna_time)
+/* Bits 13:1 as every UV-K5 firmware writes them, undocumented */
+#define BK4819_REG32_FREQ_SCAN 0x0244
+
+void bk4819_enable_freq_scan(const struct BK4819 *dev, uint8_t scan_time)
 {
     BK4819_writeReg(dev, BK4819_REG_32,
-                    BK4819_readReg(dev, BK4819_REG_32) | BITV(scna_time, 14));
-    BK4819_writeReg(dev, BK4819_REG_32,
-                    BK4819_readReg(dev, BK4819_REG_32) | 0x01);
+                    (uint16_t)(BITV(scan_time & 3u, 14)
+                               | BK4819_REG32_FREQ_SCAN | 0x01));
 }
 
 void bk4819_disable_freq_scan(const struct BK4819 *dev)
 {
-    BK4819_writeReg(dev, BK4819_REG_32,
-                    BK4819_readReg(dev, BK4819_REG_32) & (~0x01));
+    BK4819_writeReg(dev, BK4819_REG_32, BK4819_REG32_FREQ_SCAN);
 }
 
-uint8_t bk4819_get_scan_freq_flag(const struct BK4819 *dev)
+bool bk4819_get_scan_freq(const struct BK4819 *dev, uint32_t *freq)
 {
-    return BK4819_readReg(dev, BK4819_REG_0D) & BIT(15);
-}
+    uint16_t high = BK4819_readReg(dev, BK4819_REG_0D);
 
-uint32_t bk4819_get_scan_freq(const struct BK4819 *dev)
-{
-    return ((BK4819_readReg(dev, BK4819_REG_0D) << 16)
-            | BK4819_readReg(dev, BK4819_REG_0E))
-         / 10;
+    if (high & BIT(15)) /* Still counting */
+        return false;
+    *freq = (((uint32_t)(high & 0x7ff) << 16)
+             | BK4819_readReg(dev, BK4819_REG_0E))
+          * 10u;
+    return true;
 }
 
 void BK4819_SetAF(const struct BK4819 *dev, uint8_t AF)
