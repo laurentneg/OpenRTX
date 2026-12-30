@@ -60,7 +60,8 @@ the 1750 Hz tone: holding it neither starts a scan nor copies a VFO.
   S-meter (white up to S9, red above), the value (S0…S9, S9+10…), the
   squelch level as a yellow line under the bars, the lock and the battery.
   The frequency gets the freed space.
-  **DW** shows while dual watch receives both sides (*Recv*, not *Disp*),
+  When the line is full, S9+20 is shortened to +20.
+  A small **DW** box shows while dual watch receives both sides (*Recv*, not *Disp*),
   **R** while the channel is reversed and **M** while it is mono.
 - **Full**: the original layout, S-meter at the bottom.
 
