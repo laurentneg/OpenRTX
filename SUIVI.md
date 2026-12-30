@@ -2649,7 +2649,26 @@ le premier emplacement libre, sans le valider.
 - Validé sur le poste : DCS et CTCSS, canaux Roaming, Reverse et Mono, lampe,
   banque par VFO et défilement des listes. Close Call aussi, en attendant ses
   essais en extérieur : sensibilité inchangée d'ici là.
-- Pas porté, faute de confirmation : la double veille plus rapide (départ
-  d'un côté dès qu'il n'a pas de signal) et la remise à zéro du filtre RSSI au
-  changement de canal, faite pour les trames DMR entendues en FM. La base
-  garde donc la double veille d'avant.
+- À la demande de Laurent (« ajoute tout »), la base prend aussi la double
+  veille rapide et la correction des trames DMR entendues en FM, décrites
+  ci-dessous. Lui ne les a pas encore confirmées sur le poste.
+
+## 2026-12-30 — Double veille : signal cherché sur chaque côté
+
+- En *Recv*, un côté sans signal est quitté tout de suite, au lieu d'être
+  gardé tout le *DW Hold*. Le niveau brut est lu dès l'arrivée : deux mesures
+  à plus de 6 dB du bruit du côté (et du squelch en analogique) font un
+  signal, une seule est un parasite. Les mesures couvrent une trame DMR
+  (70 ms) ou TETRA (120 ms).
+- Avec un signal : squelch en analogique, synchro en numérique, puis le temps
+  de nommer l'appel (DMR et TETRA 1,5 s, P25 2,5 s, autres 0,6 s). *DW Hold*
+  reste le temps gardé après un appel, et l'attente maximale de la synchro.
+- Bruit appris par côté : il baisse tout de suite, monte d'1 dB par passage
+  vide, jamais au-dessus de -110 dBm.
+- Trames DMR entendues une demi-seconde en FM (FM + DMR, 737 kHz d'écart) :
+  après une bascule, le filtre du RSSI gardait une partie du niveau de
+  l'autre canal et pouvait ouvrir le squelch FM. Il repart de zéro à chaque
+  canal. Cause probable, pas prouvée : l'autre piste est un DMR très fort qui
+  gêne le récepteur sur le canal FM.
+- Code : `core/dw_dwell.c`, `rtx_freshRssi()`. Tests « Dual Watch ». Temps
+  calculés, jamais mesurés sur le poste.

@@ -95,12 +95,17 @@ after a power cycle as it was, on its VFO or its memory channel.
 - The **side being received** has a dark green background and an RX chip.
 - In compact header, a small A/B square next to the mode badge shows which
   side the receiver is listening to (green while receiving).
-- *DW Hold* sets how long the scan stays on a side after activity. Digital
-  modes (D-STAR, NXDN, C4FM, DMR, dPMR, P25) hold the side while a call the
-  channel takes is received. A side whose receiver is locked to a digital
-  signal is held 2 s while the call is named (DMR link control, P25 LDU1);
-  a signal still not taken by then (other talkgroup, colour code, NAC) is
-  left.
+- In *Recv* the receiver leaves a side with no signal at once, whatever the
+  mode (about 0.1 to 0.2 s by calculation). A signal is a level 6 dB over
+  the noise of that side, and over the squelch in FM, AM and SSB: a weaker
+  one is passed over. With a signal, analog waits for the squelch and the
+  digital modes for their sync, then up to 1.5 s for DMR and TETRA, 2.5 s
+  for P25 and 0.6 s for the others to name the call. A signal not taken by
+  then (other talkgroup, colour code, NAC, tone) is left.
+- *DW Hold* (0.5, 1 or 2 s) is the time kept on a side after a call, for
+  the answer, and the longest wait for the sync of a digital signal. A call
+  the channel takes holds the side while it lasts. With 0.5 s the start of
+  a digital call may be missed; 1 s is safer.
 
 ### Caller card (digital calls)
 
