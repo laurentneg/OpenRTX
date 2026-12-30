@@ -694,13 +694,102 @@ static uint8_t  ds_msg_have;
 static uint8_t  ds_shdr[41];
 static unsigned ds_shdr_n;
 static int      ds_call_hdr;    /* header known for this call */
+/*
+ * The slow data has no error correction: one wrong bit among the 41
+ * bytes and the window above fails, so a weak call kept its caller
+ * unknown. Radios and gateways send the header at the start of a
+ * superframe (nine blocks): each of its bits is also voted over the
+ * superframes heard. Votes are capped so a new header soon wins.
+ */
+#define DS_SHDR_BLOCKS   9
+#define DS_SHDR_VOTE_MAX 6
+static int8_t   ds_svote[41 * 8];
+static uint16_t ds_svote_have;  /* blocks voted at least once */
+
+/* Header of the slow data: forgotten at the end of the call. */
+static void dstar_slow_reset(void)
+{
+    ds_shdr_n = 0;
+    ds_call_hdr = 0;
+    memset(ds_svote, 0, sizeof(ds_svote));
+    ds_svote_have = 0;
+}
 
 static void dstar_take_header(rtxStatus_t *status, const dstar_header_t *h);
+
+/*
+ * Take the 41 bytes when their CRC checks out, as received or with the
+ * bits a header does not use cleared, as MMDVMHost does: some stations
+ * set them after the CRC was made.
+ */
+static int dstar_slow_try(rtxStatus_t *status, const uint8_t raw[41])
+{
+    dstar_header_t h;
+    unsigned i;
+
+    if (dstar_header_unpack(raw, &h) != 0) {
+        uint8_t clean[41];
+
+        memcpy(clean, raw, sizeof(clean));
+        clean[0] &= 0x68u;      /* repeater, interrupted, urgent */
+        clean[1] = 0;
+        clean[2] = 0;
+        for (i = 3; i < 39; i++)
+            clean[i] &= 0x7fu;
+        if (dstar_header_unpack(clean, &h) != 0)
+            return 0;
+        /* A second CRC try: the text must look like callsigns too. */
+        for (i = 3; i < 39; i++)
+            if (clean[i] < ' ' || clean[i] == 0x7f)
+                return 0;
+    }
+    if (h.my[0] <= ' ' || h.my[0] >= 0x7f)
+        return 0;
+#if defined(PLATFORM_C62)
+    printf("dv rx: D-STAR header from the slow data\n");
+#endif
+    dstar_take_header(status, &h);
+    return 1;
+}
+
+/* Block blk (0..9) of a superframe, b its 6 bytes: vote, then try. */
+static void dstar_slow_vote(rtxStatus_t *status, unsigned blk,
+                            const uint8_t *b)
+{
+    uint8_t raw[41];
+    uint8_t type = (uint8_t) (b[0] ^ (blk < 8 ? 0x55u : 0x51u));
+    unsigned at = blk * 40u;
+    unsigned len = blk < 8 ? 40 : 8;
+    unsigned i;
+
+    if (ds_call_hdr || blk >= DS_SHDR_BLOCKS)
+        return;
+    /* The type byte may have one wrong bit as well. */
+    if ((type & (uint8_t) (type - 1u)) != 0)
+        return;
+    for (i = 0; i < len; i++) {
+        int8_t *v = &ds_svote[at + i];
+
+        if ((b[1 + (i >> 3)] >> (i & 7)) & 1u) {
+            if (*v < DS_SHDR_VOTE_MAX)
+                (*v)++;
+        } else if (*v > -DS_SHDR_VOTE_MAX) {
+            (*v)--;
+        }
+    }
+    ds_svote_have |= (uint16_t) (1u << blk);
+    if (ds_svote_have != (1u << DS_SHDR_BLOCKS) - 1u)
+        return;
+    memset(raw, 0, sizeof(raw));
+    for (i = 0; i < sizeof(ds_svote); i++)
+        if (ds_svote[i] > 0)
+            raw[i >> 3] = (uint8_t) (raw[i >> 3] | (1u << (i & 7)));
+    dstar_slow_try(status, raw);
+}
 
 static void dstar_slow_header(rtxStatus_t *status, const uint8_t *b,
                               unsigned len)
 {
-    dstar_header_t h;
     unsigned i;
 
     for (i = 0; i < len && !ds_call_hdr; i++) {
@@ -709,14 +798,8 @@ static void dstar_slow_header(rtxStatus_t *status, const uint8_t *b,
             ds_shdr_n--;
         }
         ds_shdr[ds_shdr_n++] = b[i];
-        if (ds_shdr_n == sizeof(ds_shdr) &&
-            dstar_header_unpack(ds_shdr, &h) == 0 &&
-            h.my[0] > ' ' && h.my[0] < 0x7f) {
-#if defined(PLATFORM_C62)
-            printf("dv rx: D-STAR header from the slow data\n");
-#endif
-            dstar_take_header(status, &h);
-        }
+        if (ds_shdr_n == sizeof(ds_shdr))
+            dstar_slow_try(status, ds_shdr);
     }
 }
 
@@ -724,14 +807,16 @@ static void dstar_slow_header(rtxStatus_t *status, const uint8_t *b,
  * One 6-byte slow data block (two frames). Type 0x40..0x43: text
  * message, block n carries characters 5n..5n+4. The four blocks give
  * the 20-character message, shown when no callsign is (late entry).
+ * blk: which block of the superframe, 0 to 9.
  */
-static void dstar_slow_block(rtxStatus_t *status)
+static void dstar_slow_block(rtxStatus_t *status, unsigned blk)
 {
     uint8_t b[6];
     unsigned n;
 
     memcpy(b, slow[0], 3);
     memcpy(b + 3, slow[1], 3);
+    dstar_slow_vote(status, blk, b);
     if ((b[0] & 0xf0u) == 0x50u) {
         n = b[0] & 0x0fu;
         dstar_slow_header(status, b + 1, n > 5 ? 5 : n);
@@ -816,8 +901,7 @@ static void dstar8_frame(rtxStatus_t *status)
             printf("dv rx: D-STAR end of call after %u frames\n", ds_fr);
 #endif
             ds_in_voice = 0;
-            ds_shdr_n = 0;
-            ds_call_hdr = 0;
+            dstar_slow_reset();
             locked = 0;
             ds_drop((size_t) (DS_LAG + ds_off) + 48);
             ds_off = 0;
@@ -912,7 +996,7 @@ static void dstar8_frame(rtxStatus_t *status)
             slow[slow_n % 2u][i] = (uint8_t) (slowb[i] ^ dstar_slow_scr[i]);
         slow_n++;
         if ((k & 1u) == 1u)
-            dstar_slow_block(status);
+            dstar_slow_block(status, k / 2u);
     } else {
         slow_n = 0;
     }
@@ -2456,8 +2540,7 @@ void dv_link_reset(int new_kind, int rate)
     ds_off = 0;
     ds_missed = 0;
     ds_msg_have = 0;
-    ds_shdr_n = 0;
-    ds_call_hdr = 0;
+    dstar_slow_reset();
     ds_pend_n = 0;
     ds_pend_r = 0;
     memset(ds_hist, 0, sizeof(ds_hist));
@@ -2678,8 +2761,7 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
         locked = 0;
         ysf_rej = 0;
         ds_in_voice = 0;
-        ds_shdr_n = 0;
-        ds_call_hdr = 0;
+        dstar_slow_reset();
         ds_bn = 0;
         ds_fr = 0;
 #ifdef CONFIG_YSF

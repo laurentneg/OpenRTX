@@ -13,6 +13,7 @@ Load `c62-workflow` too. Reference: MMDVM hotspot, dsd-fme.
 |---|---|---|
 | 8 Dec 2026 (7) | TX and RX with the hotspot | **Validated by Laurent** |
 | 20 Dec 2026 | End of TX (f74a6afe, 959d1f18) | No microphone after PTT release, end pattern three times; good per Laurent |
+| 30 Dec 2026 | Callsign of a call joined late | Slow data header voted bit by bit over the superframes; bench only, on-air test pending |
 
 ## Files
 
