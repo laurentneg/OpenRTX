@@ -225,7 +225,8 @@ a key opens the choice, the selected one large in the middle. Each long
 press then goes to the setting's next value: Dual Watch (OFF, Disp,
 Recv), Reverse, Mono, Squelch, Step, Power, Mode, Bandwidth, CTCSS/DCS, Tone
 Burst, DW Hold, Extended RX, Ch Display, Header, Brightness, Flashlight
-(the lamp next to the volume knob, off when the radio starts). A key with
+(the lamp next to the volume knob, off when the radio starts), Close Call
+(section 8). A key with
 a shortcut types its digit when it is released.
 
 **Settings > FM**: RX Tone, RX Value, TX Tone, TX Value, Bandwidth (Wide 25 /
@@ -557,6 +558,30 @@ A cyan tick above the plot marks every column that holds a memory
 channel (every channel, banks and *Skip scan* ignored). With the
 waterfall alone, the same strip shows the centre (yellow) and the sweep
 position (green).
+
+### Close Call
+
+Menu > Close Call, or the *Close Call* shortcut (section 4). It looks for a
+strong transmitter near by without knowing its frequency, in 136-174 and
+400-480 MHz. The captures are listed by strength, in dBm, and the strongest
+one is listened to in Auto: FM, or the digital mode found, shown next to its
+level.
+
+| Key | Action |
+|---|---|
+| Up / Down, knob | Listen to another capture of the list |
+| # | Pass over the one heard and look for another; it is not captured again until Close Call is opened again |
+| Enter | Leave with the VFO on the frequency heard, in the mode found |
+| * | Save it: the channel list opens on the first free channel. Up / Down picks another free one, Enter asks for the label, Esc goes back. A channel in use is never replaced |
+| 0 | Bands: VHF+UHF, VHF, UHF (the search starts again) |
+| Esc | Leave, everything as before |
+
+The radio chip's frequency counter answers in a fraction of a second, for the
+strongest signal only. In turn with it, a sweep of the band finds the others,
+more slowly: about 11 s for VHF alone, 24 s for UHF alone, twice that for
+both. A capture must stand 20 dB over the noise. Nothing else is received
+while searching. Portable DMR and TETRA radios transmit in short bursts and
+may be missed. Transmission is off on this screen.
 
 ## 9. Scan
 

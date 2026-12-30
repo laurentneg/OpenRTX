@@ -2624,3 +2624,22 @@ de la tonalité, en RX et en TX.
   107,2 Hz, en RX et en TX. Corrigé.
 - Testé sur le PC (tests, émulateur). À vérifier sur le poste avec une radio
   DCS : décodage, émission, polarité et excursion.
+
+## 2026-12-30 — Close Call
+
+Demande de Laurent : trouver un émetteur proche sans connaître sa fréquence.
+Captures classées par puissance, écoute en Auto, une touche pour en chercher
+une autre, une pour rester sur la fréquence, une pour l'ajouter aux canaux sur
+le premier emplacement libre, sans le valider.
+
+- Menu > Close Call, ou raccourci *Close Call*. `#` une autre, OK garde la
+  fréquence dans le VFO, `*` ouvre la liste des canaux, 0 change de bande.
+- Deux recherches en alternance : le compteur de fréquence du BK4819 (0,2 s,
+  le plus fort seulement) et un balayage du niveau au pas de 20 kHz. Le
+  compteur n'a pas de puissance : le niveau est mesuré ensuite sur la
+  fréquence trouvée, et c'est lui qui classe et qui écarte les faux résultats.
+- Les fonctions du compteur dans le pilote étaient inutilisées et fausses
+  (fin de mesure jamais vue, fréquence mal calculée). Corrigées.
+- Code : `core/close_call.c`, test « Close Call Test ».
+- Testé sur le PC (tests, émulateur). À vérifier sur le poste : le compteur
+  n'a jamais tourné sur un C62 ; portée, seuil de 20 dB et durée d'un tour.

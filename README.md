@@ -38,6 +38,7 @@ Status details, per mode, are in the [user guide](docs/c62-user-guide.md).
   up to 8 named identities (callsign, DMR ID, NXDN, dPMR, TETRA ISSI).
 - Scan of VFO ranges and memory banks, with Skip scan; spectrum analyser
   (long press on 5) with waterfall and a squelch bar that stops on a signal.
+- Close Call: finds a strong transmitter near by, without its frequency.
 - Transmit frequency correction and microphone gains (FM and digital).
 - Apps installed apart from the firmware: Meteomodem M20 radiosonde
   receiver, 1200 baud KISS TNC (APRS), POCSAG pager. PC link for CHIRP and
