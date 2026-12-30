@@ -1660,11 +1660,12 @@ static int pull_ysf(rtxStatus_t *status)
 static ysf_demod dmr_rxm;
 static ysf_mod dmr_txm;
 /*
- * The C62 sends C4FM at deviation word 0x1633 (23000 counts = 2700
- * Hz); radio_C62 uses the same word in DMR, so the outer symbol is
- * 23000 * 1944 / 2700 counts.
+ * The C62 sends C4FM at deviation word 0x1633 (23000 counts taken for
+ * 2700 Hz); radio_C62 uses the same word in DMR. 23000 * 1944 / 2700
+ * counts measured 3067 Hz on air (SDR, 30/12/2026), a hotspot stuck at
+ * 4.8 % BER: the outer symbol is scaled by 1944 / 3067 to give 1944 Hz.
  */
-#define DMR_TX_GAIN ((23000 * 256 / 2700) * 1944 / 2700)
+#define DMR_TX_GAIN ((23000 * 256 / 2700) * 1944 / 2700 * 1944 / 3067)
 /* Dibits kept in front of the burst, to find a sync one symbol early. */
 #define DMR_LEAD 2
 static uint8_t  dmr_db[720];
