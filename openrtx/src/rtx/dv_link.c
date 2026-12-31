@@ -4592,9 +4592,20 @@ static int p25_build(rtxStatus_t *status)
     } else {
         int closing;
 
-        /* Each LDU1 and LDU2 pair is finished before the end */
+        /*
+         * Each LDU1 and LDU2 pair is finished before the end, and the
+         * voice coded before PTT release goes out first, the last LDU
+         * filled up with silence: up to 340 ms of speech was dropped.
+         */
         pthread_mutex_lock(&enc_lock);
-        closing = p25_closing && p25_next == 1;
+        if (p25_closing && !p25_voice_ready && p25_hold_n > 0) {
+            for (unsigned f = (unsigned) p25_hold_n; f < P25_LDU_VOICE; f++)
+                memcpy(p25_hold[f], p25_silence, P25_IMBE_BITS);
+            memcpy(p25_ready, p25_hold, sizeof(p25_ready));
+            p25_voice_ready = 1;
+            p25_hold_n = 0;
+        }
+        closing = p25_closing && p25_next == 1 && !p25_voice_ready;
         st_tx_sf++;
         if (!closing && p25_voice_ready) {
             memcpy(p25_ldu, p25_ready, sizeof(p25_ldu));

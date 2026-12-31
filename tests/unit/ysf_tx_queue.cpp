@@ -109,9 +109,10 @@ extern "C" int mbe_encode_imbe_vw(const int16_t *pcm, uint8_t *air)
 
 extern "C" int mbe_encode_imbe_p25(const int16_t *pcm, uint8_t *bits)
 {
-    (void) pcm;
-    (void) bits;
-    return -1;
+    memset(bits, 0, 144);
+    if (pcm[0] > 0)
+        coded.push_back(pcm[0]);
+    return 0;
 }
 
 /* --- The call ------------------------------------------------------ */
@@ -128,7 +129,7 @@ struct Result {
  * the microphone block of the last 20 ms comes in. The encoder thread
  * takes enc_ms a block and loses stall_ms every stall_every ms.
  */
-static Result call(int seconds, int enc_ms, int stall_every, int stall_ms)
+static Result call(int kind, int seconds, int enc_ms, int stall_every, int stall_ms)
 {
     static int16_t wave[4096];
     rtxStatus_t st;
@@ -142,7 +143,7 @@ static Result call(int seconds, int enc_ms, int stall_every, int stall_ms)
     dv_config_defaults(&st.dv, "F4ABC");
     st.dv.ysf_dt = YSF_DT_VOICE_FR;
     coded.clear();
-    dv_link_reset(DV_KIND_YSF, 4800);
+    dv_link_reset(kind, 4800);
     dv_link_stats(&a, &b, &r.frames, &r.silent);
     coded.clear();
     for (now = 0; now < release + 2000 &&
@@ -186,7 +187,7 @@ TEST_CASE("C4FM voice goes out whole with a slow encoder", "[ysf][tx]")
                   { 15, 500, 40 }, { 14, 300, 50 }, { 17, 1000, 60 } };
 
     for (const auto &tc : cases) {
-        Result r = call(20, tc.enc_ms, tc.stall_every, tc.stall_ms);
+        Result r = call(DV_KIND_YSF, 20, tc.enc_ms, tc.stall_every, tc.stall_ms);
 
         INFO("encode " << tc.enc_ms << " ms, " << tc.stall_ms << " ms lost every "
                        << tc.stall_every << " ms: " << r.silent
@@ -204,9 +205,55 @@ TEST_CASE("C4FM voice goes out whole with a slow encoder", "[ysf][tx]")
 TEST_CASE("C4FM voice comes back after a long hold of the encoder", "[ysf][tx]")
 {
     /* 150 ms lost once: silence for that long at most, then none */
-    Result r = call(20, 15, 10000, 150);
+    Result r = call(DV_KIND_YSF, 20, 15, 10000, 150);
 
     INFO("silent " << r.silent << " of " << r.frames);
     CHECK(r.silent <= 2);
     CHECK(r.finished);
+}
+
+TEST_CASE("P25 voice goes out whole, to the end", "[p25][tx]")
+{
+    /* PTT released anywhere in an LDU pair (360 ms) */
+    for (int extra = 0; extra < 18; extra++) {
+        static int16_t wave[4096];
+        rtxStatus_t st;
+        unsigned a, b, frames, silent;
+        const int blocks = 200 + extra;
+        size_t have = 0;
+        int t = 0;
+
+        memset(&st, 0, sizeof(st));
+        dv_config_defaults(&st.dv, "F4ABC");
+        dv_link_reset(DV_KIND_P25, 4800);
+        dv_link_stats(&a, &b, &frames, &silent);
+        coded.clear();
+        for (; t < blocks + 200 && !(t > blocks && dv_link_finished()); t++) {
+            int16_t mic[160] = { 0 };
+
+            if (t == blocks)
+                dv_link_end();
+            while (have < 160) {
+                size_t n = dv_link_tx(NULL, wave, 4096, &st);
+
+                if (n == 0)
+                    break;
+                have += n;
+            }
+            have = have > 160 ? have - 160 : 0;
+            if (t < blocks) {
+                mic[0] = (int16_t) (t + 1);
+                dv_link_push_mic(mic);
+                dv_link_prime(&st);
+            }
+        }
+        dv_link_stats(&a, &b, &frames, &silent);
+        INFO("blocks " << blocks << ", LDUs " << frames << ", of silence "
+                       << silent);
+        CHECK(dv_link_finished());
+        CHECK(coded.size() == (size_t) blocks);
+        /* Every block coded is in an LDU; the first LDU has none yet */
+        CHECK((frames - silent) * 9 >= (unsigned) blocks);
+        CHECK(silent <= 3);
+    }
 }
