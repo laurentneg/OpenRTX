@@ -1547,6 +1547,31 @@ dstar_tail_test = executable('dstar_tail_test',
                                         'cpp_args'     : linux_cpp_args + dv_tx_defs,
                                         'dependencies' : [catch2_dep, threads_dep]})
 
+# C4FM voice queue with a slow encoder (tests/unit/ysf_tx_queue.cpp)
+ysf_tx_queue_test = executable('ysf_tx_queue_test',
+                               sources : ['openrtx/src/core/dv_config.c',
+                                          'openrtx/src/protocols/DMR/dmr.c',
+                                          'openrtx/src/protocols/DPMR/dpmr.c',
+                                          'openrtx/src/protocols/DSTAR/dstar.c',
+                                          'openrtx/src/protocols/dv/fsk4.c',
+                                          'openrtx/src/protocols/dv/gmsk.c',
+                                          'openrtx/src/protocols/NXDN/nxdn.c',
+                                          'openrtx/src/protocols/NXDN/nxdn_l3.c',
+                                          'openrtx/src/protocols/NXDN/nxdn_modem.c',
+                                          'openrtx/src/protocols/P25/P25Coding.c',
+                                          'openrtx/src/protocols/P25/P25Demod.c',
+                                          'openrtx/src/protocols/P25/P25Link.c',
+                                          'openrtx/src/protocols/P25/P25Tx.c',
+                                          'openrtx/src/protocols/YSF/ysf.c',
+                                          'openrtx/src/protocols/YSF/ysf_modem.c',
+                                          'openrtx/src/core/utils.c',
+                                          'openrtx/src/rtx/dv_link.c',
+                                          'tests/unit/ysf_tx_queue.cpp'],
+                               kwargs  : unit_test_opts +
+                                         {'c_args'       : linux_c_args + dv_tx_defs,
+                                          'cpp_args'     : linux_cpp_args + dv_tx_defs,
+                                          'dependencies' : [catch2_dep, threads_dep]})
+
 # D-STAR call joined late: callsign from the slow data
 # (tests/unit/dstar_late.cpp)
 dstar_late_test = executable('dstar_late_test',
@@ -1896,6 +1921,7 @@ test('Input Long Press Test', input_longpress_test)
 test('P25 Receive Test',     p25_rx_test, timeout : 120)
 test('DV Transmit Test',     dv_tx_test, timeout : 120)
 test('D-STAR Tail Test',     dstar_tail_test)
+test('C4FM Voice Queue Test', ysf_tx_queue_test)
 test('D-STAR Late Entry Test', dstar_late_test)
 test('Mic AGC Test',         mic_agc_test)
 test('Mic Gain Test',        mic_gain_test)

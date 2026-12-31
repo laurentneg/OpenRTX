@@ -482,7 +482,8 @@ int main(int argc, char **argv)
             printf("\n");
         }
 
-        CHECK(r.dt.size() == pcm.size() / 800, "%zu frames", r.dt.size());
+        /* One frame of silence closes the voice */
+        CHECK(r.dt.size() == pcm.size() / 800 + 1, "%zu frames", r.dt.size());
         CHECK(wrong_dt == 0, "%u", wrong_dt);
         CHECK(c.sil_frames == 0, "%u", c.sil_frames);
         /*

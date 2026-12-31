@@ -133,6 +133,7 @@ openrtx/include/protocols/DSTAR/dstar.h
 tests/unit/ysf_frame.cpp
 tests/unit/dv_tx.cpp
 tests/unit/dstar_tail.cpp
+tests/unit/ysf_tx_queue.cpp
 tests/unit/mic_agc.cpp
 tests/unit/ysf_audio.cpp
 openrtx/src/core/mic_agc.c

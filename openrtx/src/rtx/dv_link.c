@@ -368,7 +368,17 @@ static uint8_t ysf_slot[8][18];  /* VD-1 9, DN 7, VW 18 bytes */
 static uint8_t ysf_slot_kind[8];
 static int ysf_slot_n;
 static int ysf_slot_r;
-static int16_t ysf_mic[5][160];
+/*
+ * Voice blocks wait in a queue, encoded from the first microphone block:
+ * the two headers (200 ms) give it a lead of about 80 ms. With a single
+ * frame of five blocks, encoded only once the previous one had left, the
+ * fifth block (15 to 18 ms of encoding) came after the next frame had to
+ * be made, and coded silence went out instead, up to every other frame
+ * (IQ captures of 22/12/2026: 1 frame in 5 in mid-speech).
+ */
+#define YSF_MIC_RING 10
+#define YSF_TXQ      15
+static int16_t ysf_mic[YSF_MIC_RING][160];
 static int ysf_mic_n;
 static int ysf_closing;
 static int ysf_done;    /* terminator frames sent */
@@ -384,9 +394,9 @@ static int ysf_quieted; /* the silent frame before them is sent */
 static uint8_t ysf_fn;
 static int ysf_narrow_applied;
 /* Five voice blocks: DN 13 bytes, V/D-1 9, VW 18 (IMBE 144 bits). */
-static uint8_t ysf_hold[5][18];
-static int ysf_hold_n;
-static int ysf_voice_ready;
+static uint8_t ysf_txq[YSF_TXQ][18];
+static int ysf_txq_r;
+static int ysf_txq_n;
 static int ysf_hdr_done;
 static int ysf_hdr_left;
 static char ysf_who[11];
@@ -2644,8 +2654,8 @@ void dv_link_reset(int new_kind, int rate)
     ysf_quieted = 0;
     ysf_fn = 0;
     ysf_narrow_applied = -1;
-    ysf_hold_n = 0;
-    ysf_voice_ready = 0;
+    ysf_txq_r = 0;
+    ysf_txq_n = 0;
     if (new_kind == DV_KIND_YSF || new_kind == DV_KIND_AUTO)
         ysf_vw_prepare();
     ysf_hdr_done = 0;
@@ -3438,9 +3448,15 @@ void dv_link_push_mic(const int16_t *mic)
     }
 #ifdef CONFIG_YSF
     if (kind == DV_KIND_YSF) {
-        if (ysf_mic_n >= 5) {
-            memmove(ysf_mic[0], ysf_mic[1], 4 * sizeof(ysf_mic[0]));
-            ysf_mic_n = 4;
+        /* What comes after PTT release is not sent. */
+        if (ysf_closing) {
+            pthread_mutex_unlock(&enc_lock);
+            return;
+        }
+        if (ysf_mic_n >= YSF_MIC_RING) {
+            memmove(ysf_mic[0], ysf_mic[1],
+                    (YSF_MIC_RING - 1) * sizeof(ysf_mic[0]));
+            ysf_mic_n = YSF_MIC_RING - 1;
         }
         memcpy(ysf_mic[ysf_mic_n], mic, sizeof(ysf_mic[0]));
         ysf_mic_n++;
@@ -3620,32 +3636,38 @@ static size_t ysf_send(const uint8_t packed[YSF_FRAME_BYTES],
     return w;
 }
 
-static void ysf_apply(uint8_t *packed, uint8_t dt)
+/*
+ * Up to five queued voice blocks into the frame, over the silence it
+ * holds. Under enc_lock. Returns how many went in.
+ */
+static unsigned ysf_apply(uint8_t *packed, uint8_t dt)
 {
     uint8_t *payload = packed + YSF_SYNC_BYTES + YSF_FICH_BYTES;
     unsigned b;
 
-    if (dt == YSF_DT_VD_MODE2) {
-        for (b = 0; b < YSF_BLOCKS; b++)
-            memcpy(payload + 18 * b + 5, ysf_hold[b], 13);
-    } else if (dt == YSF_DT_VD_MODE1) {
-        for (b = 0; b < YSF_BLOCKS; b++)
-            memcpy(payload + 18 * b + 9, ysf_hold[b], 9);
-    } else if (dt == YSF_DT_VOICE_FR) {
-        /*
-         * VW: five IMBE blocks fill the payload, no data channel, in
-         * every frame (FN 0..6, FT 6 as YSF2P25 sends to Yaesu
-         * radios; the shorter first frame of a Yaesu is optional).
-         */
-        for (b = 0; b < YSF_BLOCKS; b++)
-            memcpy(payload + 18 * b, ysf_hold[b], 18);
+    for (b = 0; b < YSF_BLOCKS && ysf_txq_n > 0; b++) {
+        const uint8_t *v = ysf_txq[ysf_txq_r];
+
+        if (dt == YSF_DT_VD_MODE2)
+            memcpy(payload + 18 * b + 5, v, 13);
+        else if (dt == YSF_DT_VD_MODE1)
+            memcpy(payload + 18 * b + 9, v, 9);
+        else if (dt == YSF_DT_VOICE_FR)
+            /*
+             * VW: five IMBE blocks fill the payload, no data channel, in
+             * every frame (FN 0..6, FT 6 as YSF2P25 sends to Yaesu
+             * radios; the shorter first frame of a Yaesu is optional).
+             */
+            memcpy(payload + 18 * b, v, 18);
+        ysf_txq_r = (ysf_txq_r + 1) % YSF_TXQ;
+        ysf_txq_n--;
     }
+    return b;
 }
 
 /*
- * One voice block. Five of them fill the next C4FM frame. The encode
- * runs outside enc_lock; the transmit side only ever copies a
- * finished set of five.
+ * One voice block into the queue. The encode runs outside enc_lock; the
+ * transmit side only ever copies finished blocks.
  */
 static int ysf_prime_one(rtxStatus_t *status)
 {
@@ -3658,8 +3680,7 @@ static int ysf_prime_one(rtxStatus_t *status)
     if (status == NULL)
         return 0;
     pthread_mutex_lock(&enc_lock);
-    if (!ysf_hdr_done || ysf_closing || ysf_voice_ready ||
-        ysf_hold_n >= 5) {
+    if (!header_sent || ysf_txq_n >= YSF_TXQ) {
         pthread_mutex_unlock(&enc_lock);
         return 0;
     }
@@ -3701,13 +3722,10 @@ static int ysf_prime_one(rtxStatus_t *status)
     }
 
     pthread_mutex_lock(&enc_lock);
-    if (gen == enc_gen && !ysf_voice_ready && ysf_hold_n < 5) {
-        memcpy(ysf_hold[ysf_hold_n], block, sizeof(block));
-        ysf_hold_n++;
-        if (ysf_hold_n >= 5) {
-            ysf_hold_n = 0;
-            ysf_voice_ready = 1;
-        }
+    if (gen == enc_gen && ysf_txq_n < YSF_TXQ) {
+        memcpy(ysf_txq[(ysf_txq_r + ysf_txq_n) % YSF_TXQ], block,
+               sizeof(block));
+        ysf_txq_n++;
     }
     pthread_mutex_unlock(&enc_lock);
     return 1;
@@ -4996,26 +5014,27 @@ size_t dv_link_tx(const int16_t *mic, int16_t *out, size_t cap,
         ysf_fn = (uint8_t) ((ysf_fn + 1u) % 7u);
         ysf_frame_build(&fich, dch, NULL, packed);
         /*
-         * Voice was encoded while the previous frame played.
-         * Until those five blocks exist, send coded silence so
-         * the other radio stays in the call.
+         * The voice queued, over coded silence: a frame with fewer than
+         * five blocks ends in silence so the other radio stays in the
+         * call, and the queue gains the blocks left out. After PTT
+         * release the voice already recorded goes out first, then one
+         * frame of silence.
          */
+        ysf_put_silence(packed, fich.dt);
         pthread_mutex_lock(&enc_lock);
         /* Console stats: one C4FM frame counts as a superframe. */
         st_tx_sf++;
-        if (ysf_closing) {
-            pthread_mutex_unlock(&enc_lock);
-            ysf_put_silence(packed, fich.dt);
-            ysf_quieted = 1;
-        } else if (ysf_voice_ready) {
-            ysf_apply(packed, fich.dt);
-            ysf_voice_ready = 0;
-            pthread_mutex_unlock(&enc_lock);
-        } else {
-            pthread_mutex_unlock(&enc_lock);
-            ysf_put_silence(packed, fich.dt);
-            st_tx_sil++;
+        {
+            unsigned n = ysf_apply(packed, fich.dt);
+
+            if (ysf_closing) {
+                if (n == 0)
+                    ysf_quieted = 1;
+            } else if (n < YSF_BLOCKS) {
+                st_tx_sil++;
+            }
         }
+        pthread_mutex_unlock(&enc_lock);
         return ysf_send(packed, out, cap);
     }
 #endif
