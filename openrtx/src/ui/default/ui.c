@@ -1333,19 +1333,6 @@ static void _ui_setFocusBank(bool enabled, uint16_t bank)
     }
 }
 
-/* Channel number of the focus memory: in a bank, its index is a position. */
-static uint16_t _ui_focusMemSlot(void)
-{
-    uint16_t idx = _ui_focusMemIndex();
-    uint16_t bank;
-    int ch;
-
-    if (!_ui_focusBank(&bank))
-        return idx;
-    ch = mem_bankChannel(bank, idx);
-    return (ch < 0) ? idx : (uint16_t)ch;
-}
-
 /*
  * Memory index of a channel, by its number, on the edit-focus side. A
  * channel that is not in the side's bank puts it back on all of them.
@@ -1701,6 +1688,8 @@ static void _ui_setFocusFrequencies(freq_t rx, freq_t tx, bool *sync_rtx)
 
 /**
  * Keep NVM / RTX in sync after mutating the edit-focus channel in place.
+ * On a memory channel the change lasts until a channel is loaded: the
+ * saved one is only written by the channel editor.
  */
 static void _ui_focusChannelChanged(channel_t *fch, bool *sync_rtx)
 {
@@ -1713,18 +1702,6 @@ static void _ui_focusChannelChanged(channel_t *fch, bool *sync_rtx)
     {
         nvm_writeDwChannelData(&state.dw_channel);
     }
-}
-
-/**
- * Keep a CAN change on this channel only. The other VFO is not touched.
- */
-static void _ui_storeFocusM17(channel_t *fch, bool *sync_rtx)
-{
-    /* Saved channels are changed from the channel editor, then Save. */
-    if (_ui_focusIsMem())
-        return;
-
-    _ui_focusChannelChanged(fch, sync_rtx);
 }
 
 /* The row was chosen for the screen opening, even if it did not change. */
@@ -2210,7 +2187,7 @@ static void _ui_changeM17Can(int variation, bool *sync_rtx)
         can = (uint8_t)((can + 1) & 15);
     fch->m17.txCan = can;
     fch->m17.rxCan = can;
-    _ui_storeFocusM17(fch, sync_rtx);
+    _ui_focusChannelChanged(fch, sync_rtx);
 }
 #endif
 
@@ -2523,8 +2500,6 @@ static void _ui_dvStepNumber(ui_state_t *ui, int dir, bool *sync_rtx)
     else if (ui->dv_page == 4 && ui->menu_selected == 4)
         ch->ysf_dt = ysf_dt_step(ch->ysf_dt, dir);
     _ui_focusChannelChanged(ch, sync_rtx);
-    if (_ui_focusIsMem())
-        cps_writeChannel(*ch, _ui_focusMemSlot());
 }
 
 /*
@@ -2573,8 +2548,6 @@ static void _ui_dvSetNum(const ui_state_t *ui, uint32_t v, bool *sync_rtx)
     else
         return;
     _ui_focusChannelChanged(ch, sync_rtx);
-    if (_ui_focusIsMem())
-        cps_writeChannel(*ch, _ui_focusMemSlot());
 }
 
 static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
@@ -2590,8 +2563,6 @@ static void _ui_dvPageKeys(kbd_msg_t msg, bool *sync_rtx)
             {
                 channel_t *ch = dual_watch_focus_channel();
                 _ui_focusChannelChanged(ch, sync_rtx);
-                if (_ui_focusIsMem())
-                    cps_writeChannel(*ch, _ui_focusMemSlot());
             }
             ui_state.edit_mode = false;
         }
@@ -2724,14 +2695,6 @@ static void _ui_toggleLock(void);
 static void _ui_copyVfo(bool *sync_rtx);
 
 #ifdef CONFIG_DMR
-/** A DMR field of the channel in use changed: applied, a memory saved */
-static void _ui_dmrFocusSave(channel_t *ch, bool *sync_rtx)
-{
-    _ui_focusChannelChanged(ch, sync_rtx);
-    if (_ui_focusIsMem())
-        cps_writeChannel(*ch, _ui_focusMemSlot());
-}
-
 /**
  * Settings > Digital > DMR, colour code or talkgroup of the channel in
  * use (a VFO's too): digits typed, Up/Down by one (the talkgroup through
@@ -2758,7 +2721,7 @@ static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
             ch->nxdn_96 = (uint8_t) ((_ui_dmrFlags(ch) & 0xF0u) | v);
         else
             ch->dpmr_called = v;
-        _ui_dmrFocusSave(ch, sync_rtx);
+        _ui_focusChannelChanged(ch, sync_rtx);
     }
     if (r == NUM_KEY_DONE || r == NUM_KEY_CANCEL)
         ui_state.edit_mode = false;
@@ -2778,7 +2741,7 @@ static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
     }
     else
         _ui_dmrStepTg(ch, dir);
-    _ui_dmrFocusSave(ch, sync_rtx);
+    _ui_focusChannelChanged(ch, sync_rtx);
 }
 #endif
 
@@ -2788,7 +2751,7 @@ static void _ui_dmrSettingsEdit(kbd_msg_t msg, bool *sync_rtx)
  * VFO's too). The NAC: hexadecimal digits typed (0 to 9; A to F with
  * Up/Down), 000 for any NAC (transmitting $293). The talkgroup:
  * decimal, 1 to 65535. Enter takes the value, Esc puts the old one
- * back; a memory channel is saved.
+ * back.
  */
 static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
 {
@@ -2838,10 +2801,9 @@ static void _ui_p25SettingsEdit(kbd_msg_t msg, bool *sync_rtx)
     else
         ch->dpmr_called = v;
     _ui_focusChannelChanged(ch, sync_rtx);
-    if (_ui_focusIsMem())
-        cps_writeChannel(*ch, _ui_focusMemSlot());
 }
 #endif
+
 
 static void _ui_quickNotice(const char *text);
 extern const char *_ui_macroModeName(uint8_t mode);
@@ -9214,7 +9176,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             {
                                 mch->m17.txCan = (uint8_t) can;
                                 mch->m17.rxCan = (uint8_t) can;
-                                _ui_storeFocusM17(mch, sync_rtx);
+                                _ui_focusChannelChanged(mch, sync_rtx);
                             }
                             if (r != NUM_KEY_OTHER)
                             {
@@ -10047,7 +10009,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 break;
                             fch->nxdn_96 =
                                 (uint8_t) (_ui_dmrFlags(fch) ^ 0x20u);
-                            _ui_dmrFocusSave(fch, sync_rtx);
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             break;
                         case DMR_S_RX_LIST:
                             /* None, then the 8 lists */
@@ -10057,7 +10019,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                                         DMR_LIST_MAX)
                                                            ? fch->nxdn_ran + 1
                                                            : 0);
-                            _ui_dmrFocusSave(fch, sync_rtx);
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             break;
                         case DMR_S_CC:
                         case DMR_S_TG:

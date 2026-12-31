@@ -173,6 +173,11 @@ its channel: in dual watch its name at the bottom right of the panel, or
 screen `Bk3` after the channel number. Nothing with All channels. A typed number that names an empty
 slot shows `CH n empty` and the channel stays.
 
+What is changed while on a memory channel (mode, talkgroup, D-STAR UR,
+tones..., from the quick menu or *Settings*) is temporary: it lasts until a
+channel is loaded, or the radio is switched off. The saved channel is only
+changed by the channel editor.
+
 **Roaming banks** (trunked networks: TETRA, DMR... with one
 network on several frequencies). In the bank card (`#`), *Roaming*
 sets how often the other channels of the bank are checked (Off, 15 s,
@@ -394,8 +399,8 @@ Settings > Digital > DMR:
 - **Colour code**, **Timeslot**, **Talkgroup**: those of the channel in use,
   a VFO's too (the only place a VFO's colour code is set). Enter, then
   digits or Up/Down (the talkgroup steps through the contacts), Enter to
-  keep, Esc to put the old value back; a memory channel is saved. "-" when the channel in use
-  is not DMR.
+  keep, Esc to put the old value back. "-" when the channel in use is not
+  DMR.
 - **RX list**: None or one of the 8 lists, for the channel in use (a VFO's
   too); Enter steps through them. With Moni TG off the channel hears its
   talkgroup and the list's.
