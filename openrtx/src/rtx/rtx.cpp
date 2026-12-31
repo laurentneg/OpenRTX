@@ -768,9 +768,18 @@ void rtx_task()
     /*
      * Charge indicator only while nothing else owns the LED.
      * RX and TX set it themselves just above; leave that choice.
+     * It goes out once the battery is full or the charger is removed.
      */
-    if (rtxStatus.opStatus == OFF && platform_isCharging())
-        platform_ledOn(GREEN);
+    static bool chargeLed = false;
+    bool charge = platform_isCharging() && !platform_isCharged();
+
+    if (rtxStatus.opStatus == OFF && (charge || chargeLed)) {
+        if (charge)
+            platform_ledOn(GREEN);
+        else
+            platform_ledOff(GREEN);
+        chargeLed = charge;
+    }
 }
 
 rssi_t rtx_getRssi()

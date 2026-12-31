@@ -605,7 +605,8 @@ static void _ui_drawMiniSmeter(uint16_t x, uint16_t h, rssi_t rssi,
 }
 
 /*
- * Lightning bolt left of the battery while the charger is connected.
+ * Lightning bolt left of the battery while the charger is connected: yellow
+ * during the charge, green once the battery is full.
  *
  * @return x left of the bolt.
  */
@@ -615,18 +616,20 @@ static uint16_t _ui_drawChargeBolt(uint16_t right, uint16_t top, uint16_t h)
     int16_t mid = (int16_t)(top + h / 2);
     int16_t bot = (int16_t)(top + h - 1);
 
+    color_t col = last_state.charged ? ui_theme()->rx : yellow_fab413;
+
     if (!last_state.charging)
         return right;
     /* Down-left, across to the right, down-left again: a bolt. */
     for (int16_t d = 0; d < 2; d++)
     {
         gfx_drawLine((point_t){ (int16_t)(x + 4 + d), (int16_t)top },
-                     (point_t){ (int16_t)(x + 1 + d), mid }, yellow_fab413);
+                     (point_t){ (int16_t)(x + 1 + d), mid }, col);
         gfx_drawLine((point_t){ (int16_t)(x + 5 - d), mid },
-                     (point_t){ (int16_t)(x + 2 - d), bot }, yellow_fab413);
+                     (point_t){ (int16_t)(x + 2 - d), bot }, col);
     }
     gfx_drawLine((point_t){ (int16_t)(x + 1), mid },
-                 (point_t){ (int16_t)(x + 5), mid }, yellow_fab413);
+                 (point_t){ (int16_t)(x + 5), mid }, col);
     return (uint16_t)(x - 2);
 }
 

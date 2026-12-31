@@ -496,6 +496,7 @@ static _climenu_option _options[] = {
     {"channel", "Set channel",  (void *) &emulator_state.chSelector,  setFloat },
     {"ptt",     "Toggle PTT",   (void *) &emulator_state.PTTstatus,   toggleVariable },
     {"charging", "Toggle the charger", (void *) &emulator_state.charging, toggleVariable },
+    {"charged", "Toggle the end of charge", (void *) &emulator_state.charged, toggleVariable },
     {"key",     "Press keys in sequence (e.g. 'key ENTER DOWN ENTER' will descend through two menus)",
                                 NULL,   pressKey
     },

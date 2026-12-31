@@ -121,8 +121,9 @@ watch the card takes the whole screen, with a `VFO A/B` chip, and the panels
 come back at the end of the call. While a menu, an editor or the quick menu
 is open, the receiver stays on the side being edited.
 
-A yellow lightning bolt left of the battery shows that the charger is
-connected.
+A lightning bolt left of the battery shows that the charger is connected:
+yellow during the charge, green once the battery is full. The green LED is on
+during the charge, radio on or off, and goes out when the battery is full.
 
 After the call, a **last heard** line (decoder text and age) stays under
 the frequency for one hour (single VFO view). Long press **Enter** on it to

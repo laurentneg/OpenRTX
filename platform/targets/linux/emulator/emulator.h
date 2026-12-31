@@ -40,6 +40,7 @@ typedef struct {
     bool PTTstatus;
     bool powerOff;
     int charging;       /* int: toggleVariable writes an int */
+    int charged;
 } emulator_state_t;
 
 extern emulator_state_t emulator_state;

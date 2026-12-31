@@ -97,6 +97,11 @@ bool platform_isCharging(void)
     return emulator_state.charging != 0;
 }
 
+bool platform_isCharged(void)
+{
+    return emulator_state.charging != 0 && emulator_state.charged != 0;
+}
+
 bool platform_pwrButtonStatus()
 {
     /* Suppose radio is always on */

@@ -35,9 +35,39 @@ static const hwInfo_t hwInfo = {
 };
 
 // ADC
-#define ADC_RAW_CHARGING_THRESHOLD 2100
 static int32_t adc_vref = 0;
-static bool is_battery_charging = false;
+
+/*
+ * The charge detection input has three levels, taken from the vendor
+ * firmware: below 380 mV there is no charger, 400 to 1000 mV means charging,
+ * above 1030 mV means the charger has finished.
+ */
+#define CHARGE_NONE_MV 380
+#define CHARGE_BUSY_MV 400
+#define CHARGE_BUSY_MAX_MV 1000
+#define CHARGE_FULL_MV 1030
+
+enum charge_state { CHARGE_NONE, CHARGE_BUSY, CHARGE_FULL };
+static enum charge_state charge_state = CHARGE_NONE;
+
+static void charge_update(int32_t mv)
+{
+    static const char *const names[] = { "stopped", "started", "complete" };
+    enum charge_state next = charge_state;
+
+    /* Between two levels, keep the last state. */
+    if (mv > CHARGE_FULL_MV)
+        next = CHARGE_FULL;
+    else if (mv >= CHARGE_BUSY_MV && mv < CHARGE_BUSY_MAX_MV)
+        next = CHARGE_BUSY;
+    else if (mv < CHARGE_NONE_MV)
+        next = CHARGE_NONE;
+
+    if (next != charge_state) {
+        charge_state = next;
+        printk("\n** Charging %s (%d mV) **\n", names[next], (int)mv);
+    }
+}
 
 /**
  * Re-apply the ADC pin configuration, which the DSP firmware overwrites when
@@ -213,13 +243,14 @@ void platform_init_csk6()
 
     /* C62 can boot with power button off when charging.
      * That's why we put a wait here until the power button is switched on.
-     * The green LED shows the charge. Red is tied to the PA, so it cannot
-     * be mixed in to make orange without transmitting.
+     * The green LED is on during the charge and goes out when the battery
+     * is full. Red is tied to the PA, so it cannot be mixed in to make
+     * orange without transmitting.
      */
     do {
         sleepFor(0, 100);
         (void) platform_getVbat();
-        if (is_battery_charging)
+        if (charge_state == CHARGE_BUSY)
             platform_ledOn(GREEN);
         else
             platform_ledOff(GREEN);
@@ -294,17 +325,9 @@ uint16_t platform_getVbat()
         return 0;
     }
 
-    if (adc_raw_buffer[0] > ADC_RAW_CHARGING_THRESHOLD) {
-        if (!is_battery_charging) {
-            is_battery_charging = true;
-            printk("\n** Charging started **\n");
-        }
-    } else {
-        if (is_battery_charging) {
-            is_battery_charging = false;
-            printk("\n** Charging stopped **\n");
-        }
-    }
+    int32_t charge_mv = adc_raw_buffer[0] - 2048;
+    adc_raw_to_millivolts(adc_vref, ADC_GAIN_1, 11, &charge_mv);
+    charge_update(charge_mv);
 
     int32_t bat_det_value =
         adc_raw_buffer[1]
@@ -321,7 +344,12 @@ uint16_t platform_getVbat()
 
 bool platform_isCharging(void)
 {
-    return is_battery_charging;
+    return charge_state != CHARGE_NONE;
+}
+
+bool platform_isCharged(void)
+{
+    return charge_state == CHARGE_FULL;
 }
 
 uint8_t platform_getMicLevel()
