@@ -169,5 +169,6 @@ const stringsTable_t spanishStrings =
     .send              = "Enviar",
     .to                = "Para",
     .message           = "Mensaje",
+    .micNoise          = "Red. ruido mic",
 };
 #endif  // SPANISHSTRINGS_H

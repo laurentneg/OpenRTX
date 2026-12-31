@@ -174,6 +174,7 @@ typedef struct
     const char* send;
     const char* to;
     const char* message;
+    const char *micNoise;
 }
 stringsTable_t;
 

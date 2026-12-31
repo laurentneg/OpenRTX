@@ -169,5 +169,6 @@ const stringsTable_t englishStrings =
     .send              = "Send",
     .to                = "To",
     .message           = "Message",
+    .micNoise          = "Mic Noise Red",
 };
 #endif  // ENGLISHSTRINGS_H

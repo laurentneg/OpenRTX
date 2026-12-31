@@ -324,6 +324,7 @@ enum settingsRadioItems
     R_TX_CORR,
     R_MIC_GAIN,
     R_MIC_GAIN_DIG,
+    R_MIC_NOISE,
     R_REVERSE,
     R_MONO,
 };

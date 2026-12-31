@@ -275,6 +275,7 @@ const char *settings_radio_items[] =
     "TX Freq Corr",
     "Mic Gain FM",
     "Mic Gain Dig",
+    "Mic Noise Red",
     "Reverse",
     "Mono",
 };
@@ -9081,6 +9082,16 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
 
                                 if (no != NULL)
                                     _ui_notice(no);
+                            }
+                            break;
+                        case R_MIC_NOISE:
+                            if (msg.keys & (KEY_LEFT | KEY_RIGHT | KEY_UP |
+                                            KEY_DOWN | KNOB_LEFT |
+                                            KNOB_RIGHT))
+                            {
+                                state.settings.micNoiseOff =
+                                    !state.settings.micNoiseOff;
+                                *sync_rtx = true;
                             }
                             break;
                         case R_MIC_GAIN:

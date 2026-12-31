@@ -546,6 +546,10 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint16_t index)
         sniprintf(buf, max_len, "%s", currentLanguage->micGainDig);
         return 0;
     }
+    if (index == R_MIC_NOISE) {
+        sniprintf(buf, max_len, "%s", currentLanguage->micNoise);
+        return 0;
+    }
     sniprintf(buf, max_len, "%s", settings_radio_items[index]);
     return 0;
 }
@@ -667,6 +671,11 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint16_t index)
                       on ? currentLanguage->on : currentLanguage->off);
             return 0;
         }
+        case R_MIC_NOISE:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.micNoiseOff ? currentLanguage->off
+                                                      : currentLanguage->on);
+            return 0;
         case R_MIC_GAIN:
         case R_MIC_GAIN_DIG:
         {
