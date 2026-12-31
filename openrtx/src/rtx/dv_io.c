@@ -7,6 +7,7 @@
 #include "rtx/dv_io.h"
 #include "core/mic_agc.h"
 #include "core/mic_gain.h"
+#include "core/mic_noise.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
 #include "core/freq_limits.h"
@@ -274,6 +275,7 @@ static DV_RAM int16_t mic_buf[2 * MIC_FRAME];
 static DV_RAM int16_t mic_acc[MIC_FRAME];
 /* Kept from one over to the next */
 static micAgc_t mic_agc = { MIC_AGC_START_Q8 };
+static DV_RAM micNoise_t mic_noise;
 
 static pathId spk_path = -1;
 static streamId spk_id = -1;
@@ -505,6 +507,7 @@ static void open_tx(rtxStatus_t *status)
         }
     }
 
+    mic_noise_begin(&mic_noise);
     mic_path = audioPath_request(SOURCE_MIC, SINK_MCU, PRIO_TX);
     if (mic_path >= 0) {
         mic_id = audioStream_start(mic_path, mic_buf, 2 * MIC_FRAME, 8000,
@@ -685,9 +688,21 @@ static void pump_tx(rtxStatus_t *status)
              * went in raw and sounded weak at the far end (D-STAR had
              * its own +6 dB, the others nothing). Mic Gain Dig of the
              * settings comes after it, soft limited (core/mic_gain.h):
-             * before the AGC it would be undone.
+             * before the AGC it would be undone. The sound between
+             * words is turned down, and does not raise the AGC
+             * (core/mic_noise.h).
              */
-            mic_agc_process(&mic_agc, mic_acc, MIC_FRAME);
+            if (mic_noise_on()) {
+                float from_db, to_db;
+                bool speech = mic_noise_process(&mic_noise, mic_acc,
+                                                &from_db, &to_db);
+
+                mic_agc_process_speech(&mic_agc, mic_acc, MIC_FRAME,
+                                       speech);
+                mic_noise_apply(mic_acc, from_db, to_db);
+            } else {
+                mic_agc_process(&mic_agc, mic_acc, MIC_FRAME);
+            }
             mic_gain_apply_soft(mic_acc, MIC_FRAME, mic_gain_dig_db());
             dv_link_push_mic(mic_acc);
         }

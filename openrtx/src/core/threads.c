@@ -30,6 +30,7 @@
 #include "core/fm_tone.h"
 #include "core/spectrum.h"
 #include "core/mic_gain.h"
+#include "core/mic_noise.h"
 #include "core/freq_limits.h"
 #include "core/identity.h"
 #ifdef CONFIG_APPS
@@ -549,6 +550,7 @@ void *ui_threadFunc(void *arg)
              */
             mic_gain_set_db(set_snap.micGain);
             mic_gain_dig_set_db(set_snap.micGainDig);
+            mic_noise_set_on(!set_snap.micNoiseOff);
 
 
             /*

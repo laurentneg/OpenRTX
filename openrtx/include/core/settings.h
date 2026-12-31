@@ -141,7 +141,8 @@ typedef struct
              p25Listed     : 1,   // trunked: only listed talkgroups
              spectrum_view : 2,   // spec_view_t: spectrum, waterfall, both
              specSqlOn     : 1,   // spectrum squelch bar shown, stops the sweep
-             _p25Reserved  : 2;
+             micNoiseOff   : 1,   // digital: noise between words left as is
+             _p25Reserved  : 1;
     /*
      * Transmit frequency correction, every mode, in 10 Hz steps
      * (Settings > Radio > TX Freq Corr). It moves the transmitter only,

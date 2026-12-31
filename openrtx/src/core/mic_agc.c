@@ -28,6 +28,12 @@ static int16_t soft_limit(int32_t v)
 
 void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n)
 {
+    mic_agc_process_speech(agc, pcm, n, true);
+}
+
+void mic_agc_process_speech(micAgc_t *agc, int16_t *pcm, size_t n,
+                            bool speech)
+{
     int32_t peak = 0;
     int32_t old = agc->gain_q8;
     int32_t gain = old;
@@ -47,7 +53,7 @@ void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n)
 
         if (((int64_t) peak * gain) >> 8 > MIC_AGC_TARGET) {
             gain = fit;                         /* louder: at once */
-        } else if (peak >= MIC_AGC_GATE) {
+        } else if (speech && peak >= MIC_AGC_GATE) {
             gain += gain / 43 + 1;              /* +0.2 dB a 20 ms frame */
             if (gain > fit)
                 gain = fit;

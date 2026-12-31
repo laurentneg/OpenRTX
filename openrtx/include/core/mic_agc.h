@@ -7,6 +7,7 @@
 #ifndef MIC_AGC_H
 #define MIC_AGC_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -51,6 +52,17 @@ void mic_agc_init(micAgc_t *agc);
  * @param n: number of samples.
  */
 void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n);
+
+/**
+ * \brief Same, the gain rising on speech only (core/mic_noise.h).
+ *
+ * @param agc: state.
+ * @param pcm: samples.
+ * @param n: number of samples.
+ * @param speech: false for background noise.
+ */
+void mic_agc_process_speech(micAgc_t *agc, int16_t *pcm, size_t n,
+                            bool speech);
 
 #ifdef __cplusplus
 }

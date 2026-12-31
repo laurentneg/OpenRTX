@@ -73,6 +73,7 @@ openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/openrtx.c',
                'openrtx/src/core/audio_codec.c',
                'openrtx/src/core/mic_gain.c',
+               'openrtx/src/core/mic_noise.c',
                'openrtx/src/core/audio_stream.c',
                'openrtx/src/core/audio_path.cpp',
                'openrtx/src/core/data_conversion.c',
@@ -1507,6 +1508,13 @@ mic_agc_test = executable('mic_agc_test',
                                      'tests/unit/mic_agc.cpp'],
                           kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Background noise of the microphone (tests/unit/mic_noise.cpp)
+mic_noise_test = executable('mic_noise_test',
+                            sources : ['openrtx/src/core/mic_noise.c',
+                                       'openrtx/src/core/mic_agc.c',
+                                       'tests/unit/mic_noise.cpp'],
+                            kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # Voice level of FM at 6.25 kHz (tests/unit/fm_narrow.cpp)
 fm_narrow_test = executable('fm_narrow_test',
                             sources : ['openrtx/src/core/fm_narrow.c',
@@ -1620,6 +1628,7 @@ dv_io_tx_test = executable('dv_io_tx_test',
                                       'openrtx/src/rtx/dv_link.c',
                                       'openrtx/src/core/mic_agc.c',
                                       'openrtx/src/core/mic_gain.c',
+                                      'openrtx/src/core/mic_noise.c',
                                       'tests/unit/dv_io_shim.c',
                                       'tests/unit/dv_io_tx.cpp'],
                            kwargs  : unit_test_opts +
@@ -1924,6 +1933,7 @@ test('D-STAR Tail Test',     dstar_tail_test)
 test('C4FM Voice Queue Test', ysf_tx_queue_test)
 test('D-STAR Late Entry Test', dstar_late_test)
 test('Mic AGC Test',         mic_agc_test)
+test('Mic Noise Test',       mic_noise_test)
 test('Mic Gain Test',        mic_gain_test)
 test('FM Narrow Test',       fm_narrow_test)
 test('DV Transmit End Test', dv_io_tx_test, timeout : 120)

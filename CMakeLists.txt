@@ -117,6 +117,7 @@ target_sources(app
     openrtx/src/core/spectrum.c
     openrtx/src/core/mic_decim.c
     openrtx/src/core/mic_gain.c
+    openrtx/src/core/mic_noise.c
     openrtx/src/core/fm_narrow.c
     openrtx/src/core/mem_list.c
     openrtx/src/core/scan_fsm.c
