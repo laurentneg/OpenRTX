@@ -278,6 +278,75 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
     /* The demodulator figures are in the log, not on the screen. */
     ui_state->m17_meta_text_scroll_position = 0;
 }
+
+/* Last TETRA cell heard on a frequency, kept while the other side is on */
+static struct
+{
+    bool   valid;
+    freq_t freq;
+    char   text[28];
+}
+tetra_cell_seen[2];
+
+/*
+ * What the TETRA receiver of a dual-watch panel hears:
+ * the call, the cell (also once the radio listens to the other side), or
+ * the search while the side is listened to. Empty for another mode.
+ */
+static void _ui_tetraLiveText(char *buf, size_t len, const channel_t *ch,
+                              bool live, bool is_a)
+{
+    struct tetraStatus ts;
+    rtxStatus_t rs;
+    unsigned k = is_a ? 0 : 1;
+    bool cached;
+
+    buf[0] = '\0';
+    if (ch->mode != OPMODE_TETRA)
+        return;
+    cached = tetra_cell_seen[k].valid &&
+             tetra_cell_seen[k].freq == ch->rx_frequency;
+    rs = *rtx_getStatus();
+    /* Until the receiver is on this channel, the status is the other's */
+    if (!live || rs.opMode != OPMODE_TETRA ||
+        rs.rxFrequency != ch->rx_frequency)
+    {
+        if (cached)
+            sniprintf(buf, len, "%s", tetra_cell_seen[k].text);
+        return;
+    }
+    tetra_getStatus(&ts);
+    if (ts.sync && ts.call)
+    {
+        if (ts.callDst != 0)
+            sniprintf(buf, len, "%s %lu%s", ts.callGroup ? "G" : "To",
+                      (unsigned long) ts.callDst, ts.voice ? " Voice" : "");
+        else
+            sniprintf(buf, len, "%s", ts.voice ? "Voice" : "Call");
+        return;
+    }
+    if (ts.sync && (ts.dmo || ts.cell))
+    {
+        if (ts.dmo)
+            _ui_formatDmo(buf, len, &ts);
+        else if (ts.sysinfo)
+            sniprintf(buf, len, "%u-%u LA %u", (unsigned) ts.mcc,
+                      (unsigned) ts.mnc, (unsigned) ts.la);
+        else
+            sniprintf(buf, len, "%u-%u CC %u", (unsigned) ts.mcc,
+                      (unsigned) ts.mnc, (unsigned) ts.colourCode);
+        tetra_cell_seen[k].valid = true;
+        tetra_cell_seen[k].freq = ch->rx_frequency;
+        sniprintf(tetra_cell_seen[k].text, sizeof(tetra_cell_seen[k].text),
+                  "%s", buf);
+    }
+    else if (cached)
+        sniprintf(buf, len, "%s", tetra_cell_seen[k].text);
+    else if (ts.sync)
+        sniprintf(buf, len, "Sync");
+    else
+        sniprintf(buf, len, "Searching");
+}
 #endif
 
 /**
@@ -3626,6 +3695,18 @@ static void _ui_drawVfoPanelCompact(uint16_t y, uint16_t h,
     _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
     _ui_splitModeTag(mode_tag, mode, sizeof(mode), &rest);
     _ui_secondaryInfo(info, sizeof(info), ch, rest);
+#ifdef CONFIG_TETRA
+    /* The side listened to: what its TETRA receiver hears */
+    {
+        char live[32];
+
+        _ui_tetraLiveText(live, sizeof(live), ch,
+                          is_a ? !last_state.dw_side_b
+                               : last_state.dw_side_b, is_a);
+        if (live[0] != '\0')
+            sniprintf(info, sizeof(info), "%s", live);
+    }
+#endif
     /*
      * Ch Display: the name sits next to the number with Lbl+fre(+n),
      * replaces the frequency with Label / Lbl+num / Number, and is
@@ -3802,6 +3883,17 @@ static void _ui_drawVfoPanel(uint16_t y, uint16_t h, const channel_t *ch,
         uint16_t tag_x;
 
         _ui_modeTag(mode_tag, sizeof(mode_tag), ch, focused, ui);
+#ifdef CONFIG_TETRA
+        {
+            char live[28];
+
+            _ui_tetraLiveText(live, sizeof(live), ch,
+                              is_a ? !last_state.dw_side_b
+                                   : last_state.dw_side_b, is_a);
+            if (live[0] != '\0')
+                sniprintf(mode_tag, sizeof(mode_tag), "T %s", live);
+        }
+#endif
         _ui_sideMark(mark, sizeof(mark), mem, index, is_a ? 0 : 1);
         gfx_print((point_t){ pad, by }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                   side_col, "%s", mark);
