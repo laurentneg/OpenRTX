@@ -7,6 +7,7 @@
 #include "c62_storage.h"
 #include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include <zephyr/storage/flash_map.h>
 #include "core/crc.h"
@@ -394,6 +395,8 @@ int c62_storage_save(void)
         return -1;
     }
 
+    long long t0 = getTick();
+
     ret = flash_area_erase(fa, off, span);
     if (ret == 0)
         ret = c62_write_aligned(fa, off, &hdr, sizeof(hdr));
@@ -404,6 +407,10 @@ int c62_storage_save(void)
         ret = -1;
 
     flash_area_close(fa);
+    /* Each save holds the settings for its erase: logged, to find the
+     * keys lost while it runs */
+    printf("storage: saved %u bytes in %lld ms\n", (unsigned) span,
+           getTick() - t0);
 
     if (ret == 0)
     {

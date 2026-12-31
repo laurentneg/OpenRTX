@@ -46,6 +46,12 @@
 #include "pmu.h"
 #endif
 
+#if defined(PLATFORM_C62)
+#include <stdio.h>
+/* UI loop held up longer than this (normally 25 ms): logged */
+#define UI_STALL_LOG_MS 70
+#endif
+
 #ifdef PLATFORM_LINUX
 #include <stdio.h>
 #include <stdlib.h>
@@ -205,9 +211,23 @@ void *ui_threadFunc(void *arg)
     sleepFor(1u, 0u);
     gfx_render();
 
+#if defined(PLATFORM_C62)
+    long long ui_last = getTick();
+#endif
+
     while(state.devStatus != SHUTDOWN)
     {
         time = getTick();
+
+#if defined(PLATFORM_C62)
+        /*
+         * The keyboard is read here, every 25 ms: a key pressed and let go
+         * while this loop is held up is lost. Log the holds to find them.
+         */
+        if (time - ui_last >= UI_STALL_LOG_MS)
+            printf("ui: held %lld ms\n", time - ui_last);
+        ui_last = time;
+#endif
 
         if(input_scanKeyboard(&kbd_msg))
         {
