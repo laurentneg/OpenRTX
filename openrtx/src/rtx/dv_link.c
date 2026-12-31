@@ -1834,6 +1834,9 @@ static int       dmr_plan_wake = 1;
 static int       dmr_plan_wake_only;
 static int       dmr_plan_aligned;
 static long long dmr_plan_sync_ms;
+static int       dmr_plan_gate;
+static int      dmr_txgate;    /* the amplifier keyed on the bursts */
+static uint32_t dmr_burst0;    /* stream sample of the first burst */
 static int       dmr_plan_offset_ms;
 /* What goes out on TS2 during a call on TS1, see dmr_tx() */
 static uint8_t  dmr_tx_idle[DMR_BURST_DIBITS];
@@ -4393,8 +4396,9 @@ static uint16_t dmr_crc_ccitt(const uint8_t *data, unsigned len)
 }
 
 void dv_link_dmr_plan(int wake, int wake_only, int aligned, long long sync_ms,
-                      int offset_ms)
+                      int offset_ms, int gate)
 {
+    dmr_plan_gate = gate;
     dmr_plan_wake = wake;
     dmr_plan_wake_only = wake_only;
     dmr_plan_aligned = aligned;
@@ -4420,6 +4424,23 @@ static int dmr_lead_dibits(void)
     if (m < 0)
         m += 60;
     return (int) (m * 4800 / 1000);
+}
+
+int dv_link_dmr_gate(uint32_t *first, uint32_t *period, uint32_t *len)
+{
+    if (kind != DV_KIND_DMR || !header_sent || !dmr_txgate || dmr_done)
+        return 0;
+    /*
+     * 8 kHz: a 288-symbol frame is 480 samples, a 132-symbol burst 220,
+     * keyed from 1.25 ms before to 1.25 ms after (the 30 ms slot).
+     */
+    if (first != NULL)
+        *first = dmr_burst0 - 10u;
+    if (period != NULL)
+        *period = 480u;
+    if (len != NULL)
+        *len = 240u;
+    return 1;
 }
 
 /* The CSBK's 12 bytes: opcode, FID 0, BS address 0, source, CRC ^ A5A5 */
@@ -4474,6 +4495,8 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_wake_left = (dmr_rpt && dmr_plan_wake) ? DMR_WAKE_BURSTS : 0;
         dmr_lead_left = 0;
         dmr_wake_call = 0;
+        dmr_txgate = 0;
+        dmr_burst0 = 0;
         if (dmr_rpt) {
             /* The mobile syncs on either slot: its timing tells which */
             slot = 1;
@@ -4485,13 +4508,21 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
                 dmr_term_left = 0;
                 dmr_wake_call = 1;
             }
-            if (dmr_plan_aligned)
+            if (dmr_plan_aligned) {
                 dmr_lead_left = dmr_lead_dibits();
+                /* 5/3 samples a symbol: sample n is centred on 0.6 n */
+                dmr_burst0 = (uint32_t) dmr_lead_left * 5u / 3u;
+                dmr_txgate = dmr_plan_gate;
+                /* The delay to the air, 1 ms = 8 samples */
+                if (dmr_txgate > 0)
+                    dmr_burst0 += (uint32_t) (dmr_txgate - 1) * 8u;
+            }
         }
         /* One call per plan: the next one asks again */
         dmr_plan_wake = 1;
         dmr_plan_wake_only = 0;
         dmr_plan_aligned = 0;
+        dmr_plan_gate = 0;
         dmr_idle_build(cc);
         dmr_emb_lc_build(&lc, dmr_frag);
     }

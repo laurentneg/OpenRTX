@@ -185,6 +185,16 @@ static int rptTimingMs(void)
 
     return (v == 0) ? DMR_RPT_TIMING_DEFAULT_MS : (int)(v - 1) * 5;
 }
+
+/* Settings > DMR > TS gate: 0 off, else 1 + the delay to the air, ms */
+static int tsGate(void)
+{
+    uint8_t v = state.dmr.ts_gate;
+
+    if (v < 1 || v > DMR_TS_GATE_MAX)
+        return 0;
+    return 1 + (int)(v - 1) * 2;
+}
 #endif
 
 #ifdef CONFIG_TETRA_LOG
@@ -922,7 +932,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         }
         if (go && rpt && !fresh && !listening) {
             DLOG("dmr tx: no downlink, waking the repeater");
-            dv_link_dmr_plan(1, 1, 0, 0, 0);
+            dv_link_dmr_plan(1, 1, 0, 0, 0, 0);
             enterDvTx(rtx);
             dv_io_update(rtx);
             dv_io_close();
@@ -938,7 +948,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
                      fresh ? "on the downlink" : "no downlink heard",
                      (unsigned)want, rptTimingMs());
             dv_link_dmr_plan(rpt && !fresh, 0, rpt && fresh, sync,
-                             rptTimingMs());
+                             rptTimingMs(), tsGate());
             listening = false;
             enterDvTx(rtx);
             dv_io_update(rtx);

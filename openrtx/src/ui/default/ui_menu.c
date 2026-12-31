@@ -2389,7 +2389,8 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint16_t index)
     static const char *const names[DMR_S_NUM] =
     {
         "Moni CC", "Moni TG", "Moni TS", "Colour code", "Timeslot",
-        "Talkgroup", "RX list", "Contacts", "RX lists", "Rpt timing"
+        "Talkgroup", "RX list", "Contacts", "RX lists", "Rpt timing",
+        "TS gate"
     };
 
     if (index >= DMR_S_NUM)
@@ -2422,6 +2423,17 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint16_t index)
             sniprintf(buf, max_len, "%u ms",
                       (unsigned)((v == 0) ? DMR_RPT_TIMING_DEFAULT_MS
                                            : (v - 1) * 5));
+            break;
+        }
+        case DMR_S_TS_GATE:
+        {
+            /* Off, or the delay from the transmit stream to the air */
+            uint8_t v = last_state.dmr.ts_gate;
+
+            if (v >= 1 && v <= DMR_TS_GATE_MAX)
+                sniprintf(buf, max_len, "%u ms", (unsigned)(v - 1) * 2u);
+            else
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
             break;
         }
         case DMR_S_MONI_TS:

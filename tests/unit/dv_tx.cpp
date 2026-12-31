@@ -712,9 +712,9 @@ static long dmr_first_sync(const std::vector<uint8_t> &d)
  */
 TEST_CASE("DMR transmit timed on a repeater's downlink", "[dmr][tx]")
 {
-    dv_link_dmr_plan(0, 0, 1, getTick() + 100, 0);
+    dv_link_dmr_plan(0, 0, 1, getTick() + 100, 0, 0);
     Rx4fsk a = receive(radio_path(dmr_call(1, true)), 4800);
-    dv_link_dmr_plan(0, 0, 1, getTick() + 130, 0);
+    dv_link_dmr_plan(0, 0, 1, getTick() + 130, 0, 0);
     Rx4fsk b = receive(radio_path(dmr_call(1, true)), 4800);
     long sa = dmr_first_sync(a.dibits), sb = dmr_first_sync(b.dibits);
 
@@ -726,10 +726,64 @@ TEST_CASE("DMR transmit timed on a repeater's downlink", "[dmr][tx]")
     /* Not woken again: three headers first */
     REQUIRE(dmr_syncs(a.dibits, DMR_SYNC_MS_DATA) == 3 + 2);
 
-    dv_link_dmr_plan(1, 1, 0, 0, 0);
+    dv_link_dmr_plan(1, 1, 0, 0, 0, 0);
     Rx4fsk w = receive(radio_path(dmr_call(1, true)), 4800);
     REQUIRE(dmr_syncs(w.dibits, DMR_SYNC_MS_DATA) == 6);
     REQUIRE(dmr_syncs(w.dibits, DMR_SYNC_MS_VOICE) == 0);
+}
+
+/* With the TS gate, dv_link says where its bursts are in the stream */
+TEST_CASE("DMR transmit tells where its bursts are", "[dmr][tx]")
+{
+    std::vector<int16_t> x;
+    int16_t out[1024];
+    rtxStatus_t st;
+    uint32_t first = 0, period = 0, len = 0;
+    int gated = 0;
+
+    memset(&st, 0, sizeof(st));
+    st.rxFrequency = 438000000;
+    st.txFrequency = 430400000;
+    dv_config_defaults(&st.dv, "F4ABC");
+    st.dv.nxdn_96 = 0x80;
+    dv_link_dmr_plan(0, 0, 1, getTick() + 100, 0, 1);
+    dv_link_reset(DV_KIND_DMR, 4800);
+    for (int c = 0; c < 40; c++) {
+        size_t n = dv_link_tx(NULL, out, 1024, &st);
+        x.insert(x.end(), out, out + n);
+        if (c == 0)
+            gated = dv_link_dmr_gate(&first, &period, &len);
+    }
+    dv_link_end();
+    for (int c = 0; c < 12 && !dv_link_finished(); c++) {
+        size_t n = dv_link_tx(NULL, out, 1024, &st);
+        x.insert(x.end(), out, out + n);
+    }
+    x.resize(x.size() + silent_tail, 0);
+
+    REQUIRE(gated);
+    REQUIRE(period == 480);
+    REQUIRE(len == 240);
+    Rx4fsk rx = receive(radio_path(x), 4800);
+    long s = dmr_first_sync(rx.dibits);
+    long want = (long) (first + 10) * 3 / 5 + 54;
+    INFO("sync at " << s << ", burst says " << want);
+    REQUIRE(s >= want - 3);
+    REQUIRE(s <= want + 3);
+    /* The delay to the air moves it, 8 samples a ms */
+    uint32_t first0 = first;
+    dv_link_dmr_plan(0, 0, 1, getTick() + 100, 0, 1 + 10);
+    dv_link_reset(DV_KIND_DMR, 4800);
+    dv_link_tx(NULL, out, 1024, &st);
+    REQUIRE(dv_link_dmr_gate(&first, &period, &len));
+    long moved = (long) first - (long) first0;
+    REQUIRE(moved >= 80 - 8);
+    REQUIRE(moved <= 80 + 8);
+    /* Not asked for: no gate */
+    dv_link_dmr_plan(0, 0, 1, getTick() + 100, 0, 0);
+    dv_link_reset(DV_KIND_DMR, 4800);
+    dv_link_tx(NULL, out, 1024, &st);
+    REQUIRE(dv_link_dmr_gate(&first, &period, &len) == 0);
 }
 
 TEST_CASE("DMR transmit uses the mobile syncs on TS2", "[dmr][tx]")

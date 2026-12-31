@@ -20,6 +20,8 @@ extern "C" {
  * 60 (0) put the call on its slot, 30 does not: the middle, 50.
  */
 #define DMR_RPT_TIMING_DEFAULT_MS 50
+/* dmrConfig_t.ts_gate: the last value that keys the amplifier */
+#define DMR_TS_GATE_MAX 30
 
 /*
  * One set of D-STAR / NXDN / dPMR addresses for the whole radio.
@@ -88,7 +90,8 @@ typedef struct
     uint8_t      moni_cc;   /* 1: receive any colour code */
     uint8_t      moni_tg;   /* 1: receive any talkgroup or private call */
     uint8_t      rpt_timing; /* repeater TX timing: 0 default, else (v-1)*5 ms */
-    uint8_t      _pad[1];
+    uint8_t      ts_gate;   /* PA off in the other slot (repeater): 1..30
+                             * on, air delay (v-1)*2 ms; else off */
     dmrEntry_t contacts[DMR_CONTACT_MAX];
     dmrRxList_t  lists[DMR_LIST_MAX];
 }

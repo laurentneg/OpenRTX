@@ -116,9 +116,25 @@ int dv_link_finished(void);
  * @param aligned: put the first burst on the wanted slot of the downlink.
  * @param sync_ms: getTick() time of a downlink sync of the wanted slot.
  * @param offset_ms: transmit plus receive delay, Settings "Rpt timing".
+ * @param gate: with aligned, the amplifier off between the bursts
+ * (Settings "TS gate"): 0 never, else 1 + the delay in ms from the
+ * transmit stream to the air. See dv_link_dmr_gate().
  */
 void dv_link_dmr_plan(int wake, int wake_only, int aligned, long long sync_ms,
-                      int offset_ms);
+                      int offset_ms, int gate);
+
+/**
+ * \brief Where the bursts of a DMR call timed on a repeater are in the
+ * transmit stream, to key the amplifier on them only.
+ *
+ * @param first: sample of the stream (from the first one dv_link_tx
+ * gave) where the amplifier first goes on: the first burst, its slot's
+ * guard before it and the delay to the air.
+ * @param period: samples from one burst to the next.
+ * @param len: samples the amplifier stays on, the whole slot.
+ * @return non-zero while such a call, planned with gate, is on.
+ */
+int dv_link_dmr_gate(uint32_t *first, uint32_t *period, uint32_t *len);
 
 /**
  * \brief After the last frame: the samples the modulator still holds

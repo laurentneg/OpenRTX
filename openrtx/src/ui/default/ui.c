@@ -10054,6 +10054,19 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             nvm_writeDmrConfig(&state.dmr);
                             break;
                         }
+                        case DMR_S_TS_GATE:
+                        {
+                            /* Off, 0, 2 ... 58 ms, Off (0xFF is off) */
+                            uint8_t v = state.dmr.ts_gate;
+
+                            if (v >= DMR_TS_GATE_MAX)
+                                v = 0;
+                            else
+                                v++;
+                            state.dmr.ts_gate = v;
+                            nvm_writeDmrConfig(&state.dmr);
+                            break;
+                        }
                     }
                 }
                 else if (msg.keys & KEY_ESC)
