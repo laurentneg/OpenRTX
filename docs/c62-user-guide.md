@@ -419,8 +419,10 @@ format, so two C62 do not hear each other. Not tested on the air yet.
 
 ### M17
 
-Destination edited with `#` in VFO mode, CAN in the channel and
-*Settings > M17*. The source callsign comes from the channel's identity
+Destination module edited with `#` (then a digit key for the letter and
+Enter; `#` again for all). On a memory channel the change lasts until
+another channel is loaded: the saved channel keeps its module. CAN in
+the channel and *Settings > M17*. The source callsign comes from the channel's identity
 (Identity line in the channel editor and in *Settings > M17*), otherwise
 from the settings callsign.
 
