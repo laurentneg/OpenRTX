@@ -36,6 +36,13 @@ typedef struct {
     int32_t gain_q8;
 } micAgc_t;
 
+typedef struct {
+    int32_t target; /* peaks are brought to this */
+    int32_t gate;   /* the gain does not rise under this input peak */
+    int32_t min_q8; /* gain range */
+    int32_t max_q8;
+} micAgcLimits_t;
+
 /**
  * \brief Gain back to its start value.
  *
@@ -63,6 +70,19 @@ void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n);
  */
 void mic_agc_process_speech(micAgc_t *agc, int16_t *pcm, size_t n,
                             bool speech);
+
+/**
+ * \brief Same, with other limits than the microphone's of the AMBE and IMBE
+ * modes.
+ *
+ * @param agc: state.
+ * @param limits: target, gate and gain range.
+ * @param pcm: samples.
+ * @param n: number of samples.
+ * @param speech: false for background noise.
+ */
+void mic_agc_process_limits(micAgc_t *agc, const micAgcLimits_t *limits,
+                            int16_t *pcm, size_t n, bool speech);
 
 #ifdef __cplusplus
 }

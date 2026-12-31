@@ -218,7 +218,7 @@ real frequency (118.00833), not the channel name (118.010).
   It comes after the automatic microphone level and is limited softly:
   louder, never clipped. A receiver with its own automatic gain, another
   C62 for one, hides most of the difference.
-- **Mic Noise Red**: On by default, every digital voice mode except M17.
+- **Mic Noise Red**: On by default, every digital voice mode.
   Between words the sound around the radio is turned down by up to 15 dB,
   and the automatic microphone level no longer rises on it. Noise during the
   words stays, and noise nearly as loud as the voice is hardly reduced:

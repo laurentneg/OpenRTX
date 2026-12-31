@@ -34,6 +34,19 @@ void mic_agc_process(micAgc_t *agc, int16_t *pcm, size_t n)
 void mic_agc_process_speech(micAgc_t *agc, int16_t *pcm, size_t n,
                             bool speech)
 {
+    static const micAgcLimits_t limits = {
+        .target = MIC_AGC_TARGET,
+        .gate = MIC_AGC_GATE,
+        .min_q8 = MIC_AGC_MIN_Q8,
+        .max_q8 = MIC_AGC_MAX_Q8,
+    };
+
+    mic_agc_process_limits(agc, &limits, pcm, n, speech);
+}
+
+void mic_agc_process_limits(micAgc_t *agc, const micAgcLimits_t *limits,
+                            int16_t *pcm, size_t n, bool speech)
+{
     int32_t peak = 0;
     int32_t old = agc->gain_q8;
     int32_t gain = old;
@@ -49,20 +62,20 @@ void mic_agc_process_speech(micAgc_t *agc, int16_t *pcm, size_t n,
     }
     if (peak > 0) {
         /* The gain that puts this frame's peak on the target */
-        int32_t fit = (int32_t) (((int64_t) MIC_AGC_TARGET << 8) / peak);
+        int32_t fit = (int32_t) (((int64_t) limits->target << 8) / peak);
 
-        if (((int64_t) peak * gain) >> 8 > MIC_AGC_TARGET) {
+        if (((int64_t) peak * gain) >> 8 > limits->target) {
             gain = fit;                         /* louder: at once */
-        } else if (speech && peak >= MIC_AGC_GATE) {
+        } else if (speech && peak >= limits->gate) {
             gain += gain / 43 + 1;              /* +0.2 dB a 20 ms frame */
             if (gain > fit)
                 gain = fit;
         }
     }
-    if (gain < MIC_AGC_MIN_Q8)
-        gain = MIC_AGC_MIN_Q8;
-    if (gain > MIC_AGC_MAX_Q8)
-        gain = MIC_AGC_MAX_Q8;
+    if (gain < limits->min_q8)
+        gain = limits->min_q8;
+    if (gain > limits->max_q8)
+        gain = limits->max_q8;
     agc->gain_q8 = gain;
 
     /*

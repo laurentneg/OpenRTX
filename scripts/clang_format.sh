@@ -141,6 +141,10 @@ openrtx/include/core/mic_agc.h
 tests/unit/mic_gain.cpp
 openrtx/src/core/mic_gain.c
 tests/unit/mic_noise.cpp
+tests/unit/m17_level.cpp
+openrtx/src/core/m17_level.c
+openrtx/include/core/m17_level.h
+tests/unit/ysf_sync.cpp
 openrtx/src/core/mic_noise.c
 openrtx/include/core/mic_noise.h
 openrtx/src/core/fm_narrow.c

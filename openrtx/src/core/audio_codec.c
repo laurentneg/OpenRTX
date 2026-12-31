@@ -14,6 +14,7 @@
 #include <errno.h>
 #include "core/dsp.h"
 #include "core/mic_gain.h"
+#include "core/m17_level.h"
 #include "core/utils.h"
 #include "hwconfig.h"
 // codec2 system library has a weird include prefix
@@ -94,6 +95,12 @@ static uint8_t readPos;
 static uint8_t writePos;
 static uint8_t numElements;
 static uint64_t dataBuffer[BUF_SIZE];
+
+#ifdef CONFIG_M17_LEVEL
+// Kept from one transmission to the next, as for the other digital modes
+static m17TxLevel_t txLevel;
+static bool txLevelReady;
+#endif
 
 static void *encodeFunc(void *arg);
 static void *decodeFunc(void *arg);
@@ -252,6 +259,14 @@ static void *encodeFunc(void *arg)
     dsp_resetState(dcBlock);
     codec2 = c2_encCreate();
 
+#ifdef CONFIG_M17_LEVEL
+    if (!txLevelReady) {
+        m17_txLevel_init(&txLevel, CONFIG_MIC_GAIN);
+        txLevelReady = true;
+    }
+    mic_noise_begin(&txLevel.noise);
+#endif
+
     while ((codec2 != NULL) && (reqStop == false)) {
         // Invalid audio path, quit
         if (audioPath_getStatus(iPath) != PATH_OPEN)
@@ -266,9 +281,11 @@ static void *encodeFunc(void *arg)
         // (one half of the double-buffered DMA transfer).  Decimate
         // by CONFIG_MIC_OVERSAMPLE.
         size_t outIdx = 0;
+#ifndef CONFIG_M17_LEVEL
         // Mic Gain Dig of the settings (core/mic_gain.h), read once a
         // frame; at 0 dB the samples are exactly as before.
         int32_t micGain = mic_gain_q12(mic_gain_dig_db());
+#endif
         for (size_t i = 0; i < audio.len; i++) {
             int16_t sample = audio.data[i];
 
@@ -278,6 +295,9 @@ static void *encodeFunc(void *arg)
 #endif
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
+#ifdef CONFIG_M17_LEVEL
+            audio.data[outIdx++] = sample;
+#else
             if (micGain == MIC_GAIN_UNITY) {
                 audio.data[outIdx++] = s16_mulSat(sample, CONFIG_MIC_GAIN);
             } else {
@@ -285,7 +305,13 @@ static void *encodeFunc(void *arg)
                     mic_gain_sample_soft(s16_mulSat(sample, CONFIG_MIC_GAIN),
                                          micGain);
             }
+#endif
         }
+
+#ifdef CONFIG_M17_LEVEL
+        // Automatic level, then Mic Gain Dig (core/m17_level.h)
+        m17_txLevel(&txLevel, audio.data);
+#endif
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we
         // write the new encoded data into a buffer of 16 bytes, writing the
@@ -352,6 +378,13 @@ static void *decodeFunc(void *arg)
 
     codec2 = c2_decCreate();
 
+#ifdef CONFIG_M17_LEVEL
+    // Received voice only: prompts are recorded at their level
+    bool level = audioPath_getInfo(oPath).prio == PRIO_RX;
+    micAgc_t rxLevel;
+    m17_rxLevel_init(&rxLevel);
+#endif
+
     // Ensure that thread start is correctly synchronized with the output
     // stream to avoid having the decode function writing in a memory area
     // being read at the same time by the output stream system causing cracking
@@ -387,6 +420,11 @@ static void *decodeFunc(void *arg)
 
         if (newData) {
             c2_decode(codec2, audioBuf, ((uint8_t *)&frame));
+
+#ifdef CONFIG_M17_LEVEL
+            if (level)
+                m17_rxLevel(&rxLevel, audioBuf, CODEC2_FRAME_SAMPLES);
+#endif
 
 #ifdef PLATFORM_MD3x0
             // Bump up volume a little bit, as on MD3x0 is quite low

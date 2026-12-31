@@ -92,6 +92,9 @@ extern "C" {
 /* Microphone audio input, set for C62_ADC_MIC_GAIN_D below */
 #define CONFIG_MIC_GAIN 13
 
+/* M17: voice levelled at both ends, see core/m17_level.h */
+#define CONFIG_M17_LEVEL
+
 /*
  * CSK6 codec gains in dB, analog (_A) and digital (_D). The TX DAC sets the
  * level into the BK4819 mic input for both FM and M17; never above 0 dB.
