@@ -58,9 +58,10 @@ static std::vector<int> coded;
 
 extern "C" int mbe_encode(int kind, const int16_t *pcm, uint8_t *bits)
 {
-    (void) kind;
-    (void) pcm;
     memset(bits, 0, 9);
+    /* DMR: call() counts in steps of 16, over the gain before it */
+    if (kind == MBE_PLUS && pcm[0] > 0)
+        coded.push_back(pcm[0]);
     return 0;
 }
 
@@ -163,7 +164,7 @@ static Result call(int kind, int seconds, int enc_ms, int stall_every, int stall
                 have += n;
             }
             have = have > 160 ? have - 160 : 0;
-            mic[0] = (int16_t) (now / 20 + 1);
+            mic[0] = (int16_t) ((now / 20 + 1) * (kind == DV_KIND_DMR ? 16 : 1));
             dv_link_push_mic(mic);
             if (now < release)
                 r.pushed++;
@@ -255,5 +256,31 @@ TEST_CASE("P25 voice goes out whole, to the end", "[p25][tx]")
         /* Every block coded is in an LDU; the first LDU has none yet */
         CHECK((frames - silent) * 9 >= (unsigned) blocks);
         CHECK(silent <= 3);
+    }
+}
+
+TEST_CASE("DMR voice goes out whole with a slow encoder", "[dmr][tx]")
+{
+    static const struct {
+        int enc_ms;
+        int stall_every;
+        int stall_ms;
+    } cases[] = { { 5, 0, 0 },     { 15, 0, 0 },    { 18, 0, 0 },
+                  { 15, 500, 40 }, { 14, 300, 50 }, { 17, 1000, 60 } };
+
+    for (const auto &tc : cases) {
+        Result r = call(DV_KIND_DMR, 20, tc.enc_ms, tc.stall_every,
+                        tc.stall_ms);
+
+        INFO("encode " << tc.enc_ms << " ms, " << tc.stall_ms << " ms lost every "
+                       << tc.stall_every << " ms: " << r.silent
+                       << " bursts with silence of " << r.frames << ", coded "
+                       << coded.size() << " of " << r.pushed);
+        CHECK(r.frames > 320);
+        CHECK(r.silent == 0);
+        CHECK(r.finished);
+        CHECK(coded.size() == (size_t) r.pushed);
+        for (size_t i = 1; i < coded.size(); i++)
+            REQUIRE(coded[i] > coded[i - 1]);
     }
 }

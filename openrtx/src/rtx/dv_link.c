@@ -1807,13 +1807,19 @@ static unsigned dmr_d_lcbad, dmr_d_emb, dmr_d_resync;
 static uint8_t  dmr_d_cc;
 static int      dmr_d_sync;
 /* Transmit */
-static int16_t  dmr_mic[5][MBE_PCM];
+/*
+ * Voice frames wait in a queue filled from the first header, as in C4FM:
+ * with a single burst of three, coded once the previous one had left, a
+ * screen redraw was enough to send 60 ms of silence instead.
+ */
+#define DMR_MIC_RING 10
+#define DMR_TXQ      12
+static int16_t  dmr_mic[DMR_MIC_RING][MBE_PCM];
 static int      dmr_mic_n;
-static uint8_t  dmr_hold[3][9];
-static int      dmr_hold_n;
-static int      dmr_voice_ready;
+static uint8_t  dmr_txq[DMR_TXQ][9];
+static int      dmr_txq_r;
+static int      dmr_txq_n;
 static int      dmr_hdr_left;
-static int      dmr_hdr_done;
 static int      dmr_term_left;
 static int      dmr_closing;
 static int      dmr_done;
@@ -2684,10 +2690,9 @@ void dv_link_reset(int new_kind, int rate)
     dmr_pend_n = 0;
     dmr_pend_r = 0;
     dmr_mic_n = 0;
-    dmr_hold_n = 0;
-    dmr_voice_ready = 0;
+    dmr_txq_r = 0;
+    dmr_txq_n = 0;
     dmr_hdr_left = 0;
-    dmr_hdr_done = 0;
     dmr_term_left = 0;
     dmr_closing = 0;
     dmr_done = 0;
@@ -3484,9 +3489,15 @@ void dv_link_push_mic(const int16_t *mic)
 #endif
 #ifdef CONFIG_DMR
     if (kind == DV_KIND_DMR) {
-        if (dmr_mic_n >= 5) {
-            memmove(dmr_mic[0], dmr_mic[1], 4 * sizeof(dmr_mic[0]));
-            dmr_mic_n = 4;
+        /* What comes after PTT release is not sent. */
+        if (dmr_closing) {
+            pthread_mutex_unlock(&enc_lock);
+            return;
+        }
+        if (dmr_mic_n >= DMR_MIC_RING) {
+            memmove(dmr_mic[0], dmr_mic[1],
+                    (DMR_MIC_RING - 1) * sizeof(dmr_mic[0]));
+            dmr_mic_n = DMR_MIC_RING - 1;
         }
         memcpy(dmr_mic[dmr_mic_n], mic, sizeof(dmr_mic[0]));
         dmr_mic_n++;
@@ -4255,7 +4266,7 @@ static void dmr_lc_of(const rtxStatus_t *status, dmr_lc *lc)
 
 /*
  * One AMBE frame from the microphone, outside enc_lock as for C4FM.
- * Three of them fill the next voice burst.
+ * Three of them fill a voice burst.
  */
 static int dmr_prime_one(void)
 {
@@ -4264,8 +4275,7 @@ static int dmr_prime_one(void)
     unsigned gen;
 
     pthread_mutex_lock(&enc_lock);
-    if (!dmr_hdr_done || dmr_closing || dmr_voice_ready ||
-        dmr_mic_n == 0) {
+    if (!header_sent || dmr_txq_n >= DMR_TXQ || dmr_mic_n == 0) {
         pthread_mutex_unlock(&enc_lock);
         return 0;
     }
@@ -4280,13 +4290,9 @@ static int dmr_prime_one(void)
     voice_bits(MBE_PLUS, pcm, frame, sizeof(frame));
 
     pthread_mutex_lock(&enc_lock);
-    if (gen == enc_gen && !dmr_voice_ready && dmr_hold_n < 3) {
-        memcpy(dmr_hold[dmr_hold_n], frame, 9);
-        dmr_hold_n++;
-        if (dmr_hold_n >= 3) {
-            dmr_hold_n = 0;
-            dmr_voice_ready = 1;
-        }
+    if (gen == enc_gen && dmr_txq_n < DMR_TXQ) {
+        memcpy(dmr_txq[(dmr_txq_r + dmr_txq_n) % DMR_TXQ], frame, 9);
+        dmr_txq_n++;
     }
     pthread_mutex_unlock(&enc_lock);
     return 1;
@@ -4361,6 +4367,7 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
     dmr_lc lc;
     uint8_t cc = dmr_cc_of(status);
     int slot = dmr_ts_wanted(status);
+    int ending;
 
     if (cap < 512)
         return 0;
@@ -4375,7 +4382,11 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_idle_build(cc);
         dmr_emb_lc_build(&lc, dmr_frag);
     }
-    if (dmr_hdr_left > 0 || (dmr_closing && dmr_tx_n == 0)) {
+    /* The voice coded before PTT release goes out before the terminators */
+    pthread_mutex_lock(&enc_lock);
+    ending = dmr_closing && dmr_tx_n == 0 && dmr_txq_n == 0;
+    pthread_mutex_unlock(&enc_lock);
+    if (dmr_hdr_left > 0 || ending) {
         int term = dmr_hdr_left == 0;
 
         if (term) {
@@ -4386,11 +4397,6 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
             dmr_term_left--;
         } else {
             dmr_hdr_left--;
-            if (dmr_hdr_left == 0) {
-                pthread_mutex_lock(&enc_lock);
-                dmr_hdr_done = 1;
-                pthread_mutex_unlock(&enc_lock);
-            }
         }
         dmr_full_lc_put(&lc, term ? DMR_MASK_TERMINATOR
                                   : DMR_MASK_LC_HEADER, info);
@@ -4417,16 +4423,18 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
 
         pthread_mutex_lock(&enc_lock);
         st_tx_sf++;
-        if (dmr_voice_ready) {
-            memcpy(ambe, dmr_hold, sizeof(ambe));
-            dmr_voice_ready = 0;
-            pthread_mutex_unlock(&enc_lock);
-        } else {
-            pthread_mutex_unlock(&enc_lock);
-            for (f = 0; f < 3; f++)
-                memcpy(ambe[f], nxdn_silence, 9);
+        if (dmr_txq_n < 3 && !dmr_closing)
             st_tx_sil++;
+        for (f = 0; f < 3; f++) {
+            if (dmr_txq_n == 0) {
+                memcpy(ambe[f], nxdn_silence, 9);
+                continue;
+            }
+            memcpy(ambe[f], dmr_txq[dmr_txq_r], 9);
+            dmr_txq_r = (dmr_txq_r + 1) % DMR_TXQ;
+            dmr_txq_n--;
         }
+        pthread_mutex_unlock(&enc_lock);
         dmr_voice_put(burst, ambe);
     }
     if (dmr_tx_n == 0) {
