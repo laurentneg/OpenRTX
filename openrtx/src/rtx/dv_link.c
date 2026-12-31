@@ -65,7 +65,12 @@ static int      header_sent;
 #define P25_RAM
 #endif
 #define P25_TX_NAC  0x293
-#define P25_TX_GAIN ((23000 * 256 / 2700) * 1800 / 2700)
+/*
+ * 1800 Hz outer, corrected as DMR_TX_GAIN and YSF_TX_GAIN (same deviation
+ * word): it went out near 2840 Hz. Hotspots with an ADF7021 slice P25 at a
+ * fixed level set for 1800 Hz, and read our inner symbols as outer ones.
+ */
+#define P25_TX_GAIN ((23000 * 256 / 2700) * 1800 / 2700 * 1944 / 3067)
 static ysf_mod  p25_txm;
 static P25_RAM int16_t  p25_mic[5][MBE_PCM];
 static int      p25_mic_n;
@@ -338,7 +343,8 @@ static uint32_t nx_quiet;
  * Voice needs one frame in two: the others repeat the call (VCALL).
  */
 #define DV_NX96
-#define NX96_TX_GAIN ((23000 * 256 / 2700) * 2400 / 2700)
+/* Corrected as YSF_TX_GAIN: same deviation word */
+#define NX96_TX_GAIN ((23000 * 256 / 2700) * 2400 / 2700 * 1944 / 3067)
 #define NX96_REACQ_SYMBOLS 1440
 static ysf_demod nx96_rxm;
 static ysf_mod nx96_txm;
