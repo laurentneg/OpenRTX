@@ -192,12 +192,115 @@ int32_t ysf_demod_soft(const ysf_demod *d)
     return (int32_t)(((int64_t)(d->prev_on - d->dc) << 9) / a);   /* the outer level (2 x amp / ... ) lands near 3 x 256 */
 }
 
+/* --- Frame sync in the samples --- */
+enum { SYNC_SYMBOLS = 20, FINE_SPS = 5, SYNC_FINE = (SYNC_SYMBOLS - 1) * FINE_SPS };
+#define SYNC_FIT 0.80f       /* squared correlation: 0.9 */
+#define MM_ACQ 40            /* timing gains, symbols of the first ones .. */
+#define MM_TRACK 120         /* .. and of the others */
+#define MM_ACQ_SYMBOLS 200
+
+void ysf_demod_aid_init(ysf_demod *d)
+{
+    d->sync_aid = true;
+    d->sync_free = true;
+    d->track_drift = true;
+}
+
+/* A match is complete: take its timing and levels. Returns the number of
+ * dibits already out that are decided again. */
+static uint32_t sync_take(ysf_demod *d)
+{
+    int64_t last = ((int64_t)d->best_at << 16) / 3;
+    int64_t first = last - (SYNC_SYMBOLS - 1) * SPS_Q16;
+    uint32_t redo = 0;
+
+    d->best_fit = 0.0f;
+    if (d->sync_free) {
+        if (d->t_on > first)
+            redo = (uint32_t)((d->t_on - first + SPS_Q16 / 2) / SPS_Q16);
+        d->t_on = first;
+        d->dc = d->best_dc;
+        d->outer = d->best_outer;
+        d->prev_lv = 0;
+        d->prev_on = d->dc;
+        d->symbols = ACQ_SYMBOLS;
+        d->fit = 0;
+        d->gate_drift = 0;
+        d->drift_acc = 0;
+        d->onset_hold = 480;
+        d->sync_free = false;
+        return redo;
+    }
+    /* In a call: only what the grid can be off by, not another place */
+    int64_t off = (last - d->t_on) % SPS_Q16;
+    if (off > SPS_Q16 / 2) off -= SPS_Q16;
+    if (off < -SPS_Q16 / 2) off += SPS_Q16;
+    if (off < SPS_Q16 / 3 && off > -SPS_Q16 / 3) {
+        d->t_on += off / 2;
+        d->dc += (d->best_dc - d->dc) / 2;
+        d->outer += (d->best_outer - d->outer) / 2;
+    }
+    return 0;
+}
+
+/* The newest sample is in the ring: three more instants, and the match of
+ * the twenty symbols that end at each. Returns as sync_take(). */
+static uint32_t sync_search(ysf_demod *d)
+{
+    /* D471C9634D, units of 900 Hz */
+    static const int8_t s[SYNC_SYMBOLS] = { -3, 3, 3, 1, 3, -3, 1, 3, -3, 1,
+                                            -1, 3, 3, -1, 1, -3, 3, 1, -3, 3 };
+    static const int32_t sum = 12, sq = 124;
+    int32_t at = (int32_t)(d->count - 1 - YSF_RX_HALF) * 3;
+    uint32_t redo = 0;
+
+    if (d->count < 64) return 0;
+    for (int p = 0; p < 3; p++, at++) {
+        d->fine[at & 127] = mf(d, ((int64_t)at * 65536 + 2) / 3);
+        int64_t yy = 0, sy = 0;
+        int32_t y = 0;
+        for (int k = 0; k < SYNC_SYMBOLS; k++) {
+            int32_t v = d->fine[(at - SYNC_FINE + k * FINE_SPS) & 127];
+            y += v;
+            yy += (int64_t)v * v;
+            sy += (int64_t)v * s[k];
+        }
+        /* Times 20: sums of squares about the means */
+        float cyy = (float)(yy * SYNC_SYMBOLS - (int64_t)y * y);
+        float csy = (float)(sy * SYNC_SYMBOLS - (int64_t)y * sum);
+        float css = (float)(sq * SYNC_SYMBOLS - sum * sum);
+        float fit = (cyy > 0.0f) ? csy * csy / (cyy * css) : 0.0f;
+        if (fit > SYNC_FIT && fit > d->best_fit) {
+            float g = csy / css;   /* one unit of 900 Hz */
+            int32_t outer = (int32_t)(3.0f * (g < 0.0f ? -g : g));
+            if (outer > AMP_MIN) {
+                d->best_fit = fit;
+                d->best_at = at;
+                d->best_outer = outer;
+                d->best_dc = (int32_t)(((float)y - g * (float)sum) / SYNC_SYMBOLS);
+            }
+        } else if (d->best_fit > 0.0f && at - d->best_at >= FINE_SPS) {
+            redo += sync_take(d);
+        }
+    }
+    return redo;
+}
+
 size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dibits, size_t cap)
 {
     size_t w = 0;
+    d->sync_redo = 0;
     for (size_t s = 0; s < n; s++) {
         d->ring[d->count & 63u] = ysf_hpf_inverse_step(&d->post, ysf_deemph_inverse_step(&d->deemph, in[s]));
         d->count++;
+        if (d->sync_aid) {
+            uint32_t redo = sync_search(d);
+            if (redo > w) {
+                d->sync_redo = (uint16_t)(d->sync_redo + redo - w);
+                redo = (uint32_t)w;
+            }
+            w -= redo;
+        }
         /* every instant whose filter span is now in the ring */
         while (w < cap && (d->t_on >> 16) + YSF_RX_HALF <= (int64_t)d->count - 1) {
             int32_t on = mf(d, d->t_on);
@@ -258,7 +361,9 @@ size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dib
              * at 6 dB C/N 1/9), the levels and timing are acquired again. A transmission that
              * starts is met by an acquisition within 32 symbols, inside its first frame
              * (docs/ysf-c4fm.md, joining a call) */
-            if (d->onset_reacquire && d->symbols >= ONSET_GUARD && d->fit * 7 > d->outer) {
+            if (d->onset_hold > 0) {
+                d->onset_hold--;
+            } else if (d->onset_reacquire && d->symbols >= ONSET_GUARD && d->fit * 7 > d->outer) {
                 /* Same restart as ysf_demod_reacquire: the grid has to
                  * begin at this sample. Leaving it running is why the
                  * call only opened after about a second. */
@@ -283,6 +388,16 @@ size_t ysf_demod_samples(ysf_demod *d, const int16_t *in, size_t n, uint8_t *dib
             if (norm < -(1 << 16)) norm = -(1 << 16);
             d->last_error = (int32_t)norm;
             int32_t corr = (int32_t)(norm >> (d->symbols < ACQ_SYMBOLS ? TIMING_ACQ_SHIFT : TIMING_TRACK_SHIFT));
+            if (d->sync_aid && d->symbols >= ACQ_SYMBOLS) {
+                /* Mueller and Muller: a sample taken late, by a part x of a
+                 * symbol, gives -10 x on average (levels +-1, +-3) */
+                int32_t o = d->outer > AMP_MIN ? d->outer : AMP_MIN;
+                int64_t mm = (int64_t)(d->prev_lv * (on - d->dc) - lv[sym] * (d->prev_on - d->dc)) * 3 * 65536 / o;
+                if (mm > (6 << 16)) mm = 6 << 16;
+                if (mm < -(6 << 16)) mm = -(6 << 16);
+                corr = (int32_t)(-mm / (d->symbols < MM_ACQ_SYMBOLS ? MM_ACQ : MM_TRACK));
+            }
+            d->prev_lv = lv[sym];
             d->t_on += SPS_Q16 - corr;
             /* Gated, the loop sees half the symbols: an integral term
              * holds the clock offset between the two radios, applied

@@ -130,9 +130,30 @@ typedef struct {
      * clocks, too little for DMR's 360 ms superframes. */
     bool track_drift;
     int32_t drift_acc;     /* what the integral term has not taken yet */
+    /* C4FM frame sync found in the samples themselves (ysf_demod_aid_init).
+     * The matched filter runs at three instants a sample, a fifth of a
+     * symbol apart, and is compared with the sync's twenty symbols: a match
+     * gives the timing and both levels at once, whatever the loops had
+     * drifted to. In a call it corrects them; when sync_free is set (the
+     * caller has lost the frames, or has none yet) the sync is decided
+     * again from its first symbol, and sync_redo tells the caller how many
+     * of the dibits it already took to forget. The timing then follows the
+     * decided symbols (Mueller and Muller): Gardner's crossings jitter too
+     * much on a root-raised cosine 0.2. */
+    bool sync_aid;
+    bool sync_free;
+    uint16_t sync_redo;
+    uint16_t onset_hold;   /* symbols left without onset check */
+    int8_t prev_lv;
+    int32_t fine[128];     /* matched filter, three instants a sample */
+    int32_t best_at;       /* best match so far, thirds of a sample */
+    int32_t best_dc, best_outer;
+    float best_fit;        /* 0: none */
 } ysf_demod;
 
 void ysf_demod_init(ysf_demod *d);
+/* After ysf_demod_init: C4FM with its frame sync, see sync_aid */
+void ysf_demod_aid_init(ysf_demod *d);
 /* A new transmission may start (the squelch opened, or the frame layer lost
  * sync): fast offset, level and timing acquisition again. The symbol grid
  * restarts at the current sample, so no symbol of the new transmission is

@@ -2655,6 +2655,12 @@ void dv_link_reset(int new_kind, int rate)
      * offset it leaves keeps the level tracker from locking.
      */
     ysf_rxm.onset_reacquire = true;
+    /*
+     * Timing and levels taken again from each frame sync. Auto keeps the
+     * receiver it was validated with: its dibits also feed the M17 search.
+     */
+    if (new_kind == DV_KIND_YSF)
+        ysf_demod_aid_init(&ysf_rxm);
     ysf_inv = 0;
     ysf_quiet = 0;
     ysf_dn = 0;
@@ -2873,8 +2879,13 @@ static void rx_kind(const int16_t *samples, size_t n, rtxStatus_t *status)
         size_t produced;
         size_t i;
 
+        /* The next sync should have come: take one anywhere */
+        if (ysf_rxm.sync_aid && ysf_quiet > YSF_FRAME_DIBITS)
+            ysf_rxm.sync_free = true;
         produced = ysf_demod_samples(&ysf_rxm, samples, n, got,
                                      sizeof(got));
+        /* A sync decided again from its first symbol replaces these */
+        ysf_dn -= (ysf_rxm.sync_redo < ysf_dn) ? ysf_rxm.sync_redo : ysf_dn;
         for (i = 0; i < produced; i++) {
             if (ysf_dn >= sizeof(ysf_db)) {
                 memmove(ysf_db, ysf_db + 240, ysf_dn - 240);
