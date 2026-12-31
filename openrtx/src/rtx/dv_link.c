@@ -348,12 +348,14 @@ static int nx96;
 #ifdef CONFIG_YSF
 static ysf_mod ysf_txm;
 /*
- * 23000 counts = 2400 Hz on the C62 with the M17 deviation word 0x582.
- * radio_C62 raises the word to 0x633 in C4FM, so 23000 counts = 2700
- * Hz, the wide outer symbol (same sample peak as M17). Narrow halves
- * the gain.
+ * radio_C62 sends C4FM at deviation word 0x1633, where 23000 counts were
+ * taken for 2700 Hz, the wide outer symbol. IQ captures of the C62 in
+ * narrow (22/12/2026) read 2120 Hz for 1350: 1.57 times too much, as DMR
+ * with the same word (3067 Hz for 1944). Wide went out near 4250 Hz, too
+ * wide for a hotspot's receive filter. Same correction as DMR_TX_GAIN.
+ * Narrow halves the gain.
  */
-#define YSF_TX_GAIN (23000 * 256 / 2700)
+#define YSF_TX_GAIN ((23000 * 256 / 2700) * 1944 / 3067)
 static ysf_demod ysf_rxm;
 static uint32_t ysf_quiet;
 static uint8_t ysf_db[960];
