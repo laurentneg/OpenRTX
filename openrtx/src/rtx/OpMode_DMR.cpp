@@ -178,12 +178,12 @@ static long long listenFrom;
 #define DL_FRESH_MS 1500     /* a downlink heard this recently is up */
 #define DL_LISTEN_MS 1200    /* longest wait for it after the wake-up */
 
-/* Settings > Digital > DMR > Rpt timing: 0 is the default, 20 ms */
+/* Settings > Digital > DMR > Rpt timing: 0 is the default */
 static int rptTimingMs(void)
 {
     uint8_t v = state.dmr.rpt_timing;
 
-    return (v == 0) ? 20 : (int)(v - 1) * 5;
+    return (v == 0) ? DMR_RPT_TIMING_DEFAULT_MS : (int)(v - 1) * 5;
 }
 #endif
 

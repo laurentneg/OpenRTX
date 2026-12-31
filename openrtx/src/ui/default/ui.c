@@ -10043,9 +10043,11 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             break;
                         case DMR_S_RPT_TIME:
                         {
-                            /* 0, 5 ... 55 ms, stored + 1 (0 is 20 ms) */
+                            /* 0, 5 ... 55 ms, stored + 1 (0 the default) */
                             uint8_t v = state.dmr.rpt_timing;
-                            unsigned ms = (v == 0) ? 20u : (v - 1u) * 5u;
+                            unsigned ms = (v == 0)
+                                              ? DMR_RPT_TIMING_DEFAULT_MS
+                                              : (v - 1u) * 5u;
 
                             ms = (ms + 5u) % 60u;
                             state.dmr.rpt_timing = (uint8_t)(ms / 5u + 1u);

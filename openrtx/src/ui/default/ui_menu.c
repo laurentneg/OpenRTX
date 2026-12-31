@@ -2420,7 +2420,8 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint16_t index)
             uint8_t v = last_state.dmr.rpt_timing;
 
             sniprintf(buf, max_len, "%u ms",
-                      (unsigned)((v == 0) ? 20 : (v - 1) * 5));
+                      (unsigned)((v == 0) ? DMR_RPT_TIMING_DEFAULT_MS
+                                           : (v - 1) * 5));
             break;
         }
         case DMR_S_MONI_TS:
