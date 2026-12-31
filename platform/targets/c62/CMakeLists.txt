@@ -592,6 +592,71 @@ ${mbe_loop}"
   else()
     message(WARNING "C62: vocoder voiced synthesis not found, decoder left as is")
   endif()
+  # AMBE/IMBE decoder: a harmonic that starts or ends in a frame (its
+  # amplitude is zero on one side: every change of pitch) did not take the
+  # recurrence above but one cosf() per sample. Past 201 rad newlib's cosf()
+  # goes through __kernel_rem_pio2f(), about 1500 instructions: up to 7
+  # million for one 20 ms frame, longer than the frame, and the receive
+  # samples that came meanwhile were lost (C4FM speech breaking up). The
+  # same rotation with the linear amplitude ramp instead, and the phases
+  # brought back to +-pi before any sine or cosine.
+  file(READ ${mbe_src}/src/decoder/mbelib.c mbe_txt)
+  if(NOT mbe_txt MATCHES "OpenRTX C62: linear ramp")
+    set(mbe_loop [=[    for (int n = 0; n < N; n++) {
+        float thetaln = prev_mp->PHIl[l] + ((pw0l + deltawl) * (float)n)]=])
+    string(FIND "${mbe_txt}" "${mbe_loop}" mbe_at)
+    if(mbe_at EQUAL -1)
+      message(WARNING "C62: vocoder linear ramp not found, decoder left as is")
+    else()
+      string(REPLACE "${mbe_loop}" [=[    /* OpenRTX C62: linear ramp by rotation, not one cosf() per sample */
+    if (MBE_EXP_AMP_INTERP != 2) {
+        if (curAmp == 0.0f && prevAmp == 0.0f) {
+            return;
+        }
+        const float b = pw0l + deltawl;
+        const float c = (cw0 - pw0) * (float)l / (float)(2 * N);
+        const float da = (curAmp - prevAmp) / (float)N;
+        float zr = cosf(prev_mp->PHIl[l]), zi = sinf(prev_mp->PHIl[l]);
+        float wr = cosf(b + c), wi = sinf(b + c);
+        const float ur = cosf(2.0f * c), ui = sinf(2.0f * c);
+        for (int n = 0; n < N; n++) {
+            Ss[n] += 2.0f * (prevAmp + da * (float)n) * zr;
+            const float nr = zr * wr - zi * wi, ni = zr * wi + zi * wr;
+            const float vr = wr * ur - wi * ui, vi = wr * ui + wi * ur;
+            zr = nr; zi = ni; wr = vr; wi = vi;
+        }
+        return;
+    }
+
+    for (int n = 0; n < N; n++) {
+        float thetaln = prev_mp->PHIl[l] + ((pw0l + deltawl) * (float)n)]=]
+        mbe_txt "${mbe_txt}")
+      string(REPLACE
+        "float zr = cosf(prev_mp->PHIl[l]), zi = sinf(prev_mp->PHIl[l]);"
+        "const float phi0 = mbe_wrap_phase(prev_mp->PHIl[l]);\n        float zr = cosf(phi0), zi = sinf(phi0);"
+        mbe_txt "${mbe_txt}")
+      file(WRITE ${mbe_src}/src/decoder/mbelib.c "${mbe_txt}")
+    endif()
+  endif()
+  file(READ ${mbe_src}/src/decoder/mbe_math.h mbe_txt)
+  if(NOT mbe_txt MATCHES "mbe_wrap_phase")
+    set(mbe_loop "static inline void\nmbe_sincosf(float x, float* s, float* c) {\n")
+    string(FIND "${mbe_txt}" "${mbe_loop}" mbe_at)
+    if(mbe_at EQUAL -1)
+      message(FATAL_ERROR "C62: vocoder mbe_sincosf not found")
+    endif()
+    string(REPLACE "${mbe_loop}"
+"/* OpenRTX C62: x to +-pi, 2 pi in two parts (k times the first is exact) */
+static inline float
+mbe_wrap_phase(float x) {
+    const float k = floorf(x * 0.159154943f + 0.5f);
+    return (x - k * 6.28125f) - k * 1.93530718e-3f;
+}
+
+${mbe_loop}    x = mbe_wrap_phase(x);\n"
+      mbe_txt "${mbe_txt}")
+    file(WRITE ${mbe_src}/src/decoder/mbe_math.h "${mbe_txt}")
+  endif()
   # One translation unit for the fixed-point analysis, so the ETSI basic
   # operators (L_add, L_mult, ...) are inlined instead of called: about
   # 250 000 calls per 20 ms frame before. Same object code semantics.
