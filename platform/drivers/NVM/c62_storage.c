@@ -44,8 +44,21 @@ static bool          store_hold;
 static bool          slot_valid;
 static int           active_slot;
 static uint32_t      active_seq;
-static long long     dirty_tick;
+static long long     dirty_tick;   /* last change */
+static long long     dirty_since;  /* first change not saved yet */
 static pthread_mutex_t store_lock = PTHREAD_MUTEX_INITIALIZER;
+/* One save at a time; store_lock is let go during the flash work */
+static pthread_mutex_t save_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/*
+ * Saved once nothing changed for SAVE_QUIET_MS, or SAVE_LATEST_MS after
+ * the first change. Saved one second after each change, a run of Up/Down
+ * presses (each changes the VFO) erased the flash every second or two:
+ * the radio runs its code from that flash and stalls up to 140 ms, and
+ * a key pressed and let go meanwhile was lost (console log 2026-12-31).
+ */
+#define SAVE_QUIET_MS  3000
+#define SAVE_LATEST_MS 15000
 
 _Static_assert(sizeof(c62_storage_t) < 65535u, "storage image too large");
 _Static_assert(offsetof(c62_storage_t, dv) == 7232u,
@@ -347,18 +360,22 @@ int c62_storage_save(void)
     int ret;
     off_t off;
     size_t span;
+    bool loaded;
 
+    /* Loaded first: a legacy image loaded saves itself (save_lock) */
     pthread_mutex_lock(&store_lock);
-    if (!store_loaded)
-    {
-        pthread_mutex_unlock(&store_lock);
+    loaded = store_loaded;
+    pthread_mutex_unlock(&store_lock);
+    if (!loaded)
         c62_storage_load();
-        pthread_mutex_lock(&store_lock);
-    }
+
+    pthread_mutex_lock(&save_lock);
+    pthread_mutex_lock(&store_lock);
 
     if (!store_dirty)
     {
         pthread_mutex_unlock(&store_lock);
+        pthread_mutex_unlock(&save_lock);
         return 0;
     }
 
@@ -378,20 +395,30 @@ int c62_storage_save(void)
     target       = slot_valid ? (1 - active_slot) : 0;
     span         = c62_slot_span();
     off          = c62_slot_off(target);
+    /*
+     * The settings stay free during the erase: the state thread, which
+     * updates them under the state lock, held the UI loop (and its
+     * keyboard reading) for the whole erase.
+     */
+    pthread_mutex_unlock(&store_lock);
 
     ret = flash_area_open(FIXED_PARTITION_ID(storage_partition), &fa);
     if (ret != 0)
     {
+        pthread_mutex_lock(&store_lock);
         dirty_tick = getTick();
         pthread_mutex_unlock(&store_lock);
+        pthread_mutex_unlock(&save_lock);
         return -1;
     }
 
     if (C62_EEEP_WINDOW + span * 2u > fa->fa_size)
     {
         flash_area_close(fa);
+        pthread_mutex_lock(&store_lock);
         dirty_tick = getTick();
         pthread_mutex_unlock(&store_lock);
+        pthread_mutex_unlock(&save_lock);
         return -1;
     }
 
@@ -412,13 +439,17 @@ int c62_storage_save(void)
     printf("storage: saved %u bytes in %lld ms\n", (unsigned) span,
            getTick() - t0);
 
+    pthread_mutex_lock(&store_lock);
     if (ret == 0)
     {
         slot_valid  = true;
         active_slot = target;
         active_seq  = hdr.sequence;
+        /* Changed during the save: the change waits for the next one */
         if (memcmp(&store, &snap, sizeof(store)) == 0)
             store_dirty = false;
+        else
+            dirty_since = getTick();
     }
     else
     {
@@ -426,6 +457,7 @@ int c62_storage_save(void)
     }
 
     pthread_mutex_unlock(&store_lock);
+    pthread_mutex_unlock(&save_lock);
     return ret == 0 ? 0 : -1;
 }
 
@@ -434,8 +466,13 @@ void c62_storage_poll(void)
     bool due;
 
     pthread_mutex_lock(&store_lock);
-    due = store_loaded && store_dirty && !store_hold &&
-          (getTick() - dirty_tick) >= 1000;
+    {
+        long long now = getTick();
+
+        due = store_loaded && store_dirty && !store_hold &&
+              ((now - dirty_tick) >= SAVE_QUIET_MS ||
+               (now - dirty_since) >= SAVE_LATEST_MS);
+    }
     pthread_mutex_unlock(&store_lock);
 
     if (due)
@@ -471,8 +508,11 @@ void c62_storage_unlock(void)
 
 void c62_storage_mark_dirty_held(void)
 {
+    long long now = getTick();
+
     if (!store_dirty)
-        dirty_tick = getTick();
+        dirty_since = now;
+    dirty_tick = now;
     store_dirty = true;
 }
 
