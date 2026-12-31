@@ -582,13 +582,15 @@ TEST_CASE("C4FM transmit decodes through a root-raised cosine receiver",
 /* --- DMR ------------------------------------------------------------ */
 
 /* A call on the channel's timeslot: 0 TS1, 1 TS2; -1 a channel never set */
-static std::vector<int16_t> dmr_call(int slot)
+static std::vector<int16_t> dmr_call(int slot, bool repeater = false)
 {
     std::vector<int16_t> x;
     int16_t out[1024];
     rtxStatus_t st;
 
     memset(&st, 0, sizeof(st));
+    st.rxFrequency = 438000000;
+    st.txFrequency = repeater ? 430400000 : 438000000;
     dv_config_defaults(&st.dv, "F4ABC");
     st.dv.nxdn_96 = (slot < 0) ? 0 : (uint8_t) (0x80 | (slot ? 0 : 0x20));
     dv_link_reset(DV_KIND_DMR, 4800);
@@ -629,6 +631,64 @@ static unsigned dmr_syncs(const std::vector<uint8_t> &d, int type)
  * the direct-mode syncs it stayed silent. MMDVM hotspots take the mobile
  * and the direct-mode TS2 ones: none may go out on TS1.
  */
+/*
+ * Through a repeater or a duplex hotspot (TX and RX differ): an idle
+ * duplex MMDVM takes nothing but a BS_Dwn_Act CSBK, so the call opens
+ * with six of them, then the mobile syncs on either slot.
+ */
+TEST_CASE("DMR transmit wakes a repeater first", "[dmr][tx]")
+{
+    for (int slot : { 0, 1 }) {
+        Rx4fsk rx = receive(radio_path(dmr_call(slot, true)), 4800);
+        const std::vector<uint8_t> &d = rx.dibits;
+
+        REQUIRE(dmr_syncs(d, DMR_SYNC_MS_DATA) == 6 + 3 + 2);
+        REQUIRE(dmr_syncs(d, DMR_SYNC_MS_VOICE) >= 6);
+        for (int t : { DMR_SYNC_TS1_DATA, DMR_SYNC_TS1_VOICE,
+                       DMR_SYNC_TS2_DATA, DMR_SYNC_TS2_VOICE,
+                       DMR_SYNC_BS_DATA, DMR_SYNC_BS_VOICE })
+            REQUIRE(dmr_syncs(d, t) == 0);
+
+        /* The first data bursts: CSBKs, BS_Dwn_Act from the radio ID */
+        uint8_t ref[DMR_BURST_BITS] = { 0 };
+        unsigned csbk = 0, first = 0;
+        dmr_sync_put(ref, DMR_SYNC_MS_DATA);
+        for (size_t k = 54; k + 78 <= d.size(); k++) {
+            unsigned bad = 0;
+            for (int i = 0; i < 24; i++)
+                bad += d[k + i] != (ref[108 + 2 * i] << 1 | ref[109 + 2 * i]);
+            if (bad > 3)
+                continue;
+            uint8_t bits[DMR_BURST_BITS], info[12], cc, dt;
+            dmr_dibits_to_bits(&d[k - 54], DMR_BURST_DIBITS, bits);
+            REQUIRE(dmr_slot_type_get(bits, &cc, &dt) >= 0);
+            REQUIRE(cc == 0); /* nxdn_96 0x80 | ts: colour code 0 */
+            if (dt != DMR_DT_CSBK) {
+                first = 1;
+                continue;
+            }
+            REQUIRE(first == 0); /* all before the headers */
+            REQUIRE(dmr_bptc_get(bits, info) >= 0);
+            REQUIRE(info[0] == 0xB8);
+            REQUIRE(info[1] == 0);
+            uint32_t src = (uint32_t) info[7] << 16 | info[8] << 8 | info[9];
+            REQUIRE(src == 1); /* dv_config_defaults: DMR ID 1 */
+            uint16_t crc = 0;
+            for (int i = 0; i < 10; i++) {
+                crc ^= (uint16_t) info[i] << 8;
+                for (int b = 0; b < 8; b++)
+                    crc = (crc & 0x8000) ? (uint16_t) ((crc << 1) ^ 0x1021)
+                                         : (uint16_t) (crc << 1);
+            }
+            crc = (uint16_t) (~crc ^ 0xA5A5);
+            REQUIRE(info[10] == (crc >> 8));
+            REQUIRE(info[11] == (crc & 0xFF));
+            csbk++;
+        }
+        REQUIRE(csbk == 6);
+    }
+}
+
 TEST_CASE("DMR transmit uses the mobile syncs on TS2", "[dmr][tx]")
 {
     for (int slot : { -1, 1 }) {

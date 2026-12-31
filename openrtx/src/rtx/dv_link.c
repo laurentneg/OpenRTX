@@ -1825,6 +1825,8 @@ static int      dmr_closing;
 static int      dmr_done;
 static int      dmr_tx_n;     /* voice burst A..F of the next frame */
 static unsigned dmr_tx_sf;    /* voice superframes sent */
+static int      dmr_wake_left; /* BS_Dwn_Act CSBKs still to send */
+static int      dmr_rpt;      /* through a repeater: TX and RX differ */
 /* What goes out on TS2 during a call on TS1, see dmr_tx() */
 static uint8_t  dmr_tx_idle[DMR_BURST_DIBITS];
 static uint8_t  dmr_frag[4][32];
@@ -4358,6 +4360,46 @@ static size_t dmr_send(const uint8_t *burst, int slot, int16_t *out,
 }
 
 /*
+ * Through a repeater or a duplex hotspot (the channel's TX and RX
+ * frequencies differ), the call starts with BS_Dwn_Act CSBKs (ETSI TS
+ * 102 361-2): an idle duplex MMDVM listens for nothing else, and only
+ * starts its downlink, then takes calls, once one names a radio. Sent
+ * for about 360 ms, while the downlink comes up.
+ */
+#define DMR_WAKE_BURSTS 6
+#define DMR_CSBKO_BSDWNACT 0x38
+
+static uint16_t dmr_crc_ccitt(const uint8_t *data, unsigned len)
+{
+    uint16_t crc = 0;
+    unsigned i;
+    int b;
+
+    for (i = 0; i < len; i++) {
+        crc ^= (uint16_t) data[i] << 8;
+        for (b = 0; b < 8; b++)
+            crc = (crc & 0x8000u) ? (uint16_t) ((crc << 1) ^ 0x1021u)
+                                  : (uint16_t) (crc << 1);
+    }
+    return (uint16_t) ~crc;
+}
+
+/* The CSBK's 12 bytes: opcode, FID 0, BS address 0, source, CRC ^ A5A5 */
+static void dmr_wake_info(uint32_t src, uint8_t info[12])
+{
+    uint16_t crc;
+
+    memset(info, 0, 12);
+    info[0] = 0x80u | DMR_CSBKO_BSDWNACT; /* last block */
+    info[7] = (uint8_t) (src >> 16);
+    info[8] = (uint8_t) (src >> 8);
+    info[9] = (uint8_t) src;
+    crc = (uint16_t) (dmr_crc_ccitt(info, 10) ^ 0xA5A5u);
+    info[10] = (uint8_t) (crc >> 8);
+    info[11] = (uint8_t) crc;
+}
+
+/*
  * A call as a radio in direct mode sends it. On TS2 (the default), the
  * mobile syncs: MMDVM hotspots take them, other radios show them as TS2,
  * and digiham (OpenWebRX) knows no direct-mode sync at all. On TS1, the
@@ -4390,8 +4432,26 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_term_left = (slot == 0) ? 3 : 2;
         dmr_tx_n = 0;
         dmr_tx_sf = 0;
+        dmr_rpt = status->txFrequency != status->rxFrequency;
+        dmr_wake_left = dmr_rpt ? DMR_WAKE_BURSTS : 0;
+        if (dmr_rpt) {
+            /* The mobile syncs on either slot: its timing tells which */
+            slot = 1;
+            dmr_hdr_left = 3;
+            dmr_term_left = 2;
+        }
         dmr_idle_build(cc);
         dmr_emb_lc_build(&lc, dmr_frag);
+    }
+    if (dmr_rpt)
+        slot = 1;
+    if (dmr_wake_left > 0) {
+        dmr_wake_left--;
+        dmr_wake_info(lc.src, info);
+        dmr_bptc_put(burst, info);
+        dmr_slot_type_put(burst, cc, DMR_DT_CSBK);
+        dmr_sync_put(burst, DMR_SYNC_MS_DATA);
+        return dmr_send(burst, slot, out, cap);
     }
     /* The voice coded before PTT release goes out before the terminators */
     pthread_mutex_lock(&enc_lock);
