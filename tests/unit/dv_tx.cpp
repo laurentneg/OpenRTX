@@ -689,6 +689,49 @@ TEST_CASE("DMR transmit wakes a repeater first", "[dmr][tx]")
     }
 }
 
+/* Where the first mobile data sync starts in the dibits, or -1 */
+static long dmr_first_sync(const std::vector<uint8_t> &d)
+{
+    uint8_t ref[DMR_BURST_BITS] = { 0 };
+
+    dmr_sync_put(ref, DMR_SYNC_MS_DATA);
+    for (size_t k = 0; k + 24 <= d.size(); k++) {
+        unsigned bad = 0;
+        for (int i = 0; i < 24; i++)
+            bad += d[k + i] != (ref[108 + 2 * i] << 1 | ref[109 + 2 * i]);
+        if (bad <= 3)
+            return (long) k;
+    }
+    return -1;
+}
+
+/*
+ * The repeater woken, the call is timed on its downlink: a downlink
+ * sync 30 ms later puts the first burst 144 symbols later (mod 288),
+ * and a wake-up alone is the six CSBKs and nothing else.
+ */
+TEST_CASE("DMR transmit timed on a repeater's downlink", "[dmr][tx]")
+{
+    dv_link_dmr_plan(0, 0, 1, getTick() + 100, 0);
+    Rx4fsk a = receive(radio_path(dmr_call(1, true)), 4800);
+    dv_link_dmr_plan(0, 0, 1, getTick() + 130, 0);
+    Rx4fsk b = receive(radio_path(dmr_call(1, true)), 4800);
+    long sa = dmr_first_sync(a.dibits), sb = dmr_first_sync(b.dibits);
+
+    REQUIRE(sa >= 0);
+    REQUIRE(sb >= 0);
+    long diff = ((sb - sa) % 288 + 288) % 288;
+    REQUIRE(diff >= 144 - 10);
+    REQUIRE(diff <= 144 + 10);
+    /* Not woken again: three headers first */
+    REQUIRE(dmr_syncs(a.dibits, DMR_SYNC_MS_DATA) == 3 + 2);
+
+    dv_link_dmr_plan(1, 1, 0, 0, 0);
+    Rx4fsk w = receive(radio_path(dmr_call(1, true)), 4800);
+    REQUIRE(dmr_syncs(w.dibits, DMR_SYNC_MS_DATA) == 6);
+    REQUIRE(dmr_syncs(w.dibits, DMR_SYNC_MS_VOICE) == 0);
+}
+
 TEST_CASE("DMR transmit uses the mobile syncs on TS2", "[dmr][tx]")
 {
     for (int slot : { -1, 1 }) {

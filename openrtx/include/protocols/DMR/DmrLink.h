@@ -159,6 +159,11 @@ struct dmrLink {
     int8_t polarityVotes;
     uint8_t lastSlot;     /**< Timeslot of the last direct mode burst */
     uint32_t lastIndex;
+    /* The last base station burst whose timeslot is known: a repeater's
+     * downlink, which a call through it is timed on */
+    uint32_t bsBursts;      /**< Counted, to see a new one */
+    uint8_t bsSlot;         /**< 1 or 2 */
+    uint32_t bsSyncSample;  /**< Its dmrBurst.syncSample */
     /* Statistics */
     uint32_t goodBursts; /**< Slot types or EMBs decoded */
     uint32_t badBursts;

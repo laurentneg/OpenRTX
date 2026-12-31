@@ -376,6 +376,7 @@ static void emitBurst(struct dmrDemod *d)
     b->dc = d->dc;
     b->error = sqrtf(err / BURST_SYMBOLS);
     b->index = d->bursts++;
+    b->syncSample = d->syncAt;
 
     if (d->onBurst != NULL)
         d->onBurst(d->user, b);

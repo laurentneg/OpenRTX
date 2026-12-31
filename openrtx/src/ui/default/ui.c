@@ -10041,6 +10041,17 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             ui_state.menu_selected = 0;
                             state.ui_screen = SETTINGS_DMR_LISTS;
                             break;
+                        case DMR_S_RPT_TIME:
+                        {
+                            /* 0, 5 ... 55 ms, stored + 1 (0 is 20 ms) */
+                            uint8_t v = state.dmr.rpt_timing;
+                            unsigned ms = (v == 0) ? 20u : (v - 1u) * 5u;
+
+                            ms = (ms + 5u) % 60u;
+                            state.dmr.rpt_timing = (uint8_t)(ms / 5u + 1u);
+                            nvm_writeDmrConfig(&state.dmr);
+                            break;
+                        }
                     }
                 }
                 else if (msg.keys & KEY_ESC)

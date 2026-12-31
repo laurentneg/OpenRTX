@@ -525,6 +525,11 @@ void dmrLink_burst(void *link, const struct dmrBurst *b)
 
     int si = slotOf(l, b);
     uint8_t slot = (si < 0) ? 0 : (uint8_t)(si + 1);
+    if (b->cachValid && si >= 0 && l->phaseKnown) {
+        l->bsBursts++;
+        l->bsSlot = slot;
+        l->bsSyncSample = b->syncSample;
+    }
     struct dmrLinkSlot *s = &l->slot[(si < 0) ? 0 : si];
     /* Bursts between two of the same timeslot */
     uint32_t step = b->cachValid ? 2 : 1;

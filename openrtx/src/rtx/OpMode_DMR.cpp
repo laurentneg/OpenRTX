@@ -47,6 +47,7 @@
 #endif
 #include "rtx/OpMode_DMR.hpp"
 #include "rtx/dv_io.h"
+#include "rtx/dv_link.h"
 #include "core/freq_limits.h"
 #ifdef CONFIG_TETRA_LOG
 #include "protocols/TETRA/TetraLog.h"
@@ -159,6 +160,31 @@ static void txEnd(void);
  */
 static int rxPrio;
 static bool rxPrioRaised;
+
+/*
+ * A call through a repeater or a duplex hotspot (TX and RX frequencies
+ * differ) is timed on its downlink: an MMDVM in duplex puts a burst on
+ * the slot it transmits when the burst arrives. The downlink last heard:
+ */
+static uint32_t dlBursts;    /* receiver.bsBursts seen */
+static long long dlTick;     /* when heard */
+static long long dlSyncTick; /* getTick() of that burst's sync */
+static uint8_t dlSlot;       /* its slot, 1 or 2 */
+static freq_t dlFreq;
+/* No downlink at PTT: wake the repeater, then listen for it */
+static bool wakeTx;          /* the wake-up CSBKs are going out */
+static bool listening;
+static long long listenFrom;
+#define DL_FRESH_MS 1500     /* a downlink heard this recently is up */
+#define DL_LISTEN_MS 1200    /* longest wait for it after the wake-up */
+
+/* Settings > Digital > DMR > Rpt timing: 0 is the default, 20 ms */
+static int rptTimingMs(void)
+{
+    uint8_t v = state.dmr.rpt_timing;
+
+    return (v == 0) ? 20 : (int)(v - 1) * 5;
+}
 #endif
 
 #ifdef CONFIG_TETRA_LOG
@@ -861,6 +887,16 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 #ifndef CONFIG_DMR_TX
     if (dvTx) {
         dv_io_update(rtx);
+        if (wakeTx && rtx->opStatus != TX) {
+            /* Woken: listen for the downlink, the PTT still held */
+            wakeTx = false;
+            leaveDvTx();
+            listening = true;
+            listenFrom = getTick();
+            rtx->opStatus = OFF;
+            startRx = true;
+            return;
+        }
         if (rtx->opStatus != TX && !platform_getPttStatus()) {
             leaveDvTx();
             rtx->opStatus = OFF;
@@ -868,13 +904,46 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         }
         return;
     }
+    if (!platform_getPttStatus())
+        listening = false;
     if (platform_getPttStatus() && rtx->pttDisable == 0 &&
         (rtx->opStatus == RX || rtx->opStatus == OFF) &&
         freq_mode_tx_allowed(OPMODE_DMR) &&
         freq_tx_permitted(rtx->txFrequency, false)) {
-        enterDvTx(rtx);
-        dv_io_update(rtx);
-        return;
+        bool rpt = rtx->txFrequency != rtx->rxFrequency;
+        long long now = getTick();
+        bool fresh = dlFreq == rtx->rxFrequency && now - dlTick < DL_FRESH_MS;
+        bool go = true;
+
+        if (rpt && listening) {
+            /* Wait for the downlink woken, a while at most */
+            fresh = fresh && dlTick > listenFrom;
+            go = fresh || now - listenFrom > DL_LISTEN_MS;
+        }
+        if (go && rpt && !fresh && !listening) {
+            DLOG("dmr tx: no downlink, waking the repeater");
+            dv_link_dmr_plan(1, 1, 0, 0, 0);
+            enterDvTx(rtx);
+            dv_io_update(rtx);
+            dv_io_close();
+            wakeTx = true;
+            return;
+        }
+        if (go) {
+            uint8_t want = dmrChannelSlot(rtx->dv.nxdn_96);
+            long long sync = dlSyncTick + ((dlSlot == want) ? 0 : 30);
+
+            if (rpt)
+                DLOG("dmr tx: %s, TS%u, timing %d ms",
+                     fresh ? "on the downlink" : "no downlink heard",
+                     (unsigned)want, rptTimingMs());
+            dv_link_dmr_plan(rpt && !fresh, 0, rpt && fresh, sync,
+                             rptTimingMs());
+            listening = false;
+            enterDvTx(rtx);
+            dv_io_update(rtx);
+            return;
+        }
     }
 #endif
 
@@ -1004,7 +1073,19 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
     uint32_t start = k_cycle_get_32();
 #endif
+    long long blockTick = getTick();
     dmrLink_process(&receiver, block.data, (unsigned)block.len);
+    if (receiver.bsBursts != dlBursts) {
+        /* The block ended about now: its last sample is demod.n */
+        uint32_t back = receiver.demod.n - receiver.bsSyncSample;
+
+        dlBursts = receiver.bsBursts;
+        dlTick = blockTick;
+        dlSyncTick = blockTick -
+                     (long long)back * 1000 * DMR_DEMOD_DECIM / DMR_DEMOD_IN_RATE;
+        dlSlot = receiver.bsSlot;
+        dlFreq = freq;
+    }
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
     /* Processing time against the samples' time, for the log */
     busyCycles += k_cycle_get_32() - start;

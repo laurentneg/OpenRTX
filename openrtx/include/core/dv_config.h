@@ -81,7 +81,8 @@ typedef struct
     uint32_t     my_id;     /* own radio ID, the source of each call */
     uint8_t      moni_cc;   /* 1: receive any colour code */
     uint8_t      moni_tg;   /* 1: receive any talkgroup or private call */
-    uint8_t      _pad[2];
+    uint8_t      rpt_timing; /* repeater TX timing: 0 20 ms, else (v-1)*5 */
+    uint8_t      _pad[1];
     dmrEntry_t contacts[DMR_CONTACT_MAX];
     dmrRxList_t  lists[DMR_LIST_MAX];
 }

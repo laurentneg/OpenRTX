@@ -108,6 +108,19 @@ void dv_link_end(void);
 int dv_link_finished(void);
 
 /**
+ * \brief How the next DMR call through a repeater starts (TX and RX
+ * frequencies differ); taken by that call only.
+ *
+ * @param wake: open with the BS_Dwn_Act CSBKs that wake the repeater.
+ * @param wake_only: send them and nothing else (the call is then ended).
+ * @param aligned: put the first burst on the wanted slot of the downlink.
+ * @param sync_ms: getTick() time of a downlink sync of the wanted slot.
+ * @param offset_ms: transmit plus receive delay, Settings "Rpt timing".
+ */
+void dv_link_dmr_plan(int wake, int wake_only, int aligned, long long sync_ms,
+                      int offset_ms);
+
+/**
  * \brief After the last frame: the samples the modulator still holds
  * (its pulse looks a few symbols ahead), so the end-of-call frame goes
  * out whole. 0 for the modes without such a modulator (D-STAR).

@@ -789,8 +789,17 @@ static int tx_vocoder_ready(void)
 }
 
 /* Transmission over: the streams stop and the radio goes back to RX. */
+/* Set by dv_io_close(): end the call with the PTT still held */
+static int tx_close_req;
+
+void dv_io_close(void)
+{
+    tx_close_req = 1;
+}
+
 static void tx_off(rtxStatus_t *status)
 {
+    tx_close_req = 0;
     tx_closing = 0;
     tx_tail = 0;
     tx_aborted = 0;
@@ -837,7 +846,7 @@ void dv_io_update(rtxStatus_t *status)
             start_rx = 1;
             return;
         }
-        if (tx_closing || !platform_getPttStatus()) {
+        if (tx_closing || tx_close_req || !platform_getPttStatus()) {
             if (!tx_closing) {
                 dv_link_end();
                 tx_closing = 1;
@@ -936,6 +945,7 @@ void dv_io_update(rtxStatus_t *status)
             platform_beepStop();
             denied = 0;
         }
+        tx_close_req = 0;
         open_tx(status);
         status->opStatus = TX;
         return;

@@ -251,7 +251,8 @@ enum settingsTetraItems
 #define DMR_S_RX_LIST  6
 #define DMR_S_CONTACTS 7
 #define DMR_S_LISTS    8
-#define DMR_S_NUM      9
+#define DMR_S_RPT_TIME 9   /* repeater TX timing, 0 to 55 ms */
+#define DMR_S_NUM      10
 
 /*
  * Settings > Digital > P25: follow, encrypted calls, talkgroups, then

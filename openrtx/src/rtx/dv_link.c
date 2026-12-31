@@ -1827,6 +1827,14 @@ static int      dmr_tx_n;     /* voice burst A..F of the next frame */
 static unsigned dmr_tx_sf;    /* voice superframes sent */
 static int      dmr_wake_left; /* BS_Dwn_Act CSBKs still to send */
 static int      dmr_rpt;      /* through a repeater: TX and RX differ */
+static int      dmr_lead_left; /* filler dibits before the first burst */
+static int      dmr_wake_call; /* this call wakes the repeater, no more */
+/* The next call's plan, from dv_link_dmr_plan() */
+static int       dmr_plan_wake = 1;
+static int       dmr_plan_wake_only;
+static int       dmr_plan_aligned;
+static long long dmr_plan_sync_ms;
+static int       dmr_plan_offset_ms;
 /* What goes out on TS2 during a call on TS1, see dmr_tx() */
 static uint8_t  dmr_tx_idle[DMR_BURST_DIBITS];
 static uint8_t  dmr_frag[4][32];
@@ -4384,6 +4392,36 @@ static uint16_t dmr_crc_ccitt(const uint8_t *data, unsigned len)
     return (uint16_t) ~crc;
 }
 
+void dv_link_dmr_plan(int wake, int wake_only, int aligned, long long sync_ms,
+                      int offset_ms)
+{
+    dmr_plan_wake = wake;
+    dmr_plan_wake_only = wake_only;
+    dmr_plan_aligned = aligned;
+    dmr_plan_sync_ms = sync_ms;
+    dmr_plan_offset_ms = offset_ms;
+}
+
+/*
+ * Filler dibits so that the first burst's sync goes on air when the
+ * repeater's downlink sends the wanted slot's (sync_ms, mod 60 ms):
+ * an MMDVM in duplex puts an inbound burst on the slot it transmits at
+ * that moment. offset_ms is the time from the first sample out of
+ * here to the air, plus the receive delay the downlink time carries
+ * (Settings > Digital > DMR > Rpt timing). The sync's last symbol is
+ * dibit 77 of the burst.
+ */
+static int dmr_lead_dibits(void)
+{
+    long long t = dmr_plan_sync_ms - getTick() - dmr_plan_offset_ms -
+                  (77 * 1000 + 2400) / 4800;
+    long long m = t % 60;
+
+    if (m < 0)
+        m += 60;
+    return (int) (m * 4800 / 1000);
+}
+
 /* The CSBK's 12 bytes: opcode, FID 0, BS address 0, source, CRC ^ A5A5 */
 static void dmr_wake_info(uint32_t src, uint8_t info[12])
 {
@@ -4433,18 +4471,47 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_tx_n = 0;
         dmr_tx_sf = 0;
         dmr_rpt = status->txFrequency != status->rxFrequency;
-        dmr_wake_left = dmr_rpt ? DMR_WAKE_BURSTS : 0;
+        dmr_wake_left = (dmr_rpt && dmr_plan_wake) ? DMR_WAKE_BURSTS : 0;
+        dmr_lead_left = 0;
+        dmr_wake_call = 0;
         if (dmr_rpt) {
             /* The mobile syncs on either slot: its timing tells which */
             slot = 1;
             dmr_hdr_left = 3;
             dmr_term_left = 2;
+            if (dmr_plan_wake_only) {
+                /* Wake only, then listen for the downlink's timing */
+                dmr_hdr_left = 0;
+                dmr_term_left = 0;
+                dmr_wake_call = 1;
+            }
+            if (dmr_plan_aligned)
+                dmr_lead_left = dmr_lead_dibits();
         }
+        /* One call per plan: the next one asks again */
+        dmr_plan_wake = 1;
+        dmr_plan_wake_only = 0;
+        dmr_plan_aligned = 0;
         dmr_idle_build(cc);
         dmr_emb_lc_build(&lc, dmr_frag);
     }
     if (dmr_rpt)
         slot = 1;
+    if (dmr_lead_left > 0) {
+        /* Before the first burst: no sync, the carrier on */
+        size_t w = 0;
+        unsigned i = 0;
+
+        while (dmr_lead_left > 0 && w + 4 <= cap) {
+            uint8_t d = (uint8_t) ((dmr_fill[(i >> 2) % sizeof(dmr_fill)] >>
+                                    (6 - 2 * (i & 3))) & 3u);
+
+            w += ysf_mod_dibit(&dmr_txm, d, out + w);
+            dmr_lead_left--;
+            i++;
+        }
+        return w;
+    }
     if (dmr_wake_left > 0) {
         dmr_wake_left--;
         dmr_wake_info(lc.src, info);
@@ -4452,6 +4519,10 @@ static size_t dmr_tx(int16_t *out, size_t cap, rtxStatus_t *status)
         dmr_slot_type_put(burst, cc, DMR_DT_CSBK);
         dmr_sync_put(burst, DMR_SYNC_MS_DATA);
         return dmr_send(burst, slot, out, cap);
+    }
+    if (dmr_wake_call) {
+        dmr_done = 1;
+        return 0;
     }
     /* The voice coded before PTT release goes out before the terminators */
     pthread_mutex_lock(&enc_lock);

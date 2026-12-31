@@ -74,6 +74,8 @@ struct dmrBurst {
     float error;     /**< RMS distance of the symbols from the ideal, as a
                           fraction of the outer level */
     uint32_t index;  /**< Burst count since the lock */
+    uint32_t syncSample; /**< Filtered sample (DMR_DEMOD_SPS a symbol)
+                              of the sync's last symbol, as dmrDemod.n */
 };
 
 typedef void (*dmrDemodBurstFn)(void *user, const struct dmrBurst *b);

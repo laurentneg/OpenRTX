@@ -25,6 +25,12 @@ void dv_io_begin(int kind);
 void dv_io_end(void);
 
 /**
+ * \brief End the call under way as a PTT release would, the PTT still
+ * held (a DMR repeater wake-up, before the call itself).
+ */
+void dv_io_close(void);
+
+/**
  * \brief Receive, or transmit when a vocoder can encode.
  *
  * Without an encoder the PTT beeps and does not key the PA.
