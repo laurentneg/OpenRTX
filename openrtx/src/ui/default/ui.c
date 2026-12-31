@@ -1715,8 +1715,7 @@ static void _ui_focusChannelChanged(channel_t *fch, bool *sync_rtx)
 }
 
 /**
- * Keep a module or CAN change on this channel only.
- * A memory is written back to its slot. The other VFO is not touched.
+ * Keep a CAN change on this channel only. The other VFO is not touched.
  */
 static void _ui_storeFocusM17(channel_t *fch, bool *sync_rtx)
 {
@@ -4605,13 +4604,15 @@ static void _ui_toggleLock(void)
 
 /*
  * Short # released on a main screen, not transmitting: the destination
- * of an M17 VFO. The 1750 Hz tone of # is sent only while transmitting
- * (the main screens handle # then, at the press).
+ * module of the M17 VFO or channel. On a channel it lasts until another
+ * channel is loaded: the saved one is not written. The 1750 Hz tone of #
+ * is sent only while transmitting (the main screens handle # then, at the
+ * press).
  */
 static void _ui_hashShort(void)
 {
 #ifdef CONFIG_M17
-    if (dual_watch_focus_channel()->mode == OPMODE_M17 && !_ui_focusIsMem())
+    if (dual_watch_focus_channel()->mode == OPMODE_M17)
     {
         ui_state.edit_mode = true;
         m17_hash_released = true;
@@ -7879,7 +7880,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 ui_state.new_callsign[0] = '\0';
                             channel_m17_set_module(fch,
                                                    ui_state.new_callsign[0]);
-                            _ui_storeFocusM17(fch, sync_rtx);
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             ui_state.edit_mode = false;
                             vp_announceM17Info(NULL,  ui_state.edit_mode,
                                                queueFlags);
@@ -7889,7 +7890,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             channel_t *fch = dual_watch_focus_channel();
 
                             channel_m17_set_module(fch, '\0');
-                            _ui_storeFocusM17(fch, sync_rtx);
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             ui_state.edit_mode = false;
                             vp_announceM17Info(NULL,  ui_state.edit_mode,
                                                queueFlags);
@@ -8119,7 +8120,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                                 ui_state.new_callsign[0] = '\0';
                             channel_m17_set_module(fch,
                                                    ui_state.new_callsign[0]);
-                            _ui_storeFocusM17(fch, sync_rtx);
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             ui_state.edit_mode = false;
                         }
                         else if((msg.keys & KEY_HASH) && m17_hash_released)
@@ -8127,7 +8128,7 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             channel_t *fch = dual_watch_focus_channel();
 
                             channel_m17_set_module(fch, '\0');
-                            _ui_storeFocusM17(fch, sync_rtx);
+                            _ui_focusChannelChanged(fch, sync_rtx);
                             ui_state.edit_mode = false;
                         }
                         else if(msg.keys & KEY_ESC)
