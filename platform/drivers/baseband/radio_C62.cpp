@@ -628,6 +628,107 @@ void radio_freqCounterStop(void)
 }
 
 /*
+ * The PA keyed in bursts (DMR through a repeater, Settings "TS gate"):
+ * the APC duty goes to 0 between them. Not the PA enable GPIO: it is a
+ * BK4819 pin, and the BK4819 is the rtx thread's (no lock, chip select
+ * by hand). A thread of its own sleeps from one edge to the next. How
+ * fast the APC filter lets the power fall is not measured yet.
+ */
+static struct k_spinlock gateLock;
+static bool gateActive;
+static int64_t gateStartUs;  /* a window start, k_uptime microseconds */
+static uint32_t gateOnUs;
+static uint32_t gatePeriodUs;
+static uint8_t gateDuty;     /* the APC duty of the channel's power */
+static K_SEM_DEFINE(gateSem, 0, 1);
+static K_THREAD_STACK_DEFINE(gateStack, 768);
+static struct k_thread gateThread;
+static bool gateStarted;
+
+static int64_t gateNowUs(void)
+{
+    return (int64_t) k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
+static void gateMain(void *a, void *b, void *c)
+{
+    bool on = true;
+
+    (void) a;
+    (void) b;
+    (void) c;
+    for (;;) {
+        k_spinlock_key_t key = k_spin_lock(&gateLock);
+        bool active = gateActive;
+        int64_t start = gateStartUs;
+        uint32_t len = gateOnUs;
+        uint32_t period = gatePeriodUs;
+        uint8_t duty = gateDuty;
+
+        k_spin_unlock(&gateLock, key);
+        if (!active || period == 0) {
+            if (!on) {
+                set_tx_power(duty);
+                on = true;
+            }
+            k_sem_take(&gateSem, K_FOREVER);
+            continue;
+        }
+
+        int64_t now = gateNowUs();
+        int64_t rel = (now - start) % (int64_t) period;
+
+        if (rel < 0)
+            rel += period;
+        bool in = rel < (int64_t) len;
+        int64_t next = now + (in ? (int64_t) len - rel
+                                 : (int64_t) period - rel);
+
+        if (in != on) {
+            set_tx_power(in ? duty : 0);
+            on = in;
+        }
+        /* Woken early by a new timing or the end */
+        k_sem_take(&gateSem, K_TIMEOUT_ABS_US(next));
+    }
+}
+
+static void gateStop(void)
+{
+    k_spinlock_key_t key = k_spin_lock(&gateLock);
+
+    gateActive = false;
+    k_spin_unlock(&gateLock, key);
+    if (gateStarted)
+        k_sem_give(&gateSem);
+}
+
+extern "C" void radio_txGate(uint32_t phase_us, uint32_t on_us,
+                             uint32_t period_us)
+{
+    if (period_us == 0 || on_us >= period_us || radioStatus != TX) {
+        gateStop();
+        return;
+    }
+    if (!gateStarted) {
+        k_thread_create(&gateThread, gateStack,
+                        K_THREAD_STACK_SIZEOF(gateStack), gateMain, NULL,
+                        NULL, NULL, K_PRIO_COOP(1), 0, K_NO_WAIT);
+        k_thread_name_set(&gateThread, "tx_gate");
+        gateStarted = true;
+    }
+
+    k_spinlock_key_t key = k_spin_lock(&gateLock);
+
+    gateStartUs = gateNowUs() + phase_us;
+    gateOnUs = on_us;
+    gatePeriodUs = period_us;
+    gateActive = true;
+    k_spin_unlock(&gateLock, key);
+    k_sem_give(&gateSem);
+}
+
+/*
  * FM tone burst (repeater opening, 1750 Hz by default). The BK4819
  * tone generator 1 is summed into the TX modulation, as the Quansheng
  * firmware does for its 1750 Hz key: REG_70 enables it with its gain,
@@ -730,7 +831,8 @@ void radio_enableTx()
     gpioDev_set(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
     // depending on power level set PWM duty cycle for APC voltage control
-    set_tx_power(c62_apcDuty(config->txPower));
+    gateDuty = c62_apcDuty(config->txPower);
+    set_tx_power(gateDuty);
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;
@@ -742,6 +844,7 @@ void radio_enableTx()
 
 void radio_disableRtx()
 {
+    gateStop();
     if (toneBurstOn)
         BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
     toneBurstOn = false;

@@ -151,6 +151,21 @@ rssi_t radio_getRssi();
 void radio_amAgcTick(void);
 
 /**
+ * Key the power amplifier in bursts while transmitting (TDMA): on for
+ * on_us every period_us, the first time phase_us from now. The caller
+ * calls it again as the transmit stream goes on, to keep it in step,
+ * and with period_us 0 to leave the amplifier on. "Now" is the moment
+ * the stream sample the phase is counted from leaves the MCU: the
+ * platform adds its own delay to the air. Platforms that cannot leave
+ * this empty, and radio_disableRtx() ends it.
+ *
+ * @param phase_us: time from now to the next start of a burst.
+ * @param on_us: length of a burst.
+ * @param period_us: time between bursts, 0 to stop.
+ */
+void radio_txGate(uint32_t phase_us, uint32_t on_us, uint32_t period_us);
+
+/**
  * Get the current operating status of the radio module.
  *
  * @return current operating status.
