@@ -88,6 +88,12 @@ uint16_t platform_getVbat();
 bool platform_isCharging(void);
 
 /**
+ * True while an external charger is connected and reports a full battery.
+ * Platforms which cannot tell return false.
+ */
+bool platform_isCharged(void);
+
+/**
  * This function reads and returns the current microphone input level as a
  * normalised value between 0 and 255.
  */

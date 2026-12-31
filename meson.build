@@ -438,7 +438,7 @@ linux_c62_src = linux_default_src + ['platform/targets/linux/emulator/tetra_stat
                                      'platform/drivers/NVM/identities_linux.c',
                                      'platform/drivers/NVM/scan_ranges_linux.c']
 linux_c62_def = linux_def + {'CONFIG_SCREEN_WIDTH': '160', 'CONFIG_SCREEN_HEIGHT': '128', 'CONFIG_PIX_FMT_RGB565': '',
-                             'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'EMULATOR_C62': '',
+                             'CONFIG_TETRA': '', 'CONFIG_BAT_LIION': '', 'CONFIG_BAT_CURVE': '', 'EMULATOR_C62': '',
                              'CONFIG_CONTACTS_DB': '', 'CONFIG_IDENTITIES': ''}
 
 linux_c_args   = ['-ffunction-sections', '-fdata-sections', '-std=gnu17']
@@ -1524,6 +1524,13 @@ m17_level_test = executable('m17_level_test',
                                        'tests/unit/m17_level.cpp'],
                             kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# Battery charge of the C62 (tests/unit/battery.cpp)
+battery_test = executable('battery_test',
+                          sources : ['openrtx/src/core/battery.c',
+                                     'tests/unit/battery.cpp'],
+                          kwargs  : unit_test_opts + {'dependencies' : [catch2_dep],
+                                    'c_args' : linux_c_args + ['-DCONFIG_BAT_LIION', '-DCONFIG_BAT_CURVE'] })
+
 # C4FM receiver on its frame sync (tests/unit/ysf_sync.cpp)
 ysf_sync_test = executable('ysf_sync_test',
                            sources : ['openrtx/src/protocols/YSF/ysf.c',
@@ -1951,6 +1958,7 @@ test('D-STAR Late Entry Test', dstar_late_test)
 test('Mic AGC Test',         mic_agc_test)
 test('Mic Noise Test',       mic_noise_test)
 test('M17 Level Test',       m17_level_test)
+test('Battery Test',         battery_test)
 test('C4FM Sync Test',       ysf_sync_test)
 test('Mic Gain Test',        mic_gain_test)
 test('FM Narrow Test',       fm_narrow_test)

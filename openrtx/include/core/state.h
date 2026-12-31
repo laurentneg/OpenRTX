@@ -33,6 +33,7 @@ typedef struct {
     uint16_t v_bat;
     uint8_t charge;
     bool charging;      // charger connected (platform_isCharging)
+    bool charged;       // charger connected, battery full
     rssi_t rssi;
     uint8_t volume;
 

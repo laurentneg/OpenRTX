@@ -142,6 +142,9 @@ tests/unit/mic_gain.cpp
 openrtx/src/core/mic_gain.c
 tests/unit/mic_noise.cpp
 tests/unit/m17_level.cpp
+tests/unit/battery.cpp
+openrtx/src/core/battery.c
+openrtx/include/core/battery.h
 openrtx/src/core/m17_level.c
 openrtx/include/core/m17_level.h
 tests/unit/ysf_sync.cpp

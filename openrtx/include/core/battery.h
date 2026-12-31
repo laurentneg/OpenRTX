@@ -20,6 +20,15 @@ extern "C" {
  */
 uint8_t battery_getCharge(uint16_t vbat);
 
+/**
+ * Low-pass filter of the battery voltage, a fiftieth of the way per call.
+ * @param acc: filter memory in 1/256 mV, set to vbat * 256 to start from a
+ * first reading.
+ * @param vbat: new reading in millivolt.
+ * @return filtered voltage in millivolt.
+ */
+uint16_t battery_filter(uint32_t *acc, uint16_t vbat);
+
 #ifdef __cplusplus
 } // extern "C"
 #endif

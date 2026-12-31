@@ -43,6 +43,7 @@ extern "C" {
 
 /* Battery type */
 #define CONFIG_BAT_LIION
+#define CONFIG_BAT_CURVE
 #define CONFIG_BAT_NCELLS 2
 
 #define CONFIG_M17

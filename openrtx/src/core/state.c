@@ -31,6 +31,11 @@ state_t state;
 pthread_mutex_t state_mutex;
 static long long int lastUpdate = 0;
 
+/* Updates of 100ms the battery gets to recover after a transmission. */
+#define BAT_TX_HOLD 30
+static uint32_t bat_acc;
+static uint8_t bat_hold;
+
 /*
  * The screen saved with side A: its memory screen (MAIN_MEM == 2 in the
  * default UI, the one value state_init() reads back) when A is on a
@@ -176,6 +181,7 @@ void state_init()
     state.time = platform_getCurrentTime();
 #endif
     state.v_bat = platform_getVbat();
+    bat_acc = (uint32_t)state.v_bat << 8;
     state.charge = battery_getCharge(state.v_bat);
     state.rssi = -127.0f;
     state.volume = platform_getVolumeLevel();
@@ -347,9 +353,7 @@ void state_task()
     pthread_mutex_lock(&state_mutex);
 
     /*
-     * Low-pass filtering with a time constant of 10s when updated at 1Hz
-     * Original computation: state.v_bat = 0.02*vbat + 0.98*state.v_bat
-     * Peak error is 18mV when input voltage is 49mV.
+     * Low-pass filtering of the battery voltage, with a time constant of 5s.
      *
      * NOTE: GD77 and DM-1801 already have an hardware low-pass filter on the
      * vbat pin. Adding also the digital one seems to cause more troubles than
@@ -359,8 +363,16 @@ void state_task()
 #if defined(PLATFORM_GD77) || defined(PLATFORM_DM1801)
     state.v_bat = vbat;
 #else
-    state.v_bat -= (state.v_bat * 2) / 100;
-    state.v_bat += (vbat * 2) / 100;
+    /*
+     * The PA pulls the voltage down: keep the value from before the
+     * transmission until the battery has recovered. 0 is a failed reading.
+     */
+    if (rtx_getStatus()->opStatus == TX)
+        bat_hold = BAT_TX_HOLD;
+    else if (bat_hold > 0)
+        bat_hold--;
+    if ((bat_hold == 0) && (vbat != 0))
+        state.v_bat = battery_filter(&bat_acc, vbat);
 #endif
 
     /*
@@ -374,6 +386,9 @@ void state_task()
     state.charge = battery_getCharge(state.v_bat);
     /* Read after platform_getVbat(), which samples the charge input. */
     state.charging = platform_isCharging();
+    state.charged = platform_isCharged();
+    if (state.charged)
+        state.charge = 100;
     state.rssi = rtx_getRssi();
 
 #ifdef CONFIG_RTC

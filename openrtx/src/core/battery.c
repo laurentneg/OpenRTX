@@ -7,10 +7,17 @@
 #include "core/battery.h"
 #include "interfaces/platform.h"
 #include "hwconfig.h"
+#include <stddef.h>
 #include <math.h>
 
 __attribute__((weak))
 bool platform_isCharging(void)
+{
+    return false;
+}
+
+__attribute__((weak))
+bool platform_isCharged(void)
 {
     return false;
 }
@@ -31,6 +38,45 @@ static const uint16_t vcell_min = 0x0333;   // 3.2V
 #error Please define a battery type into platform/targets/.../hwconfig.h
 #endif
 
+#ifdef CONFIG_BAT_CURVE
+/*
+ * Typical discharge of a Li-ion cell under a light load, in millivolt. The
+ * voltage falls quickly at both ends and slowly in between, which a straight
+ * line does not follow. 100% is reached below the 4.2V of the charger, since
+ * the cell drops as soon as the radio draws from it; 0% is 3.0V, where the
+ * vendor firmware of the C62 raises its empty battery alarm.
+ */
+static const struct {
+    uint16_t mv;
+    uint8_t pct;
+} bat_curve[] = {
+    { 3000, 0 },  { 3300, 5 },  { 3500, 10 }, { 3600, 20 },
+    { 3680, 30 }, { 3730, 40 }, { 3780, 50 }, { 3850, 60 },
+    { 3930, 70 }, { 4000, 80 }, { 4070, 90 }, { 4130, 100 },
+};
+
+uint8_t battery_getCharge(uint16_t vbat)
+{
+    const size_t n = sizeof(bat_curve) / sizeof(bat_curve[0]);
+    uint16_t cell = vbat / CONFIG_BAT_NCELLS;
+
+    if (cell <= bat_curve[0].mv)
+        return 0;
+
+    for (size_t i = 1; i < n; i++) {
+        if (cell < bat_curve[i].mv) {
+            uint32_t mv = cell - bat_curve[i - 1].mv;
+            uint32_t span = bat_curve[i].mv - bat_curve[i - 1].mv;
+            uint32_t pct = bat_curve[i].pct - bat_curve[i - 1].pct;
+
+            /* Rounded up: 0% is kept for an empty battery. */
+            return bat_curve[i - 1].pct + (mv * pct + span - 1) / span;
+        }
+    }
+
+    return 100;
+}
+#else
 uint8_t battery_getCharge(uint16_t vbat)
 {
     #ifdef CONFIG_BAT_NONE
@@ -77,4 +123,15 @@ uint8_t battery_getCharge(uint16_t vbat)
     return result;
 
     #endif
+}
+#endif /* CONFIG_BAT_CURVE */
+
+uint16_t battery_filter(uint32_t *acc, uint16_t vbat)
+{
+    /* Q8 millivolt: a 16 bit reading leaves room for the sign. */
+    int32_t diff = ((int32_t)vbat << 8) - (int32_t)*acc;
+
+    *acc = (uint32_t)((int32_t)*acc + diff / 50);
+
+    return (uint16_t)((*acc + 128) >> 8);
 }
