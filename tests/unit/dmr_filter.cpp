@@ -420,3 +420,32 @@ TEST_CASE("DMR filter: the channel's calls, for the card", "[dmr][filter]")
     REQUIRE_FALSE(
         dmrStatus_listed(&(const dmrCall &)call(2, 1, false, true, 0)));
 }
+
+TEST_CASE("DMR filter: the other timeslot shown with Moni TS off",
+          "[dmr][filter]")
+{
+    channel(false, false);
+    dmrStatus_setFilter(DMR_SLOTS_1, 1 + 1);
+    dmrCall b = call(2, 1, true, true, 91);
+    dmrCall r;
+
+    /* Not played, not shown big, but busy for the screen */
+    REQUIRE_FALSE(callAt(b, DMR_CALL_START, 1000));
+    REQUIRE_FALSE(voiceAt(2, 1060));
+    REQUIRE(dmrStatus_busySlot(1, 1100, &r));
+    REQUIRE(r.slot == 2);
+    REQUIRE(r.dst == 91);
+    /* Its own timeslot is not "the other" */
+    REQUIRE_FALSE(dmrStatus_busySlot(2, 1100, &r));
+    /* Voice keeps it busy; silence past the limit lets it go */
+    voiceAt(2, 2400);
+    REQUIRE(dmrStatus_busySlot(1, 3800, &r));
+    REQUIRE_FALSE(dmrStatus_busySlot(1, 2400 + DMR_STATUS_BUSY_MS, &r));
+    /* Its end: free at once */
+    voiceAt(2, 5000);
+    callAt(b, DMR_CALL_END, 5100);
+    REQUIRE_FALSE(dmrStatus_busySlot(1, 5200, &r));
+    /* Another colour code is not the other slot */
+    REQUIRE_FALSE(callAt(call(2, 5, true, true, 91), DMR_CALL_START, 6000));
+    REQUIRE_FALSE(dmrStatus_busySlot(1, 6100, &r));
+}

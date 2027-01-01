@@ -2385,6 +2385,37 @@ callCard_t;
 /* Background of what is heard but not as the channel is set (Moni) */
 static const color_t card_hl = { 255, 170, 0, 255 };
 
+#ifdef CONFIG_DMR_RX
+/* "TS2 TG 91", "TS2 ID 2081234" or "TS2 busy": the other timeslot */
+static void _ui_dmrOtherText(char *buf, size_t len, const struct dmrCall *c)
+{
+    if (c->ids)
+        sniprintf(buf, len, "TS%u %s %lu", (unsigned)c->slot,
+                  c->group ? "TG" : "ID", (unsigned long)c->dst);
+    else
+        sniprintf(buf, len, "TS%u busy", (unsigned)c->slot);
+}
+
+/*
+ * The other timeslot busy while nothing is heard on the channel's (Moni
+ * TS off, or nothing on this one): for the line under the frequency.
+ */
+static bool _ui_dmrOtherIdle(char *buf, size_t len)
+{
+    const channel_t *ch = &last_state.channel;
+    struct dmrCall bc;
+
+    if (ch->mode != OPMODE_DMR || last_state.settings.dmrOtherTsOff ||
+        last_state.settings.dual_watch)
+        return false;
+    unsigned ts = ((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u;
+    if (!dmrStatus_busySlot((uint8_t)ts, getTick(), &bc))
+        return false;
+    _ui_dmrOtherText(buf, len, &bc);
+    return true;
+}
+#endif
+
 /* Call timing and the last call heard: a few bytes, no list. */
 static bool      call_on;
 static long long call_start;
@@ -2957,21 +2988,21 @@ static bool _ui_callCard(callCard_t *c)
                 }
                 /*
                  * The other timeslot busy while this one is heard: shown
-                 * smaller, as a chip (Settings > Digital > DMR > Other TS)
+                 * smaller (Settings > Digital > DMR > Other TS), also
+                 * with Moni TS off, where it is not played
                  */
                 const struct dmrStatusCall *oc =
                     last_state.settings.dmrOtherTsOff
                         ? NULL
                         : dmr_otherCall(&ds, getTick());
-                if (oc != NULL) {
-                    if (oc->call.ids)
-                        sniprintf(other, sizeof(other), "TS%u %s %lu",
-                                  (unsigned)oc->call.slot,
-                                  oc->call.group ? "TG" : "ID",
-                                  (unsigned long)oc->call.dst);
-                    else
-                        sniprintf(other, sizeof(other), "TS%u busy",
-                                  (unsigned)oc->call.slot);
+                if (oc != NULL)
+                    _ui_dmrOtherText(other, sizeof(other), &oc->call);
+                else if (!last_state.settings.dmrOtherTsOff)
+                {
+                    struct dmrCall bc;
+
+                    if (dmrStatus_busySlot((uint8_t)ts, getTick(), &bc))
+                        _ui_dmrOtherText(other, sizeof(other), &bc);
                 }
             }
 #endif
@@ -3314,6 +3345,22 @@ bool _ui_callCardDue(void)
 {
     long long sec = getTick() / 1000;
 
+#ifdef CONFIG_DMR_RX
+    /* The other timeslot started or ended: the line under the frequency */
+    {
+        /* Once per change: a text of its own, a redraw */
+        static char seen[22];
+        char ot[22] = "";
+
+        if (!call_on)
+            _ui_dmrOtherIdle(ot, sizeof(ot));
+        if (strcmp(ot, seen) != 0)
+        {
+            memcpy(seen, ot, sizeof(seen));
+            return true;
+        }
+    }
+#endif
     if (!call_on && lh_end == 0)
         return false;
     /* Once a second in a call, once a minute for the last-heard age. */
@@ -3578,6 +3625,24 @@ static bool _ui_drawLastHeard(uint16_t base)
     uint16_t x = 6;
     uint8_t asc = gfx_getFontAscent(fs);
 
+#ifdef CONFIG_DMR_RX
+    /* The other timeslot busy: there, in place of the last call */
+    if (!call_on)
+    {
+        char ot[22];
+
+        if (_ui_dmrOtherIdle(ot, sizeof(ot)))
+        {
+            gfx_drawRect((point_t){ 2, (int16_t)(base - asc + 1) }, 2,
+                         (uint16_t)(asc - 1), card_hl, true);
+            _ui_truncateToWidth(fit, sizeof(fit), fs, ot,
+                                (uint16_t)(CONFIG_SCREEN_WIDTH - x - 4));
+            gfx_print((point_t){ (int16_t)x, (int16_t)base }, fs,
+                      TEXT_ALIGN_LEFT, card_hl, "%s", fit);
+            return true;
+        }
+    }
+#endif
     if (call_on || lh_end == 0 || lh_text[0] == '\0' ||
         age_ms > LAST_HEARD_MAX_MS)
         return false;

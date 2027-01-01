@@ -184,6 +184,20 @@ long long dmrStatus_noRepeaterTick(void);
  */
 bool dmrStatus_listed(const struct dmrCall *c);
 
+/** A call heard is busy for this long after its last voice or event, ms */
+#define DMR_STATUS_BUSY_MS 1500
+
+/**
+ * A call on the other timeslot, heard whatever the filter (Moni TS off
+ * included): for the screen only, never played nor answered.
+ *
+ * @param slot: the timeslot of the channel or of the call shown (1, 2).
+ * @param now: current tick, ms.
+ * @param out: the call, if any.
+ * @return true if the other timeslot is busy.
+ */
+bool dmrStatus_busySlot(uint8_t slot, long long now, struct dmrCall *out);
+
 /**
  * Clear the status (new frequency, mode change).
  *

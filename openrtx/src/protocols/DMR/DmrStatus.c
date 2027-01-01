@@ -267,6 +267,26 @@ static bool listed(const struct dmrCall *c)
     return false;
 }
 
+bool dmrStatus_busySlot(uint8_t slot, long long now, struct dmrCall *out)
+{
+    bool found = false;
+
+    pthread_mutex_lock(&statusMutex);
+    for (uint8_t i = 1; i <= 2 && !found; i++) {
+        const struct dmrStatusCall *h = &heard[i];
+        if (i == slot || !h->active
+            || now - h->last >= DMR_STATUS_BUSY_MS)
+            continue;
+        /* Another colour code is another system, not the other slot */
+        if (ccFilter != 0 && h->call.colourCode != ccFilter - 1)
+            continue;
+        *out = h->call;
+        found = true;
+    }
+    pthread_mutex_unlock(&statusMutex);
+    return found;
+}
+
 bool dmrStatus_listed(const struct dmrCall *c)
 {
     pthread_mutex_lock(&statusMutex);
@@ -442,6 +462,13 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
         }
 
         case DMR_EV_VOICE: {
+            /* A call heard goes on while its voice does, filter or not */
+            {
+                uint8_t vs = ev->u.voice.slot;
+                struct dmrStatusCall *hv = &heard[vs <= 2 ? vs : 0];
+                if (hv->active)
+                    hv->last = now;
+            }
             /*
              * Played only if its call is shown. An unknown colour code
              * is the one heard last, and none heard yet is silence while
