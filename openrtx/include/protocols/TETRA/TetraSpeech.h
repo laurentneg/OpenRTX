@@ -44,6 +44,13 @@ void tetraSpeech_stop(void);
 void tetraSpeech_traffic(const struct tetra_traffic *t);
 
 /**
+ * Timeslot on the speaker. Call from the rtx thread.
+ *
+ * @return 1 to 4, 0 if none is followed now.
+ */
+uint8_t tetraSpeech_following(void);
+
+/**
  * Speech statistics since boot, for test and remote control.
  *
  * @param frames: speech frames decoded (two per traffic slot).

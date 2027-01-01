@@ -366,10 +366,14 @@ void OpMode_TETRA::resync(bool overrun)
     struct tetra_rx_config cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.cb          = tetraStatus_onEvent;
+    cfg.user        = &tmo;
     cfg.issi        = filterIssi;
     cfg.groups      = filterNgroups ? filterGroups : NULL;
     cfg.ngroups     = filterNgroups;
-    cfg.promiscuous = filterPromiscuous;
+    /* Every timeslot is shown; tetraStatus_onEvent() applies the filter */
+    cfg.promiscuous = true;
+    tetraStatus_setFilter(filterPromiscuous, filterIssi, filterGroups,
+                          filterNgroups);
     tetra_tmo_init(&tmo, &cfg);
     tmoLastCrc = getTick() - MODE_HOLD_MS;
     tetraStatus_lostSync(overrun);

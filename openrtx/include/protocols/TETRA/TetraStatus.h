@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "protocols/TETRA/TetraSlots.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +41,7 @@ struct tetraStatus {
     uint16_t callId;    /**< Call identifier */
     uint32_t callDst;   /**< Called (group) SSI, 0 if unknown */
     uint32_t talker;    /**< Talking party SSI, 0 if unknown */
+    uint8_t tn;         /**< TMO: timeslot of the call, 0 if none now */
 
     uint32_t sdsSrc;    /**< Sender of the last SDS, 0 if none */
     char sds[64];       /**< Last SDS text or status, ASCII */
@@ -58,6 +60,15 @@ struct tetraStatus {
  */
 void tetra_getStatus(struct tetraStatus *out);
 
+/**
+ * The calls on the other timeslots of the carrier received, heard whatever
+ * the channel's filter: for the screen only, never played.
+ *
+ * @param out: destination.
+ * @return number of calls, 0 to 3.
+ */
+unsigned tetra_getOthers(struct tetraSlotCall out[TETRA_SLOTS_OTHERS]);
+
 /* For the TETRA mode */
 struct tetra_event;
 
@@ -67,8 +78,20 @@ struct tetra_event;
 void tetraStatus_reset(void);
 
 /**
+ * The channel's receive filter, applied here: libtetra's trunked receiver is
+ * configured promiscuous, so that the other timeslots can be shown.
+ *
+ * @param all: no filter.
+ * @param issi: own address, 0 if none.
+ * @param groups: groups listened to, kept by the caller.
+ */
+void tetraStatus_setFilter(bool all, uint32_t issi, const uint32_t *groups,
+                           unsigned ngroups);
+
+/**
  * libtetra event callback: updates the status. Pass it in the libtetra
- * receiver configuration.
+ * receiver configuration, with the receiver as user pointer (trunked mode)
+ * or NULL (direct mode).
  */
 void tetraStatus_onEvent(void *user, const struct tetra_event *ev);
 

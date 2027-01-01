@@ -227,6 +227,11 @@ void tetraSpeech_traffic(const struct tetra_traffic *t)
     pthread_mutex_unlock(&queueMutex);
 }
 
+uint8_t tetraSpeech_following(void)
+{
+    return getTick() - followLast < FOLLOW_HOLD_MS ? followTn : 0;
+}
+
 void tetraSpeech_playStats(uint32_t *played, uint32_t *busy, uint32_t *noStream,
                            uint32_t *noBuffer, uint32_t *bursts,
                            uint32_t *streams)
@@ -271,6 +276,11 @@ void tetraSpeech_stop(void)
 void tetraSpeech_traffic(const struct tetra_traffic *t)
 {
     (void)t;
+}
+
+uint8_t tetraSpeech_following(void)
+{
+    return 0;
 }
 
 #endif /* CONFIG_TETRA_SPEECH */

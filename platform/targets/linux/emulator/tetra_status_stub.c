@@ -17,3 +17,9 @@ void tetra_getStatus(struct tetraStatus *out)
 {
     memset(out, 0, sizeof(*out));
 }
+
+unsigned tetra_getOthers(struct tetraSlotCall out[TETRA_SLOTS_OTHERS])
+{
+    (void)out;
+    return 0;
+}

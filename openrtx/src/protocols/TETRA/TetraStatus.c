@@ -20,6 +20,32 @@ static pthread_mutex_t statusMutex = PTHREAD_MUTEX_INITIALIZER;
 static struct tetraStatus status; /* Under statusMutex */
 static long long lastCall;        /* Tick of the last call activity */
 static long long lastVoice;       /* Tick of the last traffic slot */
+static struct tetraSlots slots;   /* Under statusMutex */
+static bool announced; /* A call without a marker, its traffic to come */
+/* Receive filter of the channel, rtx thread only */
+static const uint32_t *filterGroups;
+static unsigned filterNgroups;
+static uint32_t filterIssi;
+static bool filterAll = true;
+
+void tetraStatus_setFilter(bool all, uint32_t issi, const uint32_t *groups,
+                           unsigned ngroups)
+{
+    filterAll = all;
+    filterIssi = issi;
+    filterGroups = groups;
+    filterNgroups = ngroups;
+}
+
+unsigned tetra_getOthers(struct tetraSlotCall out[TETRA_SLOTS_OTHERS])
+{
+    pthread_mutex_lock(&statusMutex);
+    unsigned n = 0;
+    if (status.sync && !status.dmo)
+        n = tetraSlots_others(&slots, getTick(), out);
+    pthread_mutex_unlock(&statusMutex);
+    return n;
+}
 
 void tetra_getStatus(struct tetraStatus *out)
 {
@@ -27,6 +53,7 @@ void tetra_getStatus(struct tetraStatus *out)
     long long now = getTick();
     status.call = status.call && (now - lastCall < CALL_TIMEOUT_MS);
     status.voice = status.call && (now - lastVoice < VOICE_TIMEOUT_MS);
+    status.tn = status.dmo ? 0 : tetraSlots_shown(&slots, now);
     *out = status;
     pthread_mutex_unlock(&statusMutex);
 }
@@ -106,15 +133,192 @@ static void onCall(const struct tetra_call *c)
     lastCall = getTick();
 }
 
+/**
+ * The channel's filter, as libtetra applies it (tmo_addressed()).
+ */
+static bool ours(uint32_t ssi)
+{
+    if (ssi == 0)
+        return false;
+    if (filterIssi != 0 && ssi == filterIssi)
+        return true;
+    for (unsigned i = 0; i < filterNgroups; i++) {
+        if (filterGroups[i] == ssi)
+            return true;
+    }
+    return false;
+}
+
+/**
+ * libtetra's entry for the call of a traffic slot, NULL if it has none.
+ */
+static const struct tetra_tmo_call_state *
+trafficCall(const struct tetra_tmo_rx *rx, const struct tetra_traffic *t)
+{
+    for (unsigned i = 0; i < TETRA_TMO_MAX_CALLS; i++) {
+        const struct tetra_tmo_call_state *c = &rx->calls[i];
+        if (c->used && c->call_id == t->call_id
+            && c->usage_marker == t->usage_marker)
+            return c;
+    }
+    return NULL;
+}
+
+/**
+ * The timeslot a downlink message is about because it came on it: its own
+ * (assigned) channel, not a control channel, which speaks for all of them.
+ *
+ * @param assigned: timeslots allocated to the call, 0 if not known.
+ * @return 1 to 4, 0 if none.
+ */
+static uint8_t ownSlot(const struct tetra_tmo_rx *rx,
+                       const struct tetra_event *ev, uint8_t assigned,
+                       long long now)
+{
+    const uint8_t tn = ev->time.tn;
+    if (rx == NULL || ev->uplink || tn < 1 || tn > 4)
+        return 0;
+    if (assigned != 0 && !(assigned & (1u << (tn - 1))))
+        return 0;
+    /* Downlink usage (AACH): 1 assigned control, 4 to 63 traffic */
+    const uint8_t um = rx->dl_um[tn - 1];
+    if (um == 1 || (um >= 4 && um < 64))
+        return tn;
+    /* Not decoded, or frame 18, which has none */
+    return (um >= 0xfe && tetraSlots_busy(&slots, tn, now)) ? tn : 0;
+}
+
+/**
+ * Call message: to the timeslots, and to the call shown if it is about it.
+ */
+static void onTmoCall(const struct tetra_tmo_rx *rx,
+                      const struct tetra_event *ev)
+{
+    const struct tetra_call *c = &ev->u.call;
+    const long long now = getTick();
+    const uint8_t shown = tetraSlots_shown(&slots, now);
+    const bool mine = filterAll || c->addressed;
+    const bool ends = c->what == TETRA_CALL_RELEASE
+                   || c->what == TETRA_CALL_TX_CEASED;
+    uint8_t own = ownSlot(rx, ev, c->timeslots, now);
+
+    if (c->what == TETRA_CALL_ALERT || c->what == TETRA_CALL_PROCEEDING)
+        return; /* Between the caller and the network */
+
+    /*
+     * A call without a usage marker, while the only traffic is that of a
+     * call nobody has named: taken for it. With a marker, libtetra knows
+     * the traffic of the call.
+     */
+    if (own == 0 && !ends && mine && c->usage_marker == 0 && shown != 0
+        && slots.slot[shown - 1].call.callId == 0) {
+        struct tetraSlotCall busy[TETRA_SLOTS_OTHERS];
+        if (tetraSlots_others(&slots, now, busy) == 0)
+            own = shown;
+    }
+
+    if (ends) {
+        tetraSlots_stop(&slots, c->call_id, c->what == TETRA_CALL_RELEASE);
+    } else {
+        const struct tetraSlotCall sc = { .tn = own,
+                                          .group = c->group,
+                                          .encrypted = c->encrypted,
+                                          .callId = c->call_id,
+                                          .dst = c->dst_ssi,
+                                          .talker = c->src_ssi };
+        tetraSlots_call(&slots, &sc, now);
+    }
+
+    /*
+     * While a timeslot is shown, other calls do not change what the screen
+     * says of it
+     */
+    if (!mine
+        || (status.call && shown != 0 && (ends || own != shown)
+            && c->call_id != status.callId))
+        return;
+    onCall(c);
+    announced = !ends && c->usage_marker == 0;
+}
+
+/**
+ * Traffic slot of a trunked cell.
+ *
+ * @param call: libtetra's entry for its call, NULL if not known.
+ * @param wanted: passes the channel's filter.
+ */
+static void onTmoTraffic(const struct tetra_traffic *t,
+                         const struct tetra_tmo_call_state *call, bool wanted)
+{
+    const long long now = getTick();
+    const uint8_t before = slots.shown;
+    struct tetraSlotCall sc = { .tn = t->time.tn };
+    if (call != NULL) {
+        sc.callId = call->call_id;
+        sc.dst = call->dst_ssi;
+        sc.group = call->group;
+        sc.talker = call->talker_ssi;
+        sc.encrypted = call->encrypted;
+    }
+
+    bool shown = tetraSlots_traffic(&slots, &sc, t->usage_marker, wanted,
+                                    tetraSpeech_following(), now);
+    if (!wanted)
+        return;
+    if (shown) {
+        /* Nobody named, just after a set-up without a marker: that call */
+        if (slots.slot[sc.tn - 1].call.callId == 0 && status.call
+            && announced) {
+            const struct tetraSlotCall a = { .tn = sc.tn,
+                                             .group = status.callGroup,
+                                             .encrypted = status.callEncrypted,
+                                             .callId = status.callId,
+                                             .dst = status.callDst,
+                                             .talker = status.talker };
+            tetraSlots_call(&slots, &a, now);
+        }
+        announced = false;
+
+        sc = slots.slot[sc.tn - 1].call;
+        if (!status.call || sc.callId != status.callId
+            || (sc.callId == 0 && before != sc.tn)) {
+            status.callDst = 0;
+            status.callEncrypted = false;
+        }
+        status.callId = sc.callId;
+        status.talker = sc.talker;
+        if (sc.dst != 0) {
+            status.callDst = sc.dst;
+            status.callGroup = sc.group;
+        }
+        status.callEncrypted |= sc.encrypted;
+    }
+    status.call = true;
+    lastCall = lastVoice = now;
+}
+
 void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
 {
-    (void)user;
+    /* The trunked receiver, NULL for the direct mode one */
+    const struct tetra_tmo_rx *rx = user;
+    const struct tetra_tmo_call_state *call = NULL;
+    const bool dmo = ev->mode == TETRA_MODE_DMO;
+    bool wanted = true;
+
+    /*
+     * libtetra passes every call on, for the other timeslots on the screen;
+     * only those of the channel's filter are played.
+     */
+    if (ev->type == TETRA_EV_TRAFFIC && !dmo) {
+        if (rx != NULL && !ev->uplink)
+            call = trafficCall(rx, &ev->u.traffic);
+        wanted = filterAll || (call != NULL && ours(call->dst_ssi));
+    }
 
     /* Speech first, outside the status lock */
-    if (ev->type == TETRA_EV_TRAFFIC)
+    if (ev->type == TETRA_EV_TRAFFIC && wanted)
         tetraSpeech_traffic(&ev->u.traffic);
 
-    const bool dmo = ev->mode == TETRA_MODE_DMO;
     pthread_mutex_lock(&statusMutex);
     switch (ev->type) {
         case TETRA_EV_SYNC:
@@ -156,10 +360,29 @@ void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
                 status.relayAddr = ev->u.call.relay_addr;
                 status.dmoMni = ev->u.call.mni;
             }
-            onCall(&ev->u.call);
+            if (dmo || ev->uplink) {
+                if (dmo || filterAll || ev->u.call.addressed)
+                    onCall(&ev->u.call);
+            } else {
+                onTmoCall(rx, ev);
+            }
+            break;
+
+        case TETRA_EV_PDU:
+            /* Encrypted signalling of a timeslot's own call */
+            if (!dmo && ev->u.pdu.encrypted) {
+                long long now = getTick();
+                tetraSlots_encrypted(&slots, ownSlot(rx, ev, 0, now), now);
+            }
             break;
 
         case TETRA_EV_TRAFFIC: {
+            if (!dmo && !ev->uplink) {
+                onTmoTraffic(&ev->u.traffic, call, wanted);
+                break;
+            }
+            if (!wanted)
+                break;
             const struct tetra_traffic *t = &ev->u.traffic;
             if (t->talker_ssi != 0)
                 status.talker = t->talker_ssi;
@@ -172,7 +395,8 @@ void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
         }
 
         case TETRA_EV_SDS:
-            onSds(&ev->u.sds);
+            if (dmo || filterAll || ev->u.sds.addressed)
+                onSds(&ev->u.sds);
             break;
 
         default:
@@ -185,6 +409,8 @@ void tetraStatus_reset(void)
 {
     pthread_mutex_lock(&statusMutex);
     memset(&status, 0, sizeof(status));
+    tetraSlots_reset(&slots);
+    announced = false;
     pthread_mutex_unlock(&statusMutex);
 }
 

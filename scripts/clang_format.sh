@@ -120,6 +120,9 @@ openrtx/src/protocols/M17/LinkSetupFrame.cpp
 openrtx/src/protocols/M17/MetaText.cpp
 openrtx/src/protocols/M17/Modulator.cpp
 openrtx/src/rtx/OpMode_FM.cpp
+openrtx/include/protocols/TETRA/TetraSlots.h
+openrtx/src/protocols/TETRA/TetraSlots.c
+tests/unit/tetra_slots.cpp
 openrtx/src/rtx/OpMode_TETRA.cpp
 openrtx/src/rtx/OpMode_YSF.cpp
 openrtx/include/rtx/OpMode_YSF.hpp

@@ -1425,6 +1425,12 @@ dmr_filter_test = executable('dmr_filter_test',
                                         'tests/unit/dmr_filter.cpp'],
                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
 
+# TETRA timeslots on the screen (tests/unit/tetra_slots.cpp)
+tetra_slots_test = executable('tetra_slots_test',
+                              sources : ['openrtx/src/protocols/TETRA/TetraSlots.c',
+                                         'tests/unit/tetra_slots.cpp'],
+                              kwargs  : unit_test_opts + {'dependencies' : [catch2_dep]})
+
 # DMR repeater downlink, both timeslots (tests/unit/dmr_repeater.cpp)
 dmr_repeater_test = executable('dmr_repeater_test',
                            sources : ['openrtx/src/protocols/DMR/DmrLink.c',
@@ -1946,6 +1952,7 @@ test('Dual Watch Menu Test', dw_menu_test)
 test('Dual Watch Dwell Test', dw_dwell_test)
 test('Mode Talkgroup Test',   chan_dst_test)
 test('DMR Filter Test',      dmr_filter_test)
+test('TETRA Timeslots Test', tetra_slots_test)
 test('DMR Slot Test',        dmr_slot_test)
 test('DMR Repeater Test',    dmr_repeater_test)
 test('Channel Step Test',    mem_step_test)
