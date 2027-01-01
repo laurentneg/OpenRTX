@@ -2366,6 +2366,7 @@ static void _ui_drawChannelInfo(uint16_t y, uint16_t h, const channel_t *ch,
  * the detector found. M17 and TETRA keep their own call screens.
  */
 #define CALL_CHIPS 5
+#define CALL_OTHERS 3           /* DMR has one other timeslot, TETRA three */
 
 typedef struct
 {
@@ -2378,7 +2379,7 @@ typedef struct
     uint8_t nchips;
     uint8_t chip_hl;            /* Chips not as the channel: bit per chip */
     bool    dest_hl;            /* Destination not the channel's */
-    char    other[34];          /* DMR: the other timeslot, under a line */
+    char    other[CALL_OTHERS][34]; /* Other timeslots, under a line */
 }
 callCard_t;
 
@@ -2916,6 +2917,60 @@ static const char *_ui_tetraGroupLabel(uint32_t gssi)
     }
     return NULL;
 }
+
+/*
+ * The talker of another timeslot: callsign from the contacts, else its ISSI.
+ * One lookup per talker and timeslot (the card is drawn every second).
+ */
+static const char *_ui_tetraCaller(uint32_t ssi, uint8_t tn)
+{
+    static uint32_t last_ssi[TETRA_SLOTS];
+    static char last_txt[TETRA_SLOTS][12];
+    unsigned k = (unsigned)(tn - 1) % TETRA_SLOTS;
+
+    if (ssi == 0)
+        return "";
+    if (ssi != last_ssi[k])
+    {
+        last_ssi[k] = ssi;
+        sniprintf(last_txt[k], sizeof(last_txt[k]), "%lu",
+                  (unsigned long)ssi);
+#ifdef CONFIG_CONTACTS_DB
+        dbContact_t ct;
+
+        if (contacts_findById(ui_contactModeOf(OPMODE_TETRA), ssi, &ct) &&
+            ct.call[0] != '\0')
+            sniprintf(last_txt[k], sizeof(last_txt[k]), "%s", ct.call);
+#endif
+    }
+    return last_txt[k];
+}
+
+/*
+ * The other busy timeslots, as in DMR: "TS3 G 1234 F4ABC", "TS3 1234567
+ * F4ABC" (individual call); what is not known is left out, "TS3 busy" or
+ * "TS3 encrypted" when nothing is.
+ */
+static void _ui_tetraOthers(callCard_t *c)
+{
+    struct tetraSlotCall o[TETRA_SLOTS_OTHERS];
+    unsigned n = tetra_getOthers(o);
+
+    for (unsigned i = 0; i < n && i < CALL_OTHERS; i++)
+    {
+        const char *who = _ui_tetraCaller(o[i].talker, o[i].tn);
+
+        if (o[i].dst != 0)
+            sniprintf(c->other[i], sizeof(c->other[i]), "TS%u %s%lu %s%s",
+                      (unsigned)o[i].tn, o[i].group ? "G " : "",
+                      (unsigned long)o[i].dst, who,
+                      o[i].encrypted ? " enc" : "");
+        else
+            sniprintf(c->other[i], sizeof(c->other[i]), "TS%u %s",
+                      (unsigned)o[i].tn,
+                      o[i].encrypted ? "encrypted" : "busy");
+    }
+}
 #endif
 
 static bool _ui_callCard(callCard_t *c)
@@ -3091,7 +3146,7 @@ static bool _ui_callCard(callCard_t *c)
                 _ui_addChip(c, "Private");
             /* A line of its own, under the destination */
             if (other[0] != '\0')
-                sniprintf(c->other, sizeof(c->other), "%s", other);
+                sniprintf(c->other[0], sizeof(c->other[0]), "%s", other);
             break;
         }
 
@@ -3267,6 +3322,10 @@ static bool _ui_callCard(callCard_t *c)
                 if (label != NULL)
                     dst[0] = '\0';
             }
+            if (ts.tn != 0)
+                _ui_addChip(c, "TS%u", (unsigned)ts.tn);
+            if (!last_state.settings.dmrOtherTsOff)
+                _ui_tetraOthers(c);
             if (ts.sync && ts.dmo)
                 _ui_addChip(c, "DMO");
             else if (ts.sync && ts.cell)
@@ -3457,11 +3516,12 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     bool with_chips = false;
     bool with_name = false;
     bool with_msg = false;
-    bool with_other = false;
+    uint8_t n_other = 0;
+    bool other_line = false;
     uint16_t used = r_big_min;
     fontSize_t big = FONT_SIZE_6PT;
     char dur[8];
-    char fit[28];
+    char fit[34];
     uint16_t dur_w;
     uint16_t cursor;
     long long secs = (getTick() - call_start) / 1000;
@@ -3483,12 +3543,22 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
         with_chips = true;
         used = (uint16_t)(used + r_chip);
     }
-    /* The other timeslot, under the destination, before the name */
-    if (c->other[0] != '\0' && with_dest && used + r_text + 2 <= avail)
+    /* The other timeslots, under the destination, before the name */
+    uint8_t others = 0;
+    while (others < CALL_OTHERS && c->other[others][0] != '\0')
+        others++;
+    /* TETRA: up to three, with long numbers: smaller */
+    fontSize_t other_fs = (others > 1 || c->mode == OPMODE_TETRA)
+                              ? FONT_SIZE_6PT : text_fs;
+    uint16_t r_other = (uint16_t)(gfx_getFontAscent(other_fs) +
+                                  gfx_getFontDescent(other_fs) + 2);
+    while (with_dest && n_other < others &&
+           used + r_other + (n_other == 0 ? 2 : 0) <= avail)
     {
-        with_other = true;
-        used = (uint16_t)(used + r_text + 2);
+        used = (uint16_t)(used + r_other + (n_other == 0 ? 2 : 0));
+        n_other++;
     }
+    other_line = n_other > 0;
     if (c->name[0] != '\0' && used + r_text <= avail)
     {
         with_name = true;
@@ -3539,7 +3609,7 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                                     gfx_getFontDescent(big) + 2);
         uint16_t total = (uint16_t)(used - r_big_min + big_h);
         uint16_t lines = (uint16_t)(1 + with_dest + with_name + with_msg +
-                                    with_other);
+                                    other_line);
         uint16_t gap = 0;
 
         if (avail > total)
@@ -3615,21 +3685,26 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
             cursor = (uint16_t)(cursor + r_text + gap);
         }
 
-        /* 4b. The other timeslot, under a thin line */
-        if (with_other)
+        /* 4b. The other timeslots, under a thin line */
+        if (other_line)
         {
             uint16_t ly = (uint16_t)(cursor - gap / 2);
-            uint16_t base;
 
             gfx_drawLine((point_t){ (int16_t)x0, (int16_t)ly },
                          (point_t){ (int16_t)x1, (int16_t)ly },
                          ui_theme()->divider);
             cursor = (uint16_t)(cursor + 2);
-            base = (uint16_t)(cursor + gfx_getFontAscent(text_fs));
-            _ui_truncateToWidth(fit, sizeof(fit), text_fs, c->other,
-                                (uint16_t)(x1 - x0));
-            gfx_print((point_t){ (int16_t)x0, (int16_t)base }, text_fs,
-                      TEXT_ALIGN_LEFT, grey, "%s", fit);
+            for (uint8_t i = 0; i < n_other; i++)
+            {
+                uint16_t base = (uint16_t)(cursor +
+                                           gfx_getFontAscent(other_fs));
+
+                _ui_truncateToWidth(fit, sizeof(fit), other_fs, c->other[i],
+                                    (uint16_t)(x1 - x0));
+                gfx_print((point_t){ (int16_t)x0, (int16_t)base }, other_fs,
+                          TEXT_ALIGN_LEFT, grey, "%s", fit);
+                cursor = (uint16_t)(cursor + r_other);
+            }
         }
 
         /* 5. Mode chips, on the bottom edge */
