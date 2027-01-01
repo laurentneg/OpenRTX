@@ -122,6 +122,12 @@ static bool playback_running;
 static int64_t playback_deadline;
 static uint32_t playback_fraction;
 static struct k_thread worker;
+/* The transmit stream's clock, see csk6codec_rtxClock() */
+static struct k_spinlock rtx_clock_lock;
+static uint32_t rtx_clock_samples;
+static int64_t rtx_clock_us = -1;
+static int64_t frame_us;  /* the frame being written: when */
+static size_t frame_n;    /* and the sample of it being written */
 K_THREAD_STACK_DEFINE(worker_stack, WORKER_STACK_SIZE);
 
 /**
@@ -655,6 +661,15 @@ static int16_t output_sample(unsigned int channel)
             } else {
                 ep->position %= ep->ctx->bufSize;
                 notify_boundary(ep);
+                if (channel == SINK_RTX) {
+                    k_spinlock_key_t key = k_spin_lock(&rtx_clock_lock);
+
+                    rtx_clock_samples = ep->boundaries * (uint32_t) block;
+                    rtx_clock_us = frame_us
+                                 + (int64_t) frame_n * USEC_PER_SEC
+                                       / DSP_SAMPLE_RATE;
+                    k_spin_unlock(&rtx_clock_lock, key);
+                }
             }
         }
     }
@@ -681,7 +696,9 @@ static void play_frame(void)
     };
     if (AudioTrack_obtainBuffer(&playback_track, &buffer, 0) != 0)
         return;
+    frame_us = (int64_t) k_ticks_to_us_floor64(k_uptime_ticks());
     for (size_t n = 0; n < buffer.frameCount; n++) {
+        frame_n = n;
         buffer.i16[2 * n] = output_sample(SINK_SPK);
         buffer.i16[2 * n + 1] = output_sample(SINK_RTX);
     }
@@ -894,6 +911,12 @@ static int stream_start(uint8_t channel, const void *config,
             } else {
                 struct output_state *out = &outputs[channel];
                 out->phase = 0;
+                if (channel == SINK_RTX) {
+                    k_spinlock_key_t key = k_spin_lock(&rtx_clock_lock);
+
+                    rtx_clock_us = -1;
+                    k_spin_unlock(&rtx_clock_lock, key);
+                }
                 txInterp_reset(channel == SINK_RTX ? &tx_interp
                                                    : &spk_interp);
                 out->draining = false;
@@ -1029,3 +1052,16 @@ const struct audioDriver csk6_codec_audio_driver = {
     .stop = stream_stop,
     .terminate = stream_terminate,
 };
+
+bool csk6codec_rtxClock(uint32_t *samples, int64_t *us)
+{
+    k_spinlock_key_t key = k_spin_lock(&rtx_clock_lock);
+    bool ok = rtx_clock_us >= 0;
+
+    if (ok) {
+        *samples = rtx_clock_samples;
+        *us = rtx_clock_us;
+    }
+    k_spin_unlock(&rtx_clock_lock, key);
+    return ok;
+}

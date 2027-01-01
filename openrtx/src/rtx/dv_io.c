@@ -42,44 +42,38 @@
 static int kind;
 static int rate;
 static size_t stream_half = BB_HALF;
-/* Transmit stream: samples handed to the codec, and their rate */
-static uint32_t tx_synced;
+/* Transmit stream: its rate, and the amplifier keyed in bursts */
 static uint32_t tx_sr = 8000;
 static int tx_gated;
 
 /* Platforms without a burst-keyed amplifier keep it on */
-__attribute__((weak)) void radio_txGate(uint32_t phase_us, uint32_t on_us,
-                                        uint32_t period_us)
+__attribute__((weak)) void radio_txGate(uint32_t first, uint32_t len,
+                                        uint32_t period, uint32_t rate)
 {
-    (void) phase_us;
-    (void) on_us;
-    (void) period_us;
+    (void) first;
+    (void) len;
+    (void) period;
+    (void) rate;
 }
 
 /*
- * The half that starts sample half_start of the stream now leaves for
- * the codec: key the amplifier on the DMR bursts (Settings "TS gate"),
- * so that a repeater's other slot stays free for another radio.
+ * Key the amplifier on the DMR bursts (Settings "TS gate"), so that a
+ * repeater's other slot stays free for another radio. The platform
+ * follows the stream itself: the sync() returns are no clock, they come
+ * late whenever the microphone wait ran past the boundary.
  */
-static void tx_gate_step(uint32_t half_start)
+static void tx_gate_step(void)
 {
     uint32_t first, period, len;
-    int64_t d;
-    uint32_t ph;
 
     if (!dv_link_dmr_gate(&first, &period, &len) || period == 0) {
         if (tx_gated)
-            radio_txGate(0, 0, 0);
+            radio_txGate(0, 0, 0, tx_sr);
         tx_gated = 0;
         return;
     }
-    d = ((int64_t) first - (int64_t) half_start) % (int64_t) period;
-    if (d < 0)
-        d += period;
-    ph = (uint32_t) d;
-    radio_txGate((uint32_t) ((uint64_t) ph * 1000000u / tx_sr),
-                 (uint32_t) ((uint64_t) len * 1000000u / tx_sr),
-                 (uint32_t) ((uint64_t) period * 1000000u / tx_sr));
+    if (!tx_gated)
+        radio_txGate(first, len, period, tx_sr);
     tx_gated = 1;
 }
 
@@ -482,7 +476,6 @@ static void open_tx(rtxStatus_t *status)
      */
     sr = tx_rate_hz();
     tx_sr = sr;
-    tx_synced = 0;
     tx_gated = 0;
     stream_half = (size_t) sr / 50u;
     if (stream_half > TX_HALF_MAX)
@@ -547,8 +540,7 @@ static void open_tx(rtxStatus_t *status)
             }
             if (filled > 0) {
                 outputStream_sync(tx_id, true);
-                tx_gate_step(tx_synced);
-                tx_synced += (uint32_t) stream_half;
+                tx_gate_step();
             }
         }
     }
@@ -763,8 +755,7 @@ static void pump_tx(rtxStatus_t *status)
     t2 = getTick();
 #endif
     outputStream_sync(tx_id, true);
-    tx_gate_step(tx_synced);
-    tx_synced += (uint32_t) stream_half;
+    tx_gate_step();
 #if defined(DV_TX_TIMING)
     t3 = getTick();
     /* No wait at all on the boundary: this half was already late. */

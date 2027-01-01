@@ -40,6 +40,17 @@ void csk6codec_terminate(void);
 void csk6codec_setRoute(enum AudioSource source, enum AudioSink sink,
                         bool enabled);
 
+/**
+ * When the transmit stream (MCU to the BK4819) last handed a half to the
+ * DSP: the samples of the stream up to then, from its start, and the time.
+ * A sample reaches the air a fixed delay after it is handed over.
+ *
+ * @param samples: samples of the stream handed over, at its own rate.
+ * @param us: k_uptime time of the hand-over, microseconds.
+ * @return false before the first half of the stream.
+ */
+bool csk6codec_rtxClock(uint32_t *samples, int64_t *us);
+
 #ifdef __cplusplus
 }
 #endif

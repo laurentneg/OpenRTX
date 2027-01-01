@@ -16,6 +16,7 @@
 
 #include "drivers/baseband/BK4819.h"
 #include "drivers/baseband/c62_tx_power.h"
+#include "drivers/audio/csk6_codec.h"
 #include "radioUtils.h"
 #include "core/fm_tone.h"
 #include "core/freq_limits.h"
@@ -631,14 +632,17 @@ void radio_freqCounterStop(void)
  * The PA keyed in bursts (DMR through a repeater, Settings "TS gate"):
  * the APC duty goes to 0 between them. Not the PA enable GPIO: it is a
  * BK4819 pin, and the BK4819 is the rtx thread's (no lock, chip select
- * by hand). A thread of its own sleeps from one edge to the next. How
+ * by hand). A thread of its own sleeps from one edge to the next, on
+ * the transmit stream's clock: when the codec handed each half to the
+ * DSP (the delay from there to the air is in the caller's first). How
  * fast the APC filter lets the power fall is not measured yet.
  */
 static struct k_spinlock gateLock;
 static bool gateActive;
-static int64_t gateStartUs;  /* a window start, k_uptime microseconds */
-static uint32_t gateOnUs;
-static uint32_t gatePeriodUs;
+static uint32_t gateFirst;   /* stream samples, see radio_txGate() */
+static uint32_t gateLen;
+static uint32_t gatePeriod;
+static uint32_t gateRate;
 static uint8_t gateDuty;     /* the APC duty of the channel's power */
 static K_SEM_DEFINE(gateSem, 0, 1);
 static K_THREAD_STACK_DEFINE(gateStack, 768);
@@ -660,13 +664,16 @@ static void gateMain(void *a, void *b, void *c)
     for (;;) {
         k_spinlock_key_t key = k_spin_lock(&gateLock);
         bool active = gateActive;
-        int64_t start = gateStartUs;
-        uint32_t len = gateOnUs;
-        uint32_t period = gatePeriodUs;
+        uint32_t first = gateFirst;
+        uint32_t len = gateLen;
+        uint32_t period = gatePeriod;
+        uint32_t rate = gateRate;
         uint8_t duty = gateDuty;
+        uint32_t clkSamples;
+        int64_t clkUs;
 
         k_spin_unlock(&gateLock, key);
-        if (!active || period == 0) {
+        if (!active || period == 0 || rate == 0) {
             if (!on) {
                 set_tx_power(duty);
                 on = true;
@@ -674,15 +681,28 @@ static void gateMain(void *a, void *b, void *c)
             k_sem_take(&gateSem, K_FOREVER);
             continue;
         }
+        if (!csk6codec_rtxClock(&clkSamples, &clkUs)) {
+            /* No half handed over yet: on, look again soon */
+            if (!on) {
+                set_tx_power(duty);
+                on = true;
+            }
+            k_sem_take(&gateSem, K_MSEC(2));
+            continue;
+        }
 
+        /* A window start: stream sample first, on the codec's clock */
+        int64_t start = clkUs + ((int64_t) first - (int64_t) clkSamples)
+                                    * 1000000 / (int64_t) rate;
+        int64_t lenUs = (int64_t) len * 1000000 / rate;
+        int64_t perUs = (int64_t) period * 1000000 / rate;
         int64_t now = gateNowUs();
-        int64_t rel = (now - start) % (int64_t) period;
+        int64_t rel = (now - start) % perUs;
 
         if (rel < 0)
-            rel += period;
-        bool in = rel < (int64_t) len;
-        int64_t next = now + (in ? (int64_t) len - rel
-                                 : (int64_t) period - rel);
+            rel += perUs;
+        bool in = rel < lenUs;
+        int64_t next = now + (in ? lenUs - rel : perUs - rel);
 
         if (in != on) {
             set_tx_power(in ? duty : 0);
@@ -703,10 +723,10 @@ static void gateStop(void)
         k_sem_give(&gateSem);
 }
 
-extern "C" void radio_txGate(uint32_t phase_us, uint32_t on_us,
-                             uint32_t period_us)
+extern "C" void radio_txGate(uint32_t first, uint32_t len, uint32_t period,
+                             uint32_t rate)
 {
-    if (period_us == 0 || on_us >= period_us || radioStatus != TX) {
+    if (period == 0 || len >= period || rate == 0 || radioStatus != TX) {
         gateStop();
         return;
     }
@@ -720,9 +740,10 @@ extern "C" void radio_txGate(uint32_t phase_us, uint32_t on_us,
 
     k_spinlock_key_t key = k_spin_lock(&gateLock);
 
-    gateStartUs = gateNowUs() + phase_us;
-    gateOnUs = on_us;
-    gatePeriodUs = period_us;
+    gateFirst = first;
+    gateLen = len;
+    gatePeriod = period;
+    gateRate = rate;
     gateActive = true;
     k_spin_unlock(&gateLock, key);
     k_sem_give(&gateSem);
