@@ -408,3 +408,15 @@ TEST_CASE("DMR filter: an answer restarts the hold; off keeps the channel",
     REQUIRE_FALSE(dmr_replyTarget(&st, 30100, &r));
     REQUIRE(st.holdMs == 5000);
 }
+
+TEST_CASE("DMR filter: the channel's calls, for the card", "[dmr][filter]")
+{
+    channel(false, true);
+    REQUIRE(dmrStatus_listed(&(const dmrCall &)call(1, 1, true, true, 208)));
+    REQUIRE(dmrStatus_listed(&(const dmrCall &)call(2, 1, true, true, 91)));
+    REQUIRE_FALSE(
+        dmrStatus_listed(&(const dmrCall &)call(1, 1, true, true, 9999)));
+    REQUIRE(dmrStatus_listed(&(const dmrCall &)call(2, 1, true, false, OWN)));
+    REQUIRE_FALSE(
+        dmrStatus_listed(&(const dmrCall &)call(2, 1, false, true, 0)));
+}

@@ -179,6 +179,12 @@ bool dmrStatus_getAnswer(uint8_t *flags, uint32_t *tg, uint32_t *hz);
 long long dmrStatus_noRepeaterTick(void);
 
 /**
+ * @return true if a call is one of the channel's: its talkgroup or RX
+ * list, or a private call to this radio (not heard by Moni TG alone).
+ */
+bool dmrStatus_listed(const struct dmrCall *c);
+
+/**
  * Clear the status (new frequency, mode change).
  *
  * @param freq: frequency received, Hz.

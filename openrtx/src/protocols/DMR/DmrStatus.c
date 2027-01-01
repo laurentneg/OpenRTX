@@ -267,6 +267,14 @@ static bool listed(const struct dmrCall *c)
     return false;
 }
 
+bool dmrStatus_listed(const struct dmrCall *c)
+{
+    pthread_mutex_lock(&statusMutex);
+    bool l = listed(c);
+    pthread_mutex_unlock(&statusMutex);
+    return l;
+}
+
 uint8_t dmrStatus_refilter(void)
 {
     uint8_t shown = 0;

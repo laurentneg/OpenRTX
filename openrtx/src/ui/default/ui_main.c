@@ -2376,8 +2376,14 @@ typedef struct
     char    msg[22];            /* D-STAR slow-data message */
     char    chips[CALL_CHIPS][18];
     uint8_t nchips;
+    uint8_t chip_hl;            /* Chips not as the channel: bit per chip */
+    bool    dest_hl;            /* Destination not the channel's */
+    char    other[22];          /* DMR: the other timeslot, under a line */
 }
 callCard_t;
+
+/* Background of what is heard but not as the channel is set (Moni) */
+static const color_t card_hl = { 255, 170, 0, 255 };
 
 /* Call timing and the last call heard: a few bytes, no list. */
 static bool      call_on;
@@ -2912,6 +2918,7 @@ static bool _ui_callCard(callCard_t *c)
             unsigned ts = ((flags & 0xA0u) == 0xA0u) ? 1u : 2u;
             unsigned cc = (flags & 0x80u) ? (unsigned)(flags & 15u) : 1u;
             char other[20] = "";
+            bool ts_hl = false;
 
 #ifdef CONFIG_DVAUTO
             if (ch->mode == OPMODE_AUTO)
@@ -2931,6 +2938,17 @@ static bool _ui_callCard(callCard_t *c)
                 dmr_getStatus(&ds);
                 sc = dmr_shownCall(&ds, getTick());
                 if (sc != NULL) {
+                    /*
+                     * Heard through Moni TS or Moni TG, not as the channel
+                     * is set: that timeslot, that talkgroup stand out
+                     */
+                    if (ch->mode == OPMODE_DMR &&
+                        (sc->call.slot == 1 || sc->call.slot == 2) &&
+                        sc->call.slot != ts)
+                        ts_hl = true;
+                    if (ch->mode == OPMODE_DMR && sc->call.ids &&
+                        sc->call.group && !dmrStatus_listed(&sc->call))
+                        c->dest_hl = true;
                     if (sc->call.slot == 1 || sc->call.slot == 2)
                         ts = sc->call.slot;
                     cc = sc->call.colourCode;
@@ -2980,6 +2998,8 @@ static bool _ui_callCard(callCard_t *c)
             else
                 sniprintf(c->dest, sizeof(c->dest), "%s", dst);
 
+            if (ts_hl)
+                c->chip_hl |= (uint8_t)(1u << c->nchips);
             _ui_addChip(c, "TS%u", ts);
             _ui_addChip(c, "CC%u", cc);
             if (_ui_allDigits(src))
@@ -3008,9 +3028,9 @@ static bool _ui_callCard(callCard_t *c)
             }
             if (_ui_allDigits(dst))
                 _ui_addChip(c, "Private");
-            /* A line of its own: the chips row is full already */
+            /* A line of its own, under the destination */
             if (other[0] != '\0')
-                sniprintf(c->msg, sizeof(c->msg), "%s", other);
+                sniprintf(c->other, sizeof(c->other), "%s", other);
             break;
         }
 
@@ -3318,10 +3338,13 @@ static void _ui_drawChipsRow(uint16_t x, uint16_t x_end, uint16_t y,
 
         if (x + cw > x_end)
             break;
+        bool hl = (c->chip_hl & (1u << i)) != 0;
+
         gfx_drawRect((point_t){ (int16_t)x, (int16_t)y }, cw, ch_h,
-                     (i == 0) ? col : chip_bg, true);
+                     hl ? card_hl : (i == 0) ? col : chip_bg, true);
         gfx_print((point_t){ (int16_t)(x + 2), (int16_t)(y + 1 + asc) }, fs,
-                  TEXT_ALIGN_LEFT, (i == 0) ? color_black : color_white,
+                  TEXT_ALIGN_LEFT,
+                  (hl || i == 0) ? color_black : color_white,
                   "%s", c->chips[i]);
         x = (uint16_t)(x + cw + 3);
     }
@@ -3357,6 +3380,7 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     bool with_chips = false;
     bool with_name = false;
     bool with_msg = false;
+    bool with_other = false;
     uint16_t used = r_big_min;
     fontSize_t big = FONT_SIZE_6PT;
     char dur[8];
@@ -3381,6 +3405,12 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     {
         with_chips = true;
         used = (uint16_t)(used + r_chip);
+    }
+    /* The other timeslot, under the destination, before the name */
+    if (c->other[0] != '\0' && with_dest && used + r_text + 2 <= avail)
+    {
+        with_other = true;
+        used = (uint16_t)(used + r_text + 2);
     }
     if (c->name[0] != '\0' && used + r_text <= avail)
     {
@@ -3431,7 +3461,8 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
         uint16_t big_h = (uint16_t)(gfx_getFontAscent(big) +
                                     gfx_getFontDescent(big) + 2);
         uint16_t total = (uint16_t)(used - r_big_min + big_h);
-        uint16_t lines = (uint16_t)(1 + with_dest + with_name + with_msg);
+        uint16_t lines = (uint16_t)(1 + with_dest + with_name + with_msg +
+                                    with_other);
         uint16_t gap = 0;
 
         if (avail > total)
@@ -3486,9 +3517,38 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
             gfx_print((point_t){ (int16_t)x0, (int16_t)base }, text_fs,
                       TEXT_ALIGN_LEFT, col, ">");
             _ui_truncateToWidth(fit, sizeof(fit), text_fs, c->dest,
-                                (uint16_t)(x1 - x0 - aw));
+                                (uint16_t)(x1 - x0 - aw - 4));
+            if (c->dest_hl)
+            {
+                /* Not the channel's talkgroup: on a background */
+                uint16_t tw = gfx_getTextWidth(text_fs, fit);
+
+                gfx_drawRect((point_t){ (int16_t)(x0 + aw - 2),
+                                        (int16_t)cursor },
+                             (uint16_t)(tw + 4), (uint16_t)(r_text - 1),
+                             card_hl, true);
+            }
             gfx_print((point_t){ (int16_t)(x0 + aw), (int16_t)base },
-                      text_fs, TEXT_ALIGN_LEFT, color_white, "%s", fit);
+                      text_fs, TEXT_ALIGN_LEFT,
+                      c->dest_hl ? color_black : color_white, "%s", fit);
+            cursor = (uint16_t)(cursor + r_text + gap);
+        }
+
+        /* 4b. The other timeslot, under a thin line */
+        if (with_other)
+        {
+            uint16_t ly = (uint16_t)(cursor - gap / 2);
+            uint16_t base;
+
+            gfx_drawLine((point_t){ (int16_t)x0, (int16_t)ly },
+                         (point_t){ (int16_t)x1, (int16_t)ly },
+                         ui_theme()->divider);
+            cursor = (uint16_t)(cursor + 2);
+            base = (uint16_t)(cursor + gfx_getFontAscent(text_fs));
+            _ui_truncateToWidth(fit, sizeof(fit), text_fs, c->other,
+                                (uint16_t)(x1 - x0));
+            gfx_print((point_t){ (int16_t)x0, (int16_t)base }, text_fs,
+                      TEXT_ALIGN_LEFT, grey, "%s", fit);
         }
 
         /* 5. Mode chips, on the bottom edge */
@@ -4234,6 +4294,7 @@ static void _ui_drawCall(ui_state_t *ui_state)
                                                : (uint8_t)(CALL_CHIPS - 1);
 
         memmove(card.chips[1], card.chips[0], n * sizeof(card.chips[0]));
+        card.chip_hl = (uint8_t)(card.chip_hl << 1);
         sniprintf(card.chips[0], sizeof(card.chips[0]), "VFO %c",
                   last_state.dw_side_b ? 'B' : 'A');
         card.nchips = (uint8_t)(n + 1);
