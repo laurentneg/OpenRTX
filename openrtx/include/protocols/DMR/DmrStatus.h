@@ -75,6 +75,13 @@ struct dmrStatus {
     struct dmrStatusCall focusCall;   /**< As it was last heard */
     uint32_t holdMs;                  /**< Reply hold, 0 off */
     long long noRepeater; /**< Tick a PTT found no repeater, 0 never */
+    /*
+     * A PTT answering the call heard: the DMR flags (channel_t nxdn_96)
+     * and talkgroup or caller it transmits with, for the screen
+     */
+    bool answerOn;
+    uint8_t answerFlags;
+    uint32_t answerTg;
 };
 
 /**
@@ -130,6 +137,16 @@ void dmrStatus_setHold(uint32_t ms);
  * @param now: current tick, ms.
  */
 void dmrStatus_touchFocus(long long now);
+
+/**
+ * A PTT answers the call heard, or no longer: what it transmits with,
+ * for the screen.
+ *
+ * @param on: answering.
+ * @param flags: DMR flags, as channel_t nxdn_96.
+ * @param tg: talkgroup, or the caller of a private call.
+ */
+void dmrStatus_setAnswer(bool on, uint8_t flags, uint32_t tg);
 
 /**
  * A PTT woke no repeater: noted for the UI.

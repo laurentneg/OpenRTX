@@ -119,6 +119,15 @@ void dmrStatus_touchFocus(long long now)
     pthread_mutex_unlock(&statusMutex);
 }
 
+void dmrStatus_setAnswer(bool on, uint8_t flags, uint32_t tg)
+{
+    pthread_mutex_lock(&statusMutex);
+    status.answerOn = on;
+    status.answerFlags = flags;
+    status.answerTg = tg;
+    pthread_mutex_unlock(&statusMutex);
+}
+
 void dmrStatus_noRepeater(long long now)
 {
     pthread_mutex_lock(&statusMutex);

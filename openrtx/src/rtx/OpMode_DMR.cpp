@@ -959,6 +959,7 @@ static void replyLatch(rtxStatus_t *rtx)
     replyFlags = f;
     replyTg = tg;
     replyOn = true;
+    dmrStatus_setAnswer(true, f, tg);
     RLOG("dmr tx: answers TS%u %s %lu, CC%u", (unsigned)c.slot,
          (f & 0x10u) ? "ID" : "TG", (unsigned long)tg, (unsigned)(f & 15u));
 }
@@ -1011,6 +1012,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             }
             replyLatched = false;
             replyOn = false;
+            dmrStatus_setAnswer(false, 0, 0);
         }
     } else if (!replyLatched && !dvTx) {
         replyLatch(rtx);

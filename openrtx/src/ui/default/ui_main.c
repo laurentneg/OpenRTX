@@ -32,6 +32,9 @@
 #include "ui/utils.h"
 #ifdef CONFIG_DMR
 #include "protocols/DMR/DmrStatus.h"
+
+static void _ui_dmrTxFields(const channel_t *ch, uint8_t *flags,
+                            uint32_t *tg);
 #endif
 #ifdef CONFIG_P25_RX
 #include "protocols/P25/P25Status.h"
@@ -1108,17 +1111,17 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
                 gfx_print(layout.line2_pos, layout.line2_font,
                           TEXT_ALIGN_CENTER, color_white, "%s", st.dv_rx);
             } else {
+                uint8_t f;
+                uint32_t tg;
+
+                _ui_dmrTxFields(&last_state.channel, &f, &tg);
                 gfx_print(layout.line2_pos, layout.line2_font,
                           TEXT_ALIGN_CENTER, color_white,
                           "DMR TS%u CC%u %s%lu",
-                          (((last_state.channel.nxdn_96 & 0xA0u) == 0xA0u)
-                               ? 1u : 2u),
-                          (last_state.channel.nxdn_96 & 0x80u)
-                              ? (unsigned)(last_state.channel.nxdn_96 & 15u)
-                              : 1u,
-                          ((last_state.channel.nxdn_96 & 0x90u) == 0x90u)
-                              ? "ID" : "TG",
-                          (unsigned long) last_state.channel.dpmr_called);
+                          (((f & 0xA0u) == 0xA0u) ? 1u : 2u),
+                          (f & 0x80u) ? (unsigned)(f & 15u) : 1u,
+                          ((f & 0x90u) == 0x90u) ? "ID" : "TG",
+                          (unsigned long) tg);
             }
             break;
         }
@@ -1419,6 +1422,34 @@ static uint16_t _ui_drawModeChip(uint16_t x, uint16_t y, uint8_t mode,
  * M17 adds this
  * channel's CAN and its own module ("M17 CAN 0 B").
  */
+#if defined(CONFIG_DMR) && defined(CONFIG_DMR_RX)
+/**
+ * The DMR flags and talkgroup a channel transmits with: those of the call
+ * answered while a PTT answers one on its frequency (Reply hold), else
+ * the channel's.
+ */
+static void _ui_dmrTxFields(const channel_t *ch, uint8_t *flags,
+                            uint32_t *tg)
+{
+    struct dmrStatus ds;
+
+    *flags = ch->nxdn_96;
+    *tg = ch->dpmr_called;
+    dmr_getStatus(&ds);
+    if (ds.answerOn && ds.tunedHz == ch->rx_frequency) {
+        *flags = ds.answerFlags;
+        *tg = ds.answerTg;
+    }
+}
+#elif defined(CONFIG_DMR)
+static void _ui_dmrTxFields(const channel_t *ch, uint8_t *flags,
+                            uint32_t *tg)
+{
+    *flags = ch->nxdn_96;
+    *tg = ch->dpmr_called;
+}
+#endif
+
 static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 {
     switch (ch->mode)
@@ -1500,12 +1531,18 @@ static void _ui_formatMode(char *buf, size_t len, const channel_t *ch)
 #endif
 #ifdef CONFIG_DMR
         case OPMODE_DMR:
-            sniprintf(buf, len, "DMR TS%u CC%u %s%lu", (((ch->nxdn_96 & 0xA0u) == 0xA0u) ? 1u : 2u),
-                      (ch->nxdn_96 & 0x80u) ? (unsigned) (ch->nxdn_96 & 15u)
-                                            : 1u,
-                      ((ch->nxdn_96 & 0x90u) == 0x90u) ? "ID" : "TG",
-                      (unsigned long) ch->dpmr_called);
+        {
+            uint8_t f;
+            uint32_t tg;
+
+            _ui_dmrTxFields(ch, &f, &tg);
+            sniprintf(buf, len, "DMR TS%u CC%u %s%lu",
+                      (((f & 0xA0u) == 0xA0u) ? 1u : 2u),
+                      (f & 0x80u) ? (unsigned) (f & 15u) : 1u,
+                      ((f & 0x90u) == 0x90u) ? "ID" : "TG",
+                      (unsigned long) tg);
             break;
+        }
 #endif
 #ifdef CONFIG_P25_RX
         case OPMODE_P25:
