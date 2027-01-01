@@ -651,7 +651,13 @@ void scan_stop(bool keep, bool *sync_rtx)
     fsm.phase = SCAN_OFF;
     if (dual)
         dual_watch_note_activity();
-    state.pttDisable = !freq_mode_tx_allowed(state.channel.mode);
+    /*
+     * The mode's own TX lockout comes with each configuration (threads.c,
+     * from the channel keyed): kept here, a receive-only channel the scan
+     * ended on left the PTT dead on every channel after it,
+     * until the radio was switched off.
+     */
+    state.pttDisable = false;
     *sync_rtx = true;
 }
 
@@ -757,8 +763,7 @@ void scan_task(bool *sync_rtx)
     {
         bool here = scan_focus_here();
         bool block = here && (fsm.phase == SCAN_CONFIRM);
-        bool want = block ||
-                    !freq_mode_tx_allowed(dual_watch_focus_channel()->mode);
+        bool want = block;
 
         if (state.pttDisable != want)
         {
