@@ -168,7 +168,14 @@ static bool rxPrioRaised;
  */
 static uint32_t dlBursts;    /* receiver.bsBursts seen */
 static long long dlTick;     /* when heard */
-static long long dlSyncTick; /* getTick() of that burst's sync */
+/*
+ * getTick() of a TS1 sync of the downlink, in 1/16 ms. A burst's time
+ * is read when the rtx thread gets its block, late whenever the thread
+ * was busy: the earliest reading is the right one, so a reading earlier
+ * than this moves it at once, a later one only by 1/32 (clock drift).
+ */
+static long long dlPhase16;
+static int dlLate16;         /* latest reading over this, the worst seen */
 static uint8_t dlSlot;       /* its slot, 1 or 2 */
 static freq_t dlFreq;
 /* No downlink at PTT: wake the repeater, then listen for it */
@@ -941,12 +948,12 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         }
         if (go) {
             uint8_t want = dmrChannelSlot(rtx->dv.nxdn_96);
-            long long sync = dlSyncTick + ((dlSlot == want) ? 0 : 30);
+            long long sync = (dlPhase16 + 8) / 16 + ((want == 1) ? 0 : 30);
 
             if (rpt)
-                DLOG("dmr tx: %s, TS%u, timing %d ms",
+                DLOG("dmr tx: %s, TS%u, timing %d ms, late up to %d ms",
                      fresh ? "on the downlink" : "no downlink heard",
-                     (unsigned)want, rptTimingMs());
+                     (unsigned)want, rptTimingMs(), dlLate16 / 16);
             dv_link_dmr_plan(rpt && !fresh, 0, rpt && fresh, sync,
                              rptTimingMs(), tsGate());
             listening = false;
@@ -1088,11 +1095,33 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
     if (receiver.bsBursts != dlBursts) {
         /* The block ended about now: its last sample is demod.n */
         uint32_t back = receiver.demod.n - receiver.bsSyncSample;
+        long long t16 = blockTick * 16 -
+                        (long long)back * 16000 * DMR_DEMOD_DECIM /
+                            DMR_DEMOD_IN_RATE;
 
+        /* As a TS1 sync: TS2's comes 30 ms after it */
+        if (receiver.bsSlot == 2)
+            t16 -= 30 * 16;
+        if (dlFreq != freq || blockTick - dlTick > DL_FRESH_MS) {
+            dlPhase16 = t16;
+            dlLate16 = 0;
+        } else {
+            long long d = (t16 - dlPhase16) % (60 * 16);
+
+            if (d > 30 * 16)
+                d -= 60 * 16;
+            else if (d <= -30 * 16)
+                d += 60 * 16;
+            if (d < 0) {
+                dlPhase16 += d;
+            } else {
+                dlPhase16 += d / 32;
+                if (d > dlLate16)
+                    dlLate16 = (int)d;
+            }
+        }
         dlBursts = receiver.bsBursts;
         dlTick = blockTick;
-        dlSyncTick = blockTick -
-                     (long long)back * 1000 * DMR_DEMOD_DECIM / DMR_DEMOD_IN_RATE;
         dlSlot = receiver.bsSlot;
         dlFreq = freq;
     }
