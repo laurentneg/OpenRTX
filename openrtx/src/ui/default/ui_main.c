@@ -2378,7 +2378,7 @@ typedef struct
     uint8_t nchips;
     uint8_t chip_hl;            /* Chips not as the channel: bit per chip */
     bool    dest_hl;            /* Destination not the channel's */
-    char    other[22];          /* DMR: the other timeslot, under a line */
+    char    other[34];          /* DMR: the other timeslot, under a line */
 }
 callCard_t;
 
@@ -2386,12 +2386,42 @@ callCard_t;
 static const color_t card_hl = { 255, 170, 0, 255 };
 
 #ifdef CONFIG_DMR_RX
-/* "TS2 TG 91", "TS2 ID 2081234" or "TS2 busy": the other timeslot */
+/*
+ * The caller of the other timeslot: its callsign from the contacts, else
+ * its ID. One lookup per caller (the card is drawn every second).
+ */
+static const char *_ui_dmrCaller(uint32_t src)
+{
+    static uint32_t last_src;
+    static char last_txt[12];
+
+    if (src == 0)
+        return "";
+    if (src != last_src)
+    {
+        last_src = src;
+        sniprintf(last_txt, sizeof(last_txt), "%lu", (unsigned long)src);
+#ifdef CONFIG_CONTACTS_DB
+        dbContact_t ct;
+
+        if (contacts_findById(ui_contactModeOf(OPMODE_DMR), src, &ct) &&
+            ct.call[0] != '\0')
+            sniprintf(last_txt, sizeof(last_txt), "%s", ct.call);
+#endif
+    }
+    return last_txt;
+}
+
+/*
+ * "TS2 TG 91 F4ABC", "TS2 ID 2081234 F4ABC" or "TS2 busy": the other
+ * timeslot, with its caller when known
+ */
 static void _ui_dmrOtherText(char *buf, size_t len, const struct dmrCall *c)
 {
     if (c->ids)
-        sniprintf(buf, len, "TS%u %s %lu", (unsigned)c->slot,
-                  c->group ? "TG" : "ID", (unsigned long)c->dst);
+        sniprintf(buf, len, "TS%u %s %lu %s", (unsigned)c->slot,
+                  c->group ? "TG" : "ID", (unsigned long)c->dst,
+                  _ui_dmrCaller(c->src));
     else
         sniprintf(buf, len, "TS%u busy", (unsigned)c->slot);
 }
@@ -2948,7 +2978,7 @@ static bool _ui_callCard(callCard_t *c)
             const char *sp = strchr(src, ' ');
             unsigned ts = ((flags & 0xA0u) == 0xA0u) ? 1u : 2u;
             unsigned cc = (flags & 0x80u) ? (unsigned)(flags & 15u) : 1u;
-            char other[20] = "";
+            char other[34] = "";
             bool ts_hl = false;
 
 #ifdef CONFIG_DVAUTO
@@ -3349,8 +3379,8 @@ bool _ui_callCardDue(void)
     /* The other timeslot started or ended: the line under the frequency */
     {
         /* Once per change: a text of its own, a redraw */
-        static char seen[22];
-        char ot[22] = "";
+        static char seen[34];
+        char ot[34] = "";
 
         if (!call_on)
             _ui_dmrOtherIdle(ot, sizeof(ot));
@@ -3629,7 +3659,7 @@ static bool _ui_drawLastHeard(uint16_t base)
     /* The other timeslot busy: there, in place of the last call */
     if (!call_on)
     {
-        char ot[22];
+        char ot[34];
 
         if (_ui_dmrOtherIdle(ot, sizeof(ot)))
         {
