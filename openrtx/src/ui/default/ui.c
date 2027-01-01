@@ -329,6 +329,7 @@ const char *info_items[] =
     "Hw Version",
 #ifdef PLATFORM_C62
     "Charge Input",
+    "Charge Off",
 #endif
 #ifdef PLATFORM_TTWRPLUS
     "Radio",

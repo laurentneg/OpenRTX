@@ -50,6 +50,8 @@ static int32_t adc_vref = 0;
 enum charge_state { CHARGE_NONE, CHARGE_BUSY, CHARGE_FULL };
 static enum charge_state charge_state = CHARGE_NONE;
 static int32_t charge_input_mv = 0;
+/* Last reading before the radio was switched on, -1 when there is none. */
+static int32_t charge_off_mv = -1;
 
 static void charge_update(int32_t mv)
 {
@@ -250,9 +252,13 @@ void platform_init_csk6()
      * is full. Red is tied to the PA, so it cannot be mixed in to make
      * orange without transmitting.
      */
+    int32_t last_mv = -1;
     do {
         sleepFor(0, 100);
         (void) platform_getVbat();
+        /* One reading late: the switch may have moved before this one. */
+        charge_off_mv = last_mv;
+        last_mv = charge_input_mv;
         if (charge_state == CHARGE_BUSY)
             platform_ledOn(GREEN);
         else
@@ -353,6 +359,11 @@ bool platform_isCharging(void)
 bool platform_isCharged(void)
 {
     return charge_state == CHARGE_FULL;
+}
+
+int c62_chargeOffMv(void)
+{
+    return (int)charge_off_mv;
 }
 
 int c62_chargeInputMv(void)

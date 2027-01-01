@@ -202,7 +202,7 @@ spectrum, dual watch *Recv* or in the menus.
 | Spectrum | Spectrum analyser (section 8) |
 | Scan | Start scan and scan settings (section 9) |
 | Apps | PC link and the apps installed on the radio (section 10) |
-| Info, About | Battery, RSSI, heap, band, hardware version, charge detection input |
+| Info, About | Battery, RSSI, heap, band, hardware version, charge detection input (now, and before switching on) |
 
 **Settings > Radio**: Offset, Direction, Step, Dual Watch (OFF / Disp /
 Recv), DW Hold,

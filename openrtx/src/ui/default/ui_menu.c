@@ -956,6 +956,12 @@ int _ui_getInfoValueName(char *buf, uint8_t max_len, uint16_t index)
         case 9: // Charge detection input: 400-1000 charging, above 1030 full
             sniprintf(buf, max_len, "%dmV", c62_chargeInputMv());
             break;
+        case 10: // The same just before the radio was switched on
+            if (c62_chargeOffMv() < 0)
+                sniprintf(buf, max_len, "-");
+            else
+                sniprintf(buf, max_len, "%dmV", c62_chargeOffMv());
+            break;
         #endif
         #ifdef PLATFORM_TTWRPLUS
         case 9: // Radio model

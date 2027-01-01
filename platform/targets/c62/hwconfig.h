@@ -131,6 +131,12 @@ int32_t c62_getRxOffset(void);
  */
 int c62_chargeInputMv(void);
 
+/**
+ * @return the last reading of the charge detection input before the radio was
+ * switched on, mV, or -1 if it started at once.
+ */
+int c62_chargeOffMv(void);
+
 extern const struct gpioDev c62_bk4819_gpio;
 extern const struct BK1080 c62_bk1080;
 
