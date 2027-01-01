@@ -75,6 +75,18 @@
 #endif
 
 /*
+ * A call through a repeater: how it was timed, on the console in every
+ * build (the TETRA log is not in all of them).
+ */
+#if defined(CONFIG_TETRA_LOG)
+#define RLOG(...) DLOG(__VA_ARGS__)
+#elif defined(__ZEPHYR__)
+#define RLOG(fmt, ...) printk(fmt "\n", ##__VA_ARGS__)
+#else
+#define RLOG(...) DLOG(__VA_ARGS__)
+#endif
+
+/*
  * Large state: static, there is only one DMR mode. The sample buffer is
  * also NXDN's (OpMode_NXDN.cpp): one mode runs at a time, and RAM is short
  */
@@ -938,7 +950,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             go = fresh || now - listenFrom > DL_LISTEN_MS;
         }
         if (go && rpt && !fresh && !listening) {
-            DLOG("dmr tx: no downlink, waking the repeater");
+            RLOG("dmr tx: no downlink, waking the repeater");
             dv_link_dmr_plan(1, 1, 0, 0, 0, 0);
             enterDvTx(rtx);
             dv_io_update(rtx);
@@ -951,7 +963,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             long long sync = (dlPhase16 + 8) / 16 + ((want == 1) ? 0 : 30);
 
             if (rpt)
-                DLOG("dmr tx: %s, TS%u, timing %d ms, late up to %d ms",
+                RLOG("dmr tx: %s, TS%u, timing %d ms, late up to %d ms",
                      fresh ? "on the downlink" : "no downlink heard",
                      (unsigned)want, rptTimingMs(), dlLate16 / 16);
             dv_link_dmr_plan(rpt && !fresh, 0, rpt && fresh, sync,
