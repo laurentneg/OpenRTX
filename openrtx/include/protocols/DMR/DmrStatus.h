@@ -26,6 +26,10 @@ extern "C" {
 #define DMR_STATUS_RECENT 8
 /** A call is shown this long after it ended, ms */
 #define DMR_STATUS_HANG_MS 3000
+/** The timeslot heard is kept this long at least after its call, ms */
+#define DMR_STATUS_FOCUS_MIN_MS 1000
+/** Reply hold by default (Settings > Digital > DMR > Reply hold), ms */
+#define DMR_STATUS_HOLD_DEFAULT_MS 5000
 
 /** Timeslot filter */
 enum dmrSlotFilter {
@@ -60,6 +64,17 @@ struct dmrStatus {
     uint32_t goodBursts;
     uint32_t badBursts;
     uint32_t tunedHz;
+    /*
+     * The call heard: its timeslot (index + 1, 0 none) is played and
+     * shown while it lasts and holdMs after it (DMR_STATUS_FOCUS_MIN_MS
+     * at least), whatever the other timeslot does; a PTT in that time
+     * answers it (holdMs not 0).
+     */
+    uint8_t focus;
+    long long focusLast;              /**< Tick it was last heard */
+    struct dmrStatusCall focusCall;   /**< As it was last heard */
+    uint32_t holdMs;                  /**< Reply hold, 0 off */
+    long long noRepeater; /**< Tick a PTT found no repeater, 0 never */
 };
 
 /**
@@ -70,14 +85,58 @@ struct dmrStatus {
 void dmr_getStatus(struct dmrStatus *out);
 
 /**
- * @return the call to show: the newest active one of a timeslot let
+ * @return the call to show: the call heard (status.focus) while it lasts
+ * and for the hold after it, else the newest active one of a timeslot let
  * through, else the last one ended within DMR_STATUS_HANG_MS; NULL if none.
  * Points into status.
  */
 const struct dmrStatusCall *dmr_shownCall(const struct dmrStatus *status,
                                           long long now);
 
+/**
+ * @return a call on another timeslot than the one shown, active: shown
+ * smaller, as the other timeslot's activity; NULL if none. Points into
+ * status.
+ */
+const struct dmrStatusCall *dmr_otherCall(const struct dmrStatus *status,
+                                          long long now);
+
+/**
+ * The call a PTT answers: the call heard, while it lasts and for the reply
+ * hold after it.
+ *
+ * @param status: the status.
+ * @param now: current tick, ms.
+ * @param out: the call (its timeslot, colour code, and talkgroup or
+ * caller when its link control named it).
+ * @return false if there is none (no call, the hold over, or off).
+ */
+bool dmr_replyTarget(const struct dmrStatus *status, long long now,
+                     struct dmrCall *out);
+
 /* For the DMR mode */
+
+/**
+ * Set the reply hold.
+ *
+ * @param ms: how long the call heard is kept after it ends, 0 for off
+ * (DMR_STATUS_FOCUS_MIN_MS then, and a PTT keeps to the channel).
+ */
+void dmrStatus_setHold(uint32_t ms);
+
+/**
+ * The call heard was answered: its hold starts again from now.
+ *
+ * @param now: current tick, ms.
+ */
+void dmrStatus_touchFocus(long long now);
+
+/**
+ * A PTT woke no repeater: noted for the UI.
+ *
+ * @param now: current tick, ms.
+ */
+void dmrStatus_noRepeater(long long now);
 
 /**
  * Clear the status (new frequency, mode change).

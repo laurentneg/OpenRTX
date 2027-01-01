@@ -20,10 +20,42 @@ void dmr_getStatus(struct dmrStatus *out)
     pthread_mutex_unlock(&statusMutex);
 }
 
+/** How long the call heard is kept after it, ms */
+static uint32_t focusHold(uint32_t holdMs)
+{
+    return (holdMs > DMR_STATUS_FOCUS_MIN_MS) ? holdMs
+                                              : DMR_STATUS_FOCUS_MIN_MS;
+}
+
+/** The call heard, if it is still: its slot index, else -1 */
+static int focusSlot(const struct dmrStatus *s, long long now)
+{
+    if (s->focus == 0)
+        return -1;
+    int i = s->focus - 1;
+    if (s->slot[i].active || now - s->focusLast < (long long)focusHold(s->holdMs))
+        return i;
+    return -1;
+}
+
 const struct dmrStatusCall *dmr_shownCall(const struct dmrStatus *s,
                                           long long now)
 {
     const struct dmrStatusCall *best = NULL;
+
+    /* The call heard, and after it for the hold (or the hang) */
+    if (s->focus != 0) {
+        int i = s->focus - 1;
+        uint32_t keep = focusHold(s->holdMs);
+
+        if (keep < DMR_STATUS_HANG_MS)
+            keep = DMR_STATUS_HANG_MS;
+        if (s->slot[i].active)
+            return &s->slot[i];
+        if (s->focusCall.start != 0 && !s->recentStopped
+            && now - s->focusLast < (long long)keep)
+            return &s->focusCall;
+    }
 
     for (int i = 0; i < 3; i++) {
         const struct dmrStatusCall *c = &s->slot[i];
@@ -37,6 +69,82 @@ const struct dmrStatusCall *dmr_shownCall(const struct dmrStatus *s,
         && now - s->recent[0].last < DMR_STATUS_HANG_MS)
         return &s->recent[0];
     return NULL;
+}
+
+const struct dmrStatusCall *dmr_otherCall(const struct dmrStatus *s,
+                                          long long now)
+{
+    const struct dmrStatusCall *shown = dmr_shownCall(s, now);
+
+    if (shown == NULL)
+        return NULL;
+    for (int i = 0; i < 3; i++) {
+        const struct dmrStatusCall *c = &s->slot[i];
+        if (c->active && c != shown && c->call.slot != shown->call.slot)
+            return c;
+    }
+    return NULL;
+}
+
+bool dmr_replyTarget(const struct dmrStatus *s, long long now,
+                     struct dmrCall *out)
+{
+    if (s->holdMs == 0 || s->focus == 0)
+        return false;
+    int i = s->focus - 1;
+    if (s->slot[i].active) {
+        *out = s->slot[i].call;
+        return true;
+    }
+    if (s->focusCall.start != 0 && !s->recentStopped
+        && now - s->focusLast < (long long)s->holdMs) {
+        *out = s->focusCall.call;
+        return true;
+    }
+    return false;
+}
+
+void dmrStatus_setHold(uint32_t ms)
+{
+    pthread_mutex_lock(&statusMutex);
+    status.holdMs = ms;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+void dmrStatus_touchFocus(long long now)
+{
+    pthread_mutex_lock(&statusMutex);
+    if (status.focus != 0)
+        status.focusLast = now;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+void dmrStatus_noRepeater(long long now)
+{
+    pthread_mutex_lock(&statusMutex);
+    status.noRepeater = (now != 0) ? now : 1;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+/**
+ * Follow the call heard (statusMutex held): a timeslot let through becomes
+ * it when there is none, or the last one's hold is over.
+ *
+ * @param si: the slot index of a call let through, or of its voice.
+ */
+static void focusOn(uint8_t si, long long now)
+{
+    int f = focusSlot(&status, now);
+
+    if (f < 0) {
+        status.focus = (uint8_t)(si + 1);
+        f = si;
+    }
+    if (f == si) {
+        status.focusLast = now;
+        if (status.slot[si].active || status.slot[si].start != 0)
+            status.focusCall = status.slot[si];
+    }
 }
 
 /* A call stopped on the keypad, by timeslot (0 for a single transmitter):
@@ -55,8 +163,12 @@ void dmrStatus_reset(uint32_t freq)
     pthread_mutex_lock(&statusMutex);
     struct dmrStatusCall recent[DMR_STATUS_RECENT];
     uint8_t nRecent = status.nRecent;
+    uint32_t holdMs = status.holdMs;
+    long long noRepeater = status.noRepeater;
     memcpy(recent, status.recent, sizeof(recent));
     memset(&status, 0, sizeof(status));
+    status.holdMs = holdMs;
+    status.noRepeater = noRepeater;
     /* The recent calls stay: they are history */
     memcpy(status.recent, recent, sizeof(recent));
     status.nRecent = nRecent;
@@ -133,6 +245,10 @@ uint8_t dmrStatus_refilter(void)
             shown |= (uint8_t)(1u << i);
         }
     }
+    /* The timeslot heard left out now (the other one asked): forgotten */
+    if (status.focus > 1 && slotFilter != DMR_SLOTS_BOTH
+        && status.focus - 1 != slotFilter)
+        status.focus = 0;
     /* Nor is a call just ended shown, if it is not let through any more */
     if (status.nRecent > 0 && !dmrStatus_wanted(&status.recent[0].call))
         status.recentStopped = true;
@@ -182,12 +298,18 @@ static void addRecent(const struct dmrStatusCall *c)
 bool dmrStatus_stopCall(long long now)
 {
     pthread_mutex_lock(&statusMutex);
-    int best = -1;
-    for (int i = 0; i < 3; i++) {
+    bool heldShown = status.focus != 0
+                     && dmr_shownCall(&status, now) == &status.focusCall;
+    int best = focusSlot(&status, now);
+    if (best >= 0 && !status.slot[best].active)
+        best = -1;
+    for (int i = 0; best < 0 && i < 3; i++) {
         const struct dmrStatusCall *c = &status.slot[i];
         if (c->active && (best < 0 || c->start > status.slot[best].start))
             best = i;
     }
+    /* Stopped: neither heard nor answered any more */
+    status.focus = 0;
     if (best >= 0) {
         struct dmrStatusCall *s = &status.slot[best];
         stopped[best] = true;
@@ -202,7 +324,7 @@ bool dmrStatus_stopCall(long long now)
         best = 0;
     }
     pthread_mutex_unlock(&statusMutex);
-    return best >= 0;
+    return best >= 0 || heldShown;
 }
 
 bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
@@ -265,6 +387,10 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                     addRecent(s);
                     break;
             }
+            /* A call starting while another is heard waits for its end */
+            if (ev->u.call.what != DMR_CALL_END
+                || status.focus == (uint8_t)(si + 1))
+                focusOn(si, now);
             break;
         }
 
@@ -291,6 +417,14 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 wanted = false;
             if (stopped[si])
                 wanted = false;
+            /* The timeslot heard alone is played, for its hold after it */
+            if (wanted) {
+                int f = focusSlot(&status, now);
+                if (f >= 0 && f != si)
+                    wanted = false;
+                else
+                    focusOn(si, now);
+            }
             break;
         }
 

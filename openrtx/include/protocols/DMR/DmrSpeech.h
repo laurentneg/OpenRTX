@@ -118,6 +118,12 @@ void dmrSpeech_replayFrame(const char *ambeD, int16_t *out);
 void dmrSpeech_alert(void);
 
 /**
+ * Sound the "no answer" tone on the speaker: three low beeps (a PTT that
+ * woke no repeater).
+ */
+void dmrSpeech_noAnswer(void);
+
+/**
  * Drop the speech queued and decoded, at once: the call was stopped (red).
  */
 void dmrSpeech_drop(void);

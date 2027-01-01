@@ -281,7 +281,12 @@ static void decode(struct frame *fr, stream_sample_t *out)
 #define ALERT_SWITCH 12     /* Frames of each tone */
 #define ALERT_LEVEL 9000    /* Peak */
 static volatile uint16_t alertFrames;
+static volatile bool alertDeny; /* the "no answer" beeps, not the siren */
 static uint32_t alertPhase; /* Playback thread only */
+/* "No answer": three beeps of 600 Hz, 100 ms on and 80 ms off */
+#define DENY_ON 5
+#define DENY_PERIOD 9
+#define DENY_FRAMES (3 * DENY_PERIOD)
 
 /** Sine of a phase, 0 to 2^32 one turn: a 16-step table, enough for an alarm */
 static int32_t alertSine(uint32_t phase)
@@ -303,8 +308,18 @@ static bool mixAlert(stream_sample_t *out)
     if (left == 0)
         return false;
 
-    unsigned n = ALERT_FRAMES - left;
-    uint32_t hz = ((n / ALERT_SWITCH) % 2 == 0) ? 960 : 640;
+    unsigned n;
+    uint32_t hz;
+    if (alertDeny) {
+        n = DENY_FRAMES - left;
+        alertFrames = left - 1;
+        if (n % DENY_PERIOD >= DENY_ON)
+            return true;
+        hz = 600;
+    } else {
+        n = ALERT_FRAMES - left;
+        hz = ((n / ALERT_SWITCH) % 2 == 0) ? 960 : 640;
+    }
     uint32_t inc = (uint32_t)(((uint64_t)hz << 32) / 8000);
     for (unsigned i = 0; i < FRAME_SAMPLES; i++) {
         int32_t v = out[i] + alertSine(alertPhase) * ALERT_LEVEL / 1000;
@@ -719,7 +734,16 @@ void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
 
 void dmrSpeech_alert(void)
 {
+    alertDeny = false;
     alertFrames = ALERT_FRAMES;
+}
+
+void dmrSpeech_noAnswer(void)
+{
+    if (alertFrames != 0 && !alertDeny)
+        return; /* the emergency siren goes first */
+    alertDeny = true;
+    alertFrames = DENY_FRAMES;
 }
 
 void dmrSpeech_stats(uint32_t *frames, uint32_t *errors, uint32_t *played,
@@ -829,6 +853,10 @@ void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
 }
 
 void dmrSpeech_alert(void)
+{
+}
+
+void dmrSpeech_noAnswer(void)
 {
 }
 

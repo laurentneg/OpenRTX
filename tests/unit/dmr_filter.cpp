@@ -65,12 +65,38 @@ static bool voice(uint8_t slot, uint8_t cc)
     return dmrStatus_onEvent(&ev, 1000);
 }
 
+static bool callAt(const dmrCall &c, dmrCallWhat what, long long t)
+{
+    dmrEvent ev;
+
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_CALL;
+    ev.u.call.what = what;
+    ev.u.call.call = c;
+    return dmrStatus_onEvent(&ev, t);
+}
+
+static bool voiceAt(uint8_t slot, long long t)
+{
+    static const uint8_t bits[264] = { 0 };
+    dmrEvent ev;
+
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_VOICE;
+    ev.u.voice.slot = slot;
+    ev.u.voice.colourCode = 1;
+    ev.u.voice.bits = bits;
+    ev.u.voice.soft = bits;
+    return dmrStatus_onEvent(&ev, t);
+}
+
 /* A channel on CC1 and TG 208, RX list 2080 and 91 */
 static void channel(bool moniCc, bool moniTg)
 {
     static const uint32_t tgs[3] = { 208, 2080, 91 };
 
     dmrStatus_reset(439000000);
+    dmrStatus_setHold(0);
     dmrStatus_setFilter(DMR_SLOTS_BOTH, moniCc ? 0 : 1 + 1);
     dmrStatus_setTalkgroups(moniTg, tgs, 3, OWN);
 }
@@ -147,9 +173,9 @@ TEST_CASE("DMR filter: voice follows the call shown", "[dmr][filter]")
     REQUIRE(callEvent(call(1, 1, true, true, 2080), DMR_CALL_END));
     REQUIRE_FALSE(voice(1, 1));
 
-    /* A private call to us */
-    REQUIRE(callEvent(call(2, 1, true, false, OWN), DMR_CALL_START));
-    REQUIRE(voice(2, 1));
+    /* A private call to us, once the TS1 call's hold is over */
+    REQUIRE(callAt(call(2, 1, true, false, OWN), DMR_CALL_START, 2500));
+    REQUIRE(voiceAt(2, 2500));
 
     /* Moni TG: voice plays before the LC */
     channel(false, true);
@@ -160,6 +186,7 @@ TEST_CASE("DMR filter: voice follows the call shown", "[dmr][filter]")
 TEST_CASE("DMR filter: one timeslot asked", "[dmr][filter]")
 {
     dmrStatus_reset(439000000);
+    dmrStatus_setHold(0);
     dmrStatus_setFilter(DMR_SLOTS_2, 0);
     dmrStatus_setTalkgroups(true, NULL, 0, OWN);
     REQUIRE_FALSE(
@@ -202,6 +229,7 @@ TEST_CASE("DMR filter: channel changed to the other timeslot in a call",
 
     /* Both timeslots busy, the TS2 call started last */
     dmrStatus_reset(439000000);
+    dmrStatus_setHold(0);
     slotChannel(DMR_SLOTS_1, moniTg);
     REQUIRE(callEvent(a, DMR_CALL_START));
     REQUIRE_FALSE(callEvent(b, DMR_CALL_START));
@@ -236,6 +264,7 @@ TEST_CASE("DMR filter: a stopped call stays hidden, a retune forgets",
           "[dmr][filter]")
 {
     dmrStatus_reset(439000000);
+    dmrStatus_setHold(0);
     slotChannel(DMR_SLOTS_1, true);
     REQUIRE(callEvent(call(1, 1, true, true, 208), DMR_CALL_START));
     REQUIRE(dmrStatus_stopCall(1000));
@@ -248,4 +277,102 @@ TEST_CASE("DMR filter: a stopped call stays hidden, a retune forgets",
     dmrStatus_reset(438000000);
     slotChannel(DMR_SLOTS_1, true);
     REQUIRE(shownSrc(1000) == 0);
+}
+
+/*
+ * The call heard through a repeater, both timeslots monitored: it keeps
+ * the speaker and the screen while it lasts and for the reply hold after
+ * it, and a PTT in that time answers it.
+ */
+static const dmrStatusCall *shownAt(long long t)
+{
+    static dmrStatus s;
+
+    dmr_getStatus(&s);
+    return dmr_shownCall(&s, t);
+}
+
+TEST_CASE("DMR filter: the call heard keeps speaker and screen",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrCall a = call(1, 1, true, true, 208);
+    dmrCall b = call(2, 1, true, true, 91);
+    b.src = 7654321;
+
+    REQUIRE(callAt(a, DMR_CALL_START, 10000));
+    REQUIRE(voiceAt(1, 10060));
+    /* The other timeslot starts: not played, not shown big */
+    REQUIRE(callAt(b, DMR_CALL_START, 11000));
+    REQUIRE_FALSE(voiceAt(2, 11030));
+    REQUIRE(voiceAt(1, 11060));
+    const dmrStatusCall *s = shownAt(11100);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 1);
+
+    /* Shown smaller as the other timeslot's activity */
+    dmrStatus st;
+    dmr_getStatus(&st);
+    const dmrStatusCall *o = dmr_otherCall(&st, 11100);
+    REQUIRE(o != NULL);
+    REQUIRE(o->call.slot == 2);
+    REQUIRE(o->call.dst == 91);
+
+    /* The call heard ends: still shown, and answered, during the hold */
+    callAt(a, DMR_CALL_END, 12000);
+    REQUIRE_FALSE(voiceAt(2, 13000));
+    s = shownAt(13000);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 1);
+    dmrCall r;
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 16900, &r));
+    REQUIRE(r.slot == 1);
+    REQUIRE(r.dst == 208);
+    REQUIRE(r.group);
+
+    /* The hold over: the other timeslot is heard and answered */
+    REQUIRE(voiceAt(2, 17100));
+    s = shownAt(17100);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 2);
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 17100, &r));
+    REQUIRE(r.slot == 2);
+    REQUIRE(r.dst == 91);
+}
+
+TEST_CASE("DMR filter: an answer restarts the hold; off keeps the channel",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrCall a = call(2, 1, true, false, OWN);
+    dmrStatus st;
+    dmrCall r;
+
+    callAt(a, DMR_CALL_START, 1000);
+    callAt(a, DMR_CALL_END, 2000);
+    /* The PTT answered it at 6 s: 5 s more from the end of the answer */
+    dmrStatus_touchFocus(9000);
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 13500, &r));
+    REQUIRE_FALSE(r.group);
+    REQUIRE(r.src == 1234567);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 14500, &r));
+
+    /* Hold off: a PTT keeps to the channel */
+    dmrStatus_setHold(0);
+    callAt(a, DMR_CALL_START, 20000);
+    dmr_getStatus(&st);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 20100, &r));
+
+    /* A retune forgets the call heard */
+    dmrStatus_setHold(5000);
+    callAt(a, DMR_CALL_START, 30000);
+    dmrStatus_reset(439100000);
+    dmr_getStatus(&st);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 30100, &r));
+    REQUIRE(st.holdMs == 5000);
 }
