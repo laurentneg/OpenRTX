@@ -630,15 +630,20 @@ void radio_freqCounterStop(void)
 
 /*
  * The PA keyed in bursts (DMR through a repeater, Settings "TS gate"):
- * its enable pin, a BK4819 GPIO, goes low between them. The APC duty
- * alone was measured too slow (5-7 ms ramps) and too weak (the other
- * slot 12-15 dB down only). A thread of its own sleeps from one edge to
- * the next, on the transmit stream's clock: when the codec handed each
- * half to the DSP (the delay from there to the air is in the caller's
- * first). The BK4819 bus is locked (hwconfig.c), and gateMtx keeps the
- * end of the gating and an edge apart: a stopped gate never switches
- * the PA on again behind radio_disableRtx().
+ * its enable pin, a BK4819 GPIO, goes low between them, and the BK4819's
+ * own PA output (REG_36) is cut. Measured on the air: the APC duty ramps
+ * in 5-7 ms, the pin rises in 3 ms but falls in about 10, and both left
+ * the other slot 12-15 dB down only. REG_36 acts at once, so it makes
+ * the edges: the pin goes up GATE_PIN_LEAD_US before the window and
+ * REG_36 at its start, both go down at its end. A thread of its own
+ * sleeps from one edge to the next, on the transmit stream's clock: when
+ * the codec handed each half to the DSP (the delay from there to the
+ * air is in the caller's first). The BK4819 bus is locked (hwconfig.c),
+ * and gateMtx keeps the end of the gating and an edge apart: a stopped
+ * gate never switches the PA on again behind radio_disableRtx(), and
+ * always gives REG_36 back.
  */
+#define GATE_PIN_LEAD_US 4000
 static K_MUTEX_DEFINE(gateMtx);
 static bool gateActive;
 static uint32_t gateFirst;   /* stream samples, see radio_txGate() */
@@ -646,7 +651,9 @@ static uint32_t gateLen;
 static uint32_t gatePeriod;
 static uint32_t gateRate;
 static uint8_t gatePin;      /* GPIO_VHF_TX_PA or GPIO_UHF_TX_PA */
-static bool gateOn = true;   /* the PA pin as the gate left it */
+static bool gatePinOn = true; /* the PA pin as the gate left it */
+static bool gateRfOn = true;  /* REG_36 as the gate left it */
+static uint16_t gateReg36;   /* REG_36 in TX, read when the gate starts */
 static K_SEM_DEFINE(gateSem, 0, 1);
 static K_THREAD_STACK_DEFINE(gateStack, 1024);
 static struct k_thread gateThread;
@@ -655,6 +662,25 @@ static bool gateStarted;
 static int64_t gateNowUs(void)
 {
     return (int64_t) k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
+static void gateSetRf(bool on)
+{
+    if (on != gateRfOn) {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_36, on ? gateReg36 : 0);
+        gateRfOn = on;
+    }
+}
+
+static void gateSetPin(bool on)
+{
+    if (on != gatePinOn) {
+        if (on)
+            gpioDev_set(&c62_bk4819_gpio, gatePin);
+        else
+            gpioDev_clear(&c62_bk4819_gpio, gatePin);
+        gatePinOn = on;
+    }
 }
 
 static void gateMain(void *a, void *b, void *c)
@@ -675,21 +701,32 @@ static void gateMain(void *a, void *b, void *c)
                                      - (int64_t) clkSamples) * 1000000 / rate;
             int64_t lenUs = (int64_t) gateLen * 1000000 / rate;
             int64_t perUs = (int64_t) gatePeriod * 1000000 / rate;
+            int64_t lead = GATE_PIN_LEAD_US;
             int64_t now = gateNowUs();
             int64_t rel = (now - start) % perUs;
 
+            if (lead > perUs - lenUs)
+                lead = perUs - lenUs;
             if (rel < 0)
                 rel += perUs;
-            bool in = rel < lenUs;
+            bool rf = rel < lenUs;
+            bool pin = rf || rel >= perUs - lead;
 
-            if (in != gateOn) {
-                if (in)
-                    gpioDev_set(&c62_bk4819_gpio, gatePin);
-                else
-                    gpioDev_clear(&c62_bk4819_gpio, gatePin);
-                gateOn = in;
-            }
-            wait = K_TIMEOUT_ABS_US(now + (in ? lenUs - rel : perUs - rel));
+            /* Down: the RF first; up: the pin first */
+            if (!rf)
+                gateSetRf(false);
+            gateSetPin(pin);
+            if (rf)
+                gateSetRf(true);
+
+            int64_t next;
+            if (rf)
+                next = lenUs - rel;
+            else if (rel < perUs - lead)
+                next = perUs - lead - rel;
+            else
+                next = perUs - rel;
+            wait = K_TIMEOUT_ABS_US(now + next);
         } else if (gateActive) {
             /* No half handed over yet: look again soon, the PA on */
             wait = K_MSEC(2);
@@ -703,10 +740,14 @@ static void gateMain(void *a, void *b, void *c)
 static void gateStop(void)
 {
     k_mutex_lock(&gateMtx, K_FOREVER);
-    if (gateActive && !gateOn && radioStatus == TX)
-        gpioDev_set(&c62_bk4819_gpio, gatePin);
+    if (gateActive) {
+        gateSetRf(true);
+        if (radioStatus == TX)
+            gateSetPin(true);
+    }
     gateActive = false;
-    gateOn = true;
+    gatePinOn = true;
+    gateRfOn = true;
     k_mutex_unlock(&gateMtx);
     if (gateStarted)
         k_sem_give(&gateSem);
@@ -732,8 +773,13 @@ extern "C" void radio_txGate(uint32_t first, uint32_t len, uint32_t period,
     gateLen = len;
     gatePeriod = period;
     gateRate = rate;
-    gatePin = (config->txFrequency < 174000000) ? GPIO_VHF_TX_PA
-                                                : GPIO_UHF_TX_PA;
+    if (!gateActive) {
+        gatePin = (config->txFrequency < 174000000) ? GPIO_VHF_TX_PA
+                                                    : GPIO_UHF_TX_PA;
+        gateReg36 = BK4819_readReg(&c62_bk4819, BK4819_REG_36);
+        gatePinOn = true;
+        gateRfOn = true;
+    }
     gateActive = true;
     k_mutex_unlock(&gateMtx);
     k_sem_give(&gateSem);
