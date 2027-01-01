@@ -320,25 +320,58 @@ TEST_CASE("DMR filter: the call heard keeps speaker and screen",
     REQUIRE(o->call.slot == 2);
     REQUIRE(o->call.dst == 91);
 
-    /* The call heard ends: kept a moment, then the other one is heard */
+    /* The call heard ends: kept, heard and answered, for the hold */
     callAt(a, DMR_CALL_END, 12000);
     REQUIRE_FALSE(voiceAt(2, 12500));
-    s = shownAt(12500);
+    REQUIRE_FALSE(voiceAt(2, 16900));
+    s = shownAt(16900);
     REQUIRE(s != NULL);
     REQUIRE(s->call.slot == 1);
-    REQUIRE(voiceAt(2, 13100));
-    s = shownAt(13100);
-    REQUIRE(s != NULL);
-    REQUIRE(s->call.slot == 2);
-
-    /* The PTT still answers TS1 TG 208 for the hold, not the other */
     dmrCall r;
     dmr_getStatus(&st);
     REQUIRE(dmr_replyTarget(&st, 16900, &r));
     REQUIRE(r.slot == 1);
     REQUIRE(r.dst == 208);
     REQUIRE(r.group);
-    REQUIRE_FALSE(dmr_replyTarget(&st, 17100, &r));
+
+    /* The hold over: the other timeslot is heard and answered */
+    REQUIRE(voiceAt(2, 17100));
+    s = shownAt(17100);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 2);
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 17200, &r));
+    REQUIRE(r.slot == 2);
+    REQUIRE(r.dst == 91);
+}
+
+TEST_CASE("DMR filter: Moni TG traffic is held, not answered",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrCall x = call(1, 1, true, true, 9999);
+    dmrStatus st;
+    dmrCall r;
+
+    REQUIRE(callAt(x, DMR_CALL_START, 1000));
+    REQUIRE(voiceAt(1, 1060));
+    callAt(x, DMR_CALL_END, 2000);
+    /* Heard and shown for the hold, the other timeslot after it */
+    REQUIRE_FALSE(voiceAt(2, 6900));
+    REQUIRE(shownAt(6900) != NULL);
+    REQUIRE(shownAt(6900)->call.dst == 9999);
+    dmr_getStatus(&st);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 6900, &r));
+    REQUIRE(voiceAt(2, 7100));
+
+    /* Hold off: 1 s */
+    channel(false, true);
+    REQUIRE(callAt(x, DMR_CALL_START, 10000));
+    REQUIRE(voiceAt(1, 10060));
+    callAt(x, DMR_CALL_END, 11000);
+    REQUIRE_FALSE(voiceAt(2, 11500));
+    REQUIRE(voiceAt(2, 12100));
 }
 
 TEST_CASE("DMR filter: Moni TG traffic is never answered",

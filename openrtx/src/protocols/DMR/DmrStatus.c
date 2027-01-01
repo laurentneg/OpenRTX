@@ -26,7 +26,15 @@ static int focusSlot(const struct dmrStatus *s, long long now)
     if (s->focus == 0)
         return -1;
     int i = s->focus - 1;
-    if (s->slot[i].active || now - s->focusLast < DMR_STATUS_FOCUS_MIN_MS)
+    /*
+     * The call heard keeps the speaker and the screen for the reply hold
+     * after it (1 s at least, the hold off), whatever the other timeslot
+     * does; an answer by the PTT restarts it
+     */
+    long long keep = (s->holdMs > DMR_STATUS_FOCUS_MIN_MS)
+                         ? (long long)s->holdMs
+                         : DMR_STATUS_FOCUS_MIN_MS;
+    if (s->slot[i].active || now - s->focusLast < keep)
         return i;
     return -1;
 }
@@ -97,6 +105,8 @@ void dmrStatus_touchFocus(long long now)
     pthread_mutex_lock(&statusMutex);
     if (status.replyCall.start != 0)
         status.replyLast = now;
+    if (status.focus != 0)
+        status.focusLast = now;
     pthread_mutex_unlock(&statusMutex);
 }
 
