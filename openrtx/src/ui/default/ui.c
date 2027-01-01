@@ -327,6 +327,9 @@ const char *info_items[] =
     "VHF",
     "UHF",
     "Hw Version",
+#ifdef PLATFORM_C62
+    "Charge Input",
+#endif
 #ifdef PLATFORM_TTWRPLUS
     "Radio",
     "Radio FW",

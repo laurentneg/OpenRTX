@@ -952,6 +952,11 @@ int _ui_getInfoValueName(char *buf, uint8_t max_len, uint16_t index)
         case 8: // LCD Type
             sniprintf(buf, max_len, "%d", hwinfo->hw_version);
             break;
+        #ifdef PLATFORM_C62
+        case 9: // Charge detection input: 400-1000 charging, above 1030 full
+            sniprintf(buf, max_len, "%dmV", c62_chargeInputMv());
+            break;
+        #endif
         #ifdef PLATFORM_TTWRPLUS
         case 9: // Radio model
             strncpy(buf, sa8x8_getModel(), max_len);

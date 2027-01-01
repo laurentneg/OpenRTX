@@ -125,6 +125,12 @@ void c62_setRxOffset(int32_t hz);
  * @return the fine RX tuning offset, Hz.
  */
 int32_t c62_getRxOffset(void);
+
+/**
+ * @return the last reading of the charge detection input, mV.
+ */
+int c62_chargeInputMv(void);
+
 extern const struct gpioDev c62_bk4819_gpio;
 extern const struct BK1080 c62_bk1080;
 

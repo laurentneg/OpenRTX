@@ -123,7 +123,8 @@ is open, the receiver stays on the side being edited.
 
 A lightning bolt left of the battery shows that the charger is connected:
 yellow during the charge, green once the battery is full. The green LED is on
-during the charge, radio on or off, and goes out when the battery is full.
+during the charge (radio on: only in the modes that leave it free) and goes
+out when the battery is full. 100% is shown only then while charging.
 
 After the call, a **last heard** line (decoder text and age) stays under
 the frequency for one hour (single VFO view). Long press **Enter** on it to
@@ -201,7 +202,7 @@ spectrum, dual watch *Recv* or in the menus.
 | Spectrum | Spectrum analyser (section 8) |
 | Scan | Start scan and scan settings (section 9) |
 | Apps | PC link and the apps installed on the radio (section 10) |
-| Info, About | Battery, RSSI, heap, band, hardware version |
+| Info, About | Battery, RSSI, heap, band, hardware version, charge detection input |
 
 **Settings > Radio**: Offset, Direction, Step, Dual Watch (OFF / Disp /
 Recv), DW Hold,

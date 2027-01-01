@@ -49,11 +49,14 @@ static int32_t adc_vref = 0;
 
 enum charge_state { CHARGE_NONE, CHARGE_BUSY, CHARGE_FULL };
 static enum charge_state charge_state = CHARGE_NONE;
+static int32_t charge_input_mv = 0;
 
 static void charge_update(int32_t mv)
 {
     static const char *const names[] = { "stopped", "started", "complete" };
     enum charge_state next = charge_state;
+
+    charge_input_mv = mv;
 
     /* Between two levels, keep the last state. */
     if (mv > CHARGE_FULL_MV)
@@ -350,6 +353,11 @@ bool platform_isCharging(void)
 bool platform_isCharged(void)
 {
     return charge_state == CHARGE_FULL;
+}
+
+int c62_chargeInputMv(void)
+{
+    return (int)charge_input_mv;
 }
 
 uint8_t platform_getMicLevel()

@@ -763,22 +763,23 @@ void rtx_task()
     }
 #endif
 
-    currMode->update(&rtxStatus, reconfigure);
-
     /*
-     * Charge indicator only while nothing else owns the LED.
-     * RX and TX set it themselves just above; leave that choice.
-     * It goes out once the battery is full or the charger is removed.
+     * The green LED shows the charge only while nothing else owns it. Take
+     * that back before each update: some modes stay in RX when idle and
+     * would leave it on for good.
      */
     static bool chargeLed = false;
-    bool charge = platform_isCharging() && !platform_isCharged();
+    if (chargeLed) {
+        platform_ledOff(GREEN);
+        chargeLed = false;
+    }
 
-    if (rtxStatus.opStatus == OFF && (charge || chargeLed)) {
-        if (charge)
-            platform_ledOn(GREEN);
-        else
-            platform_ledOff(GREEN);
-        chargeLed = charge;
+    currMode->update(&rtxStatus, reconfigure);
+
+    if (rtxStatus.opStatus == OFF && platform_isCharging()
+        && !platform_isCharged()) {
+        platform_ledOn(GREEN);
+        chargeLed = true;
     }
 }
 

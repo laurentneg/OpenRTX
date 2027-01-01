@@ -387,8 +387,11 @@ void state_task()
     /* Read after platform_getVbat(), which samples the charge input. */
     state.charging = platform_isCharging();
     state.charged = platform_isCharged();
+    /* The charger raises the voltage: 100% is for the end of the charge. */
     if (state.charged)
         state.charge = 100;
+    else if (state.charging && state.charge > 99)
+        state.charge = 99;
     state.rssi = rtx_getRssi();
 
 #ifdef CONFIG_RTC
