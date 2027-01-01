@@ -42,11 +42,8 @@ static int gpio_bk4819_mode(const struct gpioDev *dev, const uint8_t pin,
             return -ENOTSUP;
     }
 
-    uint16_t value = BK4819_readReg(bk4819, BK4819_REG_33);
-    value |= set_mask;
-    value &= ~clear_mask;
-
-    BK4819_writeReg(bk4819, BK4819_REG_33, value);
+    BK4819_modifyReg(bk4819, BK4819_REG_33, clear_mask,
+                     (uint16_t)(set_mask & ~clear_mask));
     return 0;
 }
 
@@ -55,13 +52,12 @@ static void gpio_bk4819_set(const struct gpioDev *dev, const uint8_t pin)
     assert(pin <= 6);
     const struct BK4819Priv *cfg = dev->priv;
     const struct BK4819 *bk4819 = cfg->bk4819;
-    uint16_t value = BK4819_readReg(bk4819, BK4819_REG_33);
+    const uint16_t bit = 0x0040U >> pin;
 
     if (cfg->gpio_active_low_mask & (1U << pin))
-        value &= ~(0x0040U >> pin);
+        BK4819_modifyReg(bk4819, BK4819_REG_33, bit, 0);
     else
-        value |= 0x0040U >> pin;
-    BK4819_writeReg(bk4819, BK4819_REG_33, value);
+        BK4819_modifyReg(bk4819, BK4819_REG_33, 0, bit);
 }
 
 static void gpio_bk4819_clear(const struct gpioDev *dev, const uint8_t pin)
@@ -69,13 +65,12 @@ static void gpio_bk4819_clear(const struct gpioDev *dev, const uint8_t pin)
     assert(pin <= 6);
     const struct BK4819Priv *cfg = dev->priv;
     const struct BK4819 *bk4819 = cfg->bk4819;
-    uint16_t value = BK4819_readReg(bk4819, BK4819_REG_33);
+    const uint16_t bit = 0x0040U >> pin;
 
     if (cfg->gpio_active_low_mask & (1U << pin))
-        value |= 0x0040U >> pin;
+        BK4819_modifyReg(bk4819, BK4819_REG_33, 0, bit);
     else
-        value &= ~(0x0040U >> pin);
-    BK4819_writeReg(bk4819, BK4819_REG_33, value);
+        BK4819_modifyReg(bk4819, BK4819_REG_33, bit, 0);
 }
 
 static bool gpio_bk4819_read(const struct gpioDev *dev, const uint8_t pin)

@@ -8,12 +8,12 @@
 #include "interfaces/delays.h"
 #include "core/utils.h"
 
-uint16_t BK4819_readReg(const struct BK4819 *dev, uint8_t reg)
+/* One register, chip select by hand: the caller holds the bus */
+static uint16_t readRaw(const struct BK4819 *dev, uint8_t reg)
 {
     const uint8_t cmd = reg | BK4819_REG_READ;
     uint8_t rx[2];
 
-    spi_acquire(dev->spi);
     gpioPin_clear(&dev->scn);
     delayUs(1);
 
@@ -22,17 +22,15 @@ uint16_t BK4819_readReg(const struct BK4819 *dev, uint8_t reg)
 
     delayUs(1);
     gpioPin_set(&dev->scn);
-    spi_release(dev->spi);
 
     return ((uint16_t)rx[0] << 8) | rx[1];
 }
 
-void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data)
+static void writeRaw(const struct BK4819 *dev, uint8_t reg, uint16_t data)
 {
     const uint8_t cmd = reg | BK4819_REG_WRITE;
     const uint8_t tx[2] = { (data >> 8) & 0xFF, data & 0xFF };
 
-    spi_acquire(dev->spi);
     gpioPin_clear(&dev->scn);
     delayUs(1);
 
@@ -41,7 +39,35 @@ void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data)
 
     delayUs(1);
     gpioPin_set(&dev->scn);
+}
+
+uint16_t BK4819_readReg(const struct BK4819 *dev, uint8_t reg)
+{
+    uint16_t value;
+
+    spi_acquire(dev->spi);
+    value = readRaw(dev, reg);
     spi_release(dev->spi);
+    return value;
+}
+
+void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data)
+{
+    spi_acquire(dev->spi);
+    writeRaw(dev, reg, data);
+    spi_release(dev->spi);
+}
+
+uint16_t BK4819_modifyReg(const struct BK4819 *dev, bk4819_reg_t reg,
+                          uint16_t clear, uint16_t set)
+{
+    uint16_t value;
+
+    spi_acquire(dev->spi);
+    value = (uint16_t)((readRaw(dev, reg) & ~clear) | set);
+    writeRaw(dev, reg, value);
+    spi_release(dev->spi);
+    return value;
 }
 
 /*

@@ -630,22 +630,25 @@ void radio_freqCounterStop(void)
 
 /*
  * The PA keyed in bursts (DMR through a repeater, Settings "TS gate"):
- * the APC duty goes to 0 between them. Not the PA enable GPIO: it is a
- * BK4819 pin, and the BK4819 is the rtx thread's (no lock, chip select
- * by hand). A thread of its own sleeps from one edge to the next, on
- * the transmit stream's clock: when the codec handed each half to the
- * DSP (the delay from there to the air is in the caller's first). How
- * fast the APC filter lets the power fall is not measured yet.
+ * its enable pin, a BK4819 GPIO, goes low between them. The APC duty
+ * alone was measured too slow (5-7 ms ramps) and too weak (the other
+ * slot 12-15 dB down only). A thread of its own sleeps from one edge to
+ * the next, on the transmit stream's clock: when the codec handed each
+ * half to the DSP (the delay from there to the air is in the caller's
+ * first). The BK4819 bus is locked (hwconfig.c), and gateMtx keeps the
+ * end of the gating and an edge apart: a stopped gate never switches
+ * the PA on again behind radio_disableRtx().
  */
-static struct k_spinlock gateLock;
+static K_MUTEX_DEFINE(gateMtx);
 static bool gateActive;
 static uint32_t gateFirst;   /* stream samples, see radio_txGate() */
 static uint32_t gateLen;
 static uint32_t gatePeriod;
 static uint32_t gateRate;
-static uint8_t gateDuty;     /* the APC duty of the channel's power */
+static uint8_t gatePin;      /* GPIO_VHF_TX_PA or GPIO_UHF_TX_PA */
+static bool gateOn = true;   /* the PA pin as the gate left it */
 static K_SEM_DEFINE(gateSem, 0, 1);
-static K_THREAD_STACK_DEFINE(gateStack, 768);
+static K_THREAD_STACK_DEFINE(gateStack, 1024);
 static struct k_thread gateThread;
 static bool gateStarted;
 
@@ -656,69 +659,55 @@ static int64_t gateNowUs(void)
 
 static void gateMain(void *a, void *b, void *c)
 {
-    bool on = true;
-
     (void) a;
     (void) b;
     (void) c;
     for (;;) {
-        k_spinlock_key_t key = k_spin_lock(&gateLock);
-        bool active = gateActive;
-        uint32_t first = gateFirst;
-        uint32_t len = gateLen;
-        uint32_t period = gatePeriod;
-        uint32_t rate = gateRate;
-        uint8_t duty = gateDuty;
+        k_timeout_t wait = K_FOREVER;
         uint32_t clkSamples;
         int64_t clkUs;
 
-        k_spin_unlock(&gateLock, key);
-        if (!active || period == 0 || rate == 0) {
-            if (!on) {
-                set_tx_power(duty);
-                on = true;
+        k_mutex_lock(&gateMtx, K_FOREVER);
+        if (gateActive && csk6codec_rtxClock(&clkSamples, &clkUs)) {
+            /* A window start: stream sample first, on the codec's clock */
+            int64_t rate = gateRate;
+            int64_t start = clkUs + ((int64_t) gateFirst
+                                     - (int64_t) clkSamples) * 1000000 / rate;
+            int64_t lenUs = (int64_t) gateLen * 1000000 / rate;
+            int64_t perUs = (int64_t) gatePeriod * 1000000 / rate;
+            int64_t now = gateNowUs();
+            int64_t rel = (now - start) % perUs;
+
+            if (rel < 0)
+                rel += perUs;
+            bool in = rel < lenUs;
+
+            if (in != gateOn) {
+                if (in)
+                    gpioDev_set(&c62_bk4819_gpio, gatePin);
+                else
+                    gpioDev_clear(&c62_bk4819_gpio, gatePin);
+                gateOn = in;
             }
-            k_sem_take(&gateSem, K_FOREVER);
-            continue;
+            wait = K_TIMEOUT_ABS_US(now + (in ? lenUs - rel : perUs - rel));
+        } else if (gateActive) {
+            /* No half handed over yet: look again soon, the PA on */
+            wait = K_MSEC(2);
         }
-        if (!csk6codec_rtxClock(&clkSamples, &clkUs)) {
-            /* No half handed over yet: on, look again soon */
-            if (!on) {
-                set_tx_power(duty);
-                on = true;
-            }
-            k_sem_take(&gateSem, K_MSEC(2));
-            continue;
-        }
-
-        /* A window start: stream sample first, on the codec's clock */
-        int64_t start = clkUs + ((int64_t) first - (int64_t) clkSamples)
-                                    * 1000000 / (int64_t) rate;
-        int64_t lenUs = (int64_t) len * 1000000 / rate;
-        int64_t perUs = (int64_t) period * 1000000 / rate;
-        int64_t now = gateNowUs();
-        int64_t rel = (now - start) % perUs;
-
-        if (rel < 0)
-            rel += perUs;
-        bool in = rel < lenUs;
-        int64_t next = now + (in ? lenUs - rel : perUs - rel);
-
-        if (in != on) {
-            set_tx_power(in ? duty : 0);
-            on = in;
-        }
+        k_mutex_unlock(&gateMtx);
         /* Woken early by a new timing or the end */
-        k_sem_take(&gateSem, K_TIMEOUT_ABS_US(next));
+        k_sem_take(&gateSem, wait);
     }
 }
 
 static void gateStop(void)
 {
-    k_spinlock_key_t key = k_spin_lock(&gateLock);
-
+    k_mutex_lock(&gateMtx, K_FOREVER);
+    if (gateActive && !gateOn && radioStatus == TX)
+        gpioDev_set(&c62_bk4819_gpio, gatePin);
     gateActive = false;
-    k_spin_unlock(&gateLock, key);
+    gateOn = true;
+    k_mutex_unlock(&gateMtx);
     if (gateStarted)
         k_sem_give(&gateSem);
 }
@@ -738,14 +727,15 @@ extern "C" void radio_txGate(uint32_t first, uint32_t len, uint32_t period,
         gateStarted = true;
     }
 
-    k_spinlock_key_t key = k_spin_lock(&gateLock);
-
+    k_mutex_lock(&gateMtx, K_FOREVER);
     gateFirst = first;
     gateLen = len;
     gatePeriod = period;
     gateRate = rate;
+    gatePin = (config->txFrequency < 174000000) ? GPIO_VHF_TX_PA
+                                                : GPIO_UHF_TX_PA;
     gateActive = true;
-    k_spin_unlock(&gateLock, key);
+    k_mutex_unlock(&gateMtx);
     k_sem_give(&gateSem);
 }
 
@@ -852,8 +842,7 @@ void radio_enableTx()
     gpioDev_set(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
     // depending on power level set PWM duty cycle for APC voltage control
-    gateDuty = c62_apcDuty(config->txPower);
-    set_tx_power(gateDuty);
+    set_tx_power(c62_apcDuty(config->txPower));
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;

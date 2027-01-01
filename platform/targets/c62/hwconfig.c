@@ -25,7 +25,14 @@ static const struct spiZephyrCfg c62_bk4819_spiCfg = {
     .flags = SPI_HALF_DUPLEX
 };
 
-SPI_ZEPHYR_DEVICE_DEFINE(c62_bk4819_spi, c62_bk4819_spiCfg, NULL)
+/*
+ * The BK4819 is driven from the rtx thread and, while a DMR call keys
+ * the PA in bursts, from the TX gate thread (radio_C62.cpp): one
+ * register at a time, chip select by hand, so the bus is locked.
+ */
+static pthread_mutex_t c62_bk4819_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+SPI_ZEPHYR_DEVICE_DEFINE(c62_bk4819_spi, c62_bk4819_spiCfg, &c62_bk4819_mutex)
 
 const struct BK4819 c62_bk4819 = { .spi = &c62_bk4819_spi,
                                    .scn = { &GpioA, 8 } };

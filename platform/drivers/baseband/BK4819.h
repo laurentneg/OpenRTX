@@ -236,6 +236,20 @@ uint16_t BK4819_readReg(const struct BK4819 *dev, uint8_t reg);
 void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data);
 
 /**
+ * Read, change and write back one register, with the bus held all along:
+ * another thread cannot write it in between (the GPIO register REG_33 is
+ * shared by every pin).
+ *
+ * @param dev: the BK4819.
+ * @param reg: the register.
+ * @param clear: bits to clear.
+ * @param set: bits to set, after the clear.
+ * @return the value written.
+ */
+uint16_t BK4819_modifyReg(const struct BK4819 *dev, bk4819_reg_t reg,
+                          uint16_t clear, uint16_t set);
+
+/**
  * @brief Get interrupt
  *
  * @param dev: pointer to device data.
