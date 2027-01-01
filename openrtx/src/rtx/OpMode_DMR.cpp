@@ -194,6 +194,19 @@ static freq_t dlFreq;
 static bool wakeTx;          /* the wake-up CSBKs are going out */
 static bool listening;
 static long long listenFrom;
+/*
+ * A PTT answers the call heard (DmrStatus reply hold): its timeslot,
+ * colour code and talkgroup or caller replace the channel's for the
+ * transmission, taken when the PTT goes down. The channel's are kept to
+ * give back, as a new configuration from the UI brings them again.
+ */
+static bool replyLatched;      /* the PTT has been looked at */
+static bool replyOn;           /* and it answers a call */
+static uint8_t replyFlags;
+static uint32_t replyTg;
+static uint8_t chanFlags;      /* the channel's, given back */
+static uint32_t chanTg;
+static bool pttBlocked;        /* no repeater: until the PTT is released */
 #define DL_FRESH_MS 1500     /* a downlink heard this recently is up */
 #define DL_LISTEN_MS 1200    /* longest wait for it after the wake-up */
 
@@ -490,6 +503,7 @@ void OpMode_DMR::applyFilter(const rtxStatus_t *rtx)
     if (!(rtx->dmr_moni & 1u))
         cc = (uint8_t)(((f & 0x80u) ? (f & 15u) : 1u) + 1u);
     dmrStatus_setFilter(slots, cc);
+    dmrStatus_setHold(dmr_hold_ms(state.settings.dmrHold));
     dmrStatus_setTalkgroups((rtx->dmr_moni & 2u) != 0, rtx->dmr_tg,
                             rtx->dmr_ntg, rtx->dv.dpmr_own);
 }
@@ -907,8 +921,60 @@ bool OpMode_DMR::rxSquelchOpen()
     return rxOpen;
 }
 
+/**
+ * The call a PTT answers, taken as the PTT goes down, and the channel's
+ * values kept (rtx from the UI's configuration).
+ */
+static void replyLatch(rtxStatus_t *rtx)
+{
+    struct dmrStatus s;
+    struct dmrCall c;
+    long long now = getTick();
+
+    replyLatched = true;
+    replyOn = false;
+    dmr_getStatus(&s);
+    if (s.tunedHz != rtx->rxFrequency || !dmr_replyTarget(&s, now, &c))
+        return;
+
+    uint8_t f = rtx->dv.nxdn_96;
+    uint32_t tg = rtx->dv.dpmr_called;
+
+    /* The colour code heard (the channel's, unless Moni CC) */
+    f = (uint8_t)(0x80u | (f & 0x70u) | (c.colourCode & 15u));
+    if (c.slot == 1)
+        f |= 0x20u;
+    else if (c.slot == 2)
+        f &= (uint8_t)~0x20u;
+    if (c.ids) {
+        if (c.group) {
+            tg = c.dst;
+            f &= (uint8_t)~0x10u;
+        } else {
+            /* A private call is answered to its caller */
+            tg = c.src;
+            f |= 0x10u;
+        }
+    }
+    replyFlags = f;
+    replyTg = tg;
+    replyOn = true;
+    RLOG("dmr tx: answers TS%u %s %lu, CC%u", (unsigned)c.slot,
+         (f & 0x10u) ? "ID" : "TG", (unsigned long)tg, (unsigned)(f & 15u));
+}
+
 void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 {
+    /* The answer over the channel's values while the PTT keys it */
+    if (newCfg || !replyOn) {
+        chanFlags = rtx->dv.nxdn_96;
+        chanTg = rtx->dv.dpmr_called;
+    }
+    if (replyOn) {
+        rtx->dv.nxdn_96 = replyFlags;
+        rtx->dv.dpmr_called = replyTg;
+    }
+
     /*
      * Transmit via OpenRTX dv_link (channel TG/CC/TS, mbevocoder). Super62
      * CONFIG_DMR_TX remains available for builds that enable it instead.
@@ -933,9 +999,27 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         }
         return;
     }
-    if (!platform_getPttStatus())
+    if (!platform_getPttStatus()) {
         listening = false;
-    if (platform_getPttStatus() && rtx->pttDisable == 0 &&
+        pttBlocked = false;
+        if (replyLatched) {
+            /* Answered: the call's hold starts again; the channel back */
+            if (replyOn) {
+                dmrStatus_touchFocus(getTick());
+                rtx->dv.nxdn_96 = chanFlags;
+                rtx->dv.dpmr_called = chanTg;
+            }
+            replyLatched = false;
+            replyOn = false;
+        }
+    } else if (!replyLatched && !dvTx) {
+        replyLatch(rtx);
+        if (replyOn) {
+            rtx->dv.nxdn_96 = replyFlags;
+            rtx->dv.dpmr_called = replyTg;
+        }
+    }
+    if (platform_getPttStatus() && rtx->pttDisable == 0 && !pttBlocked &&
         (rtx->opStatus == RX || rtx->opStatus == OFF) &&
         freq_mode_tx_allowed(OPMODE_DMR) &&
         freq_tx_permitted(rtx->txFrequency, false)) {
@@ -948,6 +1032,15 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             /* Wait for the downlink woken, a while at most */
             fresh = fresh && dlTick > listenFrom;
             go = fresh || now - listenFrom > DL_LISTEN_MS;
+            if (go && !fresh) {
+                /* Nothing answered: no call, a tone and a notice */
+                RLOG("dmr tx: the repeater does not answer");
+                dmrStatus_noRepeater(now);
+                dmrSpeech_noAnswer();
+                listening = false;
+                pttBlocked = true;
+                go = false;
+            }
         }
         if (go && rpt && !fresh && !listening) {
             RLOG("dmr tx: no downlink, waking the repeater");

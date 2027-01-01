@@ -177,8 +177,33 @@ typedef struct
      * Appended: older saves read 0, no action.
      */
     uint8_t  key_actions[6];
+    /*
+     * DMR through a repeater (Settings > Digital > DMR): Reply hold, how
+     * long the call heard is kept after it, played, shown and answered by
+     * a PTT whatever the other timeslot does (dmr_hold_ms()); Other TS,
+     * the other timeslot's call shown smaller (dmrOtherTsOff: not).
+     * Appended: older saves read 0, 5 s and shown.
+     */
+    uint8_t  dmrHold       : 6,
+             dmrOtherTsOff : 1,
+             _dmrReserved  : 1;
 }
 __attribute__((packed)) settings_t;
+
+/* Reply hold, settings.dmrHold: 0 the default, 1 to 30 s, else off */
+#define DMR_HOLD_DEFAULT_S 5
+#define DMR_HOLD_MAX_S     30
+#define DMR_HOLD_OFF       63
+
+/* The reply hold in ms, 0 for off */
+static inline uint32_t dmr_hold_ms(uint8_t v)
+{
+    if (v == 0)
+        return DMR_HOLD_DEFAULT_S * 1000u;
+    if (v > DMR_HOLD_MAX_S)
+        return 0;
+    return (uint32_t) v * 1000u;
+}
 
 /*
  * Spectrum analyser columns. Always odd, so the centre lands on a column.
@@ -257,6 +282,9 @@ static const settings_t default_settings =
     0,                            // Mic gain digital 0 dB, likewise
     0,                            // Spectrum squelch, sanitised at boot
     { 0 },                        // No long-press shortcuts
+    0,                            // DMR reply hold 5 s
+    0,                            // DMR other timeslot shown
+    0,                            // not used
 };
 
 /* TX frequency correction limits, in 10 Hz steps: +-1250 Hz. */
