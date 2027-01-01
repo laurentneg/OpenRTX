@@ -2873,6 +2873,7 @@ static bool _ui_callCard(callCard_t *c)
             const char *sp = strchr(src, ' ');
             unsigned ts = ((flags & 0xA0u) == 0xA0u) ? 1u : 2u;
             unsigned cc = (flags & 0x80u) ? (unsigned)(flags & 15u) : 1u;
+            char other[20] = "";
 
 #ifdef CONFIG_DVAUTO
             if (ch->mode == OPMODE_AUTO)
@@ -2896,6 +2897,24 @@ static bool _ui_callCard(callCard_t *c)
                     cc = sc->call.colourCode;
                 } else if (ds.ccKnown) {
                     cc = ds.colourCode;
+                }
+                /*
+                 * The other timeslot busy while this one is heard: shown
+                 * smaller, as a chip (Settings > Digital > DMR > Other TS)
+                 */
+                const struct dmrStatusCall *oc =
+                    last_state.settings.dmrOtherTsOff
+                        ? NULL
+                        : dmr_otherCall(&ds, getTick());
+                if (oc != NULL) {
+                    if (oc->call.ids)
+                        sniprintf(other, sizeof(other), "TS%u %s%lu",
+                                  (unsigned)oc->call.slot,
+                                  oc->call.group ? "TG" : "ID",
+                                  (unsigned long)oc->call.dst);
+                    else
+                        sniprintf(other, sizeof(other), "TS%u busy",
+                                  (unsigned)oc->call.slot);
                 }
             }
 #endif
@@ -2950,6 +2969,8 @@ static bool _ui_callCard(callCard_t *c)
             }
             if (_ui_allDigits(dst))
                 _ui_addChip(c, "Private");
+            if (other[0] != '\0')
+                _ui_addChip(c, "%s", other);
             break;
         }
 

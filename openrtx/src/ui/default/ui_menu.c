@@ -2401,7 +2401,7 @@ static int _ui_getDmrEntryName(char *buf, uint8_t max_len, uint16_t index)
     {
         "Moni CC", "Moni TG", "Moni TS", "Colour code", "Timeslot",
         "Talkgroup", "RX list", "Contacts", "RX lists", "Rpt timing",
-        "TS gate"
+        "TS gate", "Reply hold", "Other TS"
     };
 
     if (index >= DMR_S_NUM)
@@ -2447,6 +2447,22 @@ static int _ui_getDmrValueName(char *buf, uint8_t max_len, uint16_t index)
                 sniprintf(buf, max_len, "%s", currentLanguage->off);
             break;
         }
+        case DMR_S_HOLD:
+        {
+            /* The call heard kept after it, and answered by a PTT */
+            uint32_t ms = dmr_hold_ms(last_state.settings.dmrHold);
+
+            if (ms == 0)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                sniprintf(buf, max_len, "%lu s", (unsigned long)(ms / 1000));
+            break;
+        }
+        case DMR_S_OTHER_TS:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.dmrOtherTsOff ? currentLanguage->off
+                                                        : currentLanguage->on);
+            break;
         case DMR_S_MONI_TS:
             /* Off: the channel's timeslot only; on: both */
             sniprintf(buf, max_len, "%s",

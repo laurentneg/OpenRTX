@@ -103,6 +103,9 @@
 #endif
 #include "protocols/YSF/ysf.h"
 #include "core/messages.h"
+#if defined(CONFIG_DMR_RX)
+#include "protocols/DMR/DmrStatus.h"
+#endif
 
 /* UI main screen functions, their implementation is in "ui_main.c" */
 extern void _ui_drawMainBackground();
@@ -10071,6 +10074,31 @@ static void _ui_updateFSMEvent(bool *sync_rtx)
                             nvm_writeDmrConfig(&state.dmr);
                             break;
                         }
+                        case DMR_S_HOLD:
+                        {
+                            /* 2, 3, 5, 8, 10, 15, 20, 30 s, Off, 2 s... */
+                            static const uint8_t steps[] = { 2,  3,  5,  8,
+                                                             10, 15, 20, 30 };
+                            uint32_t s =
+                                dmr_hold_ms(state.settings.dmrHold) / 1000u;
+                            uint8_t v = DMR_HOLD_OFF;
+
+                            if (s == 0)
+                                v = steps[0];
+                            for (size_t i = 0; s != 0 && i < sizeof(steps);
+                                 i++)
+                                if (steps[i] > s) {
+                                    v = steps[i];
+                                    break;
+                                }
+                            state.settings.dmrHold = v;
+                            *sync_rtx = true;
+                            break;
+                        }
+                        case DMR_S_OTHER_TS:
+                            state.settings.dmrOtherTsOff =
+                                !state.settings.dmrOtherTsOff;
+                            break;
                     }
                 }
                 else if (msg.keys & KEY_ESC)
@@ -11419,6 +11447,20 @@ bool ui_updateGUI()
     if (getTick() < num_bubble_end)
         _ui_drawBubble(num_bubble);
 
+#if defined(CONFIG_DMR_RX)
+    /* A PTT that woke no repeater (DMR): told, as the tone does */
+    bool no_rpt = false;
+    {
+        struct dmrStatus ds;
+
+        dmr_getStatus(&ds);
+        if (ds.noRepeater != 0 && getTick() - ds.noRepeater < 2500) {
+            _ui_drawBubble("No repeater");
+            no_rpt = true;
+        }
+    }
+#endif
+
     if (ui_state.tx_prohibit_until != 0 &&
         getTick() < ui_state.tx_prohibit_until)
     {
@@ -11440,6 +11482,10 @@ bool ui_updateGUI()
         redraw_needed = true;
     if (ui_state.tx_prohibit_until != 0)
         redraw_needed = true;
+#if defined(CONFIG_DMR_RX)
+    if (no_rpt)
+        redraw_needed = true;
+#endif
     return true;
 }
 
