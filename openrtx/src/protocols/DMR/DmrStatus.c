@@ -20,20 +20,13 @@ void dmr_getStatus(struct dmrStatus *out)
     pthread_mutex_unlock(&statusMutex);
 }
 
-/** How long the call heard is kept after it, ms */
-static uint32_t focusHold(uint32_t holdMs)
-{
-    return (holdMs > DMR_STATUS_FOCUS_MIN_MS) ? holdMs
-                                              : DMR_STATUS_FOCUS_MIN_MS;
-}
-
 /** The call heard, if it is still: its slot index, else -1 */
 static int focusSlot(const struct dmrStatus *s, long long now)
 {
     if (s->focus == 0)
         return -1;
     int i = s->focus - 1;
-    if (s->slot[i].active || now - s->focusLast < (long long)focusHold(s->holdMs))
+    if (s->slot[i].active || now - s->focusLast < DMR_STATUS_FOCUS_MIN_MS)
         return i;
     return -1;
 }
@@ -43,17 +36,12 @@ const struct dmrStatusCall *dmr_shownCall(const struct dmrStatus *s,
 {
     const struct dmrStatusCall *best = NULL;
 
-    /* The call heard, and after it for the hold (or the hang) */
-    if (s->focus != 0) {
-        int i = s->focus - 1;
-        uint32_t keep = focusHold(s->holdMs);
-
-        if (keep < DMR_STATUS_HANG_MS)
-            keep = DMR_STATUS_HANG_MS;
-        if (s->slot[i].active)
-            return &s->slot[i];
-        if (s->focusCall.start != 0 && !s->recentStopped
-            && now - s->focusLast < (long long)keep)
+    /* The call heard, and a moment after it */
+    int f = focusSlot(s, now);
+    if (f >= 0) {
+        if (s->slot[f].active)
+            return &s->slot[f];
+        if (s->focusCall.start != 0 && !s->recentStopped)
             return &s->focusCall;
     }
 
@@ -89,19 +77,12 @@ const struct dmrStatusCall *dmr_otherCall(const struct dmrStatus *s,
 bool dmr_replyTarget(const struct dmrStatus *s, long long now,
                      struct dmrCall *out)
 {
-    if (s->holdMs == 0 || s->focus == 0)
+    if (s->holdMs == 0 || s->replyCall.start == 0 || s->recentStopped)
         return false;
-    int i = s->focus - 1;
-    if (s->slot[i].active) {
-        *out = s->slot[i].call;
-        return true;
-    }
-    if (s->focusCall.start != 0 && !s->recentStopped
-        && now - s->focusLast < (long long)s->holdMs) {
-        *out = s->focusCall.call;
-        return true;
-    }
-    return false;
+    if (now - s->replyLast >= (long long)s->holdMs)
+        return false;
+    *out = s->replyCall.call;
+    return true;
 }
 
 void dmrStatus_setHold(uint32_t ms)
@@ -114,8 +95,8 @@ void dmrStatus_setHold(uint32_t ms)
 void dmrStatus_touchFocus(long long now)
 {
     pthread_mutex_lock(&statusMutex);
-    if (status.focus != 0)
-        status.focusLast = now;
+    if (status.replyCall.start != 0)
+        status.replyLast = now;
     pthread_mutex_unlock(&statusMutex);
 }
 
@@ -135,6 +116,27 @@ void dmrStatus_noRepeater(long long now)
     pthread_mutex_unlock(&statusMutex);
 }
 
+bool dmrStatus_getAnswer(uint8_t *flags, uint32_t *tg, uint32_t *hz)
+{
+    pthread_mutex_lock(&statusMutex);
+    bool on = status.answerOn;
+    *flags = status.answerFlags;
+    *tg = status.answerTg;
+    *hz = status.tunedHz;
+    pthread_mutex_unlock(&statusMutex);
+    return on;
+}
+
+long long dmrStatus_noRepeaterTick(void)
+{
+    pthread_mutex_lock(&statusMutex);
+    long long t = status.noRepeater;
+    pthread_mutex_unlock(&statusMutex);
+    return t;
+}
+
+static bool listed(const struct dmrCall *c);
+
 /**
  * Follow the call heard (statusMutex held): a timeslot let through becomes
  * it when there is none, or the last one's hold is over.
@@ -153,6 +155,20 @@ static void focusOn(uint8_t si, long long now)
         status.focusLast = now;
         if (status.slot[si].active || status.slot[si].start != 0)
             status.focusCall = status.slot[si];
+    }
+
+    /*
+     * The call a PTT answers: one of the channel's, heard; the last one
+     * keeps its place for the hold, unless it is the same timeslot
+     */
+    const struct dmrStatusCall *h = &status.slot[si];
+    if (h->start == 0 || !listed(&h->call))
+        return;
+    bool held = status.replyCall.start != 0
+                && now - status.replyLast < (long long)status.holdMs;
+    if (!held || status.replyCall.call.slot == h->call.slot) {
+        status.replyCall = *h;
+        status.replyLast = now;
     }
 }
 
@@ -202,7 +218,7 @@ void dmrStatus_setTalkgroups(bool any, const uint32_t *tgs, uint8_t n,
         n = sizeof(tgList) / sizeof(tgList[0]);
     pthread_mutex_lock(&statusMutex);
     tgAny = any || tgs == NULL;
-    tgCount = tgAny ? 0 : n;
+    tgCount = (tgs == NULL) ? 0 : n;
     if (tgCount != 0)
         memcpy(tgList, tgs, tgCount * sizeof(tgList[0]));
     ownId = own & 0xFFFFFFu;
@@ -228,6 +244,19 @@ bool dmrStatus_wanted(const struct dmrCall *c)
     if (tgAny)
         return true;
     /* Until the link control names it, a call is not known to be ours */
+    if (!c->ids)
+        return false;
+    if (!c->group)
+        return ownId != 0 && c->dst == ownId;
+    for (uint8_t i = 0; i < tgCount; i++)
+        if (tgList[i] == c->dst)
+            return true;
+    return false;
+}
+
+/** One of the channel's calls: its talkgroup or RX list, or to this radio */
+static bool listed(const struct dmrCall *c)
+{
     if (!c->ids)
         return false;
     if (!c->group)
@@ -319,6 +348,7 @@ bool dmrStatus_stopCall(long long now)
     }
     /* Stopped: neither heard nor answered any more */
     status.focus = 0;
+    memset(&status.replyCall, 0, sizeof(status.replyCall));
     if (best >= 0) {
         struct dmrStatusCall *s = &status.slot[best];
         stopped[best] = true;

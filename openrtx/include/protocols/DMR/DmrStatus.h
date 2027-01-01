@@ -66,14 +66,21 @@ struct dmrStatus {
     uint32_t tunedHz;
     /*
      * The call heard: its timeslot (index + 1, 0 none) is played and
-     * shown while it lasts and holdMs after it (DMR_STATUS_FOCUS_MIN_MS
-     * at least), whatever the other timeslot does; a PTT in that time
-     * answers it (holdMs not 0).
+     * shown while it lasts and DMR_STATUS_FOCUS_MIN_MS after it, whatever
+     * the other timeslot does.
      */
     uint8_t focus;
     long long focusLast;              /**< Tick it was last heard */
     struct dmrStatusCall focusCall;   /**< As it was last heard */
+    /*
+     * The call a PTT answers: the last one heard of the channel's own
+     * (its talkgroup, its RX list, or a private call to this radio, not
+     * one taken in by Moni TG alone), for holdMs after it; another
+     * timeslot's call does not take its place before that.
+     */
     uint32_t holdMs;                  /**< Reply hold, 0 off */
+    struct dmrStatusCall replyCall;   /**< start 0: none */
+    long long replyLast;
     long long noRepeater; /**< Tick a PTT found no repeater, 0 never */
     /*
      * A PTT answering the call heard: the DMR flags (channel_t nxdn_96)
@@ -154,6 +161,22 @@ void dmrStatus_setAnswer(bool on, uint8_t flags, uint32_t tg);
  * @param now: current tick, ms.
  */
 void dmrStatus_noRepeater(long long now);
+
+/**
+ * What a PTT answering a call transmits with, for the screen (without
+ * copying the whole status on the UI's stack).
+ *
+ * @param flags: DMR flags, as channel_t nxdn_96.
+ * @param tg: talkgroup, or the caller of a private call.
+ * @param hz: the frequency received.
+ * @return false if no PTT is answering a call.
+ */
+bool dmrStatus_getAnswer(uint8_t *flags, uint32_t *tg, uint32_t *hz);
+
+/**
+ * @return the tick a PTT last found no repeater, 0 never.
+ */
+long long dmrStatus_noRepeaterTick(void);
 
 /**
  * Clear the status (new frequency, mode change).

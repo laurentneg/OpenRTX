@@ -940,8 +940,11 @@ static void replyLatch(rtxStatus_t *rtx)
     uint8_t f = rtx->dv.nxdn_96;
     uint32_t tg = rtx->dv.dpmr_called;
 
-    /* The colour code heard (the channel's, unless Moni CC) */
-    f = (uint8_t)(0x80u | (f & 0x70u) | (c.colourCode & 15u));
+    /* The colour code heard with Moni CC, else the channel's */
+    if (rtx->dmr_moni & 1u)
+        f = (uint8_t)(0x80u | (f & 0x70u) | (c.colourCode & 15u));
+    else if (!(f & 0x80u))
+        f = (uint8_t)(0x80u | (f & 0x70u) | 1u);
     if (c.slot == 1)
         f |= 0x20u;
     else if (c.slot == 2)

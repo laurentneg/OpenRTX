@@ -281,8 +281,9 @@ TEST_CASE("DMR filter: a stopped call stays hidden, a retune forgets",
 
 /*
  * The call heard through a repeater, both timeslots monitored: it keeps
- * the speaker and the screen while it lasts and for the reply hold after
- * it, and a PTT in that time answers it.
+ * the speaker and the screen while it lasts and a moment after it. A PTT
+ * for the reply hold after it answers the last call of the channel's own
+ * (its talkgroups, or to this radio), never one heard by Moni TG alone.
  */
 static const dmrStatusCall *shownAt(long long t)
 {
@@ -319,27 +320,58 @@ TEST_CASE("DMR filter: the call heard keeps speaker and screen",
     REQUIRE(o->call.slot == 2);
     REQUIRE(o->call.dst == 91);
 
-    /* The call heard ends: still shown, and answered, during the hold */
+    /* The call heard ends: kept a moment, then the other one is heard */
     callAt(a, DMR_CALL_END, 12000);
-    REQUIRE_FALSE(voiceAt(2, 13000));
-    s = shownAt(13000);
+    REQUIRE_FALSE(voiceAt(2, 12500));
+    s = shownAt(12500);
     REQUIRE(s != NULL);
     REQUIRE(s->call.slot == 1);
+    REQUIRE(voiceAt(2, 13100));
+    s = shownAt(13100);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 2);
+
+    /* The PTT still answers TS1 TG 208 for the hold, not the other */
     dmrCall r;
     dmr_getStatus(&st);
     REQUIRE(dmr_replyTarget(&st, 16900, &r));
     REQUIRE(r.slot == 1);
     REQUIRE(r.dst == 208);
     REQUIRE(r.group);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 17100, &r));
+}
 
-    /* The hold over: the other timeslot is heard and answered */
-    REQUIRE(voiceAt(2, 17100));
-    s = shownAt(17100);
-    REQUIRE(s != NULL);
-    REQUIRE(s->call.slot == 2);
+TEST_CASE("DMR filter: Moni TG traffic is never answered",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrCall x = call(1, 1, true, true, 9999);
+    dmrStatus st;
+    dmrCall r;
+
+    /* Heard through Moni TG: played, not answered */
+    REQUIRE(callAt(x, DMR_CALL_START, 1000));
+    REQUIRE(voiceAt(1, 1060));
     dmr_getStatus(&st);
-    REQUIRE(dmr_replyTarget(&st, 17100, &r));
+    REQUIRE_FALSE(dmr_replyTarget(&st, 1100, &r));
+    callAt(x, DMR_CALL_END, 2000);
+    dmr_getStatus(&st);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 2100, &r));
+
+    /* A call of the RX list on the same timeslot takes its place */
+    dmrCall y = call(2, 1, true, true, 91);
+    REQUIRE(callAt(y, DMR_CALL_START, 5000));
+    callAt(y, DMR_CALL_END, 6000);
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 6100, &r));
     REQUIRE(r.slot == 2);
+    REQUIRE(r.dst == 91);
+    /* Moni TG traffic on the other timeslot does not move it */
+    REQUIRE(callAt(x, DMR_CALL_START, 8000));
+    callAt(x, DMR_CALL_END, 9000);
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 9100, &r));
     REQUIRE(r.dst == 91);
 }
 

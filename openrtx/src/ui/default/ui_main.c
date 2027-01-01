@@ -1431,14 +1431,15 @@ static uint16_t _ui_drawModeChip(uint16_t x, uint16_t y, uint8_t mode,
 static void _ui_dmrTxFields(const channel_t *ch, uint8_t *flags,
                             uint32_t *tg)
 {
-    struct dmrStatus ds;
+    uint8_t f;
+    uint32_t t, hz;
 
     *flags = ch->nxdn_96;
     *tg = ch->dpmr_called;
-    dmr_getStatus(&ds);
-    if (ds.answerOn && ds.tunedHz == ch->rx_frequency) {
-        *flags = ds.answerFlags;
-        *tg = ds.answerTg;
+    /* Not the whole status: this runs deep in the UI's stack */
+    if (dmrStatus_getAnswer(&f, &t, &hz) && hz == ch->rx_frequency) {
+        *flags = f;
+        *tg = t;
     }
 }
 #elif defined(CONFIG_DMR)
@@ -2923,7 +2924,8 @@ static bool _ui_callCard(callCard_t *c)
 #endif
 #ifdef CONFIG_DMR_RX
             {
-                struct dmrStatus ds;
+                /* UI thread only: off its stack, which is deep here */
+                static struct dmrStatus ds;
                 const struct dmrStatusCall *sc;
 
                 dmr_getStatus(&ds);
@@ -2945,7 +2947,7 @@ static bool _ui_callCard(callCard_t *c)
                         : dmr_otherCall(&ds, getTick());
                 if (oc != NULL) {
                     if (oc->call.ids)
-                        sniprintf(other, sizeof(other), "TS%u %s%lu",
+                        sniprintf(other, sizeof(other), "TS%u %s %lu",
                                   (unsigned)oc->call.slot,
                                   oc->call.group ? "TG" : "ID",
                                   (unsigned long)oc->call.dst);
@@ -3006,8 +3008,9 @@ static bool _ui_callCard(callCard_t *c)
             }
             if (_ui_allDigits(dst))
                 _ui_addChip(c, "Private");
+            /* A line of its own: the chips row is full already */
             if (other[0] != '\0')
-                _ui_addChip(c, "%s", other);
+                sniprintf(c->msg, sizeof(c->msg), "%s", other);
             break;
         }
 

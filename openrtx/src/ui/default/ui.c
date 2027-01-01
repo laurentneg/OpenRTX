@@ -11451,10 +11451,9 @@ bool ui_updateGUI()
     /* A PTT that woke no repeater (DMR): told, as the tone does */
     bool no_rpt = false;
     {
-        struct dmrStatus ds;
+        long long t = dmrStatus_noRepeaterTick();
 
-        dmr_getStatus(&ds);
-        if (ds.noRepeater != 0 && getTick() - ds.noRepeater < 2500) {
+        if (t != 0 && getTick() - t < 2500) {
             _ui_drawBubble("No repeater");
             no_rpt = true;
         }
