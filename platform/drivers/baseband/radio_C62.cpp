@@ -644,6 +644,12 @@ void radio_freqCounterStop(void)
  * always gives REG_36 back.
  */
 #define GATE_PIN_LEAD_US 4000
+/*
+ * REG_36 in TX, as BK4819 init writes it. Written again at each TX start
+ * and at the end of the gating, not read back: a value of 0 left by the
+ * gate would otherwise have stayed, every mode keyed without power.
+ */
+#define C62_REG36_TX 0xdfbfu
 static K_MUTEX_DEFINE(gateMtx);
 static bool gateActive;
 static uint32_t gateFirst;   /* stream samples, see radio_txGate() */
@@ -740,11 +746,10 @@ static void gateMain(void *a, void *b, void *c)
 static void gateStop(void)
 {
     k_mutex_lock(&gateMtx, K_FOREVER);
-    if (gateActive) {
-        gateSetRf(true);
-        if (radioStatus == TX)
-            gateSetPin(true);
-    }
+    if (gateActive && radioStatus == TX)
+        gateSetPin(true);
+    /* Whatever the gate left: the PA output back */
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_36, C62_REG36_TX);
     gateActive = false;
     gatePinOn = true;
     gateRfOn = true;
@@ -776,7 +781,7 @@ extern "C" void radio_txGate(uint32_t first, uint32_t len, uint32_t period,
     if (!gateActive) {
         gatePin = (config->txFrequency < 174000000) ? GPIO_VHF_TX_PA
                                                     : GPIO_UHF_TX_PA;
-        gateReg36 = BK4819_readReg(&c62_bk4819, BK4819_REG_36);
+        gateReg36 = C62_REG36_TX;
         gatePinOn = true;
         gateRfOn = true;
     }
@@ -889,6 +894,7 @@ void radio_enableTx()
 
     // depending on power level set PWM duty cycle for APC voltage control
     set_tx_power(c62_apcDuty(config->txPower));
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_36, C62_REG36_TX);
 
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;
