@@ -3523,10 +3523,14 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                 /* Not the channel's talkgroup: on a background */
                 uint16_t tw = gfx_getTextWidth(text_fs, fit);
 
+                /* Around the glyphs: from the baseline, as the chips */
+                uint8_t asc = gfx_getFontAscent(text_fs);
+                uint8_t desc = gfx_getFontDescent(text_fs);
+
                 gfx_drawRect((point_t){ (int16_t)(x0 + aw - 2),
-                                        (int16_t)cursor },
-                             (uint16_t)(tw + 4), (uint16_t)(r_text - 1),
-                             card_hl, true);
+                                        (int16_t)(base - asc - 2) },
+                             (uint16_t)(tw + 4),
+                             (uint16_t)(asc + desc + 4), card_hl, true);
             }
             gfx_print((point_t){ (int16_t)(x0 + aw), (int16_t)base },
                       text_fs, TEXT_ALIGN_LEFT,
