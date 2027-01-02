@@ -57,21 +57,22 @@ ok(Buffer.compare(Buffer.from(before), Buffer.from(cp.img)) === 0,
 const cs = C.radioFields()[0];
 cs.set(cp.img, "F4TEST");
 ok(cs.get(cp.img) === "F4TEST", "callsign set");
-const tz = C.radioFields().find((f) => f.key === "tz");
-tz.set(cp.img, -4);
-ok(tz.get(cp.img) === -4, "signed tz");
+const corr = C.radioFields().find((f) => f.key === "tx_freq_corr");
+const v8 = new Uint8Array(C.VERSION_SIZES[8]);
+corr.set(v8, -4);
+ok(corr.get(v8) === -4, "signed value");
 let threw = false;
-try { tz.set(cp.img, 99); } catch (e) { threw = true; }
+try { corr.set(v8, 126); } catch (e) { threw = true; }
 ok(threw, "out of range refused");
 
 // Bitfields sharing a byte
 const style = C.radioFields().find((f) => f.key === "header_set");
 const resume = C.radioFields().find((f) => f.key === "scan_resume");
-const range = C.radioFields().find((f) => f.key === "scan_range");
+const carrier = C.radioFields().find((f) => f.key === "scan_carrier");
 if (style.fits(cp.img)) {
-style.set(cp.img, 1); resume.set(cp.img, 2); range.set(cp.img, 1);
+style.set(cp.img, 1); resume.set(cp.img, 2); carrier.set(cp.img, 1);
 ok(style.get(cp.img) === true && resume.get(cp.img) === 2 &&
-   range.get(cp.img) === 1, "bitfields of one byte");
+   carrier.get(cp.img) === true, "bitfields of one byte");
 }
 
 // Channels
