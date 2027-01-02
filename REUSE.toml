@@ -152,3 +152,38 @@ SPDX-FileCopyrightText = "Roger VK3KYY"
 path = "lib/QRCode/**/*"
 SPDX-License-Identifier = "MIT"
 SPDX-FileCopyrightText = "Richard Moore"
+
+# C62 documentation and notes, which carry no header of their own
+[[annotations]]
+path = [
+    "SUIVI.md",
+    "apps/.gitignore",
+    "apps/README.md",
+    "docs/c62-user-guide.md",
+    "docs/claude-skills/**/SKILL.md",
+    "scripts/c62/openwebrx/digiham-ysf-vd1.patch",
+    "scripts/c62/studio/README.md",
+    "scripts/c62/studio/NOTICE",
+    "openrtx/include/protocols/NXDN/nxdn_modem.h",
+    "openrtx/src/protocols/NXDN/nxdn_modem.c",
+    "openrtx/src/protocols/NXDN/nxdn_modem_tables.inc",
+    "openrtx/src/protocols/YSF/ysf_modem.c",
+    "openrtx/src/protocols/YSF/ysf_modem_tables.inc",
+]
+SPDX-License-Identifier = "GPL-3.0-or-later"
+SPDX-FileCopyrightText = "OpenRTX Contributors"
+
+# The CSK6 RAM loader of cskburn, embedded in C62 Studio (see its NOTICE)
+[[annotations]]
+path = "scripts/c62/studio/burner.js"
+SPDX-License-Identifier = "Apache-2.0"
+SPDX-FileCopyrightText = "LISTENAI"
+
+# mbelib-neo (README.OpenRTX): the files with a licence and no copyright line
+[[annotations]]
+path = [
+    "lib/mbelib-neo/README.OpenRTX",
+    "lib/mbelib-neo/src/**/*",
+]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+SPDX-FileCopyrightText = "mbelib-neo contributors (arancormonk)"

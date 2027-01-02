@@ -62,6 +62,7 @@ def main():
     tab = design(rrc)
     rows = ["    { " + ", ".join(str(v) for v in row) + " }," for row in tab]
     with open(out, "w") as fh:
+        # REUSE-IgnoreStart
         fh.write("/*\n"
                  " * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX "
                  "Contributors\n"
@@ -72,6 +73,7 @@ def main():
                  "edit. */\n"
                  "/* clang-format off */\n"
                  "/* dPMR: root-raised cosine 0.2 */\n")
+        # REUSE-IgnoreEnd
         fh.write("static const int16_t dpmr_tx_pulse[%d][%d] = {\n%s\n};\n"
                  % (PHASES, TAPS, "\n".join(rows)))
         fh.write("/* clang-format on */\n")
