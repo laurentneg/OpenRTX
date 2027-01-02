@@ -64,9 +64,14 @@ __attribute__((weak)) void radio_txGate(uint32_t first, uint32_t len,
  */
 static void tx_gate_step(void)
 {
-    uint32_t first, period, len;
+    uint32_t first = 0, period = 0, len = 0;
 
+    /* Without DMR (a build with C4FM alone) there is never a gate */
+#ifdef CONFIG_DMR
     if (!dv_link_dmr_gate(&first, &period, &len) || period == 0) {
+#else
+    if (true) {
+#endif
         if (tx_gated)
             radio_txGate(0, 0, 0, tx_sr);
         tx_gated = 0;
