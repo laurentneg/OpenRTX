@@ -107,15 +107,7 @@ jobs:
             // remembers to label it. Radios listed here but absent from the
             // run are called out as not built.
             const LABELS = new Map([
-              ['openrtx-md3x0',   'Tytera MD-380 / MD-390 / Retevis RT3'],
-              ['openrtx-mduv3x0', 'Tytera MD-UV380 / Retevis RT3s'],
-              ['openrtx-md9600',  'Tytera MD-9600'],
-              ['openrtx-gd77',    'Radioddity GD-77'],
-              ['openrtx-dm1801',  'Baofeng DM-1801'],
-              ['openrtx-dm1701',  'Baofeng DM-1701'],
-              ['openrtx-cs7000',  'Connect Systems CS7000-M17'],
-              ['openrtx-cs7000p', 'Connect Systems CS7000-M17 Plus'],
-              ['openrtx-mod17',   'Module 17'],
+              ['openrtx-linux', 'Linux emulator'],
             ]);
 
             const artifacts = await github.paginate(
@@ -178,13 +170,6 @@ jobs:
             }
 
             const extras = [];
-            // release-bins comes from the devcontainer build job, so it has
-            // every radio except the Zephyr-built T-TWR Plus.
-            if (have.has('release-bins')) {
-              extras.push(
-                `[every radio except the T-TWR Plus in one file](${link('release-bins')})`,
-              );
-            }
             if (have.has('coverage-report')) {
               extras.push(`[coverage report](${link('coverage-report')})`);
             }
