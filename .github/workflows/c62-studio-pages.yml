@@ -39,7 +39,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       # The page's codeplug and flasher logic, without a radio
       - name: Test
@@ -57,7 +57,7 @@ jobs:
           touch ../../../_site/.nojekyll
 
       - name: Upload
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: _site
 
