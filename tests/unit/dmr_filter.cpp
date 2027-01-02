@@ -96,6 +96,7 @@ static void channel(bool moniCc, bool moniTg)
     static const uint32_t tgs[3] = { 208, 2080, 91 };
 
     dmrStatus_reset(439000000);
+    dmrStatus_newChannel(DMR_SLOTS_BOTH, 0);
     dmrStatus_setHold(0);
     dmrStatus_setFilter(DMR_SLOTS_BOTH, moniCc ? 0 : 1 + 1);
     dmrStatus_setTalkgroups(moniTg, tgs, 3, OWN);
@@ -481,4 +482,64 @@ TEST_CASE("DMR filter: the other timeslot shown with Moni TS off",
     /* Another colour code is not the other slot */
     REQUIRE_FALSE(callAt(call(2, 5, true, true, 91), DMR_CALL_START, 6000));
     REQUIRE_FALSE(dmrStatus_busySlot(1, 6100, &r));
+}
+
+TEST_CASE("DMR filter: a channel change drops the hold, its timeslot first",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrStatus_newChannel(DMR_SLOTS_1, 0);
+    dmrCall a = call(1, 1, true, true, 208);
+    dmrCall b = call(2, 1, true, true, 91);
+    b.src = 7654321;
+
+    /* Moni TS: the other timeslot heard, the channel's waits */
+    REQUIRE(callAt(b, DMR_CALL_START, 10000));
+    REQUIRE(voiceAt(2, 10060));
+    REQUIRE(callAt(a, DMR_CALL_START, 11000));
+    REQUIRE_FALSE(voiceAt(1, 11030));
+    REQUIRE(voiceAt(2, 11060));
+
+    /* Another channel and back: nothing held, the channel's heard */
+    dmrStatus_newChannel(DMR_SLOTS_2, 12000);
+    dmrStatus_newChannel(DMR_SLOTS_1, 13000);
+    dmrStatus st;
+    dmrCall r;
+    dmr_getStatus(&st);
+    REQUIRE_FALSE(dmr_replyTarget(&st, 13010, &r));
+    /* Its link control not named yet: the other is not taken meanwhile */
+    REQUIRE_FALSE(voiceAt(2, 13020));
+    REQUIRE(voiceAt(1, 13050));
+    REQUIRE_FALSE(voiceAt(2, 13500));
+    REQUIRE(voiceAt(1, 13560));
+    const dmrStatusCall *s = shownAt(13600);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 1);
+    /* Its end: the PTT answers the channel's call, not the other */
+    callAt(a, DMR_CALL_END, 14000);
+    REQUIRE_FALSE(voiceAt(2, 14500));
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 14500, &r));
+    REQUIRE(r.slot == 1);
+    REQUIRE(r.dst == 208);
+}
+
+TEST_CASE("DMR filter: after a channel change, the other timeslot alone",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrStatus_newChannel(DMR_SLOTS_1, 20000);
+    dmrCall b = call(2, 1, true, true, 91);
+
+    REQUIRE(callAt(b, DMR_CALL_START, 20100));
+    /* The channel's timeslot given its superframe first */
+    REQUIRE_FALSE(voiceAt(2, 20160));
+    /* Free: the other is heard, as Moni TS does */
+    REQUIRE(voiceAt(2, 20460));
+    const dmrStatusCall *s = shownAt(20500);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 2);
+    dmrStatus_newChannel(DMR_SLOTS_BOTH, 0);
 }

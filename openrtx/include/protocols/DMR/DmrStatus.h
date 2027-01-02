@@ -30,6 +30,9 @@ extern "C" {
 #define DMR_STATUS_FOCUS_MIN_MS 1000
 /** Reply hold by default (Settings > Digital > DMR > Reply hold), ms */
 #define DMR_STATUS_HOLD_DEFAULT_MS 5000
+/** After a channel change, how long its own timeslot alone may be heard
+ * (a voice superframe, for the link control to name its call) */
+#define DMR_STATUS_PREF_MS 400
 
 /** Timeslot filter */
 enum dmrSlotFilter {
@@ -137,6 +140,16 @@ bool dmr_replyTarget(const struct dmrStatus *status, long long now,
  * (DMR_STATUS_FOCUS_MIN_MS then, and a PTT keeps to the channel).
  */
 void dmrStatus_setHold(uint32_t ms);
+
+/**
+ * Another channel: the call heard and the reply hold are dropped, and the
+ * channel's own timeslot goes first when both are busy.
+ *
+ * @param slot: the channel's timeslot, DMR_SLOTS_1 or DMR_SLOTS_2, or
+ * DMR_SLOTS_BOTH for none (Auto).
+ * @param now: current tick, ms.
+ */
+void dmrStatus_newChannel(uint8_t slot, long long now);
 
 /**
  * The call heard was answered: its hold starts again from now.

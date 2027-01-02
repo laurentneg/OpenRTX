@@ -207,6 +207,7 @@ static uint32_t replyTg;
 static uint8_t chanFlags;      /* the channel's, given back */
 static uint32_t chanTg;
 static bool pttBlocked;        /* no repeater: until the PTT is released */
+static uint32_t chanKey;       /* the channel received, to see it change */
 #define DL_FRESH_MS 1500     /* a downlink heard this recently is up */
 #define DL_LISTEN_MS 1200    /* longest wait for it after the wake-up */
 
@@ -554,6 +555,7 @@ void OpMode_DMR::enable()
         initialised = true;
     }
     freq = 0;
+    chanKey = 0;
     dvTx = false;
     reset();
     startRx = true;
@@ -1170,6 +1172,30 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
             ev.u.call.call = s.slot[i].call;
             logCall(&ev);
             callSeen(&ev);
+        }
+    }
+
+    /*
+     * Another channel (its values, not an answer's): nothing held from the
+     * last one, and its own timeslot first when both are busy
+     */
+    if (newCfg || chanKey == 0) {
+        uint32_t key = 2166136261u;
+        uint32_t v[4] = { rtx->rxFrequency, chanFlags, chanTg,
+                          (uint32_t)rtx->opMode << 8 | rtx->dmr_ntg };
+
+        for (unsigned i = 0; i < 4; i++)
+            key = (key ^ v[i]) * 16777619u;
+        for (unsigned i = 0; i < rtx->dmr_ntg && i < DMR_CONTACT_MAX; i++)
+            key = (key ^ rtx->dmr_tg[i]) * 16777619u;
+        if (key == 0)
+            key = 1;
+        if (key != chanKey) {
+            chanKey = key;
+            dmrStatus_newChannel((rtx->opMode == OPMODE_AUTO) ?
+                                     (uint8_t)DMR_SLOTS_BOTH :
+                                     dmrChannelSlot(chanFlags),
+                                 getTick());
         }
     }
     rxHz = freq;

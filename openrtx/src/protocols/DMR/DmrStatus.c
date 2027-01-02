@@ -13,6 +13,36 @@ static struct dmrStatus status;
 static volatile uint8_t slotFilter;
 static volatile uint8_t ccFilter;
 
+/* The channel's own timeslot (0 none): it goes first when both are busy */
+static uint8_t prefSlot;
+/* Until then, after a channel change, only it may be heard */
+static long long prefUntil;
+
+/*
+ * Every timeslot's call, the filters aside: a call is only told when it
+ * starts or changes, so a filter opened in the middle of it (another channel
+ * of the same repeater, on the other timeslot) finds it here
+ */
+static struct dmrStatusCall heard[3];
+
+bool dmrStatus_wanted(const struct dmrCall *c);
+
+/*
+ * A timeslot may not become the call heard (statusMutex held): it is not
+ * the channel's, and the channel's is busy with a call let through, or the
+ * channel was just changed (its call not named yet)
+ */
+static bool prefBlocks(uint8_t si, long long now)
+{
+    if (prefSlot == 0 || si == 0 || si == prefSlot)
+        return false;
+    if (now < prefUntil)
+        return true;
+    const struct dmrStatusCall *h = &heard[prefSlot];
+    return h->active && now - h->last < DMR_STATUS_BUSY_MS
+           && dmrStatus_wanted(&h->call);
+}
+
 void dmr_getStatus(struct dmrStatus *out)
 {
     pthread_mutex_lock(&statusMutex);
@@ -157,6 +187,9 @@ static void focusOn(uint8_t si, long long now)
 {
     int f = focusSlot(&status, now);
 
+    /* Left for the channel's timeslot: neither heard nor answered */
+    if (f < 0 && prefBlocks(si, now))
+        return;
     if (f < 0) {
         status.focus = (uint8_t)(si + 1);
         f = si;
@@ -186,12 +219,18 @@ static void focusOn(uint8_t si, long long now)
  * hidden and silent until it ends */
 static bool stopped[3];
 
-/*
- * Every timeslot's call, the filters aside: a call is only told when it
- * starts or changes, so a filter opened in the middle of it (another channel
- * of the same repeater, on the other timeslot) finds it here
- */
-static struct dmrStatusCall heard[3];
+void dmrStatus_newChannel(uint8_t slot, long long now)
+{
+    pthread_mutex_lock(&statusMutex);
+    /* Nothing held from the last channel: neither speaker nor reply */
+    status.focus = 0;
+    memset(&status.focusCall, 0, sizeof(status.focusCall));
+    memset(&status.replyCall, 0, sizeof(status.replyCall));
+    status.replyLast = 0;
+    prefSlot = (slot == DMR_SLOTS_1 || slot == DMR_SLOTS_2) ? slot : 0;
+    prefUntil = (prefSlot != 0) ? now + DMR_STATUS_PREF_MS : 0;
+    pthread_mutex_unlock(&statusMutex);
+}
 
 void dmrStatus_reset(uint32_t freq)
 {
@@ -212,6 +251,9 @@ void dmrStatus_reset(uint32_t freq)
     status.recentStopped = true;
     memset(stopped, 0, sizeof(stopped));
     memset(heard, 0, sizeof(heard));
+    /* Set again by dmrStatus_newChannel */
+    prefSlot = 0;
+    prefUntil = 0;
     pthread_mutex_unlock(&statusMutex);
 }
 
@@ -506,8 +548,11 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 int f = focusSlot(&status, now);
                 if (f >= 0 && f != si)
                     wanted = false;
-                else
+                else {
                     focusOn(si, now);
+                    if (focusSlot(&status, now) != si)
+                        wanted = false;
+                }
             }
             break;
         }
