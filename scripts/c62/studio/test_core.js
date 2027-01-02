@@ -235,6 +235,72 @@ if (cp.hasDv()) {
         cp.img[t + 94] = was;
     }
 }
+{
+    // What the radio's menus set since: shortcuts, spectrum, DMR
+    const t = C.Codeplug.blank();
+    t.img = new Uint8Array(C.VERSION_SIZES[8]);
+    C.put16(t.img, 4, 8);
+    const at = (o) => o < 90 ? 8 + o : 11428 - 90 + o;
+    const all = C.radioFields().concat(C.keyFields(), C.digitalFields());
+    const by = (k) => all.find((f) => f.key === k);
+    const DMR = 10780;
+    // Never set: what the radio takes by default
+    for (const [k, v] of [["spec_bins", 2], ["spec_jump", 15],
+                          ["dmr_rpt_timing", 10], ["dmr_ts_gate", 0],
+                          ["dmr_hold", 2], ["dmr_other_ts", 0],
+                          ["mic_noise", 0], ["tone_burst", 0],
+                          ["spec_view", 0], ["key1", 0], ["key9", 0]])
+        ok(by(k).get(t.img) === v, k + " default");
+    const zero = t.img.slice();
+    for (const f of all) f.set(t.img, f.get(t.img));
+    ok(Buffer.compare(Buffer.from(zero), Buffer.from(t.img)) === 0,
+       "defaults written back move no byte");
+    // As key_action_set(): keys 1 to 9 but 5 take actions 1 to 8
+    C.KEY_DIGITS.forEach((d, n) => by("key" + d).set(t.img, n + 1));
+    ok(Buffer.from(t.img.slice(at(112), at(118))).toString("hex") ===
+       "813010857120", "shortcuts packed as the radio does");
+    C.KEY_DIGITS.forEach((d, n) =>
+        ok(by("key" + d).get(t.img) === n + 1, "shortcut " + d));
+    ok(t.img[at(118)] === 0, "the shortcuts stay in their bytes");
+    by("dmr_hold").set(t.img, 8);
+    by("dmr_other_ts").set(t.img, 1);
+    ok(t.img[at(118)] === (63 | 0x40), "reply hold off, other TS hidden");
+    ok(by("key9").get(t.img) === 8, "the last shortcut kept");
+    by("dmr_rpt_timing").set(t.img, 0);
+    by("dmr_ts_gate").set(t.img, 15);
+    ok(t.img[DMR + 6] === 1 && t.img[DMR + 7] === 15, "timing and gate");
+    by("spec_view").set(t.img, 2);
+    by("mic_noise").set(t.img, 1);
+    ok(t.img[at(104)] === 0x50, "spectrum view, mic noise");
+    by("tone_burst").set(t.img, 3);
+    by("kbd_timer").set(t.img, 6);
+    ok(t.img[at(89)] === 0x36, "tone burst beside the keypad light");
+
+    // The radio's own callsign and DMR ID follow the default identity
+    C.put32(t.img, DMR, 2080001);
+    t.ownFollowIdentity();
+    ok(C.u32(t.img, DMR) === 2080001 && !t.identitiesValid(),
+       "no identities: the radio's own stay");
+    t.ids = new Uint8Array(456);
+    t.ids[385] = 1;
+    t.ids[384] = 1;
+    t.ids[48 + 26] = 1;
+    Buffer.from("F4TEST").copy(t.ids, 48 + 12);
+    C.put32(t.ids, 48 + 28, 2081234);
+    t.ownFollowIdentity();
+    ok(C.u32(t.img, DMR) === 2081234 && by("callsign").get(t.img) ===
+       "F4TEST", "own values follow the default identity");
+    C.put32(t.ids, 48 + 28, 0);
+    t.ownFollowIdentity();
+    ok(C.u32(t.img, DMR) === 2081234, "an identity without ID keeps it");
+    // A radio ID of 0 would cost the contacts at the next start
+    C.put32(t.img, DMR, 0);
+    t.dmrIdGuard();
+    ok(C.u32(t.img, DMR) === 0, "no contacts: nothing to keep");
+    C.put32(t.img, DMR + 8, 208);
+    t.dmrIdGuard();
+    ok(C.u32(t.img, DMR) === 1, "contacts: never a radio ID of 0");
+}
 
 // Swap keeps everything
 const s60 = cp.csvRow(60), s61 = cp.csvRow(61);

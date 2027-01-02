@@ -15,6 +15,7 @@ python3 scripts/test_chirp_driver.py
 import glob
 import importlib.util
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -607,6 +608,68 @@ class DriverTest(unittest.TestCase):
         r._img[tail + 94] = 1
         f = [x for x in cf.digital_fields() if x.key == "dmr_moni_ts"][0]
         self.assertFalse(f.get(r._img))
+
+    def test_menu_settings(self):
+        """Shortcuts, spectrum, DMR repeater, bank roaming, wide bands."""
+        r = radio_from(synthetic_part())
+        grp = {g.get_name(): g for g in r.get_settings()}
+        for n, digit in enumerate(cf.KEY_DIGITS):
+            grp["keys"]["key%d" % digit].value.set_value(
+                cf.KEY_ACTIONS[n + 1])
+        grp["radio"]["spec_bins"].value.set_value("159")
+        grp["radio"]["spec_jump"].value.set_value(20)
+        grp["radio"]["spec_view"].value.set_value("Both")
+        grp["radio"]["mic_noise"].value.set_value("Off")
+        grp["radio"]["tone_burst"].value.set_value("1450 Hz")
+        grp["digital"]["dmr_rpt_timing"].value.set_value("0 ms")
+        grp["digital"]["dmr_ts_gate"].value.set_value("28 ms")
+        grp["digital"]["dmr_hold"].value.set_value("Off")
+        grp["digital"]["dmr_other_ts"].value.set_value("Off")
+        grp["banks"]["bk1_roam"].value.set_value("15 s")
+        grp["banks"]["bk1_weak"].value.set_value("-100")
+        r.set_settings(list(grp.values()))
+        img = r._img
+        tail = cf.SETTINGS_TAIL - cf.SETTINGS_PREFIX
+        # As key_action_set() packs actions 1 to 8
+        self.assertEqual(img[tail + 112:tail + 118].hex(), "813010857120")
+        self.assertEqual(img[tail + 118], 63 | 0x40)
+        self.assertEqual(bytes(img[tail + 90:tail + 92]), bytes([159, 20]))
+        self.assertEqual(img[tail + 104] & 0x58, 0x50)
+        self.assertEqual((img[cf.SETTINGS + 89] >> 4) & 7, 3)
+        self.assertEqual(bytes(img[cf.DMR + 6:cf.DMR + 8]), bytes([1, 15]))
+        self.assertEqual(r._sl[cf.BANKS_OFF + 11], 0x22)
+        lo, hi = r.get_features().valid_bands[1]
+        self.assertTrue(lo <= 868000000 < hi)
+
+    def test_key_actions_are_the_firmwares(self):
+        src = os.path.join(HERE, "..", "openrtx", "src", "core",
+                           "key_actions.c")
+        with open(src, encoding="utf-8") as f:
+            names = re.search(r"names\[\] = \{(.*?)\};", f.read(), re.S)[1]
+        self.assertEqual(re.findall(r'"([^"]*)"', names), cf.KEY_ACTIONS)
+        core = os.path.join(HERE, "c62", "studio", "c62core.js")
+        with open(core, encoding="utf-8") as f:
+            names = re.search(r"KEY_ACTIONS = \[(.*?)\];", f.read(), re.S)[1]
+        self.assertEqual(len(re.findall(r'"([^"]*)"', names)),
+                         len(cf.KEY_ACTIONS))
+
+    def test_own_values_follow_the_identities(self):
+        r = radio_from(synthetic_part())
+        r._ids[48 * 8 + 1] = 1          # set up by the radio
+        r.set_settings(r.get_settings())
+        grp = {g.get_name(): g for g in r.get_settings()}
+        for name, key in (("radio", "callsign"), ("digital", "dmr_id")):
+            self.assertNotIn(key, [s.get_name() for s in grp[name]])
+        grp["identities"]["id1_dmr"].value.set_value(2087654)
+        grp["identities"]["id1_call"].value.set_value("F4NEW")
+        r.set_settings(list(grp.values()))
+        self.assertEqual(struct.unpack_from("<I", r._img, cf.DMR)[0], 2087654)
+        self.assertEqual(c62.cstr(bytes(r._img[14:24])), "F4NEW")
+        # 0 there would cost the contacts at the radio's next start
+        struct.pack_into("<I", r._img, cf.DMR, 0)
+        struct.pack_into("<I", r._img, cf.DMR + 8, 208)
+        r._seal_part()
+        self.assertEqual(struct.unpack_from("<I", r._img, cf.DMR)[0], 2087654)
 
     def test_settings(self):
         r = radio_from(synthetic_part())

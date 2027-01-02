@@ -43,6 +43,10 @@ then open http://localhost:8000. Any static host over HTTPS works too.
   frequency itself. A split wider than 20 MHz is shown as TX.
 - **Roaming sur la banque** and **Un seul GSSI** of a TETRA channel: the
   bank it follows, and the one group it listens to.
+- **Réglages** tab: the settings of the radio's menus, its long press
+  shortcuts included. The callsign and the DMR ID are in the Identités
+  tab; the radio's own ones, from before the identities, show only for a
+  codeplug without any.
 - **Exporter / Importer CSV**: the columns of `scripts/c62_chirp.py`.
 - **Firmware** tab: flashes `zephyr.bin` at 0x0 and `dsp_firmware.bin`
   at 0x100000 over the cskburn serial protocol (`csk.js`), radio in burn

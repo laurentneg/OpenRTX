@@ -147,6 +147,20 @@ const DCS_MARK = 0xB4, DCS_MARK_MASK = 0xFC;
 const TIMERS = ["Off", "5 s", "10 s", "15 s", "20 s", "25 s", "30 s",
                 "1 min", "2 min", "3 min", "4 min", "5 min", "15 min",
                 "30 min", "45 min", "1 h"];
+// What a long press of a digit does, in the order the radio numbers them
+// (core/key_actions.h): only ever append, as the firmware does
+const KEY_ACTIONS = ["Aucune", "Double veille", "Reverse", "Mono", "Squelch",
+                     "Pas", "Puissance", "Mode", "Largeur", "CTCSS/DCS",
+                     "Tone burst", "Maintien double veille", "RX étendue",
+                     "Affichage canal", "En-tête", "Luminosité",
+                     "Lampe torche", "Close Call"];
+const KEY_DIGITS = [1, 2, 3, 4, 6, 7, 8, 9];    // 5 opens the spectrum
+// Seconds of the DMR reply hold the radio's menu offers, then off
+const DMR_HOLDS = [2, 3, 5, 8, 10, 15, 20, 30];
+const DMR_HOLD_OFF = 63;
+const DMR_GATE_MAX = 30;
+const span = (from, to) => Array.from({length: to - from + 1},
+                                      (_x, k) => from + k);
 const CSV_COLUMNS = ["Location", "Name", "Frequency", "Duplex", "Offset",
                      "Tone", "rToneFreq", "cToneFreq", "Mode", "Power",
                      "OpenMode", "Can", "Module", "Identity", "Skip",
@@ -339,7 +353,9 @@ class Field {
             if (raw === 0 && this.def !== undefined) raw = this.def;
             return raw.toString(16).toUpperCase()
                 .padStart(Math.ceil(this.hi.toString(2).length / 4), "0");
-        default: return raw;
+        default:
+            return this.alias && this.alias[raw] !== undefined
+                ? this.alias[raw] : raw;
         }
     }
 
@@ -446,7 +462,39 @@ function radioFields() {
           "bool", {shift: 5, width: 1}),
         F("spec_sql", "Niveau de la barre de squelch (dBm, 0 = -100)", "img",
           S(111), "int", {fmt: "b", lo: -130, hi: 0}),
+        F("mic_noise", "Réduction du bruit micro (numérique)", "img", S(104),
+          "list", {shift: 6, width: 1, options: ["Oui", "Non"]}),
+        F("tone_burst", "Tone burst (PTT + MONI)", "img", S(89), "list",
+          {shift: 4, width: 3,
+           options: ["1750 Hz", "2100 Hz", "1000 Hz", "1450 Hz"],
+           alias: {4: 0, 5: 1, 6: 2, 7: 3}}),
+        // 0 in these two: never set, the radio takes its default
+        F("spec_bins", "Colonnes du spectre", "img", S(90), "list",
+          {options: ["19", "39", "79", "159"], values: [19, 39, 79, 159],
+           alias: {0: 79}}),
+        F("spec_jump", "Saut du spectre (pas)", "img", S(91), "int",
+          {lo: 2, hi: 50, alias: {0: 15}}),
+        F("spec_view", "Vue du spectre", "img", S(104), "list",
+          {shift: 3, width: 2, options: ["Spectre", "Cascade", "Les deux"],
+           alias: {3: 0}}),
+        F("vp_level", "Annonces vocales", "img", S(17), "list",
+          {width: 3, options: ["Off", "Bip", "1", "2", "3"]}),
+        F("vp_phonetic", "Épellation phonétique", "img", S(17), "bool",
+          {shift: 3, width: 1}),
     ];
+}
+
+/* Settings > Key Shortcuts: 6 bits a key (core/key_actions.c). */
+function keyFields() {
+    return KEY_DIGITS.map((digit, n) => {
+        const shift = (6 * n) % 8;
+        return new Field("key" + digit, "Appui long sur " + digit, "img",
+            S(112 + Math.floor(6 * n / 8)), "list",
+            {fmt: shift <= 2 ? "B" : "H", shift: shift, width: 6,
+             options: KEY_ACTIONS,
+             // An action this list does not know reads as none
+             values: span(0, KEY_ACTIONS.length - 1)});
+    });
 }
 
 function digitalFields() {
@@ -467,6 +515,23 @@ function digitalFields() {
         F("dmr_moni_tg", "DMR Moni TG (tout groupe)", "img", DMR + 5, "bool"),
         F("dmr_moni_ts", "DMR Moni TS (les deux timeslots)", "img", S(94),
           "bool", {on: 3}),
+        F("dmr_rpt_timing", "DMR calage TX relais (Rpt timing)", "img",
+          DMR + 6, "list",
+          {options: span(0, 11).map((n) => 5 * n + " ms"),
+           values: span(1, 12), alias: {0: 11}}),
+        F("dmr_ts_gate", "DMR coupure dans l'autre timeslot (TS gate)", "img",
+          DMR + 7, "list",
+          {options: ["Off"].concat(span(0, DMR_GATE_MAX - 1)
+                                       .map((n) => 2 * n + " ms")),
+           values: span(0, DMR_GATE_MAX)}),
+        F("dmr_hold", "DMR maintien de l'appel entendu (Reply hold)", "img",
+          S(118), "list",
+          {width: 6, options: DMR_HOLDS.map((n) => n + " s").concat("Off"),
+           values: DMR_HOLDS.concat(DMR_HOLD_OFF),
+           alias: Object.assign({0: 5}, ...span(31, 62).map(
+               (n) => ({[n]: DMR_HOLD_OFF})))}),
+        F("dmr_other_ts", "DMR afficher l'autre timeslot (Other TS)", "img",
+          S(118), "list", {shift: 6, width: 1, options: ["Oui", "Non"]}),
         F("p25_nofollow", "P25 rester sur le canal de contrôle", "img",
           S(104), "bool", {shift: 0, width: 1}),
         F("p25_hide_enc", "P25 masquer les appels chiffrés", "img", S(104),
@@ -475,6 +540,9 @@ function digitalFields() {
           {shift: 2, width: 1}),
     ];
 }
+
+/* The radio's own callsign and DMR ID, from before the identities */
+const OWN_KEYS = ["callsign", "dmr_id"];
 
 /* Tables: one row per record, one column per field. */
 const TABLES = [
@@ -552,7 +620,10 @@ const TABLES = [
                       "list", {shift: 4, width: 4,
                                options: ["-120", "-115", "-110", "-105",
                                          "-100"],
-                               values: [4, 3, 0, 1, 2]}),
+                               values: [4, 3, 0, 1, 2],
+                               // Others: the default, as the radio reads
+                               alias: Object.assign({}, ...span(5, 15).map(
+                                   (n) => ({[n]: 0})))}),
         ];
     }},
     {key: "ranges", title: "Plages de scan", area: "sl",
@@ -1051,6 +1122,36 @@ class Codeplug {
         return this.ids;
     }
 
+    /* The radio has set its identities up (identityTable_t.flags): its
+     * own callsign and DMR ID, from before, are then theirs. */
+    identitiesValid() {
+        return !!this.ids && (this.ids[ID_REC * ID_MAX + 1] & 1) !== 0;
+    }
+
+    /* The radio's own callsign and DMR ID follow the default identity,
+     * as when it is edited on the radio (_ui_identityMirrorDefault()). */
+    ownFollowIdentity() {
+        if (!this.identitiesValid()) return;
+        const n = this.ids[ID_REC * ID_MAX], o = ID_REC * n;
+        if (n >= ID_MAX || this.ids[o + 26] !== 1) return;
+        const call = cstr(this.ids, o + 12, 10).replace(/ +$/, "")
+            .slice(0, 9);
+        if (call && call[0] !== " ") putCstr(this.img, CALLSIGN, 10, call);
+        const id = u32(this.ids, o + 28);
+        if (id && DMR + 4 <= this.img.length) put32(this.img, DMR, id);
+    }
+
+    /* A radio ID of 0 makes the radio start with the DMR settings of a
+     * new one, without the contacts and the RX lists (state_init()):
+     * never send it with some. */
+    dmrIdGuard() {
+        const img = this.img;
+        if (img.length < DMR + 648 || u32(img, DMR) !== 0 ||
+            !img.subarray(DMR + 8, DMR + 648).some((x) => x)) return;
+        this.ownFollowIdentity();
+        if (u32(img, DMR) === 0) put32(img, DMR, 1);
+    }
+
     ensureSl() {
         if (!this.sl) this.sl = new Uint8Array(SL_AREA);
         this.sl[BANKS_FLAGS] |= 1;
@@ -1068,6 +1169,7 @@ class Codeplug {
             if (s) seq = Math.max(seq, s.seq + 1);
         }
         mirrorLegacy(this.ch, this.img, this.ids);
+        this.dmrIdGuard();
         if (this.ids) writeArea(part, ID_OFF, ID_MAGIC, this.ids,
                                 this.idSeq + 1);
         if (this.sl) writeArea(part, SL_OFF, SL_MAGIC, slStored(this.sl),
@@ -2420,7 +2522,8 @@ const api = {
     SLOTS_OFF, ID_TABLE, ID_MAX, BANK_MAX,
     TETRA_LIST_MAX, CODEPLUG_SPAN, VERSION_SIZES, TONES, DCS_CODES, TIMERS, MODE_LIST,
     MODE_LABEL, OPEN_MODES, CSV_COLUMNS, TABLES,
-    crcCcitt, frame, Field, radioFields, digitalFields, channelFields,
+    crcCcitt, frame, Field, radioFields, keyFields, digitalFields,
+    channelFields, KEY_ACTIONS, KEY_DIGITS, OWN_KEYS,
     dmrFlagsGet, dmrFlagsSet, gssiGet, gssiSet, roamGet, bankOff,
     ROAM_CHAN_MODES, tetraListGet, tetraListSet, partitionBytes,
     parseSlot, bestImage, Codeplug, Ocpl, LinkError, parseCsv, u16, u32,

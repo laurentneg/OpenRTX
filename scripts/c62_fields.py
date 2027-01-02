@@ -58,6 +58,18 @@ TIMERS = ["Off", "5 s", "10 s", "15 s", "20 s", "25 s", "30 s", "1 min",
           "45 min", "1 h"]
 ASCII = "".join(chr(c) for c in range(32, 127))
 
+# What a long press of a digit does, in the order the radio numbers them
+# (core/key_actions.h): only ever append, as the firmware does
+KEY_ACTIONS = ["None", "Dual Watch", "Reverse", "Mono", "Squelch", "Step",
+               "Power", "Mode", "Bandwidth", "CTCSS/DCS", "Tone Burst",
+               "DW Hold", "Extended RX", "Ch Display", "Header",
+               "Brightness", "Flashlight", "Close Call"]
+KEY_DIGITS = (1, 2, 3, 4, 6, 7, 8, 9)     # 5 opens the spectrum
+# Seconds of the DMR reply hold the radio's menu offers, then off
+DMR_HOLDS = [2, 3, 5, 8, 10, 15, 20, 30]
+DMR_HOLD_OFF = 63
+DMR_GATE_MAX = 30
+
 
 class Field:
     """
@@ -139,6 +151,8 @@ class Field:
         if self.kind == "mask":
             return ";".join(str(i + 1) for i in range(self.width)
                             if raw & (1 << i))
+        if self.kind == "int":
+            return self.alias.get(raw, raw)
         if self.kind == "hex":
             # zero: the text of 0, also shown for a value past hi
             if self.zero is not None and (raw == 0 or raw > self.hi):
@@ -247,7 +261,39 @@ def radio_fields():
           shift=5, width=1),
         F("spec_sql", "Spectrum squelch bar level (dBm, 0 = -100)", "img",
           _s(111), "int", fmt="b", lo=-130, hi=0),
+        F("mic_noise", "Mic Noise Red (digital)", "img", _s(104), "list",
+          shift=6, width=1, options=["On", "Off"]),
+        F("tone_burst", "Tone Burst", "img", _s(89), "list", shift=4,
+          width=3, options=["1750 Hz", "2100 Hz", "1000 Hz", "1450 Hz"],
+          alias={4: 0, 5: 1, 6: 2, 7: 3}),
+        # 0 in these two: never set, the radio takes its default
+        F("spec_bins", "Spectrum Cols", "img", _s(90), "list",
+          options=["19", "39", "79", "159"], values=[19, 39, 79, 159],
+          alias={0: 79}),
+        F("spec_jump", "Spectrum Jump (steps)", "img", _s(91), "int", lo=2,
+          hi=50, alias={0: 15}),
+        F("spec_view", "Spec. View", "img", _s(104), "list", shift=3,
+          width=2, options=["Spectrum", "Waterfall", "Both"],
+          alias={3: 0}),
+        F("vp_level", "Voice", "img", _s(17), "list", width=3,
+          options=["Off", "Beep", "1", "2", "3"]),
+        F("vp_phonetic", "Phonetic", "img", _s(17), "bool", shift=3,
+          width=1),
     ]
+
+
+def key_fields():
+    """Settings > Key Shortcuts: 6 bits a key (core/key_actions.c)."""
+    out = []
+    for n, digit in enumerate(KEY_DIGITS):
+        byte, shift = divmod(6 * n, 8)
+        out.append(Field(
+            "key%d" % digit, "Long press %d" % digit, "img",
+            _s(112 + byte), "list", fmt="B" if shift <= 2 else "H",
+            shift=shift, width=6, options=KEY_ACTIONS,
+            # An action this list does not know reads as none
+            values=list(range(len(KEY_ACTIONS)))))
+    return out
 
 
 def digital_fields():
@@ -269,6 +315,20 @@ def digital_fields():
           "bool"),
         F("dmr_moni_ts", "DMR Moni TS (both timeslots)", "img", _s(94),
           "bool", on=3),
+        F("dmr_rpt_timing", "DMR Rpt timing", "img", DMR + 6, "list",
+          options=["%d ms" % (5 * n) for n in range(12)],
+          values=list(range(1, 13)), alias={0: 11}),
+        F("dmr_ts_gate", "DMR TS gate", "img", DMR + 7, "list",
+          options=["Off"] + ["%d ms" % (2 * n) for n in
+                             range(DMR_GATE_MAX)],
+          values=list(range(DMR_GATE_MAX + 1))),
+        F("dmr_hold", "DMR Reply hold", "img", _s(118), "list", width=6,
+          options=["%d s" % n for n in DMR_HOLDS] + ["Off"],
+          values=DMR_HOLDS + [DMR_HOLD_OFF],
+          alias=dict([(0, 5)] + [(n, DMR_HOLD_OFF)
+                                 for n in range(31, 63)])),
+        F("dmr_other_ts", "DMR Other TS", "img", _s(118), "list", shift=6,
+          width=1, options=["On", "Off"]),
         F("p25_nofollow", "P25 stay on the control channel", "img",
           _s(104), "bool", shift=0, width=1),
         F("p25_hide_enc", "P25 hide encrypted calls", "img", _s(104),
@@ -383,15 +443,76 @@ def bank_fields(i):
     return [
         F("bk%d_used" % n, "%d In use" % n, "sl", off + 10, "bool"),
         F("bk%d_label" % n, "%d Name" % n, "sl", off, "str", size=10),
+        # Byte 11 (core/scan_banks.h): roaming check, weak signal level
+        F("bk%d_roam" % n, "%d Roaming" % n, "sl", off + 11, "list",
+          width=4, options=["Off", "15 s", "30 s", "60 s", "2 min"],
+          values=[0, 2, 1, 3, 4]),
+        F("bk%d_weak" % n, "%d Weak signal (dBm)" % n, "sl", off + 11,
+          "list", shift=4, width=4,
+          options=["-120", "-115", "-110", "-105", "-100"],
+          values=[4, 3, 0, 1, 2], alias={n: 0 for n in range(5, 16)}),
     ]
 
 
-def settings_groups(has_ids, has_sl, img=None):
+# The radio's own callsign and DMR ID, from before the identities
+OWN_KEYS = ("callsign", "dmr_id")
+
+
+def identities_valid(ids):
+    """The radio has set its identities up (identityTable_t.flags)."""
+    return ids is not None and bool(ids[48 * IDENTITY_MAX + 1] & 1)
+
+
+def _default_identity(ids):
+    """The record of the default identity, None when there is none."""
+    if not identities_valid(ids):
+        return None
+    n = ids[48 * IDENTITY_MAX]
+    rec = ids[48 * n:48 * n + 48] if n < IDENTITY_MAX else b""
+    return bytes(rec) if rec and rec[26] == 1 else None
+
+
+def own_follow_identity(img, ids):
+    """
+    The radio's own callsign and DMR ID follow the default identity, as
+    when it is edited on the radio (_ui_identityMirrorDefault()).
+    """
+    rec = _default_identity(ids)
+    if rec is None:
+        return
+    call = rec[12:22].split(b"\x00", 1)[0].rstrip(b" ")[:9]
+    if call and call[:1] != b" ":
+        img[_s(6):_s(6) + 10] = call.ljust(10, b"\x00")
+    dmr_id = struct.unpack_from("<I", rec, 28)[0]
+    if dmr_id and DMR + 4 <= len(img):
+        struct.pack_into("<I", img, DMR, dmr_id)
+
+
+def dmr_id_guard(img, ids):
+    """
+    A radio ID of 0 makes the radio start with the DMR settings of a new
+    one, without the contacts and the RX lists (state_init()): never
+    send it with some.
+    """
+    if len(img) < DMR + 648 or any(img[DMR:DMR + 4]) or \
+            not any(img[DMR + 8:DMR + 648]):
+        return
+    own_follow_identity(img, ids)
+    if not any(img[DMR:DMR + 4]):
+        struct.pack_into("<I", img, DMR, 1)
+
+
+def settings_groups(has_ids, has_sl, img=None, own=True):
     """
     [(group key, title, [Field])] for the Settings tab; with img, only
-    the fields that image has (version 7 has no settings tail).
+    the fields that image has (version 7 has no settings tail). own
+    False leaves out the callsign and the DMR ID the identities replace.
     """
     groups = _groups(has_ids, has_sl)
+    if not own:
+        groups = [(key, title, [f for f in fields
+                                if f.key not in OWN_KEYS])
+                  for key, title, fields in groups]
     if img is None:
         return groups
     out = []
@@ -405,6 +526,7 @@ def settings_groups(has_ids, has_sl, img=None):
 def _groups(has_ids, has_sl):
     groups = [
         ("radio", "Radio", radio_fields()),
+        ("keys", "Key Shortcuts", key_fields()),
         ("digital", "Digital", digital_fields()),
         ("dmr_contacts", "DMR contacts",
          [f for i in range(DMR_CONTACT_MAX) for f in dmr_contact_fields(i)]),

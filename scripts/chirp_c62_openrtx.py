@@ -24,9 +24,9 @@ module; TETRA ISSI and group list; P25 NAC and talkgroup) and the
 identity. Contacts, RX lists, group lists and identities are picked by
 name; the fields of the modes the channel is not in are greyed. Banks
 are CHIRP's Banks tab: a channel can be in several. The
-Settings tab has the radio and digital settings, the 32 DMR contacts
-and 8 RX lists (members ticked by name), the TETRA groups (GSSI and
-label) and lists, the identities, the banks and the scan ranges
+Settings tab has the radio and digital settings, the key shortcuts, the 32
+DMR contacts and 8 RX lists (members ticked by name), the TETRA groups
+(GSSI and label) and lists, the identities, the banks and the scan ranges
 (c62_fields.py). The contacts database (9,308 entries, outside the
 codeplug) is edited in C62 Studio (scripts/c62/studio) or with
 scripts/c62_contacts.py. What CHIRP does not change keeps its bytes.
@@ -93,8 +93,10 @@ CHIRP_MODES = [m for m in ("FM", "NFM", "AM", "USB", "LSB", "DMR", "DV",
                if m in chirp_common.MODES]
 DIG_MODES = ("M17", "T", "DPMR")
 VALID_BANDS = [
-    (118000000, 174000000),
-    (400000000, 480000000),
+    # What the radio receives with Extended RX; 118-174 and 400-480 MHz
+    # without it. It transmits on 136-174 and 400-480 MHz only.
+    (18000000, 620000000),
+    (840000000, 1300000000),
 ]
 
 
@@ -389,7 +391,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         rf.valid_name_length = 16
         rf.valid_characters = chirp_common.CHARSET_ASCII
         rf.valid_skips = ["", "S"]
-        rf.valid_tuning_steps = [5.0, 6.25, 10.0, 12.5, 20.0, 25.0]
+        rf.valid_tuning_steps = [5.0, 6.25, 8.33, 10.0, 12.5, 20.0, 25.0]
         return rf
 
     @classmethod
@@ -429,6 +431,7 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
             slot = c62.parse_slot(part, off)
             if slot is not None:
                 seq = max(seq, slot[0] + 1)
+        cf.dmr_id_guard(self._img, self._ids)
         if self._ids is not None:
             # Channels 1-64 keep their identity there for older firmware
             c62.mirror_identities(self._img, self._ids)
@@ -596,14 +599,18 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
         size = c62.VERSION_SIZES.get(c62.image_version(self._img))
         return self._img[:size] if size else self._img
 
+    def _groups(self):
+        # With identities, the radio's own callsign and DMR ID are theirs
+        return cf.settings_groups(
+            self._ids is not None, self._sl is not None,
+            self._settings_img(), own=not cf.identities_valid(self._ids))
+
     def _area(self, name):
         return {"img": self._img, "ids": self._ids, "sl": self._sl}[name]
 
     def get_settings(self):
         top = RadioSettings()
-        for key, title, fields in cf.settings_groups(
-                self._ids is not None, self._sl is not None,
-                self._settings_img()):
+        for key, title, fields in self._groups():
             group = RadioSettingGroup(key, title)
             for field in fields:
                 area = self._area(field.area)
@@ -629,16 +636,20 @@ class RetevisC62OpenRTX(chirp_common.CloneModeRadio,
                     RadioSettingValueBoolean(n in have)))
 
     def set_settings(self, settings):
+        ids = bytes(self._ids or b"")
+        self._set_settings(settings)
+        if bytes(self._ids or b"") != ids:
+            cf.own_follow_identity(self._img, self._ids)
+
+    def _set_settings(self, settings):
         fields = {}
-        for _key, _title, group in cf.settings_groups(
-                self._ids is not None, self._sl is not None,
-                self._settings_img()):
+        for _key, _title, group in self._groups():
             for field in group:
                 fields[field.key] = field
         masks = {}
         for element in settings:
             if not isinstance(element, RadioSetting):
-                self.set_settings(element)
+                self._set_settings(element)
                 continue
             name = element.get_name()
             base, _sep, bit = name.rpartition("_")

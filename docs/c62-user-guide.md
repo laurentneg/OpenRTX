@@ -723,9 +723,13 @@ Esc leaves an app.
   Every mode can be chosen: CHIRP's names, and DIG for M17, TETRA and
   dPMR (the channel's *OpenMode* says which). A channel's Properties hold
   the fields of its mode, its identity and its banks. The Settings tab
-  holds the radio and digital settings, DMR contacts and RX lists, TETRA
-  groups and lists, identities, banks and scan ranges. The contacts
-  database is handled by `scripts/c62_contacts.py`.
+  holds the radio and digital settings, the key shortcuts, DMR contacts
+  and RX lists, TETRA groups and lists, identities, banks (with their
+  roaming) and scan ranges. The contacts database is handled by
+  `scripts/c62_contacts.py`.
+- The callsign and the DMR ID are those of the identities. C62 Studio and
+  CHIRP show the radio's own ones, from before, only for a codeplug
+  without identities; otherwise they follow the default identity.
 - Channels as CSV (CHIRP-like columns, plus `OpenMode`, `Identity`, `Skip`,
   `Banks` separated by `;`, `Roaming`: the bank a roaming channel follows,
   `Gssi`):

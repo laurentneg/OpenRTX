@@ -1343,14 +1343,24 @@ function fieldInput(f, buf, after) {
 
 function settingsPage() {
     const out = h("div", {class: "cols"});
-    for (const [title, fields] of [["Poste", C.radioFields()],
-                                   ["Numérique", C.digitalFields()]]) {
+    const ids = cp.identitiesValid();
+    const keys = "Ce que fait un appui long sur une touche, sur l'écran " +
+        "principal. Le 5 ouvre toujours le spectre.";
+    const own = "L'indicatif et le DMR ID sont ceux des identités " +
+        "(onglet Identités).";
+    for (const [title, fields, hint] of [
+        ["Poste", C.radioFields(), ids ? own : null],
+        ["Raccourcis clavier", C.keyFields(), keys],
+        ["Numérique", C.digitalFields(), ids ? own : null]]) {
         const form = h("div", {class: "form"});
         for (const f of fields) {
-            if (!f.fits(cp.img)) continue;
+            if (!f.fits(cp.img) || (ids && C.OWN_KEYS.includes(f.key)))
+                continue;
             form.append(h("label", {}, f.label), fieldInput(f, cp.img));
         }
-        out.append(h("div", {class: "card"}, h("h2", {}, title), form));
+        if (!form.children.length) continue;
+        out.append(h("div", {class: "card"}, h("h2", {}, title), form,
+                     hint ? h("p", {class: "hint"}, hint) : null));
     }
     if (!C.radioFields().every((f) => f.fits(cp.img)))
         out.append(h("div", {class: "card hint"}, "Codeplug v" +
@@ -1377,7 +1387,8 @@ function tablePage(key) {
         return card;
     }
     const after = t.area === "sl" && key === "banks"
-        ? () => cp.ensureSl() : null;
+        ? () => cp.ensureSl()
+        : key === "identities" ? () => cp.ownFollowIdentity() : null;
     if (t.extra) {
         const form = h("div", {class: "form", style: "margin-bottom:10px"});
         for (const f of t.extra())
@@ -1405,7 +1416,8 @@ function tablePage(key) {
         dmr_lists: "Cochez les contacts de chaque liste.",
         tetra_lists: "Cochez les groupes de chaque liste.",
         identities: "Une identité regroupe indicatif et ID de chaque mode ; " +
-            "chaque canal choisit la sienne (colonne Identité).",
+            "chaque canal choisit la sienne (colonne Identité). Un champ " +
+            "vide (ou 0) est pris dans l'identité par défaut.",
         ranges: "Fréquences en Hz, par exemple 144000000.",
     };
     if (hints[key]) card.append(h("p", {class: "hint"}, hints[key]));
