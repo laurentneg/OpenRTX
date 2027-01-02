@@ -719,8 +719,9 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint16_t index)
     return 0;
 }
 
-#ifdef CONFIG_M17
 static const channel_t *_ui_focusChannel(void);
+
+#ifdef CONFIG_M17
 
 int _ui_getM17EntryName(char *buf, uint8_t max_len, uint16_t index)
 {

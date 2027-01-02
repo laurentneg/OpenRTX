@@ -115,7 +115,6 @@ jobs:
               ['openrtx-dm1701',  'Baofeng DM-1701'],
               ['openrtx-cs7000',  'Connect Systems CS7000-M17'],
               ['openrtx-cs7000p', 'Connect Systems CS7000-M17 Plus'],
-              ['openrtx-rt4d',    'Radtel RT-4D'],
               ['openrtx-mod17',   'Module 17'],
               ['openrtx-ttwrplus', 'Lilygo T-TWR Plus'],
             ]);

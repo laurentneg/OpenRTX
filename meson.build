@@ -35,6 +35,7 @@ openrtx_def += {'FONT_UBUNTU_REGULAR': ''}
 
 openrtx_src = ['openrtx/src/core/dv_config.c',
                'openrtx/src/core/state.c',
+               'openrtx/src/core/nvm_fallback.c',
                'openrtx/src/core/threads.c',
                'openrtx/src/core/dual_watch.c',
                'openrtx/src/core/freq_dir.c',
