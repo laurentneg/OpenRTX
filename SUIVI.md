@@ -2672,3 +2672,38 @@ le premier emplacement libre, sans le valider.
   gêne le récepteur sur le canal FM.
 - Code : `core/dw_dwell.c`, `rtx_freshRssi()`. Tests « Dual Watch ». Temps
   calculés, jamais mesurés sur le poste.
+
+## 2026-12-30 au 2027-01-02 — Émission numérique, DMR relais, batterie
+
+Tout est dans l'image qu'utilise Laurent depuis le 02/01 ; envoyé sur la base ce jour-là.
+
+- **Entête** : DW en petite icône, valeur S coupée à +20 pour tenir.
+- **D-STAR** : indicatif d'un appel pris en cours, voté sur plusieurs trames.
+- **TETRA** : cellule sur les panneaux de double veille ; appels des autres
+  timeslots en petit sous la ligne du groupe, sans les jouer.
+- **C4FM** : réception au-dessus de la priorité de l'UI, vocodeur sans
+  `cosf()` par échantillon ; réception calée sur chaque synchro ; émission
+  avec blocs voix en avance, symbole extérieur à 2700 Hz. Validé RX et TX.
+- **P25 et NXDN 12,5** : symbole extérieur à 1800 et 2400 Hz ; P25 envoie
+  toute la voix codée avant le relâché du PTT. P25 validé avec le hotspot.
+- **DMR émission** : trames voix en avance ; réveil d'un relais ou d'un
+  hotspot duplex (CSBK BS_Dwn_Act), sinon trois bips et « No repeater » ;
+  émission calée sur la voie descendante (*Rpt timing*, 50 ms par défaut,
+  40 à 60 ms OK) ; *TS gate* : PA coupé hors du slot du poste (vers 40 ms ;
+  Off donne le meilleur BER) ; sortie PA (REG_36) remise à chaque émission.
+- **DMR réception** : l'appel entendu garde haut-parleur et écran pendant
+  *Reply hold* (5 s), le PTT répond à son TS et son TG s'il est de la liste
+  du canal ; *Other TS* affiche l'autre timeslot (TG et indicatif ou ID),
+  même Moni TS sur Off ; un changement de canal efface l'appel gardé et le
+  TS du canal passe en premier quand les deux sont occupés ; **#** bascule
+  l'écoute sur l'autre TS (le PTT répond alors au TS et TG choisis).
+- **Réglages** : un canal mémoire modifié en cours d'usage (mode, TG, UR...)
+  ne s'enregistre plus, seul l'éditeur le fait ; module M17 par # sur un
+  canal mémoire ; réglages sauvés une fois stables.
+- **Micro et audio** : *Mic Noise Red* (bruit entre les mots, modes
+  numériques) ; niveau M17 égalisé aux deux bouts.
+- **Batterie** : courbe Li-ion, tenue pendant l'émission, charge terminée
+  distinguée, LED de charge jamais laissée allumée, entrée de charge dans
+  Info. Validé par Laurent (01/01).
+- **PTT** : un canal en réception seule ne laisse plus le PTT mort après
+  un scan ou une banque roaming.

@@ -408,15 +408,52 @@ Settings > Digital > DMR:
   talkgroup and the list's.
 - **Contacts**: 32 entries (ID, Group/Private, name).
 - **RX lists**: 8 lists of talkgroups.
+- **Rpt timing**: through a repeater or a duplex hotspot, when the radio
+  transmits in its slot after the downlink (50 ms by default; 40 to 60 ms
+  gave the right timeslot on a duplex MMDVM hotspot).
+- **TS gate**: Off, or the delay from the transmit stream to the air. On,
+  the PA is keyed only in the radio's own slot, so the other timeslot
+  stays free for another station (around 40 ms works best; Off gives the
+  lowest BER).
+- **Reply hold**: how long the call heard keeps the speaker and the screen
+  after it ends (5 s by default, up to 30 s, or Off). During that time the other timeslot
+  does not take over, and the PTT answers that call: its timeslot and its
+  talkgroup (or its caller, for a private call), if it is one of the
+  channel's (its TG, its RX list, or a private call to your ID). A call
+  heard only through Moni TG is kept but not answered: the PTT stays on
+  the channel.
+- **Other TS**: On (default) shows the other timeslot's activity in small
+  under the talkgroup line ("TS1 TG91 F4ABC": its talkgroup and its
+  caller, the callsign from the contacts or else the ID), without playing
+  it. With Moni TS off it is still shown (in amber under the frequency
+  when the channel's timeslot is free), so you know whether to change
+  channel.
 
 Channel fields: TG/ID (Up/Down picks from contacts, digits type an ID),
 Call (Group/Private), CC (default 1), TS (default 2, as an MMDVM simplex
 hotspot), RX list.
 
-The radio transmits a continuous carrier (like MMDVM_HS in DMO): it covers
-both slots, so it is not for use through a repeater. TS2, the default,
-uses the mobile (MS) syncs a simplex hotspot expects; TS1 uses direct-mode
-syncs with a repeater sync now and then, and a simplex hotspot ignores it. With Moni CC off only the
+**Through a repeater or a duplex hotspot** (TX frequency not the RX one),
+a PTT first wakes it with a BS_Dwn_Act CSBK and waits up to 1.2 s for its
+downlink; then the voice goes out in the channel's timeslot, timed on the
+downlink (Rpt timing). If the downlink never comes, the radio does not
+transmit: three beeps and "No repeater", until the PTT is released.
+
+**Both timeslots busy.** With Moni TS on, the call heard first keeps the
+speaker; the channel's own timeslot goes first when both start together
+or after a change of channel (which drops the held call and the Reply
+hold). A short press of **#** during a DMR call listens to the other
+timeslot when it is busy (a beep and "TS1" or "TS2"), and another # goes
+back. The call chosen that way is played whatever Moni TS and Moni TG
+(its colour code must still match), and the PTT answers it, even a
+talkgroup outside the RX list, until its Reply hold is over. The amber
+chips and the amber talkgroup background mark a timeslot or talkgroup
+other than the channel's.
+
+In simplex the radio transmits a continuous carrier (like MMDVM_HS in
+DMO). TS2, the default, uses the mobile (MS) syncs a simplex hotspot
+expects; TS1 uses direct-mode syncs with a repeater sync now and then,
+and a simplex hotspot ignores it. With Moni CC off only the
 channel's colour code is heard. With Moni TG off you only hear the channel
 TG, the TGs of its RX list, and private calls to your ID; a call joined
 late stays silent until its link control names it. A call the filter drops
@@ -443,6 +480,11 @@ from the settings callsign.
 Receives a TETRA TMO downlink (base station) and DMO (direct mode), and
 plays clear speech. The green LED means locked to a cell. Details in
 `scripts/c62/README.md` section 5.
+
+While a call is heard, the calls on the other timeslots of the carrier
+are listed in small under the group line (timeslot, GSSI, talker, or
+"busy" / "encrypted" when nothing more is known), without
+being played.
 
 *Settings > Digital > TETRA > Groups*: 16 groups (GSSI and a label of up
 to 16 characters, shown on the caller card). On a filled slot, OK edits
