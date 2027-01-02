@@ -543,3 +543,72 @@ TEST_CASE("DMR filter: after a channel change, the other timeslot alone",
     REQUIRE(s->call.slot == 2);
     dmrStatus_newChannel(DMR_SLOTS_BOTH, 0);
 }
+
+TEST_CASE("DMR filter: # listens to the other timeslot, answered",
+          "[dmr][filter][hold]")
+{
+    channel(false, true);
+    dmrStatus_setHold(5000);
+    dmrStatus_newChannel(DMR_SLOTS_1, 0);
+    dmrCall a = call(1, 1, true, true, 208);
+    dmrCall b = call(2, 1, true, true, 4000); /* not in the RX list */
+
+    REQUIRE(callAt(a, DMR_CALL_START, 10000));
+    REQUIRE(voiceAt(1, 10060));
+    REQUIRE(callAt(b, DMR_CALL_START, 10100));
+    REQUIRE_FALSE(voiceAt(2, 10130));
+
+    /* # : the other timeslot heard, answered with its talkgroup */
+    REQUIRE(dmrStatus_switchSlot(10200) == 2);
+    REQUIRE(voiceAt(2, 10230));
+    REQUIRE_FALSE(voiceAt(1, 10260));
+    const dmrStatusCall *s = shownAt(10300);
+    REQUIRE(s != NULL);
+    REQUIRE(s->call.slot == 2);
+    dmrStatus st;
+    dmrCall r;
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 10300, &r));
+    REQUIRE(r.slot == 2);
+    REQUIRE(r.dst == 4000);
+
+    /* Again: back to the channel's */
+    REQUIRE(dmrStatus_switchSlot(10400) == 1);
+    REQUIRE(voiceAt(1, 10460));
+    REQUIRE_FALSE(voiceAt(2, 10490));
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 10500, &r));
+    REQUIRE(r.slot == 1);
+
+    /* The other timeslot free: # does nothing */
+    callAt(b, DMR_CALL_END, 10600);
+    REQUIRE(dmrStatus_switchSlot(10700) == 0);
+}
+
+TEST_CASE("DMR filter: # with Moni TS off, for that call only",
+          "[dmr][filter][hold]")
+{
+    channel(false, false);
+    dmrStatus_setHold(5000);
+    dmrStatus_setFilter(DMR_SLOTS_1, 1 + 1);
+    dmrStatus_newChannel(DMR_SLOTS_1, 0);
+    dmrCall b = call(2, 1, true, true, 4000);
+
+    REQUIRE_FALSE(callAt(b, DMR_CALL_START, 10000));
+    REQUIRE_FALSE(voiceAt(2, 10030));
+    REQUIRE(dmrStatus_switchSlot(10100) == 2);
+    REQUIRE(voiceAt(2, 10130));
+    REQUIRE(callAt(b, DMR_CALL_UPDATE, 10500));
+    REQUIRE(voiceAt(2, 10530));
+    dmrStatus st;
+    dmrCall r;
+    dmr_getStatus(&st);
+    REQUIRE(dmr_replyTarget(&st, 10600, &r));
+    REQUIRE(r.slot == 2);
+    REQUIRE(r.dst == 4000);
+
+    /* Its end and hold over: the channel's timeslot alone again */
+    callAt(b, DMR_CALL_END, 11000);
+    REQUIRE_FALSE(callAt(b, DMR_CALL_START, 16100));
+    REQUIRE_FALSE(voiceAt(2, 16130));
+}

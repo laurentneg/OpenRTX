@@ -17,6 +17,11 @@ static volatile uint8_t ccFilter;
 static uint8_t prefSlot;
 /* Until then, after a channel change, only it may be heard */
 static long long prefUntil;
+/*
+ * The timeslot chosen on the keypad (0 none): heard and answered whatever
+ * the filters (but the colour code), while it is the call heard
+ */
+static uint8_t forcedSlot;
 
 /*
  * Every timeslot's call, the filters aside: a call is only told when it
@@ -205,7 +210,7 @@ static void focusOn(uint8_t si, long long now)
      * keeps its place for the hold, unless it is the same timeslot
      */
     const struct dmrStatusCall *h = &status.slot[si];
-    if (h->start == 0 || !listed(&h->call))
+    if (h->start == 0 || (!listed(&h->call) && si != forcedSlot))
         return;
     bool held = status.replyCall.start != 0
                 && now - status.replyLast < (long long)status.holdMs;
@@ -219,9 +224,72 @@ static void focusOn(uint8_t si, long long now)
  * hidden and silent until it ends */
 static bool stopped[3];
 
+/*
+ * The timeslot chosen on the keypad is let go once it is no longer the
+ * call heard (its hold over); a filter that leaves it out hides it
+ * (statusMutex held)
+ */
+static void forcedExpire(long long now)
+{
+    if (forcedSlot == 0 || focusSlot(&status, now) == forcedSlot)
+        return;
+    uint8_t o = forcedSlot;
+    forcedSlot = 0;
+    if (!dmrStatus_wanted(&status.slot[o].call))
+        status.slot[o].active = false;
+}
+
+/* A timeslot busy with a call of the colour code received */
+static bool busy(uint8_t si, long long now)
+{
+    const struct dmrStatusCall *h = &heard[si];
+    uint8_t cc = ccFilter;
+
+    return h->active && now - h->last < DMR_STATUS_BUSY_MS && !stopped[si]
+           && (cc == 0 || h->call.colourCode == cc - 1);
+}
+
+uint8_t dmrStatus_switchSlot(long long now)
+{
+    uint8_t to = 0;
+
+    pthread_mutex_lock(&statusMutex);
+    forcedExpire(now);
+    int f = focusSlot(&status, now);
+    uint8_t cur = (f == 1 || f == 2) ? (uint8_t)f : 0;
+    if (cur == 0 && (slotFilter == DMR_SLOTS_1 || slotFilter == DMR_SLOTS_2))
+        cur = slotFilter;
+    if (cur == 0)
+        cur = prefSlot;
+    if (cur != 0) {
+        if (busy((uint8_t)(3 - cur), now))
+            to = (uint8_t)(3 - cur);
+    } else if (busy(1, now)) {
+        to = 1;
+    } else if (busy(2, now)) {
+        to = 2;
+    }
+    if (to != 0) {
+        forcedSlot = to;
+        struct dmrStatusCall *s = &status.slot[to];
+        if (!s->active)
+            *s = heard[to];
+        status.focus = (uint8_t)(to + 1);
+        status.focusLast = now;
+        status.focusCall = *s;
+        /* Answered by the PTT, whatever its talkgroup: it was chosen */
+        status.replyCall = *s;
+        status.replyLast = now;
+        status.recentStopped = false;
+    }
+    pthread_mutex_unlock(&statusMutex);
+    return to;
+}
+
 void dmrStatus_newChannel(uint8_t slot, long long now)
 {
     pthread_mutex_lock(&statusMutex);
+    forcedSlot = 0;
     /* Nothing held from the last channel: neither speaker nor reply */
     status.focus = 0;
     memset(&status.focusCall, 0, sizeof(status.focusCall));
@@ -253,6 +321,7 @@ void dmrStatus_reset(uint32_t freq)
     memset(heard, 0, sizeof(heard));
     /* Set again by dmrStatus_newChannel */
     prefSlot = 0;
+    forcedSlot = 0;
     prefUntil = 0;
     pthread_mutex_unlock(&statusMutex);
 }
@@ -288,12 +357,14 @@ bool dmrStatus_wanted(const struct dmrCall *c)
     uint8_t slots = slotFilter;
     uint8_t cc = ccFilter;
 
+    bool forced = forcedSlot != 0 && c->slot == forcedSlot;
+
     /* A single transmitter has no timeslot to filter on */
-    if (slots != DMR_SLOTS_BOTH && c->slot != 0 && c->slot != slots)
+    if (!forced && slots != DMR_SLOTS_BOTH && c->slot != 0 && c->slot != slots)
         return false;
     if (cc != 0 && c->colourCode != cc - 1)
         return false;
-    if (tgAny)
+    if (tgAny || forced)
         return true;
     /* Until the link control names it, a call is not known to be ours */
     if (!c->ids)
@@ -451,6 +522,7 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
     bool wanted = true;
 
     pthread_mutex_lock(&statusMutex);
+    forcedExpire(now);
     switch (ev->type) {
         case DMR_EV_LOCK:
             status.locked = ev->u.lock.locked;
@@ -535,7 +607,8 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             uint8_t vcc = ev->u.voice.colourCode;
             if (vcc == 0xff && status.ccKnown)
                 vcc = status.colourCode;
-            if (slots != DMR_SLOTS_BOTH && slot != 0 && slot != slots)
+            if (slots != DMR_SLOTS_BOTH && slot != 0 && slot != slots
+                && slot != forcedSlot)
                 wanted = false;
             if (cc != 0 && vcc != cc - 1)
                 wanted = false;

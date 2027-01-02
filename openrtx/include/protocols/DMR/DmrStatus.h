@@ -152,6 +152,16 @@ void dmrStatus_setHold(uint32_t ms);
 void dmrStatus_newChannel(uint8_t slot, long long now);
 
 /**
+ * The keypad's # during a call: the other timeslot, if busy, becomes the
+ * call heard, played and shown whatever Moni TS and Moni TG (its colour
+ * code still), and answered by the PTT, until its reply hold is over.
+ *
+ * @param now: current tick, ms.
+ * @return the timeslot now heard, 1 or 2, or 0 if the other is not busy.
+ */
+uint8_t dmrStatus_switchSlot(long long now);
+
+/**
  * The call heard was answered: its hold starts again from now.
  *
  * @param now: current tick, ms.

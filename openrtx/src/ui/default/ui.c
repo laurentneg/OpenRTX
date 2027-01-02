@@ -4581,6 +4581,23 @@ static void _ui_toggleLock(void)
  */
 static void _ui_hashShort(void)
 {
+#ifdef CONFIG_DMR
+    /* DMR: listen to the other timeslot, when both are busy */
+    if (dual_watch_focus_channel()->mode == OPMODE_DMR)
+    {
+        uint8_t ts = dmrStatus_switchSlot(getTick());
+
+        if (ts != 0)
+        {
+            char t[8];
+
+            sniprintf(t, sizeof(t), "TS%u", (unsigned)ts);
+            vp_beep(BEEP_KEY_GENERIC, SHORT_BEEP);
+            _ui_mainNotice(t);
+        }
+        return;
+    }
+#endif
 #ifdef CONFIG_M17
     if (dual_watch_focus_channel()->mode == OPMODE_M17)
     {
