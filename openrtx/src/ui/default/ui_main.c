@@ -2414,13 +2414,13 @@ static const char *_ui_dmrCaller(uint32_t src)
 }
 
 /*
- * "TS2 TG 91 F4ABC", "TS2 ID 2081234 F4ABC" or "TS2 busy": the other
- * timeslot, with its caller when known
+ * "TS2 TG91 F4ABC", "TS2 ID2081234 2087654" or "TS2 busy": the other
+ * timeslot, with its caller: the callsign when known, else the ID
  */
 static void _ui_dmrOtherText(char *buf, size_t len, const struct dmrCall *c)
 {
     if (c->ids)
-        sniprintf(buf, len, "TS%u %s %lu %s", (unsigned)c->slot,
+        sniprintf(buf, len, "TS%u %s%lu %s", (unsigned)c->slot,
                   c->group ? "TG" : "ID", (unsigned long)c->dst,
                   _ui_dmrCaller(c->src));
     else
@@ -3547,8 +3547,12 @@ static void _ui_drawCallCard(uint16_t x, uint16_t y, uint16_t w, uint16_t h,
     uint8_t others = 0;
     while (others < CALL_OTHERS && c->other[others][0] != '\0')
         others++;
-    /* TETRA: up to three, with long numbers: smaller */
-    fontSize_t other_fs = (others > 1 || c->mode == OPMODE_TETRA)
+    /*
+     * TETRA: up to three, with long numbers; DMR: TG and caller (a 7-digit
+     * ID): smaller, so that the caller fits
+     */
+    fontSize_t other_fs = (others > 1 || c->mode == OPMODE_TETRA ||
+                           c->mode == OPMODE_DMR)
                               ? FONT_SIZE_6PT : text_fs;
     uint16_t r_other = (uint16_t)(gfx_getFontAscent(other_fs) +
                                   gfx_getFontDescent(other_fs) + 2);
