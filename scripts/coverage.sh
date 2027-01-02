@@ -59,6 +59,9 @@ GCOVR_ARGS=(
     --cobertura "${REPORT_DIR}/cobertura.xml"
     --markdown "${REPORT_DIR}/coverage.md"
     --print-summary
+    # A source built into several tests with other options (battery.c)
+    # has its functions on other lines in each: keep the first line
+    --merge-mode-functions=merge-use-line-min
 )
 
 if [ "$CI_MODE" = false ]; then

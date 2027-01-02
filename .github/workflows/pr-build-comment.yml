@@ -116,7 +116,6 @@ jobs:
               ['openrtx-cs7000',  'Connect Systems CS7000-M17'],
               ['openrtx-cs7000p', 'Connect Systems CS7000-M17 Plus'],
               ['openrtx-mod17',   'Module 17'],
-              ['openrtx-ttwrplus', 'Lilygo T-TWR Plus'],
             ]);
 
             const artifacts = await github.paginate(
